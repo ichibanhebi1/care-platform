@@ -153,7 +153,35 @@ Enforce phishing-resistant Passkeys / WebAuthn MFA (`REQUIRE_WEBAUTHN_MFA`), sho
 
 ---
 
-## 6. Living Extensible Architecture
+## 6. AI Cross-Module Reporting & Multi-Format Export (`core_reports`)
+
+### Governed Read-Only `core_reports` & AI Custom Report Builder
+A governed read-only `core_reports` capability exposes an **AI Custom Report Builder** allowing authorized roles to query across all domain modules via natural language:
+
+- **Module scope:** `mod_org_census`, `mod_ehr` (Care Plans, Assessments, Vitals, Block-Based Clinical Notes, eMAR), `mod_pharmacy`, `mod_property`, `mod_billing`, `mod_ticketing`, `mod_time_tracking`.
+
+### Execution & Access Controls (Non-Negotiable)
+- **Read-only execution** — all report queries execute in a `SET TRANSACTION READ ONLY` context; `INSERT`/`UPDATE`/`DELETE` rejected at the database level.
+- **PostgreSQL Row-Level Security** — every query scoped to `app.tenant_id` via RLS policies; cross-tenant access is impossible.
+- **Role-based column & module masking** — sensitive columns (SSN, financial accounts, clinical narratives) and entire modules are masked per role (`RN`, `Admin`, `Auditor`, etc.) before results leave the database.
+- **Mandatory audit logging** — every report that includes PHI logs both `PHI_READ` and `REPORT_EXPORT` entries in `core_audit.ledger` in the **same transaction**; exports without PHI log `REPORT_EXPORT` only.
+
+### Universal Export Rendering
+All reports render to **five formats** on demand, with optional cryptographic signing:
+
+| Format | Use Case | Signing |
+|--------|----------|---------|
+| **PDF** | Clinical summaries, compliance binders, board packets | Optional hybrid `ECDSA P-384 + ML-DSA-65` (`ENABLE_PQC_SIGNING`) |
+| **CSV** | Bulk data interchange, spreadsheet import | HMAC-SHA256 (`X-Webhook-Signature` style) |
+| **XLSX** | Formatted workbooks with conditional styling | Optional hybrid `ML-DSA` (`ENABLE_PQC_SIGNING`) |
+| **DOCX / Markdown** | Narrative reports, discharge summaries, SOPs | Optional hybrid `ML-DSA` (`ENABLE_PQC_SIGNING`) |
+| **JSON / FHIR (R4 `Bundle` / `Composition`)** | Interop, SMART on FHIR apps, analytics pipelines | Optional hybrid `ML-DSA` (`ENABLE_PQC_SIGNING`) |
+
+**Signing is controlled by `ENABLE_PQC_SIGNING`** and uses `core_crypto` primitives — never direct library calls.
+
+---
+
+## 7. Living Extensible Architecture
 
 ### UI Zones & Care-Level Presets
 All UI zones, care-level presets (`IL`, `AL`, `MC`, `SNF` with per-resident acuity overrides), and module slots are designed as a **pluggable, non-locking foundation** that can evolve without core rewrites.
