@@ -1,0 +1,89 @@
+# backend/app/db/session.py
+# Symphony (care-platform) - Async SQLAlchemy engine/session factory and audit context helper
+
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
+
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+
+from backend.app.config import settings
+
+
+# Create async engine
+engine: AsyncEngine = create_async_engine(
+    settings.DATABASE_URL,
+    echo=settings.APP_ENV == "development",
+    pool_pre_ping=True,
+    pool_size=10,
+    max_overflow=20,
+)
+
+# Session factory
+async_session_factory = async_sessionmaker(
+    engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+    autoflush=False,
+)
+
+
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    """FastAPI dependency for database sessions."""
+    async with async_session_factory() as session:
+        try:
+            yield session
+        finally:
+            await session.close()
+
+
+@asynccontextmanager
+async def apply_audit_context(
+    session: AsyncSession,
+    *,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+    session_id: str | None = None,
+    org_id: str | None = None,
+    facility_id: str | None = None,
+    source_channel: str | None = None,
+) -> AsyncGenerator[AsyncSession, None]:
+    """
+    Set PostgreSQL session GUCs (app.*) for audit trail context.
+    These GUCs are read by core_audit.fn_audit_row_change() trigger function.
+
+    Usage:
+        async with apply_audit_context(db, actor_id="...", ...) as session:
+            await session.execute(...)
+
+    GUCs set:
+        - app.actor_id
+        - app.actor_role
+        - app.session_id
+        - app.org_id
+        - app.facility_id
+        - app.source_channel
+    """
+    gucs = {
+        "app.actor_id": actor_id or "",
+        "app.actor_role": actor_role or "",
+        "app.session_id": session_id or "",
+        "app.org_id": org_id or "",
+        "app.facility_id": facility_id or "",
+        "app.source_channel": source_channel or "",
+    }
+
+    # Set GUCs with SET LOCAL (transaction-scoped)
+    set_cmds = ", ".join(f"{k} = '{v}'" for k, v in gucs.items())
+    await session.execute(f"SET LOCAL {set_cmds}")
+
+    try:
+        yield session
+    finally:
+        # Reset GUCs to empty (not strictly necessary with SET LOCAL, but explicit)
+        reset_cmds = ", ".join(f"{k} = ''" for k in gucs)
+        await session.execute(f"SET LOCAL {reset_cmds}")

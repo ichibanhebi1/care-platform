@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: symphony-dev-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: symphony
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./.data/postgres:/var/lib/postgresql/data
+      - ./backend/app/db/migrations/001_foundational_core.sql:/docker-entrypoint-initdb.d/001_foundational_core.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d symphony"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: backend-dev
+    container_name: symphony-dev-api
+    user: "1000:1000"
+    environment:
+      APP_ENV: development
+      GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-dev}
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@host.docker.internal:5435/symphony
+      SESSION_SECRET_KEY: dev-secret-change-in-production
+      SESSION_IDLE_TIMEOUT_MINUTES: "15"
+      TELEGRAM_PHI_ALLOWED: "false"
+      ENABLE_EMAR: "false"
+      ENABLE_PHARMACY: "false"
+      ENABLE_PROPERTY: "false"
+      ENABLE_TICKETING: "false"
+    ports:
+      - "8400:8000"
+    volumes:
+      - ./backend:/app/backend
+      - ./pyproject.toml:/app/pyproject.toml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
