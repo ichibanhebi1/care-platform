@@ -3,16 +3,16 @@ services:
     image: postgres:16-alpine
     container_name: symphony-dev-db
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: symphony
+      POSTGRES_PASSWORD: symphony_dev
       POSTGRES_DB: symphony
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - ./.data/postgres:/var/lib/postgresql/data
       - ./backend/app/db/migrations/001_foundational_core.sql:/docker-entrypoint-initdb.d/001_foundational_core.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d symphony"]
+      test: ["CMD-SHELL", "pg_isready -U symphony -d symphony"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -28,14 +28,19 @@ services:
     environment:
       APP_ENV: development
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-dev}
-      DATABASE_URL: postgresql+asyncpg://postgres:postgres@host.docker.internal:5435/symphony
+      DATABASE_URL: postgresql+asyncpg://symphony:***@postgres:5432/symphony
       SESSION_SECRET_KEY: dev-secret-change-in-production
       SESSION_IDLE_TIMEOUT_MINUTES: "15"
       TELEGRAM_PHI_ALLOWED: "false"
-      ENABLE_EMAR: "false"
-      ENABLE_PHARMACY: "false"
-      ENABLE_PROPERTY: "false"
-      ENABLE_TICKETING: "false"
+      ENABLE_EHR: "true"
+      ENABLE_EMAR: "true"
+      ENABLE_PHARMACY: "true"
+      ENABLE_PROPERTY: "true"
+      ENABLE_BILLING: "true"
+      ENABLE_TICKETING: "true"
+      ENABLE_TIME_TRACKING: "true"
+      ENABLE_FHIR_API: "true"
+      ENABLE_WEBHOOKS: "true"
     ports:
       - "8400:8000"
     volumes:

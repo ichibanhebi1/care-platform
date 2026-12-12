@@ -18,13 +18,18 @@ This document encodes **strict, non-negotiable rules** for all agents (Hermes, G
 | Styling | Tailwind CSS | Latest |
 | Database | PostgreSQL | 16 |
 
-**Docker:** Single multi-stage image, non-root user (`UID 1000`).  
-**Health endpoint:** `GET /api/v1/healthz` exposes `GIT_COMMIT_SHA`.  
+**Docker:** Single multi-stage image, non-root user (`UID 1000`).
+**Health endpoint:** `GET /api/v1/healthz` exposes `GIT_COMMIT_SHA`.
 **Tenant capabilities** toggled **only** via env vars:
+- `ENABLE_EHR`
 - `ENABLE_EMAR`
 - `ENABLE_PHARMACY`
 - `ENABLE_PROPERTY`
+- `ENABLE_BILLING`
 - `ENABLE_TICKETING`
+- `ENABLE_TIME_TRACKING`
+- `ENABLE_FHIR_API`
+- `ENABLE_WEBHOOKS`
 
 No other feature flags exist.
 
@@ -37,16 +42,21 @@ No other feature flags exist.
 - `core_auth` — users, roles, sessions, RBAC
 - `core_audit` — append-only ledger, audit triggers, hash-chaining
 - `core_ai` — AI gateway, staging queue, privacy routing
+- `core_interop` — FHIR R4, SMART on FHIR, Kno2, HealthKit/Health Connect, webhooks
 
 ### Domain Anchor
 - `mod_org_census` — units, rooms/beds, residents, ADT events
 
 ### Feature Modules (`mod_*`)
+- `mod_ehr` (guarded by `ENABLE_EHR`) — Care Plans, Assessments, Vitals, Block-Based Clinical Notes, eMAR
 - `mod_pharmacy` (guarded by `ENABLE_PHARMACY`)
 - `mod_property` (guarded by `ENABLE_PROPERTY`)
-- `mod_ticketing` (guarded by `ENABLE_TICKETING`)
+- `mod_billing` (guarded by `ENABLE_BILLING`)
+- `mod_ticketing` (guarded by `ENABLE_TICKETING`) — cross-cutting utility
+- `mod_time_tracking` (guarded by `ENABLE_TIME_TRACKING`) — cross-cutting utility
 
 ### Import Rules (Enforced by Architecture Tests)
+
 | From | May Import | May NOT Import |
 |------|------------|----------------|
 | `mod_*` | `core_*`, `mod_org_census` | Sibling `mod_*` internals |
@@ -56,13 +66,30 @@ No other feature flags exist.
 
 ---
 
-## 3. HIPAA Compliance (45 CFR § 164.312)
+## 3. core_crypto — Post-Quantum Security & Zero-Trust AI Defense
+
+### Crypto-Agility Abstraction (`core_crypto`)
+All encryption, key exchange, and digital signatures **must** route through `core_crypto` rather than direct library calls inside `mod_*` packages so algorithms can rotate via config without module rewrites.
+
+### Hybrid Post-Quantum Transport (`X25519MLKEM768`)
+External HTTPS termination through Caddy **must** preserve TLS 1.3 with hybrid `X25519MLKEM768` key exchange (never overriding `curves` with classical-only lists) to prevent Harvest-Now, Decrypt-Later (HNDL) interception.
+
+### Quantum-Resistant Data at Rest & Dual-Signed Audit Proofs
+Encrypt sensitive PHI columns and backups with `AES-256-GCM`; maintain the append-only `SHA-256` hash chain in `core_audit.ledger` and support hybrid `ECDSA P-384 + ML-DSA-65` (FIPS 204) signatures on exported compliance ledgers, clinician sign-offs, and outbound webhooks.
+
+### Zero-Trust Defenses Against AI-Driven Attacks
+Enforce phishing-resistant Passkeys / WebAuthn MFA (`REQUIRE_WEBAUTHN_MFA`), short-lived session tokens with idle timeout, PostgreSQL Row-Level Security (RLS) per tenant, edge rate-limiting via CrowdSec/Caddy, and strict schema validation + sandboxing in `core_ai` so untrusted text (faxes, referrals, wearable payloads) cannot execute direct database mutations.
+
+---
+
+## 4. HIPAA Compliance (45 CFR § 164.312)
 
 ### Audit Triggers
 - **Every** PHI, auth, and org table attaches `core_audit.fn_audit_row_change()`.
 - **Every** PHI read endpoint logs `PHI_READ` in the **same transaction**.
 
 ### Session GUCs (Set on Authenticated Requests)
+
 | GUC | Purpose |
 |-----|---------|
 | `app.actor_id` | Authenticated user ID |
@@ -105,6 +132,7 @@ No other feature flags exist.
 ## 5. AI-Agnostic Gateway & Human-in-the-Loop (HITL)
 
 ### Intent Types (Typed, via `core_ai`)
+
 | Intent | Purpose |
 |--------|---------|
 | `vision-ocr` | Blister-pack photos, handwritten orders |
@@ -125,7 +153,62 @@ No other feature flags exist.
 
 ---
 
-## 6. Enforcement
+## 6. Living Extensible Architecture
+
+### UI Zones & Care-Level Presets
+All UI zones, care-level presets (`IL`, `AL`, `MC`, `SNF` with per-resident acuity overrides), and module slots are designed as a **pluggable, non-locking foundation** that can evolve without core rewrites.
+
+### Canonical 3-Zone UI Shell
+
+**Top Whisper Bar:**
+- Facility / Wing / Care-Level switcher
+- Global `Cmd+K` command palette
+- Ambient Shift Time Clock
+- Universal `+ Ticket` button
+- AI Drawer toggle
+
+**Slim Left Rail:**
+- Role- and flag-gated workspaces: `Today`, `Census`, `EHR` (with `eMAR`), `Pharmacy`, `Property`, `Billing`
+
+**Center Stage + Contextual Bottom Action Bar + Slide-Out Right AI Drawer:**
+- Warm Washi off-white (`#FAF9F6`) calm aesthetic
+- Glanceable status chips (color + shape + label)
+- Block-based clinical notes
+- Collapsible right-hand AI drawer for side-by-side intake review and clinician sign-off
+
+### Module & Utility Map (Authoritative)
+
+| Package | Type | Guard Flag | Description |
+|---------|------|------------|-------------|
+| `core_org` | Kernel | — | Organizations, facilities, buildings |
+| `core_auth` | Kernel | — | Users, roles, sessions, RBAC |
+| `core_audit` | Kernel | — | Append-only ledger, audit triggers, hash-chaining |
+| `core_ai` | Kernel | — | AI gateway, staging queue, privacy routing |
+| `core_interop` | Kernel | `ENABLE_FHIR_API` | FHIR R4, SMART on FHIR, Kno2, HealthKit/Health Connect, webhooks |
+| `mod_org_census` | Domain Anchor | — | Units, rooms/beds, residents, ADT events |
+| `mod_ehr` | Domain | `ENABLE_EHR` | Care Plans, Assessments, Vitals, Block-Based Clinical Notes, eMAR |
+| `mod_pharmacy` | Domain | `ENABLE_PHARMACY` | Dispensing intake, cycle-fill, STAT, blister packs |
+| `mod_property` | Domain | `ENABLE_PROPERTY` | Work orders, assets, preventive maintenance |
+| `mod_billing` | Domain | `ENABLE_BILLING` | Resident billing, rate management |
+| `mod_ticketing` | Cross-cutting | `ENABLE_TICKETING` | Universal ticketing across modules |
+| `mod_time_tracking` | Cross-cutting | `ENABLE_TIME_TRACKING` | Ambient workforce time tracking |
+
+---
+
+## 7. API & Wearable Interoperability (`core_interop`)
+
+Standardized support for:
+- **FHIR R4** — `Patient`, `Encounter`, `Observation`, `MedicationRequest`, `MedicationDispense`, `Medication`, `Practitioner`
+- **SMART on FHIR** — OAuth 2.0 + PKCE launch/authorize flows
+- **Kno2** — Healthcare communication APIs (Direct, FHIR, CDA)
+- **Apple HealthKit / Health Connect** — Wearable telemetry intake (steps, HR, SpO₂, sleep)
+- **Versioned REST APIs + Signed Outbound Webhooks** — `Api-Version` headers; `X-Webhook-Signature` HMAC-SHA256
+
+**Governed Staging:** All inbound external clinical or wearable records land in `core_ai.staging_queue` with full `core_audit` provenance before entering active charts. No external data bypasses staging.
+
+---
+
+## 8. Enforcement
 
 - Architecture tests (import boundaries) run in CI.
 - DB migration linting enforces audit triggers on new tables.
