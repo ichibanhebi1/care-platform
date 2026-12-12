@@ -1,0 +1,1258 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  Cpu,
+  Eye,
+  Fingerprint,
+  Lock,
+  Palette,
+  Plus,
+  RotateCcw,
+  Save,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+  UserPlus,
+  Users,
+  Wand2,
+} from 'lucide-react';
+import { useSymphony } from '../context/SymphonyContext';
+import {
+  runPrivacyAirlockPreview,
+  TRUST_TIER_META,
+  type ComplianceTrustTier,
+} from '../data/byoai';
+import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../data/themes';
+import type { EhrSubTab, RoleDefinition, RolePermissions, WorkspaceId } from '../types';
+
+const WORKSPACE_LABELS: Array<{ id: WorkspaceId; label: string }> = [
+  { id: 'today', label: 'Today Hub' },
+  { id: 'census', label: 'Census' },
+  { id: 'ehr', label: 'EHR Charts' },
+  { id: 'pharmacy', label: 'Pharmacy' },
+  { id: 'property', label: 'Property' },
+  { id: 'billing', label: 'Billing' },
+  { id: 'admin', label: 'Admin & Roles' },
+];
+
+const EHR_TAB_LABELS: Array<{ id: EhrSubTab; label: string }> = [
+  { id: 'emar', label: 'eMAR Med Pass' },
+  { id: 'care-plan', label: 'Care Plan' },
+  { id: 'assessments', label: 'Assessments' },
+  { id: 'vitals', label: 'Vitals' },
+  { id: 'notes', label: 'Block Notes' },
+];
+
+const CAPABILITY_LABELS: Array<{
+  key: keyof Omit<RolePermissions, 'workspaces' | 'ehrTabs'>;
+  label: string;
+  desc: string;
+}> = [
+  {
+    key: 'canAdministerMeds',
+    label: 'Administer Medications',
+    desc: 'Sign eMAR passes & document clinical holds',
+  },
+  {
+    key: 'canCosignControlled',
+    label: 'Controlled-Substance Co-Sign',
+    desc: 'Serve as distinct SOX witness for C-II pulls',
+  },
+  {
+    key: 'canApproveAiStaging',
+    label: 'AI Staging Approval (HITL)',
+    desc: 'Promote core_ai.staging_queue records to active charts',
+  },
+  {
+    key: 'canExportCrossModuleReports',
+    label: 'Cross-Module Report Export',
+    desc: 'Query core_reports & export PDF/CSV/XLSX/DOCX/FHIR',
+  },
+  {
+    key: 'canManageUsers',
+    label: 'admin.manage_users',
+    desc: 'Provision staff accounts & assign shift roles',
+  },
+  {
+    key: 'canManageRoles',
+    label: 'admin.manage_roles',
+    desc: 'Create & customize RBAC matrices, themes & BYOAI',
+  },
+  {
+    key: 'canViewFinancials',
+    label: 'Unmasked Financial Columns',
+    desc: 'View resident billing amounts in reports',
+  },
+  {
+    key: 'canViewClinicalNarratives',
+    label: 'Unmasked Clinical Narratives',
+    desc: 'View unmasked clinical notes in cross-module exports',
+  },
+];
+
+const THEME_PROMPT_SUGGESTIONS = [
+  'Warm Kyoto autumn maple with soft parchment',
+  'High-contrast night shift cobalt',
+  'Sakura washi morning studio',
+  'Moonlit wisteria twilight sanctuary',
+];
+
+function emptyPermissions(): RolePermissions {
+  return {
+    workspaces: {
+      today: true,
+      census: true,
+      ehr: false,
+      pharmacy: false,
+      property: false,
+      billing: false,
+      admin: false,
+    },
+    ehrTabs: {
+      emar: false,
+      'care-plan': false,
+      assessments: false,
+      vitals: false,
+      notes: false,
+    },
+    canAdministerMeds: false,
+    canCosignControlled: false,
+    canApproveAiStaging: false,
+    canExportCrossModuleReports: false,
+    canManageUsers: false,
+    canManageRoles: false,
+    canViewFinancials: false,
+    canViewClinicalNarratives: false,
+  };
+}
+
+export const AdminRolesView: React.FC = () => {
+  const {
+    roles,
+    staffAccounts,
+    activeRole,
+    activeStaff,
+    createStaffAccount,
+    updateStaffRole,
+    saveRoleDefinition,
+    signInAsStaff,
+    adminActiveTab,
+    setAdminActiveTab,
+    themes,
+    activeTheme,
+    previewTheme,
+    selectTheme,
+    setPreviewTheme,
+    saveCustomTheme,
+    byoaiProviders,
+    updateByoaiProvider,
+    setPrimaryByoaiProvider,
+  } = useSymphony();
+
+  // Roles editor state
+  const [selectedRoleId, setSelectedRoleId] = useState<string>(roles[0].id);
+  const [draftRole, setDraftRole] = useState<RoleDefinition>(roles[0]);
+  const [isCreatingNewRole, setIsCreatingNewRole] = useState(false);
+
+  // Staff creation form state
+  const [showCreateStaff, setShowCreateStaff] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newCredential, setNewCredential] = useState('');
+  const [newWing, setNewWing] = useState('Maple Wing (AL)');
+  const [newRoleId, setNewRoleId] = useState(roles[1]?.id ?? roles[0].id);
+  const [newPasskey, setNewPasskey] = useState(true);
+
+  // AI Theme Studio state
+  const [themePrompt, setThemePrompt] = useState(THEME_PROMPT_SUGGESTIONS[0]);
+  const [composedTheme, setComposedTheme] = useState<SymphonyTheme | null>(null);
+
+  // BYOAI Privacy Airlock interactive sample input
+  const [airlockInput, setAirlockInput] = useState(
+    'Review SYNTH-0001 (A. Mercer) in room AL-204 for Dr. R. Patel, MD regarding Metoprolol SBP hold on 2026-12-12 and compare against SYNTH-0004 (K. Osei) in AL-211 acuity rate shift from $6,450.00 to $8,200.00.'
+  );
+
+  const airlockPreview = useMemo(() => runPrivacyAirlockPreview(airlockInput), [airlockInput]);
+
+  const canEditRoles = activeRole.permissions.canManageRoles;
+  const canEditUsers = activeRole.permissions.canManageUsers;
+
+  const selectRoleForEdit = (role: RoleDefinition) => {
+    setSelectedRoleId(role.id);
+    setDraftRole(structuredClone(role));
+    setIsCreatingNewRole(false);
+  };
+
+  const startNewCustomRole = () => {
+    const custom: RoleDefinition = {
+      id: `role-custom-${Date.now()}`,
+      name: 'Custom Clinical Coordinator',
+      shortCode: 'COORD',
+      isPreset: false,
+      isLicensedClinician: true,
+      description: 'Custom-tailored workspace access and delegated governance permissions.',
+      accentColor: '#0F766E',
+      permissions: {
+        ...emptyPermissions(),
+        workspaces: {
+          today: true,
+          census: true,
+          ehr: true,
+          pharmacy: true,
+          property: true,
+          billing: false,
+          admin: false,
+        },
+        ehrTabs: {
+          emar: true,
+          'care-plan': true,
+          assessments: true,
+          vitals: true,
+          notes: true,
+        },
+        canAdministerMeds: true,
+        canExportCrossModuleReports: true,
+      },
+    };
+    setSelectedRoleId(custom.id);
+    setDraftRole(custom);
+    setIsCreatingNewRole(true);
+  };
+
+  const toggleWorkspacePerm = (ws: WorkspaceId) => {
+    if (!canEditRoles) return;
+    setDraftRole((prev) => ({
+      ...prev,
+      permissions: {
+        ...prev.permissions,
+        workspaces: {
+          ...prev.permissions.workspaces,
+          [ws]: !prev.permissions.workspaces[ws],
+        },
+      },
+    }));
+  };
+
+  const toggleEhrTabPerm = (et: EhrSubTab) => {
+    if (!canEditRoles) return;
+    setDraftRole((prev) => ({
+      ...prev,
+      permissions: {
+        ...prev.permissions,
+        ehrTabs: {
+          ...prev.permissions.ehrTabs,
+          [et]: !prev.permissions.ehrTabs[et],
+        },
+      },
+    }));
+  };
+
+  const toggleCapability = (key: keyof Omit<RolePermissions, 'workspaces' | 'ehrTabs'>) => {
+    if (!canEditRoles) return;
+    setDraftRole((prev) => {
+      const nextVal = !prev.permissions[key];
+      const nextWorkspaces = { ...prev.permissions.workspaces };
+      if ((key === 'canManageUsers' || key === 'canManageRoles') && nextVal) {
+        nextWorkspaces.admin = true;
+      }
+      return {
+        ...prev,
+        permissions: {
+          ...prev.permissions,
+          workspaces: nextWorkspaces,
+          [key]: nextVal,
+        },
+      };
+    });
+  };
+
+  const handleSaveRole = () => {
+    if (!canEditRoles || !draftRole.name.trim()) return;
+    saveRoleDefinition(draftRole);
+    setIsCreatingNewRole(false);
+  };
+
+  const handleCreateStaff = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim() || !newEmail.trim()) return;
+    const initials = newName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((s) => s[0]?.toUpperCase() ?? '')
+      .join('');
+    createStaffAccount({
+      name: newName.trim(),
+      email: newEmail.trim(),
+      credential: newCredential.trim() || 'Delegated Staff Member',
+      roleId: newRoleId,
+      wingAssignment: newWing,
+      passkeyEnrolled: newPasskey,
+      pinCode: String(Math.floor(100000 + Math.random() * 900000)),
+      avatarInitials: initials || 'ST',
+    });
+    setNewName('');
+    setNewEmail('');
+    setNewCredential('');
+    setShowCreateStaff(false);
+  };
+
+  const handleComposeTheme = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!themePrompt.trim()) return;
+    const synthesized = synthesizeThemeFromPrompt(themePrompt.trim());
+    setComposedTheme(synthesized);
+    setPreviewTheme(synthesized);
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-5 p-5 sm:p-6">
+      {/* Header & 4-Tab Bar */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-[var(--accent-primary)]">
+            <Shield className="h-3.5 w-3.5" />
+            core_auth · RBAC, AI Theme Studio &amp; BYOAI Airlock
+          </div>
+          <h1 className="mt-1 font-serif text-3xl text-[var(--text-primary)]">
+            Admin, Roles &amp; Sanctuary Governance
+          </h1>
+          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+            Manage RBAC matrices, staff accounts, facility appearance presets, AI-composed themes,
+            and HIPAA/SOX BYOAI trust tiers.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs gap-1">
+          {(
+            [
+              { id: 'roles', label: `Role Matrix (${roles.length})`, icon: ShieldCheck },
+              { id: 'staff', label: `Staff (${staffAccounts.length})`, icon: Users },
+              { id: 'appearance', label: 'Appearance & AI Theme Studio', icon: Palette },
+              { id: 'byoai', label: 'BYOAI & Privacy Airlock', icon: Cpu },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = adminActiveTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setAdminActiveTab(item.id)}
+                style={
+                  active
+                    ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                    : undefined
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-semibold transition cursor-pointer ${
+                  active
+                    ? ''
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* TAB 1: Role Presets & Custom Role Builder */}
+      {adminActiveTab === 'roles' && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="lg:col-span-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Standard Presets &amp; Custom Roles
+              </span>
+              {canEditRoles && (
+                <button
+                  type="button"
+                  onClick={startNewCustomRole}
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Custom Role
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {roles.map((r) => {
+                const selected = r.id === selectedRoleId && !isCreatingNewRole;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => selectRoleForEdit(r)}
+                    className={`flex w-full items-start justify-between gap-2 rounded-xl border p-3.5 text-left transition cursor-pointer ${
+                      selected
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: r.accentColor }}
+                        />
+                        <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                          {r.name}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-[var(--text-secondary)] line-clamp-2">
+                        {r.description}
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className="rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                        {r.shortCode}
+                      </span>
+                      <span className="text-[9.5px] text-[var(--text-muted)]">
+                        {r.isPreset ? 'Preset' : 'Custom'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="lg:col-span-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-5">
+            {!canEditRoles && (
+              <div
+                style={{
+                  backgroundColor: 'var(--accent-warm-soft)',
+                  color: 'var(--accent-warm)',
+                }}
+                className="rounded-xl border border-[var(--border-subtle)] px-3.5 py-2.5 text-xs"
+              >
+                Your current role (<strong>{activeRole.name}</strong>) holds{' '}
+                <code>admin.manage_users</code> without <code>admin.manage_roles</code>. Switch to{' '}
+                <strong>Administrator</strong> to edit role matrices.
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Role Display Name
+                </label>
+                <input
+                  type="text"
+                  disabled={!canEditRoles}
+                  value={draftRole.name}
+                  onChange={(e) => setDraftRole({ ...draftRole, name: e.target.value })}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-sm font-semibold text-[var(--text-primary)] disabled:opacity-70 focus:border-[var(--accent-primary)] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Short Code (GUC)
+                </label>
+                <input
+                  type="text"
+                  disabled={!canEditRoles}
+                  value={draftRole.shortCode}
+                  onChange={(e) =>
+                    setDraftRole({
+                      ...draftRole,
+                      shortCode: e.target.value.toUpperCase().slice(0, 8),
+                    })
+                  }
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-sm text-[var(--text-primary)] disabled:opacity-70 focus:border-[var(--accent-primary)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
+                1. Per-Workspace Navigation Access
+              </h3>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {WORKSPACE_LABELS.map(({ id, label }) => {
+                  const active = draftRole.permissions.workspaces[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={!canEditRoles}
+                      onClick={() => toggleWorkspacePerm(id)}
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition cursor-pointer disabled:cursor-default ${
+                        active
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span
+                        style={active ? { backgroundColor: 'var(--accent-primary)' } : undefined}
+                        className={`flex h-4 w-4 items-center justify-center rounded ${
+                          active
+                            ? 'text-white'
+                            : 'border border-[var(--border-strong)] bg-[var(--bg-card)]'
+                        }`}
+                      >
+                        {active && <Check className="h-3 w-3" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
+                2. EHR Sub-Tab Visibility
+              </h3>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {EHR_TAB_LABELS.map(({ id, label }) => {
+                  const active = draftRole.permissions.ehrTabs[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={!canEditRoles}
+                      onClick={() => toggleEhrTabPerm(id)}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'var(--accent-success-soft)',
+                              color: 'var(--accent-success)',
+                              borderColor: 'var(--accent-success)',
+                            }
+                          : undefined
+                      }
+                      className={`flex items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-medium transition cursor-pointer disabled:cursor-default ${
+                        active
+                          ? ''
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      <span className="truncate">{label}</span>
+                      <span
+                        style={active ? { backgroundColor: 'var(--accent-success)' } : undefined}
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded ${
+                          active
+                            ? 'text-white'
+                            : 'border border-[var(--border-strong)] bg-[var(--bg-card)]'
+                        }`}
+                      >
+                        {active && <Check className="h-3 w-3" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
+                3. Clinical, AI HITL, Export &amp; Administration Capabilities
+              </h3>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {CAPABILITY_LABELS.map(({ key, label, desc }) => {
+                  const active = draftRole.permissions[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={!canEditRoles}
+                      onClick={() => toggleCapability(key)}
+                      className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-left transition cursor-pointer disabled:cursor-default ${
+                        active
+                          ? 'border-[var(--accent-primary)]/50 bg-[var(--accent-primary-soft)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                          {label}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">{desc}</div>
+                      </div>
+                      <span
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--accent-primary)'
+                            : 'var(--border-strong)',
+                        }}
+                        className="mt-0.5 relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                            active ? 'translate-x-4.5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {canEditRoles && (
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4">
+                <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                  Changes apply immediately to active sessions &amp; core_audit.ledger
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSaveRole}
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {isCreatingNewRole ? 'Create Custom Role' : 'Save Role Matrix'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: Staff Accounts */}
+      {adminActiveTab === 'staff' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs text-[var(--text-secondary)]">
+              SOX Constraint{' '}
+              <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
+                chk_sod_role_grant
+              </code>{' '}
+              active — users cannot modify their own role privileges.
+            </div>
+            {canEditUsers && (
+              <button
+                type="button"
+                onClick={() => setShowCreateStaff((s) => !s)}
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Provision Staff Account
+              </button>
+            )}
+          </div>
+
+          {showCreateStaff && (
+            <form
+              onSubmit={handleCreateStaff}
+              className="rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-card)] p-5 space-y-4"
+            >
+              <div className="text-sm font-semibold text-[var(--text-primary)]">
+                New Synthetic Staff Account
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="e.g., Jordan Patel, RN"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Work Email (.synth)
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    placeholder="j.patel@willowbrook.synth"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Title / Credential
+                  </label>
+                  <input
+                    type="text"
+                    value={newCredential}
+                    onChange={(e) => setNewCredential(e.target.value)}
+                    placeholder="Clinical Coordinator · RN"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Assigned Role (Preset or Custom)
+                  </label>
+                  <select
+                    value={newRoleId}
+                    onChange={(e) => setNewRoleId(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  >
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} ({r.shortCode})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Wing Assignment
+                  </label>
+                  <input
+                    type="text"
+                    value={newWing}
+                    onChange={(e) => setNewWing(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div className="flex items-end pb-1">
+                  <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newPasskey}
+                      onChange={(e) => setNewPasskey(e.target.checked)}
+                      className="rounded accent-[var(--accent-primary)]"
+                    />
+                    Require Passkey / WebAuthn MFA
+                  </label>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateStaff(false)}
+                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  style={{ backgroundColor: 'var(--accent-success)' }}
+                  className="rounded-lg px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                >
+                  Create Account &amp; Enable Roster
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)]">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <tr>
+                  <th className="px-4 py-3">Staff Member</th>
+                  <th className="px-4 py-3">Wing</th>
+                  <th className="px-4 py-3">Assigned Role</th>
+                  <th className="px-4 py-3">MFA Posture</th>
+                  <th className="px-4 py-3 text-right">Preview Session</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {staffAccounts.map((s) => {
+                  const isSelf = s.id === activeStaff.id;
+                  const rDef = roles.find((r) => r.id === s.roleId);
+                  return (
+                    <tr key={s.id} className="hover:bg-[var(--bg-subtle)]/50">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <div
+                            style={{ backgroundColor: rDef?.accentColor ?? '#4338CA' }}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-[11px] font-bold text-white"
+                          >
+                            {s.avatarInitials}
+                          </div>
+                          <div>
+                            <div className="font-semibold text-[var(--text-primary)]">
+                              {s.name}{' '}
+                              {isSelf && (
+                                <span
+                                  style={{
+                                    backgroundColor: 'var(--accent-primary-soft)',
+                                    color: 'var(--accent-primary)',
+                                  }}
+                                  className="ml-1 rounded px-1.5 py-0.5 text-[10px]"
+                                >
+                                  You
+                                </span>
+                              )}
+                            </div>
+                            <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                              {s.id} · {s.email}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-[var(--text-secondary)]">
+                        {s.wingAssignment}
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          disabled={!canEditUsers || isSelf}
+                          value={s.roleId}
+                          onChange={(e) => updateStaffRole(s.id, e.target.value)}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-60"
+                        >
+                          {roles.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name} ({r.shortCode})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          style={{
+                            backgroundColor: 'var(--accent-success-soft)',
+                            color: 'var(--accent-success)',
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-medium"
+                        >
+                          <Fingerprint className="h-3 w-3" />
+                          {s.passkeyEnrolled ? 'WebAuthn Enrolled' : 'PIN Pending'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          disabled={isSelf}
+                          onClick={() => signInAsStaff(s.id, 'Admin Impersonation Preview')}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] disabled:opacity-40 cursor-pointer"
+                        >
+                          {isSelf ? 'Active' : 'Preview HUD'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: Appearance & AI Theme Studio */}
+      {adminActiveTab === 'appearance' && (
+        <div className="space-y-5">
+          {/* Built-in & Facility Custom Theme Library */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Facility Sanctuary Theme Library
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  One-click built-in presets and saved AI-composed palettes powered by CSS custom
+                  properties.
+                </p>
+              </div>
+              {previewTheme && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewTheme(null)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-warm)] bg-[var(--accent-warm-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-warm)] cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Exit Live Preview ({previewTheme.name})
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+              {themes.map((th) => {
+                const isSelected = activeTheme.id === th.id && !previewTheme;
+                return (
+                  <button
+                    key={th.id}
+                    type="button"
+                    onClick={() => selectTheme(th.id)}
+                    className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition cursor-pointer ${
+                      isSelected
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] ring-1 ring-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-[var(--text-primary)]">
+                          {th.name}
+                        </span>
+                        <span className="rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[var(--text-secondary)]">
+                          {th.isBuiltIn ? th.mode : 'AI Custom'}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                        {th.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-4 space-y-2.5">
+                      {/* Swatch preview bar */}
+                      <div className="flex items-center gap-1.5">
+                        {[
+                          th.tokens.bgCanvas,
+                          th.tokens.bgCard,
+                          th.tokens.accentPrimary,
+                          th.tokens.accentWarm,
+                          th.tokens.accentSuccess,
+                          th.tokens.accentDanger,
+                        ].map((hex, i) => (
+                          <span
+                            key={i}
+                            style={{ backgroundColor: hex }}
+                            className="h-5 flex-1 rounded-md border border-white/15 shadow-inner"
+                            title={hex}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex items-center justify-between text-[10.5px]">
+                        <span className="font-mono text-[var(--text-muted)]">
+                          {th.contrastBadge}
+                        </span>
+                        <span className="font-semibold text-[var(--accent-primary)]">
+                          {isSelected ? '✓ Active' : 'Apply Theme'}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Interactive AI Natural-Language Theme Composer */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]">
+                <Wand2 className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  AI Natural-Language Theme Composer
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Describe a mood, shift environment, or palette in English or any language —
+                  Symphony synthesizes a WCAG-accessible palette and previews it live.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleComposeTheme} className="space-y-3">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={themePrompt}
+                  onChange={(e) => setThemePrompt(e.target.value)}
+                  placeholder='e.g., "Warm Kyoto autumn maple with soft parchment" or "High-contrast night shift cobalt"'
+                  className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Generate &amp; Preview Live
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] text-[var(--text-muted)]">Try:</span>
+                {THEME_PROMPT_SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => {
+                      setThemePrompt(s);
+                      const synth = synthesizeThemeFromPrompt(s);
+                      setComposedTheme(synth);
+                      setPreviewTheme(synth);
+                    }}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    &ldquo;{s}&rdquo;
+                  </button>
+                ))}
+              </div>
+            </form>
+
+            {composedTheme && (
+              <div className="rounded-2xl border border-[var(--accent-primary)]/50 bg-[var(--bg-subtle)]/70 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-[var(--text-primary)]">
+                        {composedTheme.name}
+                      </span>
+                      <span
+                        style={{
+                          backgroundColor: 'var(--accent-success-soft)',
+                          color: 'var(--accent-success)',
+                        }}
+                        className="rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold"
+                      >
+                        {composedTheme.contrastBadge}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                      {composedTheme.description}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewTheme(previewTheme ? null : composedTheme)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {previewTheme ? 'Revert Preview' : 'Live Preview'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => saveCustomTheme(composedTheme)}
+                      style={{ backgroundColor: 'var(--accent-success)' }}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save to Facility Library
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 font-mono text-[10px]">
+                  {[
+                    { name: 'Canvas', hex: composedTheme.tokens.bgCanvas },
+                    { name: 'Card', hex: composedTheme.tokens.bgCard },
+                    { name: 'Primary', hex: composedTheme.tokens.accentPrimary },
+                    { name: 'Warm', hex: composedTheme.tokens.accentWarm },
+                    { name: 'Verified', hex: composedTheme.tokens.accentSuccess },
+                    { name: 'Clinical Hold', hex: composedTheme.tokens.accentDanger },
+                  ].map((sw) => (
+                    <div
+                      key={sw.name}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2"
+                    >
+                      <div
+                        style={{ backgroundColor: sw.hex }}
+                        className="h-7 w-full rounded border border-white/15"
+                      />
+                      <div className="mt-1 font-semibold text-[var(--text-primary)]">{sw.name}</div>
+                      <div className="text-[var(--text-muted)]">{sw.hex}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 4: BYOAI Providers & HIPAA/SOX Privacy Airlock */}
+      {adminActiveTab === 'byoai' && (
+        <div className="space-y-5">
+          {/* Provider Matrix */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  BYOAI Model Providers &amp; Compliance Trust Tiers
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Route Lyric intents (`vision-ocr`, `fast-extract`, `deep-reasoning`) through
+                  air-gapped local GPUs, BAA private clouds, or strict pre-flight scrubbed APIs.
+                </p>
+              </div>
+              <span
+                style={{
+                  backgroundColor: 'var(--accent-success-soft)',
+                  color: 'var(--accent-success)',
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 font-mono text-[10.5px] font-semibold"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                Zero Direct Clinical DB Writes
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+              {byoaiProviders.map((prov) => {
+                const tierMeta = TRUST_TIER_META[prov.trustTier];
+                return (
+                  <div
+                    key={prov.id}
+                    className={`rounded-2xl border p-4 space-y-3 transition ${
+                      prov.isActivePrimary
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                            {prov.vendor}
+                          </h3>
+                          {prov.isActivePrimary && (
+                            <span
+                              style={{ backgroundColor: 'var(--accent-primary)' }}
+                              className="rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+                            >
+                              Primary Lyric Gateway
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
+                          {prov.model}
+                        </div>
+                        <div className="font-mono text-[10px] text-[var(--text-muted)] truncate">
+                          {prov.endpoint}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => updateByoaiProvider(prov.id, { enabled: !prov.enabled })}
+                        style={{
+                          backgroundColor: prov.enabled
+                            ? 'var(--accent-success)'
+                            : 'var(--border-strong)',
+                        }}
+                        className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
+                        title="Enable/disable provider"
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                            prov.enabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        Compliance Trust Tier
+                      </label>
+                      <select
+                        value={prov.trustTier}
+                        onChange={(e) =>
+                          updateByoaiProvider(prov.id, {
+                            trustTier: e.target.value as ComplianceTrustTier,
+                          })
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)]"
+                      >
+                        <option value="tier-a">{TRUST_TIER_META['tier-a'].label}</option>
+                        <option value="tier-b">{TRUST_TIER_META['tier-b'].label}</option>
+                        <option value="tier-c">{TRUST_TIER_META['tier-c'].label}</option>
+                      </select>
+                      <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+                        {tierMeta.policySummary}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+                      <div className="flex flex-wrap gap-1">
+                        {prov.supportedIntents.map((intent) => (
+                          <span
+                            key={intent}
+                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                          >
+                            {intent}
+                          </span>
+                        ))}
+                      </div>
+                      {!prov.isActivePrimary && (
+                        <button
+                          type="button"
+                          onClick={() => setPrimaryByoaiProvider(prov.id)}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] cursor-pointer"
+                        >
+                          Set as Primary
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Live PHI / SOX Pre-Flight Tokenization Airlock Preview */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Live HIPAA / SOX Pre-Flight Tokenization Airlock Preview
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Verify how Tier C providers receive strictly scrubbed tokens (`[RESIDENT_A]`,
+                  `[UNIT_1]`, `[AMOUNT_1]`) while mapping keys never leave facility memory.
+                </p>
+              </div>
+              <span
+                style={{
+                  backgroundColor: 'var(--accent-warm-soft)',
+                  color: 'var(--accent-warm)',
+                }}
+                className="rounded-full border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10.5px] font-semibold tabular-nums"
+              >
+                {airlockPreview.replacements.length} Sensitive Tokens Scrubbed
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  1. Internal Synthetic Facility Prompt (Pre-Airlock)
+                </label>
+                <textarea
+                  rows={4}
+                  value={airlockInput}
+                  onChange={(e) => setAirlockInput(e.target.value)}
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-success)]">
+                  2. Outbound De-Identified Payload (Tier C Egress Safe)
+                </div>
+                <div
+                  style={{ backgroundColor: 'var(--accent-success-soft)' }}
+                  className="min-h-[104px] rounded-xl border border-[var(--border-subtle)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]"
+                >
+                  {airlockPreview.scrubbedText}
+                </div>
+              </div>
+            </div>
+
+            {airlockPreview.replacements.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {airlockPreview.replacements.map((rep, idx) => (
+                  <span
+                    key={idx}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[10.5px]"
+                  >
+                    <span className="font-bold text-[var(--accent-warm)]">{rep.token}</span>
+                    <span className="text-[var(--text-muted)]">←</span>
+                    <span className="text-[var(--text-secondary)]">{rep.original}</span>
+                    <span className="rounded bg-[var(--bg-card)] px-1 text-[9px] text-[var(--accent-primary)]">
+                      {rep.category}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+};

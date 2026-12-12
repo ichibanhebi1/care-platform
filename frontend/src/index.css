@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Default Twilight Sanctuary semantic CSS custom properties */
+:root {
+  --bg-canvas: #0B1120;
+  --bg-elevated: #0F172A;
+  --bg-card: #131C31;
+  --bg-subtle: #1A2642;
+  --bg-input: #0F172A;
+  --border-subtle: #27354F;
+  --border-strong: #384B6E;
+  --text-primary: #F8FAFC;
+  --text-secondary: #94A3B8;
+  --text-muted: #64748B;
+  --accent-primary: #6366F1;
+  --accent-primary-hover: #818CF8;
+  --accent-primary-soft: rgba(99, 102, 241, 0.16);
+  --accent-warm: #F59E0B;
+  --accent-warm-soft: rgba(245, 158, 11, 0.15);
+  --accent-success: #10B981;
+  --accent-success-soft: rgba(16, 185, 129, 0.15);
+  --accent-danger: #F43F5E;
+  --accent-danger-soft: rgba(244, 63, 94, 0.16);
+  --grain-dot: rgba(248, 250, 252, 0.035);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Calm theme-aware scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Atmospheric lantern glow animations */
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px) translateX(0px);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(-14px) translateX(6px);
+    opacity: 0.85;
+  }
+}
+
+@keyframes pulseLantern {
+  0%, 100% {
+    opacity: 0.32;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.56;
+    transform: scale(1.06);
+  }
+}
+
+/* Lyric Ghibli Wisp ambient state animations */
+@keyframes lyricBreathe {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+    filter: drop-shadow(0 0 6px rgba(99, 102, 241, 0.45));
+  }
+  50% {
+    transform: translateY(-2.5px) scale(1.04);
+    filter: drop-shadow(0 0 11px rgba(16, 185, 129, 0.55));
+  }
+}
+
+@keyframes lyricInsightPulse {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+    filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.55));
+  }
+  50% {
+    transform: translateY(-3px) scale(1.07);
+    filter: drop-shadow(0 0 14px rgba(245, 158, 11, 0.92));
+  }
+}
+
+@keyframes lyricHoldPulse {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+    filter: drop-shadow(0 0 7px rgba(244, 63, 94, 0.65));
+  }
+  50% {
+    transform: translateY(-2px) scale(1.08);
+    filter: drop-shadow(0 0 15px rgba(244, 63, 94, 0.95));
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 9s ease-in-out infinite;
+}
+
+.animate-float-slower {
+  animation: floatSlow 13s ease-in-out infinite reverse;
+}
+
+.animate-lantern {
+  animation: pulseLantern 7s ease-in-out infinite;
+}
+
+.animate-lyric-calm {
+  animation: lyricBreathe 4.4s ease-in-out infinite;
+}
+
+.animate-lyric-insight {
+  animation: lyricInsightPulse 2.4s ease-in-out infinite;
+}
+
+.animate-lyric-hold {
+  animation: lyricHoldPulse 1.7s ease-in-out infinite;
+}
+
+/* Subtle texture dot pattern */
+.sanctuary-grain {
+  background-image: radial-gradient(var(--grain-dot) 1px, transparent 0);
+  background-size: 22px 22px;
+}

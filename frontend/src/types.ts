@@ -1,0 +1,262 @@
+export type CareLevel = 'IL' | 'AL' | 'MC' | 'SNF';
+
+export type WorkspaceId =
+  | 'today'
+  | 'census'
+  | 'ehr'
+  | 'pharmacy'
+  | 'property'
+  | 'billing'
+  | 'admin';
+
+export type EhrSubTab = 'emar' | 'care-plan' | 'assessments' | 'vitals' | 'notes';
+
+export type FeatureFlags = {
+  ENABLE_EHR: boolean;
+  ENABLE_EMAR: boolean;
+  ENABLE_PHARMACY: boolean;
+  ENABLE_PROPERTY: boolean;
+  ENABLE_BILLING: boolean;
+  ENABLE_TICKETING: boolean;
+  ENABLE_TIME_TRACKING: boolean;
+  ENABLE_FHIR_API: boolean;
+  ENABLE_WEBHOOKS: boolean;
+};
+
+export type RolePermissions = {
+  workspaces: Record<WorkspaceId, boolean>;
+  ehrTabs: Record<EhrSubTab, boolean>;
+  canAdministerMeds: boolean;
+  canCosignControlled: boolean;
+  canApproveAiStaging: boolean;
+  canExportCrossModuleReports: boolean;
+  canManageUsers: boolean;
+  canManageRoles: boolean;
+  canViewFinancials: boolean;
+  canViewClinicalNarratives: boolean;
+};
+
+export interface RoleDefinition {
+  id: string;
+  name: string;
+  shortCode: string;
+  isPreset: boolean;
+  isLicensedClinician: boolean;
+  description: string;
+  accentColor: string;
+  permissions: RolePermissions;
+}
+
+export interface StaffAccount {
+  id: string;
+  name: string;
+  email: string;
+  credential: string;
+  roleId: string;
+  wingAssignment: string;
+  passkeyEnrolled: boolean;
+  pinCode: string;
+  avatarInitials: string;
+  quickPreviewOrder?: number;
+  createdBy: string;
+}
+
+export type StatusChipKind = 'allergy' | 'fall-risk' | 'vitals-hold' | 'prn-timer';
+
+export interface StatusChip {
+  kind: StatusChipKind;
+  label: string;
+  detail: string;
+}
+
+export interface ResidentVitals {
+  systolic: number;
+  diastolic: number;
+  heartRate: number;
+  spo2: number;
+  tempF: number;
+  respiratoryRate: number;
+  weightLbs: number;
+  recordedAt: string;
+  recordedBy: string;
+  wearableFlag?: {
+    source: 'Apple Watch · HealthKit' | 'Pixel Watch · Health Connect';
+    alert: string;
+    bpmPeak: number;
+    timestamp: string;
+  };
+}
+
+export type MedStatus = 'due-now' | 'upcoming' | 'completed' | 'held';
+
+export interface MedicationOrder {
+  id: string;
+  name: string;
+  dosage: string;
+  route: string;
+  frequency: string;
+  scheduledTime: string;
+  status: MedStatus;
+  isControlled?: boolean;
+  controlledSchedule?: 'C-II' | 'C-III' | 'C-IV';
+  controlledCount?: number;
+  isPrn?: boolean;
+  prnFollowUpDueMinutes?: number;
+  holdRule?: {
+    type: 'sbp-min' | 'hr-min';
+    threshold: number;
+    label: string;
+  };
+  lastActionNote?: string;
+  administeredBy?: string;
+  administeredAt?: string;
+  cosignedBy?: string;
+}
+
+export interface CarePlanGoal {
+  id: string;
+  domain: string;
+  goal: string;
+  interventions: string[];
+  status: 'On Track' | 'Needs Review' | 'Acuity Escalated';
+  lastReviewed: string;
+}
+
+export interface ClinicalAssessment {
+  id: string;
+  name: string;
+  score: string;
+  riskTier: 'Low' | 'Moderate' | 'High';
+  completedAt: string;
+  assessor: string;
+  summary: string;
+}
+
+export interface ClinicalNoteBlock {
+  id: string;
+  type: 'soap' | 'handoff' | 'incident' | 'physician' | 'wearable';
+  title: string;
+  content: string;
+  author: string;
+  authorRole: string;
+  timestamp: string;
+  signedHash: string;
+}
+
+export interface Resident {
+  id: string; // SYNTH-0001 .. SYNTH-0006
+  displayName: string;
+  room: string;
+  wing: string;
+  careLevel: CareLevel;
+  acuityOverride?: CareLevel;
+  age: number;
+  codeStatus: 'Full Code' | 'DNR / Comfort' | 'DNR / Limited';
+  allergies: string[];
+  primaryDiagnosis: string;
+  attendingProvider: string;
+  monthlyRateUsd: number;
+  chips: StatusChip[];
+  vitals: ResidentVitals;
+  medications: MedicationOrder[];
+  carePlan: CarePlanGoal[];
+  assessments: ClinicalAssessment[];
+  notes: ClinicalNoteBlock[];
+}
+
+export interface TriageItem {
+  id: string;
+  category: 'ai-staging' | 'vitals-hold' | 'kno2-ccd' | 'wearable' | 'billing-acuity';
+  severity: 'critical' | 'review' | 'info';
+  title: string;
+  subtitle: string;
+  residentId: string;
+  timestamp: string;
+  sourceBadge: string;
+  linkedStagingId?: string;
+  linkedWorkspace: WorkspaceId;
+  resolved?: boolean;
+}
+
+export interface AiStagingItem {
+  id: string;
+  intent: 'vision-ocr' | 'fast-extract' | 'deep-reasoning';
+  privacyTier: 'Local/Edge · Zero Egress' | 'BAA-Covered Private';
+  sourceChannel: string;
+  residentId: string;
+  title: string;
+  receivedAt: string;
+  confidence: number;
+  status: 'pending_clinical_review' | 'approved_promoted' | 'rejected';
+  rawSourceLabel: string;
+  rawSourceContent: string;
+  structuredKind: 'medication' | 'care-plan' | 'wearable-observation';
+  structuredFields: Array<{ label: string; value: string; flag?: string }>;
+  promotedMedication?: MedicationOrder;
+  promotedNote?: Omit<ClinicalNoteBlock, 'id' | 'timestamp' | 'signedHash'>;
+  approvedBy?: string;
+  approvedAt?: string;
+}
+
+export interface CrossModuleTicket {
+  id: string;
+  title: string;
+  description: string;
+  targetModule: 'property' | 'pharmacy' | 'ehr' | 'billing';
+  priority: 'Routine' | 'Priority' | 'Urgent';
+  status: 'Open' | 'In Progress' | 'Resolved';
+  linkedResidentId?: string;
+  linkedRoom?: string;
+  linkedMedName?: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface BillingRateProposal {
+  id: string;
+  residentId: string;
+  currentLevel: CareLevel;
+  proposedLevel: CareLevel;
+  currentRateUsd: number;
+  proposedRateUsd: number;
+  triggerReason: string;
+  effectiveDate: string;
+  status: 'Pending Review' | 'Approved' | 'Deferred';
+  approvedBy?: string;
+}
+
+export interface AuditLedgerEntry {
+  id: string;
+  timestamp: string;
+  eventType:
+    | 'PHI_READ'
+    | 'MED_ADMIN'
+    | 'MED_HOLD'
+    | 'CONTROLLED_COSIGN'
+    | 'AI_STAGING_APPROVE'
+    | 'REPORT_EXPORT'
+    | 'ROLE_GRANT'
+    | 'TICKET_CREATE'
+    | 'BILLING_RATE_UPDATE'
+    | 'SESSION_LOCK'
+    | 'THEME_UPDATE'
+    | 'BYOAI_POLICY_UPDATE';
+  actorId: string;
+  actorRole: string;
+  summary: string;
+  prevHash: string;
+  selfHash: string;
+  pqcSigned?: boolean;
+}
+
+export interface PausedSession {
+  workspace: WorkspaceId;
+  selectedResidentId: string;
+  activeEhrTab: EhrSubTab;
+  pausedAt: string;
+  summaryLabel: string;
+}
+
+export type AdminSubTab = 'roles' | 'staff' | 'appearance' | 'byoai';
+export type LyricVisualMode = 'wisp' | 'glyph';
+export type LyricAmbientState = 'calm' | 'insight' | 'hold';

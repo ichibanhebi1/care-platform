@@ -1,0 +1,113 @@
+import React from 'react';
+import type { LyricAmbientState, LyricVisualMode } from '../types';
+
+interface Props {
+  mode: LyricVisualMode;
+  state: LyricAmbientState;
+  size?: number;
+}
+
+export const LyricWisp: React.FC<Props> = ({ mode, state, size = 24 }) => {
+  const animClass =
+    state === 'hold'
+      ? 'animate-lyric-hold'
+      : state === 'insight'
+        ? 'animate-lyric-insight'
+        : 'animate-lyric-calm';
+
+  const palette =
+    state === 'hold'
+      ? { core: '#FFF1F2', mid: '#FB7185', outer: '#F43F5E', tail: '#FDA4AF' }
+      : state === 'insight'
+        ? { core: '#FFFBEB', mid: '#FCD34D', outer: '#F59E0B', tail: '#FDE68A' }
+        : { core: '#F0FDF4', mid: '#A5B4FC', outer: '#10B981', tail: '#6EE7B7' };
+
+  if (mode === 'glyph') {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 32 32"
+        fill="none"
+        className={`shrink-0 ${animClass}`}
+        aria-hidden="true"
+      >
+        <circle
+          cx="16"
+          cy="16"
+          r="11"
+          stroke={palette.outer}
+          strokeWidth="2.2"
+          strokeDasharray="56 14"
+          strokeLinecap="round"
+        />
+        <path
+          d="M12.5 18.5C13.5 14 17.5 12 19.5 14C21.5 16 17.5 21 14 21"
+          stroke={palette.mid}
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+        <circle cx="19" cy="11.5" r="2" fill={palette.outer} />
+      </svg>
+    );
+  }
+
+  const gradId = `lyric-glow-${state}-${size}`;
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 40 40"
+      fill="none"
+      className={`shrink-0 ${animClass}`}
+      aria-hidden="true"
+    >
+      <defs>
+        <radialGradient id={gradId} cx="45%" cy="38%" r="60%">
+          <stop offset="0%" stopColor={palette.core} />
+          <stop offset="62%" stopColor={palette.mid} />
+          <stop offset="100%" stopColor={palette.outer} />
+        </radialGradient>
+      </defs>
+
+      {/* Soft lantern aura halo */}
+      <circle cx="20" cy="19" r="16" fill={palette.outer} opacity="0.18" />
+
+      {/* Musical treble-wave drifting tail */}
+      <path
+        d="M21 27C23.5 31 28.5 31.5 31 28.5C32.5 26.8 31.8 24.4 29.8 24.4C28 24.4 27.6 26.5 29.2 27.2"
+        stroke={palette.tail}
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <path
+        d="M15 26.5C13.2 30.8 10 32.5 7.5 30.8"
+        stroke={palette.tail}
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        opacity="0.75"
+      />
+
+      {/* Ghibli forest wisp luminous body */}
+      <path
+        d="M20 7C13.5 7 9.5 12.2 10.2 18.8C10.8 24.2 15.2 27.5 20.2 27.2C25.5 26.9 29.6 23 29.8 17.5C30 11.8 25.8 7 20 7Z"
+        fill={`url(#${gradId})`}
+      />
+
+      {/* Gentle spirit eyes + sparkle */}
+      <ellipse cx="16.4" cy="17.2" rx="1.55" ry="2.05" fill="#0F172A" />
+      <ellipse cx="23.2" cy="17.2" rx="1.55" ry="2.05" fill="#0F172A" />
+      <circle cx="15.9" cy="16.4" r="0.55" fill="#FFFFFF" />
+      <circle cx="22.7" cy="16.4" r="0.55" fill="#FFFFFF" />
+
+      {/* Tiny warm blush cheeks */}
+      <ellipse cx="13.5" cy="19.6" rx="1.3" ry="0.75" fill={palette.outer} opacity="0.38" />
+      <ellipse cx="26.1" cy="19.6" rx="1.3" ry="0.75" fill={palette.outer} opacity="0.38" />
+
+      {/* Tiny musical note sparkle above */}
+      <circle cx="29.5" cy="9.5" r="1.5" fill={palette.core} opacity="0.9" />
+      <path d="M31 9.5V5.5L33.5 6.4" stroke={palette.core} strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
+  );
+};
