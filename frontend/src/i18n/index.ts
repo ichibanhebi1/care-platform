@@ -4,6 +4,8 @@ import { enUS } from './locales/en-US';
 import { es } from './locales/es';
 import { fr } from './locales/fr';
 import { ja } from './locales/ja';
+import { ko } from './locales/ko';
+import { ptBR } from './locales/pt-BR';
 import type { LocaleCode, TranslationDict } from './types';
 
 export type { LocaleCode, TranslationDict };
@@ -15,9 +17,11 @@ export const LOCALE_MAP: Record<LocaleCode, TranslationDict> = {
   fr,
   ja,
   de,
+  'pt-BR': ptBR,
+  ko,
 };
 
-export const LOCALE_LIST: TranslationDict[] = [enUS, enGB, es, fr, ja, de];
+export const LOCALE_LIST: TranslationDict[] = [enUS, enGB, es, fr, ja, de, ptBR, ko];
 
 /**
  * Formats an ISO date string like '2026-12-12' according to clinical regional standard.
@@ -32,11 +36,13 @@ export function formatClinicalDate(isoDate: string, locale: LocaleCode): string 
     case 'en-GB':
     case 'es':
     case 'fr':
+    case 'pt-BR':
       return `${d}/${m}/${y}`;
     case 'de':
       return `${d}.${m}.${y}`;
     case 'ja':
-      return `${y}/${m}/${d}`;
+    case 'ko':
+      return `${y}.${m}.${d}`;
   }
 }
 
@@ -66,6 +72,8 @@ export function localizeMedName(name: string, locale: LocaleCode): string {
     if (locale === 'fr') return name.replace('Acetaminophen', 'Paracétamol');
     if (locale === 'de') return name.replace('Acetaminophen', 'Paracetamol');
     if (locale === 'ja') return name.replace('Acetaminophen', 'アセトアミノフェン');
+    if (locale === 'pt-BR') return name.replace('Acetaminophen', 'Paracetamol');
+    if (locale === 'ko') return name.replace('Acetaminophen', '아세트아미노펜');
   }
   return name;
 }
