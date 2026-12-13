@@ -15,6 +15,8 @@ from backend.app.api.v1.residents import router as residents_router
 from backend.app.api.v1.emar import router as emar_router
 from backend.app.api.v1.audit import router as audit_router
 from backend.app.api.v1.regulatory import router as regulatory_router
+from backend.app.api.v1.inventory import router as inventory_router
+from backend.app.api.v1.narcotics import router as narcotics_router
 
 
 @asynccontextmanager
@@ -39,6 +41,8 @@ app.include_router(residents_router)
 app.include_router(emar_router)
 app.include_router(audit_router)
 app.include_router(regulatory_router)
+app.include_router(inventory_router)
+app.include_router(narcotics_router)
 
 
 @app.get("/api/v1/healthz", tags=["health"])

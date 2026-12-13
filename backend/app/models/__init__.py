@@ -5,7 +5,18 @@ from .core_audit import LedgerEntry
 from .core_ai import RegulatoryUpdate
 from .core_auth import User, UserFacilityRole, Session
 from .core_iam import RolePreset, CustomRole, UserCustomRole
-from .clinical_emar import Medication, MedicationOrder, Administration, VitalSigns, ControlledOverride
+from .clinical_emar import (
+    Medication,
+    MedicationOrder,
+    Administration,
+    VitalSigns,
+    ControlledOverride,
+    FacilityInventory,
+    CycleFillBatch,
+    CycleFillItem,
+    NarcoticShiftCount,
+    NarcoticWasteEvent,
+)
 from .core_org import Organization, Facility, Building, StateRulebook
 
 __all__ = [
@@ -27,6 +38,11 @@ __all__ = [
     "Administration",
     "VitalSigns",
     "ControlledOverride",
+    "FacilityInventory",
+    "CycleFillBatch",
+    "CycleFillItem",
+    "NarcoticShiftCount",
+    "NarcoticWasteEvent",
     # core_org
     "Organization",
     "Facility",

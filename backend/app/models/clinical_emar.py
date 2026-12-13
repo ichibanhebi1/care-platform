@@ -6,10 +6,13 @@ from uuid import UUID
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
-from sqlalchemy import JSON, ForeignKey, Index, Integer, Numeric, Text, func, Boolean, UniqueConstraint, CHAR, text
+from sqlalchemy import JSON, ForeignKey, Index, Integer, Numeric, Text, func, Boolean, UniqueConstraint, CHAR, text, Computed
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base
+from backend.app.models.core_auth import User
+from backend.app.models.core_org import Facility, Organization, Building
+from backend.app.models.mod_org_census import Resident
 
 
 class Medication(Base):
@@ -267,3 +270,209 @@ class ControlledOverride(Base):
     facility: Mapped["Facility"] = relationship(lazy="joined")
     clinician: Mapped["User"] = relationship(lazy="joined", foreign_keys=[clinician_id])
     witness: Mapped["User"] = relationship(lazy="joined", foreign_keys=[witness_id])
+
+
+class FacilityInventory(Base):
+    """Facility-scoped medication stock (house/E-kit or resident-specific)."""
+
+    __tablename__ = "facility_inventory"
+    __table_args__ = (
+        Index("ix_facility_inventory_facility", "facility_id", "is_active"),
+        Index("ix_facility_inventory_rxcui", "rxcui"),
+        Index("ix_facility_inventory_storage", "storage_location"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    facility_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facilities.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    resident_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("residents.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    rxcui: Mapped[str] = mapped_column(Text, nullable=False)
+    ndc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    medication_name: Mapped[str] = mapped_column(Text, nullable=False)
+    controlled_schedule: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lot_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expiration_date: Mapped[date | None] = mapped_column(nullable=True)
+    quantity_on_hand: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    unit_of_measure: Mapped[str] = mapped_column(Text, nullable=False, default="tablet")
+    reorder_threshold: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    storage_location: Mapped[str] = mapped_column(Text, nullable=False, default="med_cart_a")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+
+    facility: Mapped["Facility"] = relationship(lazy="joined")
+    resident: Mapped["Resident | None"] = relationship(lazy="joined")
+
+
+class CycleFillBatch(Base):
+    """Pharmacy cycle-fill manifest staging."""
+
+    __tablename__ = "cycle_fill_batches"
+    __table_args__ = (
+        Index("ix_cycle_fill_batches_external", "external_batch_id"),
+        Index("ix_cycle_fill_batches_status", "status"),
+        Index("ix_cycle_fill_batches_pharmacy", "pharmacy_ncpdp_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    facility_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facilities.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    external_batch_id: Mapped[str] = mapped_column(Text, nullable=False)
+    pharmacy_name: Mapped[str] = mapped_column(Text, nullable=False)
+    pharmacy_ncpdp_id: Mapped[str] = mapped_column(Text, nullable=False)
+    source_channel: Mapped[str] = mapped_column(Text, nullable=False)
+    cycle_start_date: Mapped[date] = mapped_column(nullable=False)
+    cycle_end_date: Mapped[date] = mapped_column(nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="staged")
+    expected_quantity: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    received_quantity: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    discrepancy_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reconciled_by: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reconciled_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+
+    reconciled_by_user: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[reconciled_by])
+
+
+class CycleFillItem(Base):
+    """Individual line item within a cycle-fill batch."""
+
+    __tablename__ = "cycle_fill_items"
+    __table_args__ = (
+        Index("ix_cycle_fill_items_batch", "batch_id"),
+        Index("ix_cycle_fill_items_rxcui", "rxcui"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    batch_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("cycle_fill_batches.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rxcui: Mapped[str] = mapped_column(Text, nullable=False)
+    medication_name: Mapped[str] = mapped_column(Text, nullable=False)
+    controlled_schedule: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expected_quantity: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    received_quantity: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    discrepancy_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+
+    batch: Mapped["CycleFillBatch"] = relationship(lazy="joined")
+
+
+class NarcoticShiftCount(Base):
+    """Perpetual C-II through C-V shift-change count log."""
+
+    __tablename__ = "narcotic_shift_counts"
+    __table_args__ = (
+        Index("ix_narcotic_shift_counts_facility", "facility_id", text("created_at DESC")),
+        Index("ix_narcotic_shift_counts_inventory", "inventory_id"),
+        Index("ix_narcotic_shift_counts_discrepancy", "discrepancy_status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    facility_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facilities.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    inventory_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facility_inventory.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    rxcui: Mapped[str] = mapped_column(Text, nullable=False)
+    medication_name: Mapped[str] = mapped_column(Text, nullable=False)
+    controlled_schedule: Mapped[str] = mapped_column(Text, nullable=False)
+    shift_label: Mapped[str] = mapped_column(Text, nullable=False)
+    outgoing_clinician_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    incoming_witness_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    expected_count: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    actual_count: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    discrepancy_delta: Mapped[Numeric] = mapped_column(
+        Numeric(10, 3),
+        Computed("actual_count - expected_count", persisted=True),
+    )
+    discrepancy_status: Mapped[str] = mapped_column(Text, nullable=False, default="unresolved")
+    waste_amount: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    clinical_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    resolution_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+
+    facility: Mapped["Facility"] = relationship(lazy="joined")
+    inventory: Mapped["FacilityInventory"] = relationship(lazy="joined")
+    outgoing_clinician: Mapped["User"] = relationship(lazy="joined", foreign_keys=[outgoing_clinician_id])
+    incoming_witness: Mapped["User"] = relationship(lazy="joined", foreign_keys=[incoming_witness_id])
+
+
+class NarcoticWasteEvent(Base):
+    """Partial-dose wastage record for controlled substances."""
+
+    __tablename__ = "narcotic_waste_events"
+    __table_args__ = (
+        Index("ix_narcotic_waste_events_facility", "facility_id", text("created_at DESC")),
+        Index("ix_narcotic_waste_events_inventory", "inventory_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    facility_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facilities.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    inventory_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facility_inventory.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    rxcui: Mapped[str] = mapped_column(Text, nullable=False)
+    medication_name: Mapped[str] = mapped_column(Text, nullable=False)
+    controlled_schedule: Mapped[str] = mapped_column(Text, nullable=False)
+    shift_label: Mapped[str] = mapped_column(Text, nullable=False)
+    outgoing_clinician_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    incoming_witness_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    waste_amount: Mapped[Numeric] = mapped_column(Numeric(10, 3), nullable=False, default=0)
+    clinical_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+
+    facility: Mapped["Facility"] = relationship(lazy="joined")
+    inventory: Mapped["FacilityInventory"] = relationship(lazy="joined")
+    outgoing_clinician: Mapped["User"] = relationship(lazy="joined", foreign_keys=[outgoing_clinician_id])
+    incoming_witness: Mapped["User"] = relationship(lazy="joined", foreign_keys=[incoming_witness_id])

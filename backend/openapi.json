@@ -766,6 +766,70 @@
         }
       }
     },
+    "/api/v1/emar/orders/{order_id}/history": {
+      "get": {
+        "tags": [
+          "emar"
+        ],
+        "summary": "Get Order History",
+        "description": "Get chronological audit history for a medication order.\n\nReturns core_audit.ledger entries with before_data/after_data diffs,\nactor identity/role, source_channel (hl7_interface, ncpdp_interface, or api),\nand witness metadata for surveyor/nurse review.",
+        "operationId": "get_order_history_api_v1_emar_orders__order_id__history_get",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrderAuditEntryRead"
+                  },
+                  "title": "Response Get Order History Api V1 Emar Orders  Order Id  History Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/audit/verify": {
       "post": {
         "tags": [
@@ -1141,6 +1205,1098 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RegulatoryUpdateRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "List Inventory",
+        "description": "List facility-scoped medication inventory.",
+        "operationId": "list_inventory_api_v1_inventory_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FacilityInventoryRead"
+                  },
+                  "title": "Response List Inventory Api V1 Inventory Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Create Inventory Item",
+        "description": "Create a new facility inventory item.",
+        "operationId": "create_inventory_item_api_v1_inventory_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacilityInventoryCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityInventoryRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/reorder-alerts": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Get Reorder Alerts",
+        "description": "Get inventory items below reorder threshold.",
+        "operationId": "get_reorder_alerts_api_v1_inventory_reorder_alerts_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InventoryReorderAlert"
+                  },
+                  "title": "Response Get Reorder Alerts Api V1 Inventory Reorder Alerts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/cycle-fill-batches": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Create Cycle Fill Batch",
+        "description": "Create a new cycle-fill batch (pharmacy manifest staging).",
+        "operationId": "create_cycle_fill_batch_api_v1_inventory_cycle_fill_batches_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CycleFillBatchCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CycleFillBatchRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "List Cycle Fill Batches",
+        "description": "List cycle-fill batches for the current facility.",
+        "operationId": "list_cycle_fill_batches_api_v1_inventory_cycle_fill_batches_get",
+        "parameters": [
+          {
+            "name": "status_filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status Filter"
+            },
+            "description": "Filter by status"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CycleFillBatchRead"
+                  },
+                  "title": "Response List Cycle Fill Batches Api V1 Inventory Cycle Fill Batches Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/cycle-fill-batches/{batch_id}": {
+      "patch": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Update Cycle Fill Batch",
+        "description": "Update a cycle-fill batch (admin only).",
+        "operationId": "update_cycle_fill_batch_api_v1_inventory_cycle_fill_batches__batch_id__patch",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CycleFillBatchUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CycleFillBatchRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/cycle-fill-batches/{batch_id}/reconcile": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Reconcile Cycle Fill Batch",
+        "description": "Reconcile a cycle-fill batch (admin only).",
+        "operationId": "reconcile_cycle_fill_batch_api_v1_inventory_cycle_fill_batches__batch_id__reconcile_post",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CycleFillReconcile"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CycleFillBatchRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/cycle-fill-items": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Add Cycle Fill Item",
+        "description": "Add a line item to a cycle-fill batch.",
+        "operationId": "add_cycle_fill_item_api_v1_inventory_cycle_fill_items_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CycleFillItemCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CycleFillItemRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/{item_id}": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Get Inventory Item",
+        "description": "Get a specific inventory item.",
+        "operationId": "get_inventory_item_api_v1_inventory__item_id__get",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityInventoryRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Update Inventory Item",
+        "description": "Update an inventory item.",
+        "operationId": "update_inventory_item_api_v1_inventory__item_id__patch",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacilityInventoryUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityInventoryRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/{item_id}/adjust": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Adjust Inventory",
+        "description": "Adjust inventory quantity (positive adds, negative removes).",
+        "operationId": "adjust_inventory_api_v1_inventory__item_id__adjust_post",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InventoryAdjustment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityInventoryRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/narcotics/shift-counts": {
+      "post": {
+        "tags": [
+          "narcotics"
+        ],
+        "summary": "Create Shift Count",
+        "description": "Record a shift-change narcotic count.\n\nSelf-witnessing is rejected (403) before any witness lookup or PIN verification.\nWitness must be active clinical staff at the same facility with a valid Argon2id PIN.",
+        "operationId": "create_shift_count_api_v1_narcotics_shift_counts_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NarcoticShiftCountCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NarcoticShiftCountRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "narcotics"
+        ],
+        "summary": "List Shift Counts",
+        "description": "List narcotic shift counts for the facility.",
+        "operationId": "list_shift_counts_api_v1_narcotics_shift_counts_get",
+        "parameters": [
+          {
+            "name": "shift_label",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by shift label",
+              "title": "Shift Label"
+            },
+            "description": "Filter by shift label"
+          },
+          {
+            "name": "discrepancy_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by discrepancy status",
+              "title": "Discrepancy Status"
+            },
+            "description": "Filter by discrepancy status"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NarcoticShiftCountRead"
+                  },
+                  "title": "Response List Shift Counts Api V1 Narcotics Shift Counts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/narcotics/shift-counts/{count_id}/resolve": {
+      "patch": {
+        "tags": [
+          "narcotics"
+        ],
+        "summary": "Resolve Discrepancy",
+        "description": "Resolve a narcotic count discrepancy (DON/RPh/org_admin/super_admin only).\n\nFor non-super_admin/org_admin roles, verifies the user holds an active\nsame-facility UserFacilityRole. Records resolved_by, resolved_at, and\nresolution_notes from the request context and input.",
+        "operationId": "resolve_discrepancy_api_v1_narcotics_shift_counts__count_id__resolve_patch",
+        "parameters": [
+          {
+            "name": "count_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Count Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NarcoticShiftCountResolve"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NarcoticShiftCountRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/narcotics/discrepancy-summary": {
+      "get": {
+        "tags": [
+          "narcotics"
+        ],
+        "summary": "Get Discrepancy Summary",
+        "description": "Get summary of unresolved discrepancies for the facility.",
+        "operationId": "get_discrepancy_summary_api_v1_narcotics_discrepancy_summary_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscrepancySummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/narcotics/waste-events": {
+      "post": {
+        "tags": [
+          "narcotics"
+        ],
+        "summary": "Create Waste Event",
+        "description": "Record a controlled-substance waste event.\n\nSelf-witnessing is rejected (403) before any witness lookup or PIN verification.\nWitness must be active clinical staff at the same facility with a valid Argon2id PIN.",
+        "operationId": "create_waste_event_api_v1_narcotics_waste_events_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NarcoticWasteEventCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NarcoticWasteEventRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "narcotics"
+        ],
+        "summary": "List Waste Events",
+        "description": "List narcotic waste events for the facility.",
+        "operationId": "list_waste_events_api_v1_narcotics_waste_events_get",
+        "parameters": [
+          {
+            "name": "shift_label",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by shift label",
+              "title": "Shift Label"
+            },
+            "description": "Filter by shift label"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NarcoticWasteEventRead"
+                  },
+                  "title": "Response List Waste Events Api V1 Narcotics Waste Events Get"
                 }
               }
             }
@@ -1702,6 +2858,857 @@
         "title": "CreateUser",
         "description": "Provision a new staff account."
       },
+      "CycleFillBatchCreate": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "external_batch_id": {
+            "type": "string",
+            "title": "External Batch Id",
+            "description": "External batch ID from pharmacy"
+          },
+          "pharmacy_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Pharmacy Name",
+            "description": "Pharmacy name"
+          },
+          "pharmacy_ncpdp_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Pharmacy Ncpdp Id",
+            "description": "Pharmacy NCPDP ID"
+          },
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel",
+            "description": "Source channel: hl7_interface | ncpdp_interface | manual",
+            "default": "manual"
+          },
+          "cycle_start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Cycle Start Date"
+          },
+          "cycle_end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Cycle End Date"
+          },
+          "expected_quantity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Expected Quantity",
+            "default": 0
+          },
+          "received_quantity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Received Quantity",
+            "default": 0
+          },
+          "discrepancy_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discrepancy Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "external_batch_id",
+          "pharmacy_name",
+          "pharmacy_ncpdp_id",
+          "cycle_start_date",
+          "cycle_end_date"
+        ],
+        "title": "CycleFillBatchCreate"
+      },
+      "CycleFillBatchRead": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "external_batch_id": {
+            "type": "string",
+            "title": "External Batch Id",
+            "description": "External batch ID from pharmacy"
+          },
+          "pharmacy_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Pharmacy Name",
+            "description": "Pharmacy name"
+          },
+          "pharmacy_ncpdp_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Pharmacy Ncpdp Id",
+            "description": "Pharmacy NCPDP ID"
+          },
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel",
+            "description": "Source channel: hl7_interface | ncpdp_interface | manual",
+            "default": "manual"
+          },
+          "cycle_start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Cycle Start Date"
+          },
+          "cycle_end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Cycle End Date"
+          },
+          "expected_quantity": {
+            "type": "string",
+            "title": "Expected Quantity"
+          },
+          "received_quantity": {
+            "type": "string",
+            "title": "Received Quantity"
+          },
+          "discrepancy_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discrepancy Notes"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reconciled_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled By"
+          },
+          "reconciled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled At"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "external_batch_id",
+          "pharmacy_name",
+          "pharmacy_ncpdp_id",
+          "cycle_start_date",
+          "cycle_end_date",
+          "expected_quantity",
+          "received_quantity",
+          "id",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CycleFillBatchRead"
+      },
+      "CycleFillBatchUpdate": {
+        "properties": {
+          "facility_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facility Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status",
+            "description": "Status: staged | reconciling | reconciled | discrepancy_hold"
+          },
+          "received_quantity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Quantity"
+          },
+          "discrepancy_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discrepancy Notes"
+          },
+          "reconciled_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled By"
+          }
+        },
+        "type": "object",
+        "title": "CycleFillBatchUpdate"
+      },
+      "CycleFillItemCreate": {
+        "properties": {
+          "rxcui": {
+            "type": "string",
+            "title": "Rxcui",
+            "description": "RxNorm CUI for the medication"
+          },
+          "medication_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Medication Name",
+            "description": "Medication name"
+          },
+          "controlled_schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlled Schedule"
+          },
+          "expected_quantity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Expected Quantity",
+            "default": 0
+          },
+          "received_quantity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Received Quantity",
+            "default": 0
+          },
+          "discrepancy_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discrepancy Notes"
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rxcui",
+          "medication_name",
+          "batch_id"
+        ],
+        "title": "CycleFillItemCreate"
+      },
+      "CycleFillItemRead": {
+        "properties": {
+          "rxcui": {
+            "type": "string",
+            "title": "Rxcui",
+            "description": "RxNorm CUI for the medication"
+          },
+          "medication_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Medication Name",
+            "description": "Medication name"
+          },
+          "controlled_schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlled Schedule"
+          },
+          "expected_quantity": {
+            "type": "string",
+            "title": "Expected Quantity"
+          },
+          "received_quantity": {
+            "type": "string",
+            "title": "Received Quantity"
+          },
+          "discrepancy_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discrepancy Notes"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rxcui",
+          "medication_name",
+          "expected_quantity",
+          "received_quantity",
+          "id",
+          "batch_id",
+          "created_at"
+        ],
+        "title": "CycleFillItemRead"
+      },
+      "CycleFillReconcile": {
+        "properties": {
+          "received_quantity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Received Quantity",
+            "description": "Total quantity received from pharmacy"
+          },
+          "discrepancy_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discrepancy Notes",
+            "description": "Notes about discrepancies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "received_quantity"
+        ],
+        "title": "CycleFillReconcile",
+        "description": "Reconcile a cycle-fill batch."
+      },
+      "DiscrepancySummary": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "unresolved_count": {
+            "type": "integer",
+            "title": "Unresolved Count"
+          },
+          "total_delta": {
+            "type": "string",
+            "title": "Total Delta"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "unresolved_count",
+          "total_delta"
+        ],
+        "title": "DiscrepancySummary",
+        "description": "Summary of unresolved discrepancies for a facility."
+      },
+      "FacilityInventoryCreate": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "resident_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resident Id"
+          },
+          "rxcui": {
+            "type": "string",
+            "title": "Rxcui",
+            "description": "RxNorm CUI for the medication"
+          },
+          "ndc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ndc"
+          },
+          "medication_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Medication Name",
+            "description": "Medication name"
+          },
+          "controlled_schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlled Schedule",
+            "description": "DEA schedule (e.g., 'C-II', 'Legend')"
+          },
+          "lot_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Number"
+          },
+          "expiration_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiration Date"
+          },
+          "quantity_on_hand": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Quantity On Hand",
+            "description": "Current quantity on hand",
+            "default": 0
+          },
+          "unit_of_measure": {
+            "type": "string",
+            "title": "Unit Of Measure",
+            "description": "Unit of measure (e.g., 'tablet', 'ml', 'vial')",
+            "default": "tablet"
+          },
+          "reorder_threshold": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Reorder Threshold",
+            "description": "Reorder threshold quantity",
+            "default": 0
+          },
+          "storage_location": {
+            "type": "string",
+            "title": "Storage Location",
+            "description": "Storage location (med_cart_a | narcotic_safe | emergency_kit)",
+            "default": "med_cart_a"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "rxcui",
+          "medication_name"
+        ],
+        "title": "FacilityInventoryCreate"
+      },
+      "FacilityInventoryRead": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "resident_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resident Id"
+          },
+          "rxcui": {
+            "type": "string",
+            "title": "Rxcui",
+            "description": "RxNorm CUI for the medication"
+          },
+          "ndc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ndc"
+          },
+          "medication_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Medication Name",
+            "description": "Medication name"
+          },
+          "controlled_schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlled Schedule",
+            "description": "DEA schedule (e.g., 'C-II', 'Legend')"
+          },
+          "lot_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Number"
+          },
+          "expiration_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiration Date"
+          },
+          "quantity_on_hand": {
+            "type": "string",
+            "title": "Quantity On Hand"
+          },
+          "unit_of_measure": {
+            "type": "string",
+            "title": "Unit Of Measure",
+            "description": "Unit of measure (e.g., 'tablet', 'ml', 'vial')",
+            "default": "tablet"
+          },
+          "reorder_threshold": {
+            "type": "string",
+            "title": "Reorder Threshold"
+          },
+          "storage_location": {
+            "type": "string",
+            "title": "Storage Location",
+            "description": "Storage location (med_cart_a | narcotic_safe | emergency_kit)",
+            "default": "med_cart_a"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "rxcui",
+          "medication_name",
+          "quantity_on_hand",
+          "reorder_threshold",
+          "id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "FacilityInventoryRead"
+      },
+      "FacilityInventoryUpdate": {
+        "properties": {
+          "medication_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medication Name"
+          },
+          "controlled_schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlled Schedule"
+          },
+          "lot_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Number"
+          },
+          "expiration_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiration Date"
+          },
+          "quantity_on_hand": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity On Hand"
+          },
+          "unit_of_measure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Of Measure"
+          },
+          "reorder_threshold": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reorder Threshold"
+          },
+          "storage_location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Location"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          }
+        },
+        "type": "object",
+        "title": "FacilityInventoryUpdate"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1714,6 +3721,700 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "InventoryAdjustment": {
+        "properties": {
+          "quantity_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Quantity Delta",
+            "description": "Quantity delta (positive adds, negative removes)"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason",
+            "description": "Reason for adjustment"
+          },
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel",
+            "description": "Source channel: api | hl7_interface | ncpdp_interface",
+            "default": "api"
+          }
+        },
+        "type": "object",
+        "required": [
+          "quantity_delta",
+          "reason"
+        ],
+        "title": "InventoryAdjustment",
+        "description": "Adjust inventory quantity (positive = add, negative = remove)."
+      },
+      "InventoryReorderAlert": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "rxcui": {
+            "type": "string",
+            "title": "Rxcui"
+          },
+          "medication_name": {
+            "type": "string",
+            "title": "Medication Name"
+          },
+          "quantity_on_hand": {
+            "type": "string",
+            "title": "Quantity On Hand"
+          },
+          "reorder_threshold": {
+            "type": "string",
+            "title": "Reorder Threshold"
+          },
+          "storage_location": {
+            "type": "string",
+            "title": "Storage Location"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "facility_id",
+          "rxcui",
+          "medication_name",
+          "quantity_on_hand",
+          "reorder_threshold",
+          "storage_location"
+        ],
+        "title": "InventoryReorderAlert",
+        "description": "Item that needs reordering."
+      },
+      "NarcoticShiftCountCreate": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "inventory_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inventory Id"
+          },
+          "rxcui": {
+            "type": "string",
+            "title": "Rxcui",
+            "description": "RxNorm CUI for the medication"
+          },
+          "medication_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Medication Name",
+            "description": "Medication name"
+          },
+          "controlled_schedule": {
+            "type": "string",
+            "title": "Controlled Schedule",
+            "description": "Controlled substance schedule (C-II | C-III | C-IV | C-V)"
+          },
+          "shift_label": {
+            "type": "string",
+            "title": "Shift Label",
+            "description": "Shift label (e.g., '0700-1500')"
+          },
+          "outgoing_clinician_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Outgoing Clinician Id",
+            "description": "UUID of the outgoing clinician (must not equal incoming_witness_id)"
+          },
+          "incoming_witness_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Incoming Witness Id",
+            "description": "UUID of the incoming witness (must not equal outgoing_clinician_id)"
+          },
+          "witness_pin": {
+            "type": "string",
+            "minLength": 4,
+            "title": "Witness Pin",
+            "description": "Witness shift PIN (verified against stored Argon2id hash)"
+          },
+          "expected_count": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Expected Count",
+            "description": "Expected count from previous shift",
+            "default": 0
+          },
+          "actual_count": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Actual Count",
+            "description": "Actual count verified this shift",
+            "default": 0
+          },
+          "waste_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Waste Amount",
+            "description": "Waste amount documented this shift",
+            "default": 0
+          },
+          "clinical_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clinical Reason",
+            "description": "Clinical reason for waste or discrepancy"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "inventory_id",
+          "rxcui",
+          "medication_name",
+          "controlled_schedule",
+          "shift_label",
+          "outgoing_clinician_id",
+          "incoming_witness_id",
+          "witness_pin"
+        ],
+        "title": "NarcoticShiftCountCreate"
+      },
+      "NarcoticShiftCountRead": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "inventory_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inventory Id"
+          },
+          "rxcui": {
+            "type": "string",
+            "title": "Rxcui",
+            "description": "RxNorm CUI for the medication"
+          },
+          "medication_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Medication Name",
+            "description": "Medication name"
+          },
+          "controlled_schedule": {
+            "type": "string",
+            "title": "Controlled Schedule",
+            "description": "Controlled substance schedule (C-II | C-III | C-IV | C-V)"
+          },
+          "shift_label": {
+            "type": "string",
+            "title": "Shift Label",
+            "description": "Shift label (e.g., '0700-1500')"
+          },
+          "outgoing_clinician_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Outgoing Clinician Id",
+            "description": "UUID of the outgoing clinician (must not equal incoming_witness_id)"
+          },
+          "incoming_witness_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Incoming Witness Id",
+            "description": "UUID of the incoming witness (must not equal outgoing_clinician_id)"
+          },
+          "witness_pin": {
+            "type": "string",
+            "minLength": 4,
+            "title": "Witness Pin",
+            "description": "Witness shift PIN (verified against stored Argon2id hash)"
+          },
+          "expected_count": {
+            "type": "string",
+            "title": "Expected Count",
+            "description": "Expected count from previous shift",
+            "default": 0
+          },
+          "actual_count": {
+            "type": "string",
+            "title": "Actual Count",
+            "description": "Actual count verified this shift",
+            "default": 0
+          },
+          "waste_amount": {
+            "type": "string",
+            "title": "Waste Amount"
+          },
+          "clinical_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clinical Reason"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "discrepancy_delta": {
+            "type": "string",
+            "title": "Discrepancy Delta"
+          },
+          "discrepancy_status": {
+            "type": "string",
+            "title": "Discrepancy Status"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "inventory_id",
+          "rxcui",
+          "medication_name",
+          "controlled_schedule",
+          "shift_label",
+          "outgoing_clinician_id",
+          "incoming_witness_id",
+          "witness_pin",
+          "waste_amount",
+          "clinical_reason",
+          "id",
+          "discrepancy_delta",
+          "discrepancy_status",
+          "created_at"
+        ],
+        "title": "NarcoticShiftCountRead"
+      },
+      "NarcoticShiftCountResolve": {
+        "properties": {
+          "discrepancy_status": {
+            "type": "string",
+            "title": "Discrepancy Status",
+            "description": "Status: resolved (only allowed value for resolution)"
+          },
+          "resolution_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Notes",
+            "description": "Resolution notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "discrepancy_status"
+        ],
+        "title": "NarcoticShiftCountResolve",
+        "description": "Resolve a discrepancy \u2014 requires DON/RPh/org_admin/super_admin."
+      },
+      "NarcoticWasteEventCreate": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "inventory_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inventory Id"
+          },
+          "rxcui": {
+            "type": "string",
+            "title": "Rxcui",
+            "description": "RxNorm CUI for the medication"
+          },
+          "medication_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Medication Name",
+            "description": "Medication name"
+          },
+          "controlled_schedule": {
+            "type": "string",
+            "title": "Controlled Schedule",
+            "description": "Controlled substance schedule (C-II | C-III | C-IV | C-V)"
+          },
+          "shift_label": {
+            "type": "string",
+            "title": "Shift Label",
+            "description": "Shift label (e.g., '0700-1500')"
+          },
+          "outgoing_clinician_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Outgoing Clinician Id",
+            "description": "UUID of the clinician wasting the dose"
+          },
+          "incoming_witness_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Incoming Witness Id",
+            "description": "UUID of the witnessing clinician"
+          },
+          "witness_pin": {
+            "type": "string",
+            "minLength": 4,
+            "title": "Witness Pin",
+            "description": "Witness shift PIN (verified against stored Argon2id hash)"
+          },
+          "waste_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Waste Amount",
+            "description": "Amount wasted (must be > 0)"
+          },
+          "clinical_reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Clinical Reason",
+            "description": "Clinical reason for waste"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "inventory_id",
+          "rxcui",
+          "medication_name",
+          "controlled_schedule",
+          "shift_label",
+          "outgoing_clinician_id",
+          "incoming_witness_id",
+          "witness_pin",
+          "waste_amount",
+          "clinical_reason"
+        ],
+        "title": "NarcoticWasteEventCreate"
+      },
+      "NarcoticWasteEventRead": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "inventory_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inventory Id"
+          },
+          "rxcui": {
+            "type": "string",
+            "title": "Rxcui",
+            "description": "RxNorm CUI for the medication"
+          },
+          "medication_name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Medication Name",
+            "description": "Medication name"
+          },
+          "controlled_schedule": {
+            "type": "string",
+            "title": "Controlled Schedule",
+            "description": "Controlled substance schedule (C-II | C-III | C-IV | C-V)"
+          },
+          "shift_label": {
+            "type": "string",
+            "title": "Shift Label",
+            "description": "Shift label (e.g., '0700-1500')"
+          },
+          "outgoing_clinician_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Outgoing Clinician Id",
+            "description": "UUID of the clinician wasting the dose"
+          },
+          "incoming_witness_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Incoming Witness Id",
+            "description": "UUID of the witnessing clinician"
+          },
+          "witness_pin": {
+            "type": "string",
+            "minLength": 4,
+            "title": "Witness Pin",
+            "description": "Witness shift PIN (verified against stored Argon2id hash)"
+          },
+          "waste_amount": {
+            "type": "string",
+            "title": "Waste Amount"
+          },
+          "clinical_reason": {
+            "type": "string",
+            "title": "Clinical Reason"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "inventory_id",
+          "rxcui",
+          "medication_name",
+          "controlled_schedule",
+          "shift_label",
+          "outgoing_clinician_id",
+          "incoming_witness_id",
+          "witness_pin",
+          "waste_amount",
+          "clinical_reason",
+          "id",
+          "created_at"
+        ],
+        "title": "NarcoticWasteEventRead"
+      },
+      "OrderAuditEntryRead": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Event Id"
+          },
+          "event_type": {
+            "type": "string",
+            "title": "Event Type"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "actor_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Role"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "org_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org Id"
+          },
+          "facility_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facility Id"
+          },
+          "source_channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Channel"
+          },
+          "table_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Name"
+          },
+          "record_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Id"
+          },
+          "operation": {
+            "type": "string",
+            "title": "Operation"
+          },
+          "before_data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Data"
+          },
+          "after_data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Data"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "approver_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approver Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "event_id",
+          "event_type",
+          "operation",
+          "created_at"
+        ],
+        "title": "OrderAuditEntryRead",
+        "description": "Audit ledger entry for a medication order change history timeline."
       },
       "RegulatoryUpdateRead": {
         "properties": {

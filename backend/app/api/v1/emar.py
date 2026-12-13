@@ -23,11 +23,14 @@ from backend.app.models.clinical_emar import (
     Administration,
     VitalSigns,
     ControlledOverride,
+    FacilityInventory,
 )
+from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.emar import (
     AdministerMedication,
     AdministerC2,
     VitalSignsRead,
+    OrderAuditEntryRead,
 )
 from backend.app.schemas.regulatory import ControlledOverrideCreate, ControlledOverrideRead
 
@@ -380,3 +383,77 @@ async def create_controlled_override(
         await db.commit()
         await db.refresh(override)
         return override
+
+
+# ---------------------------------------------------------------------------
+# Order Change History Endpoint
+# ---------------------------------------------------------------------------
+
+@router.get("/orders/{order_id}/history", response_model=list[OrderAuditEntryRead])
+async def get_order_history(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_clinical_role(),
+):
+    """Get chronological audit history for a medication order.
+
+    Returns core_audit.ledger entries with before_data/after_data diffs,
+    actor identity/role, source_channel (hl7_interface, ncpdp_interface, or api),
+    and witness metadata for surveyor/nurse review.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Verify the order exists in this facility
+        order_result = await db.execute(
+            select(MedicationOrder).where(
+                MedicationOrder.id == order_id,
+                MedicationOrder.facility_id == facility_id,
+            )
+        )
+        if not order_result.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Medication order not found",
+            )
+
+        # Query audit ledger for this order
+        result = await db.execute(
+            select(LedgerEntry).where(
+                LedgerEntry.table_name == "clinical_emar.medication_orders",
+                LedgerEntry.record_id == order_id,
+            ).order_by(LedgerEntry.created_at.asc(), LedgerEntry.id.asc())
+        )
+        entries = result.scalars().all()
+
+        return [
+            {
+                "id": entry.id,
+                "event_id": str(entry.event_id),
+                "event_type": entry.event_type,
+                "actor_id": str(entry.actor_id) if entry.actor_id else None,
+                "actor_role": entry.actor_role,
+                "session_id": str(entry.session_id) if entry.session_id else None,
+                "org_id": str(entry.org_id) if entry.org_id else None,
+                "facility_id": str(entry.facility_id) if entry.facility_id else None,
+                "source_channel": entry.source_channel,
+                "table_name": entry.table_name,
+                "record_id": str(entry.record_id) if entry.record_id else None,
+                "operation": entry.operation,
+                "before_data": entry.old_values,
+                "after_data": entry.new_values,
+                "reason_code": entry.reason_code,
+                "approver_id": str(entry.approver_id) if entry.approver_id else None,
+                "created_at": entry.created_at.isoformat() if entry.created_at else None,
+            }
+            for entry in entries
+        ]

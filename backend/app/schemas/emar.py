@@ -5,7 +5,7 @@ from datetime import datetime
 from uuid import UUID
 from typing import Optional, List, Dict, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AdministerMedication(BaseModel):
@@ -36,6 +36,29 @@ class AdministerC2(BaseModel):
     oxygen_saturation: Optional[int] = Field(None, ge=70, le=100, description="SpO2 percentage")
     pain_scale: Optional[int] = Field(None, ge=0, le=10, description="Pain scale 0-10")
     notes: Optional[str] = Field(None, description="Free-text notes")
+
+
+class OrderAuditEntryRead(BaseModel):
+    """Audit ledger entry for a medication order change history timeline."""
+    id: int
+    event_id: UUID
+    event_type: str
+    actor_id: UUID | None = None
+    actor_role: str | None = None
+    session_id: UUID | None = None
+    org_id: UUID | None = None
+    facility_id: UUID | None = None
+    source_channel: str | None = None
+    table_name: str | None = None
+    record_id: UUID | None = None
+    operation: str
+    before_data: dict | None = None
+    after_data: dict | None = None
+    reason_code: str | None = None
+    approver_id: UUID | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class VitalSignsRead(BaseModel):
