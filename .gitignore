@@ -17,3 +17,6 @@ frontend/dist/
 
 # macOS
 .DS_Store
+
+# Editor
+.vscode/

@@ -12,6 +12,8 @@ import {
   PauseOctagon,
   Pill,
   Plus,
+  RefreshCw,
+  Scale,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -19,14 +21,21 @@ import {
   Watch,
   X,
 } from 'lucide-react';
+import { SymphonyApiError } from '../api';
 import { StatusChipBadge } from '../components/StatusChipBadge';
 import { useSymphony } from '../context/SymphonyContext';
+import { PHARMACY_TRANSPORTS } from '../data/corporate';
 import { formatClinicalDate, formatClinicalTime, localizeMedName } from '../i18n';
-import type { ClinicalNoteBlock, EhrSubTab, MedicationOrder } from '../types';
+import type {
+  ClinicalNoteBlock,
+  ControlledSchedule,
+  EhrSubTab,
+  MedicationOrder,
+} from '../types';
 
 export const EhrWorkspace: React.FC = () => {
   const {
-    residents,
+    scopedResidents,
     selectedResidentId,
     setSelectedResidentId,
     activeEhrTab,
@@ -36,8 +45,12 @@ export const EhrWorkspace: React.FC = () => {
     staffAccounts,
     roles,
     featureFlags,
+    activeCommunity,
+    activeStateRulebook,
     administerMedication,
     holdMedication,
+    submitControlledOverride,
+    requestMedicationRefill,
     recordVitals,
     completePrnFollowUp,
     addClinicalNote,
@@ -50,8 +63,8 @@ export const EhrWorkspace: React.FC = () => {
   } = useSymphony();
 
   const resident = useMemo(
-    () => residents.find((r) => r.id === selectedResidentId) ?? residents[0],
-    [residents, selectedResidentId]
+    () => scopedResidents.find((r) => r.id === selectedResidentId) ?? scopedResidents[0],
+    [scopedResidents, selectedResidentId]
   );
 
   const [vitalsModalOpen, setVitalsModalOpen] = useState(false);
@@ -67,6 +80,20 @@ export const EhrWorkspace: React.FC = () => {
 
   const [cosignMed, setCosignMed] = useState<MedicationOrder | null>(null);
   const [witnessId, setWitnessId] = useState('');
+
+  const [overrideMed, setOverrideMed] = useState<MedicationOrder | null>(null);
+  const [overrideClass, setOverrideClass] = useState<ControlledSchedule | 'Non-Controlled'>('C-V');
+  const [overrideReasonCode, setOverrideReasonCode] = useState(
+    'State Board of Pharmacy emergency schedule update ahead of rulebook sync'
+  );
+  const [overrideRationale, setOverrideRationale] = useState('');
+  const [overrideWitnessId, setOverrideWitnessId] = useState('');
+  const [overrideWitnessPin, setOverrideWitnessPin] = useState('');
+  const [overrideExpiresAt, setOverrideExpiresAt] = useState('');
+  const [overrideSubmitting, setOverrideSubmitting] = useState(false);
+  const [overrideError, setOverrideError] = useState<{ status: number; detail: string } | null>(
+    null
+  );
 
   const [prnModalOpen, setPrnModalOpen] = useState(false);
   const [prnOutcome, setPrnOutcome] = useState(
@@ -84,19 +111,26 @@ export const EhrWorkspace: React.FC = () => {
     setSpo2Val(String(resident.vitals.spo2));
   }, [resident]);
 
+  // Active same-facility licensed clinical witnesses (SOX SoD: witness_id !== activeStaff.id)
   const eligibleWitnesses = useMemo(() => {
     return staffAccounts.filter((s) => {
       if (s.id === activeStaff.id) return false;
+      if (s.assignedCommunityId !== activeCommunity.id) return false;
       const r = roles.find((role) => role.id === s.roleId);
-      return Boolean(r?.permissions.canCosignControlled);
+      return Boolean(r?.isLicensedClinician && r?.permissions.canCosignControlled);
     });
-  }, [staffAccounts, activeStaff.id, roles]);
+  }, [staffAccounts, activeStaff.id, activeCommunity.id, roles]);
 
   useEffect(() => {
     if (eligibleWitnesses.length > 0 && !witnessId) {
       setWitnessId(eligibleWitnesses[0].id);
     }
-  }, [eligibleWitnesses, witnessId]);
+    if (eligibleWitnesses.length > 0 && !overrideWitnessId) {
+      setOverrideWitnessId(eligibleWitnesses[0].id);
+    }
+  }, [eligibleWitnesses, witnessId, overrideWitnessId]);
+
+  const activeTransportMeta = PHARMACY_TRANSPORTS[activeCommunity.pharmacyRouting.transport];
 
   const handleSignPassQuick = () => {
     if (!activeRole.permissions.canAdministerMeds) {
@@ -213,45 +247,62 @@ export const EhrWorkspace: React.FC = () => {
     <div className="flex h-full flex-col">
       <div className="flex-1 overflow-y-auto pb-24">
         <div className="mx-auto max-w-6xl space-y-5 p-5 sm:p-6">
-          {/* Resident Switcher Strip */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {residents.map((r) => {
-              const active = r.id === resident.id;
-              const hasHold = r.chips.some((c) => c.kind === 'vitals-hold');
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => setSelectedResidentId(r.id)}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: 'var(--accent-primary)',
-                          borderColor: 'var(--accent-primary)',
-                          color: '#FFFFFF',
-                        }
-                      : undefined
-                  }
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition cursor-pointer ${
-                    active
-                      ? 'font-semibold shadow-xs'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-                  }`}
-                >
-                  <span className="font-mono text-[11px]">{r.id}</span>
-                  <span className="opacity-50">·</span>
-                  <span>{r.room}</span>
-                  {hasHold && (
-                    <span
-                      style={{
-                        backgroundColor: active ? '#FDE68A' : 'var(--accent-danger)',
-                      }}
-                      className="h-1.5 w-1.5 rounded-full"
-                    />
-                  )}
-                </button>
-              );
-            })}
+          {/* Resident Switcher Strip (Floor & Nursing Station Scoped) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+            <div className="flex items-center gap-1.5 overflow-x-auto">
+              {scopedResidents.map((r) => {
+                const active = r.id === resident.id;
+                const hasHold = r.chips.some((c) => c.kind === 'vitals-hold');
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setSelectedResidentId(r.id)}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'var(--accent-primary)',
+                            borderColor: 'var(--accent-primary)',
+                            color: '#FFFFFF',
+                          }
+                        : undefined
+                    }
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition cursor-pointer ${
+                      active
+                        ? 'font-semibold shadow-xs'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <span className="font-mono text-[11px]">{r.id}</span>
+                    <span className="opacity-50">·</span>
+                    <span>{r.room}</span>
+                    {hasHold && (
+                      <span
+                        style={{
+                          backgroundColor: active ? '#FDE68A' : 'var(--accent-danger)',
+                        }}
+                        className="h-1.5 w-1.5 rounded-full"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1.5 text-[10.5px] font-mono">
+              <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2 py-1 text-[var(--text-secondary)]">
+                EHR › {activeEhrTab.toUpperCase()}
+              </span>
+              <span
+                style={{
+                  backgroundColor: 'var(--accent-primary-soft)',
+                  color: 'var(--accent-primary)',
+                }}
+                className="rounded-md border border-[var(--border-subtle)] px-2 py-1 font-semibold"
+                title={activeStateRulebook.controlledSubstanceRules.shiftCountPolicy}
+              >
+                {activeStateRulebook.stateCode} · {activeStateRulebook.ruleVersion}
+              </span>
+            </div>
           </div>
 
           {/* Resident Chart Header Card */}
@@ -263,7 +314,7 @@ export const EhrWorkspace: React.FC = () => {
                     {resident.displayName}
                   </h1>
                   <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--text-secondary)]">
-                    {resident.room} · {resident.wing}
+                    {resident.room} · {resident.floor} · {resident.nursingStation}
                   </span>
                   <span
                     style={{
@@ -385,6 +436,13 @@ export const EhrWorkspace: React.FC = () => {
                   resident.vitals.systolic < med.holdRule.threshold;
 
                 const localizedName = localizeMedName(med.name, locale);
+                const stateDeviation = activeStateRulebook.controlledSubstanceRules.stateDeviations.find(
+                  (d) => med.name.toLowerCase().includes(d.drugName.toLowerCase())
+                );
+                const effectiveControlled =
+                  med.controlledOverride
+                    ? med.controlledOverride.classification !== 'Non-Controlled'
+                    : Boolean(med.isControlled || stateDeviation?.stateSchedule.includes('C-'));
 
                 return (
                   <div
@@ -414,7 +472,7 @@ export const EhrWorkspace: React.FC = () => {
                           <span className="rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
                             {med.route}
                           </span>
-                          {med.isControlled && (
+                          {effectiveControlled && (
                             <span
                               style={{
                                 backgroundColor: 'var(--accent-primary-soft)',
@@ -423,7 +481,46 @@ export const EhrWorkspace: React.FC = () => {
                               className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums"
                             >
                               <Lock className="h-3 w-3" />
-                              {t.ehr.controlledLabel} · {med.controlledCount} tabs
+                              {med.controlledSchedule ?? 'C-V'} ({activeStateRulebook.stateCode}) ·{' '}
+                              {med.controlledCount ?? 30} tabs
+                            </span>
+                          )}
+                          {med.controlledOverride && (
+                            <span
+                              style={{
+                                backgroundColor: 'var(--accent-warm-soft)',
+                                color: 'var(--accent-warm)',
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold"
+                              title={med.controlledOverride.reason}
+                            >
+                              <Scale className="h-3 w-3" />
+                              Override: {med.controlledOverride.classification} in{' '}
+                              {med.controlledOverride.stateCode}
+                            </span>
+                          )}
+                          {!med.controlledOverride && stateDeviation && (
+                            <span
+                              style={{
+                                backgroundColor: 'var(--accent-warm-soft)',
+                                color: 'var(--accent-warm)',
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[10px] font-semibold"
+                              title={stateDeviation.note}
+                            >
+                              {activeStateRulebook.stateCode} Rule: {stateDeviation.stateSchedule}
+                            </span>
+                          )}
+                          {med.refillReceipt && (
+                            <span
+                              style={{
+                                backgroundColor: 'var(--accent-success-soft)',
+                                color: 'var(--accent-success)',
+                              }}
+                              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold"
+                            >
+                              <RefreshCw className="h-2.5 w-2.5" />
+                              Refill {med.refillReceipt.id} · {med.refillReceipt.transportLabel}
                             </span>
                           )}
                           {med.isPrn && (
@@ -443,6 +540,39 @@ export const EhrWorkspace: React.FC = () => {
                         </div>
 
                         <div className="text-xs text-[var(--text-secondary)]">{med.frequency}</div>
+
+                        {/* Secondary eMAR Governance & Pharmacy Refill Actions */}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => requestMedicationRefill(resident.id, med.id)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[10.5px] font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+                            title={`Dispatch refill via ${activeTransportMeta.label}`}
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Request Refill ({activeTransportMeta.label.split(' ')[0]})
+                          </button>
+
+                          {activeRole.isLicensedClinician && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOverrideMed(med);
+                                setOverrideClass(
+                                  med.isControlled ? 'Non-Controlled' : 'C-V'
+                                );
+                                setOverrideRationale('');
+                                setOverrideWitnessPin('');
+                                setOverrideExpiresAt('');
+                                setOverrideError(null);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[10.5px] font-medium text-[var(--accent-warm)] transition hover:border-[var(--accent-warm)] cursor-pointer"
+                            >
+                              <Scale className="h-3 w-3" />
+                              Override Controlled Status
+                            </button>
+                          )}
+                        </div>
 
                         {med.holdRule && (
                           <div
@@ -932,15 +1062,19 @@ export const EhrWorkspace: React.FC = () => {
                 const dueMed =
                   resident.medications.find((m) => m.status === 'due-now') ??
                   resident.medications[0];
-                openTicketModal({
-                  defaultModule: 'pharmacy',
-                  linkedResidentId: resident.id,
-                  linkedRoom: resident.room,
-                  linkedMedName: dueMed?.name,
-                  prefillTitle: dueMed
-                    ? `Pharmacy clarification: ${dueMed.name} (${resident.id})`
-                    : `Pharmacy request (${resident.id})`,
-                });
+                if (featureFlags.ENABLE_PHARMACY) {
+                  openTicketModal({
+                    defaultModule: 'pharmacy',
+                    linkedResidentId: resident.id,
+                    linkedRoom: resident.room,
+                    linkedMedName: dueMed?.name,
+                    prefillTitle: dueMed
+                      ? `Pharmacy clarification: ${dueMed.name} (${resident.id})`
+                      : `Pharmacy request (${resident.id})`,
+                  });
+                } else if (dueMed) {
+                  requestMedicationRefill(resident.id, dueMed.id);
+                }
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-warm)] cursor-pointer"
             >
@@ -948,7 +1082,7 @@ export const EhrWorkspace: React.FC = () => {
                 F4
               </span>
               <Flag className="h-3.5 w-3.5 text-[var(--accent-warm)]" />
-              {t.ehr.f4FlagPharmacy}
+              {featureFlags.ENABLE_PHARMACY ? t.ehr.f4FlagPharmacy : 'Send Refill'}
             </button>
           </div>
         </div>
@@ -1220,6 +1354,293 @@ export const EhrWorkspace: React.FC = () => {
                   className="rounded-lg px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
                 >
                   Save Vitals
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Dual-Witness Controlled-Schedule Override (POST /api/v1/emar/controlled-override) */}
+      {overrideMed && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onClick={() => setOverrideMed(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setOverrideError(null);
+
+              const fullReason = overrideRationale.trim()
+                ? `${overrideReasonCode} — ${overrideRationale.trim()}`
+                : overrideReasonCode;
+
+              if (!fullReason.trim()) {
+                setOverrideError({
+                  status: 422,
+                  detail: 'Mandatory clinical_reason is required for controlled schedule overrides.',
+                });
+                return;
+              }
+              if (!overrideWitnessId || overrideWitnessId === activeStaff.id) {
+                setOverrideError({
+                  status: 403,
+                  detail:
+                    'Clinician cannot witness their own controlled schedule override (Segregation of Duties).',
+                });
+                return;
+              }
+              if (!overrideWitnessPin.trim()) {
+                setOverrideError({
+                  status: 401,
+                  detail: 'Witness shift PIN (witness_pin) is required for cryptographic verification.',
+                });
+                return;
+              }
+
+              setOverrideSubmitting(true);
+              try {
+                await submitControlledOverride(resident.id, overrideMed.id, {
+                  override_schedule: overrideClass,
+                  clinical_reason: fullReason,
+                  witness_id: overrideWitnessId,
+                  witness_pin: overrideWitnessPin.trim(),
+                  expires_at: overrideExpiresAt
+                    ? new Date(overrideExpiresAt).toISOString()
+                    : null,
+                });
+                setOverrideMed(null);
+              } catch (err) {
+                if (err instanceof SymphonyApiError) {
+                  setOverrideError({ status: err.status, detail: err.detail });
+                } else {
+                  setOverrideError({
+                    status: 500,
+                    detail: err instanceof Error ? err.message : 'Controlled override failed.',
+                  });
+                }
+              } finally {
+                setOverrideSubmitting(false);
+              }
+            }}
+            className="w-full max-w-lg rounded-2xl border border-[var(--accent-warm)]/50 bg-[var(--bg-card)] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 text-[var(--accent-warm)]">
+                  <Scale className="h-4 w-4" />
+                  <h3 className="text-sm font-semibold">
+                    Dual-Witness Controlled-Schedule Override ({activeStateRulebook.stateCode})
+                  </h3>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  <strong>{overrideMed.name}</strong> · RxCUI{' '}
+                  <code className="font-mono text-[var(--accent-primary)]">
+                    {overrideMed.rxcui ?? overrideMed.id}
+                  </code>{' '}
+                  · Current:{' '}
+                  <code className="font-mono">
+                    {overrideMed.controlledSchedule ?? 'Legend'}
+                  </code>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOverrideMed(null)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Structured Inline Alert for 401 / 403 / 404 / 409 API Responses */}
+            {overrideError && (
+              <div
+                style={{
+                  backgroundColor: 'var(--accent-danger-soft)',
+                  color: 'var(--accent-danger)',
+                  borderColor: 'color-mix(in srgb, var(--accent-danger) 45%, transparent)',
+                }}
+                role="alert"
+                className="rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2.5"
+              >
+                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-mono text-[10.5px] font-bold uppercase">
+                    HTTP {overrideError.status} ·{' '}
+                    {overrideError.status === 401
+                      ? 'Invalid Witness Shift PIN'
+                      : overrideError.status === 403
+                        ? 'SOX Segregation of Duties / RBAC Denied'
+                        : overrideError.status === 404
+                          ? 'Formulary Mismatch'
+                          : overrideError.status === 409
+                            ? 'Duplicate Active Override'
+                            : 'Validation Error'}
+                  </div>
+                  <div className="mt-0.5 leading-snug">{overrideError.detail}</div>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  override_schedule ({activeStateRulebook.stateName})
+                </label>
+                <select
+                  required
+                  value={overrideClass}
+                  onChange={(e) =>
+                    setOverrideClass(e.target.value as ControlledSchedule | 'Non-Controlled')
+                  }
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]"
+                >
+                  <option value="C-II">Controlled — Schedule II (C-II)</option>
+                  <option value="C-III">Controlled — Schedule III (C-III)</option>
+                  <option value="C-IV">Controlled — Schedule IV (C-IV)</option>
+                  <option value="C-V">Controlled — Schedule V (C-V)</option>
+                  <option value="Non-Controlled">
+                    Non-Controlled in {activeStateRulebook.stateName}
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  Same-Facility Clinical Witness (SoD)
+                </label>
+                <select
+                  required
+                  value={overrideWitnessId}
+                  onChange={(e) => {
+                    setOverrideWitnessId(e.target.value);
+                    setOverrideError(null);
+                  }}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                >
+                  {eligibleWitnesses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.id})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label
+                    htmlFor="override-witness-pin"
+                    className="block text-xs font-medium text-[var(--text-secondary)]"
+                  >
+                    Witness Shift PIN (witness_pin)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const w = eligibleWitnesses.find((s) => s.id === overrideWitnessId);
+                      setOverrideWitnessPin(w?.pinCode ?? '123456');
+                      setOverrideError(null);
+                    }}
+                    className="font-mono text-[10px] text-[var(--accent-warm)] hover:underline cursor-pointer"
+                  >
+                    Fill demo PIN
+                  </button>
+                </div>
+                <input
+                  id="override-witness-pin"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  required
+                  maxLength={8}
+                  value={overrideWitnessPin}
+                  onChange={(e) => {
+                    setOverrideWitnessPin(e.target.value);
+                    setOverrideError(null);
+                  }}
+                  placeholder="••••••"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs tracking-[0.25em] text-[var(--text-primary)] focus:border-[var(--accent-warm)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="override-expires-at"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  expires_at (Optional)
+                </label>
+                <input
+                  id="override-expires-at"
+                  type="datetime-local"
+                  value={overrideExpiresAt}
+                  onChange={(e) => setOverrideExpiresAt(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                Mandatory clinical_reason
+              </label>
+              <select
+                value={overrideReasonCode}
+                onChange={(e) => setOverrideReasonCode(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+              >
+                <option value="State Board of Pharmacy emergency schedule update ahead of rulebook sync">
+                  State Board of Pharmacy emergency schedule update ahead of rulebook sync
+                </option>
+                <option value="State PDMP / Gabapentin LTC narcotic shift-count mandate">
+                  State PDMP / Gabapentin LTC narcotic shift-count mandate
+                </option>
+                <option value="Facility Medical Director diversion-prevention elevation">
+                  Facility Medical Director diversion-prevention elevation
+                </option>
+                <option value="Confirmed non-controlled status per State Pharmacy Consultant">
+                  Confirmed non-controlled status per State Pharmacy Consultant
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                Clinical Rationale Details (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={overrideRationale}
+                onChange={(e) => setOverrideRationale(e.target.value)}
+                placeholder="Reference state circular, pharmacy consultant directive, or clinical justification..."
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                POST /api/v1/emar/controlled-override · SoD Active
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOverrideMed(null)}
+                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={overrideSubmitting}
+                  style={{ backgroundColor: 'var(--accent-warm)' }}
+                  className="rounded-lg px-4 py-1.5 text-xs font-semibold text-slate-950 hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                >
+                  {overrideSubmitting ? 'Verifying Witness PIN...' : 'Verify PIN & Sign Override'}
                 </button>
               </div>
             </div>

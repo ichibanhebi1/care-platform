@@ -59,8 +59,12 @@ export const INITIAL_RESIDENTS: Resident[] = [
   {
     id: 'SYNTH-0001',
     displayName: 'Resident SYNTH-0001 (A. Mercer)',
-    room: 'AL-204',
+    building: 'Main Sanctuary Pavilion',
     wing: 'Maple Wing',
+    floor: 'Floor 2 · Maple AL',
+    nursingStation: 'Station 2A · Maple Med Cart',
+    floorStationId: 'FS-WB-2',
+    room: 'AL-204',
     careLevel: 'AL',
     age: 82,
     codeStatus: 'Full Code',
@@ -87,6 +91,7 @@ export const INITIAL_RESIDENTS: Resident[] = [
     medications: [
       {
         id: 'MED-101',
+        rxcui: '866924',
         name: 'Metoprolol Tartrate',
         dosage: '25 mg Tablet',
         route: 'PO',
@@ -102,6 +107,7 @@ export const INITIAL_RESIDENTS: Resident[] = [
       },
       {
         id: 'MED-102',
+        rxcui: '617310',
         name: 'Atorvastatin Calcium',
         dosage: '20 mg Tablet',
         route: 'PO',
@@ -180,8 +186,12 @@ export const INITIAL_RESIDENTS: Resident[] = [
   {
     id: 'SYNTH-0002',
     displayName: 'Resident SYNTH-0002 (E. Vance)',
-    room: 'IL-108',
+    building: 'Main Sanctuary Pavilion',
     wing: 'Birch Courtyard',
+    floor: 'Floor 1 · Birch IL',
+    nursingStation: 'Station 1A · Wellness Desk',
+    floorStationId: 'FS-WB-1',
+    room: 'IL-108',
     careLevel: 'IL',
     acuityOverride: 'AL',
     age: 76,
@@ -214,6 +224,7 @@ export const INITIAL_RESIDENTS: Resident[] = [
     medications: [
       {
         id: 'MED-201',
+        rxcui: '1364430',
         name: 'Apixaban',
         dosage: '5 mg Tablet',
         route: 'PO',
@@ -272,8 +283,12 @@ export const INITIAL_RESIDENTS: Resident[] = [
   {
     id: 'SYNTH-0003',
     displayName: 'Resident SYNTH-0003 (M. Holloway)',
-    room: 'SNF-402',
+    building: 'Main Sanctuary Pavilion',
     wing: 'Oak Clinical Pavilion',
+    floor: 'Floor 4 · Oak SNF',
+    nursingStation: 'Station 4A · Oak Clinical Cart',
+    floorStationId: 'FS-WB-4',
+    room: 'SNF-402',
     careLevel: 'SNF',
     age: 88,
     codeStatus: 'DNR / Limited',
@@ -299,6 +314,7 @@ export const INITIAL_RESIDENTS: Resident[] = [
     medications: [
       {
         id: 'MED-301',
+        rxcui: '854235',
         name: 'Enoxaparin Sodium',
         dosage: '40 mg/0.4 mL Prefilled Syringe',
         route: 'SubQ',
@@ -348,7 +364,7 @@ export const INITIAL_RESIDENTS: Resident[] = [
         type: 'handoff',
         title: 'Kno2 Hospital Transition Received',
         content:
-          'Inbound HL7 CDA/CCD received via Kno2 Direct from St. Jude Mercy Ortho. New Eliquis bridge order and PT mobility goals staged in core_ai.staging_queue awaiting RN sign-off.',
+          'Inbound HL7 CDA/CCD received via Kno2 Direct from St. Jude Mercy Ortho. New Ferrous Sulfate order and PT mobility goals staged in core_ai.staging_queue awaiting RN sign-off.',
         author: 'Hannah Lindqvist, RN',
         authorRole: 'RN',
         timestamp: '2026-12-12 07:50',
@@ -359,14 +375,18 @@ export const INITIAL_RESIDENTS: Resident[] = [
   {
     id: 'SYNTH-0004',
     displayName: 'Resident SYNTH-0004 (K. Osei)',
-    room: 'AL-211',
+    building: 'Main Sanctuary Pavilion',
     wing: 'Maple Wing',
+    floor: 'Floor 2 · Maple AL',
+    nursingStation: 'Station 2A · Maple Med Cart',
+    floorStationId: 'FS-WB-2',
+    room: 'AL-211',
     careLevel: 'AL',
     acuityOverride: 'MC',
     age: 84,
     codeStatus: 'DNR / Comfort',
     allergies: ['No Known Drug Allergies'],
-    primaryDiagnosis: 'Vascular Dementia · Sundowning Agitation',
+    primaryDiagnosis: 'Vascular Dementia · Peripheral Neuropathy',
     attendingProvider: 'Dr. L. Reyes, NP',
     monthlyRateUsd: 6450,
     chips: [
@@ -385,6 +405,18 @@ export const INITIAL_RESIDENTS: Resident[] = [
       recordedBy: 'Devon Alvarez, QMA',
     },
     medications: [
+      {
+        id: 'MED-403',
+        rxcui: '310431',
+        name: 'Gabapentin',
+        dosage: '300 mg Capsule',
+        route: 'PO',
+        frequency: 'TID (Neuropathy · State-Monitored)',
+        scheduledTime: '08:30',
+        status: 'due-now',
+        controlledCount: 42,
+        lastActionNote: 'Federal non-controlled; subject to state-specific PDMP / C-V rulebooks.',
+      },
       {
         id: 'MED-401',
         name: 'Donepezil HCl',
@@ -447,8 +479,12 @@ export const INITIAL_RESIDENTS: Resident[] = [
   {
     id: 'SYNTH-0005',
     displayName: 'Resident SYNTH-0005 (R. Chen-Miller)',
-    room: 'MC-305',
+    building: 'Main Sanctuary Pavilion',
     wing: 'Cedar Sanctuary',
+    floor: 'Floor 3 · Cedar MC',
+    nursingStation: 'Station 3A · Cedar Care Station',
+    floorStationId: 'FS-WB-3',
+    room: 'MC-305',
     careLevel: 'MC',
     age: 79,
     codeStatus: 'Full Code',
@@ -537,8 +573,12 @@ export const INITIAL_RESIDENTS: Resident[] = [
   {
     id: 'SYNTH-0006',
     displayName: 'Resident SYNTH-0006 (T. Kowalski)',
-    room: 'SNF-405',
+    building: 'Main Sanctuary Pavilion',
     wing: 'Oak Clinical Pavilion',
+    floor: 'Floor 4 · Oak SNF',
+    nursingStation: 'Station 4A · Oak Clinical Cart',
+    floorStationId: 'FS-WB-4',
+    room: 'SNF-405',
     careLevel: 'SNF',
     age: 81,
     codeStatus: 'Full Code',
@@ -563,6 +603,7 @@ export const INITIAL_RESIDENTS: Resident[] = [
     medications: [
       {
         id: 'MED-601',
+        rxcui: '1049621',
         name: 'Oxycodone HCl IR',
         dosage: '5 mg Tablet',
         route: 'PO',
@@ -573,7 +614,8 @@ export const INITIAL_RESIDENTS: Resident[] = [
         controlledSchedule: 'C-II',
         controlledCount: 28,
         isPrn: true,
-        lastActionNote: 'Requires C-II inventory verification & distinct licensed witness co-sign (SOX SoD).',
+        lastActionNote:
+          'Requires C-II inventory verification & distinct licensed witness co-sign (SOX SoD).',
       },
       {
         id: 'MED-602',

@@ -5,6 +5,8 @@ import {
   Clock,
   Coffee,
   Command,
+  Globe2,
+  Layers,
   Lock,
   LogOut,
   Pause,
@@ -67,11 +69,24 @@ export const TopWhisperBar: React.FC = () => {
     lyricVisualMode,
     setLyricVisualMode,
     lyricAmbientState,
+    portfolio,
+    communities,
+    activeCommunity,
+    setActiveCommunityId,
+    activeFloorStationId,
+    setActiveFloorStationId,
+    activeStateRulebook,
+    openAdminTab,
     t,
   } = useSymphony();
 
   const [openMenu, setOpenMenu] = useState<'facility' | 'clock' | 'user' | 'security' | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+
+  const isCorpUser = Boolean(
+    activeStaff.isCorporateAdmin || activeRole.permissions.canManageCorporatePortfolio
+  );
+  const activeStation = activeCommunity.floorStations.find((fs) => fs.id === activeFloorStationId);
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
@@ -112,74 +127,200 @@ export const TopWhisperBar: React.FC = () => {
     >
       {/* Left Cluster: Facility/Care-Level Switcher + Cmd+K Search */}
       <div className="flex items-center gap-1.5 min-w-0">
-        {/* Facility / Wing / Care-Level Switcher */}
+        {/* Facility / Corporate Portfolio / Floor / Care-Level Switcher */}
         <div className="relative min-w-0">
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'facility' ? null : 'facility')}
             className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1.5 text-left transition hover:border-[var(--border-strong)] cursor-pointer"
           >
-            <Building2 className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
+            {isCorpUser ? (
+              <Globe2 className="h-4 w-4 text-[var(--accent-warm)] shrink-0" />
+            ) : (
+              <Building2 className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
+            )}
             <div className="hidden xl:flex items-center gap-1.5 text-xs">
-              <span className="font-semibold text-[var(--text-primary)]">Willowbrook Community</span>
+              {isCorpUser && (
+                <>
+                  <span className="font-mono text-[10.5px] font-semibold text-[var(--accent-warm)]">
+                    Welltower
+                  </span>
+                  <span className="text-[var(--text-muted)]">›</span>
+                </>
+              )}
+              <span className="font-semibold text-[var(--text-primary)]">
+                {activeCommunity.name} ({activeCommunity.stateCode})
+              </span>
               <span className="text-[var(--text-muted)]">—</span>
-              <span className="font-medium text-[var(--accent-primary)]">{currentPreset.label}</span>
+              <span className="font-medium text-[var(--accent-primary)]">
+                {activeStation ? activeStation.floor : currentPreset.label}
+              </span>
             </div>
             <span className="hidden md:inline xl:hidden text-xs font-semibold text-[var(--accent-primary)]">
-              Willowbrook · {careLevel}
+              {activeCommunity.name.split(' ')[0]} ({activeCommunity.stateCode}) ·{' '}
+              {activeStation ? activeStation.careLevelTag : careLevel}
             </span>
             <span className="md:hidden text-xs font-semibold text-[var(--accent-primary)]">
-              {careLevel}
+              {activeCommunity.stateCode} · {careLevel}
             </span>
             <ChevronDown className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
           </button>
 
           {openMenu === 'facility' && (
-            <div className="absolute left-0 mt-2 w-80 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2 shadow-2xl">
-              <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Care-Level Preset · Live HUD Density
-              </div>
-              {(['IL', 'AL', 'MC', 'SNF'] as CareLevel[]).map((lvl) => {
-                const preset = CARE_LEVEL_PRESETS[lvl];
-                const isActive = lvl === careLevel;
-                return (
+            <div className="absolute left-0 mt-2 w-96 max-h-[80vh] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2.5 shadow-2xl space-y-3">
+              {/* Corporate Portfolio Community Switcher (Corporate Admin only) */}
+              {isCorpUser && (
+                <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2.5">
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-warm)]">
+                      {portfolio.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        openAdminTab('corporate');
+                      }}
+                      className="text-[10px] font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                    >
+                      Corporate Templates →
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    {communities.map((c) => {
+                      const isCurr = c.id === activeCommunity.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveCommunityId(c.id);
+                            setOpenMenu(null);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
+                            isCurr
+                              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                              : 'border-transparent hover:bg-[var(--bg-subtle)]'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-semibold text-[var(--text-primary)]">
+                              {c.name}{' '}
+                              <span className="font-mono text-[10px] text-[var(--accent-warm)]">
+                                ({c.stateCode})
+                              </span>
+                            </div>
+                            <div className="text-[10.5px] text-[var(--text-secondary)]">
+                              {c.city}, {c.stateCode} · {c.residentCount} residents · {c.careMixSummary}
+                            </div>
+                          </div>
+                          {!c.modules.billingAcuity && (
+                            <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-muted)]">
+                              EHR/Rx
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Spatial Floor / Nursing Station Filter */}
+              <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2.5">
+                <div className="flex items-center justify-between px-1.5">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <Layers className="h-3 w-3" />
+                    Floor / Nursing Station Scope
+                  </span>
+                  <span className="font-mono text-[10px] text-[var(--accent-success)]">
+                    {activeStateRulebook.ruleVersion}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-1">
                   <button
-                    key={lvl}
                     type="button"
                     onClick={() => {
-                      setCareLevel(lvl);
+                      setActiveFloorStationId('all');
                       setOpenMenu(null);
                     }}
-                    className={`mt-1 flex w-full flex-col rounded-lg border p-2.5 text-left transition cursor-pointer ${
-                      isActive
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
-                        : 'border-transparent hover:bg-[var(--bg-subtle)]'
+                    className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs cursor-pointer ${
+                      activeFloorStationId === 'all'
+                        ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
+                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[var(--text-primary)]">
-                        {preset.label}
-                      </span>
-                      <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] tabular-nums">
-                        {preset.wingName} · {preset.residentCount}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                      {preset.clinicalFocusNote}
-                    </p>
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {preset.visibleHighlights.map((h) => (
-                        <span
-                          key={h}
-                          className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
-                        >
-                          {h}
-                        </span>
-                      ))}
-                    </div>
+                    <span>All Floors &amp; Nursing Stations</span>
+                    <span className="font-mono text-[10px] opacity-75">
+                      {activeStaff.floorStationIds.length > 0 ? 'Staff-Scoped' : 'Campus'}
+                    </span>
                   </button>
-                );
-              })}
+                  {activeCommunity.floorStations.map((fs) => (
+                    <button
+                      key={fs.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveFloorStationId(fs.id);
+                        setCareLevel(fs.careLevelTag);
+                        setOpenMenu(null);
+                      }}
+                      className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs cursor-pointer ${
+                        activeFloorStationId === fs.id
+                          ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      <div>
+                        <div>{fs.floor}</div>
+                        <div className="text-[10px] text-[var(--text-muted)]">
+                          {fs.building} › {fs.nursingStation}
+                        </div>
+                      </div>
+                      <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px]">
+                        {fs.careLevelTag}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Care-Level Presets */}
+              <div>
+                <div className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Care-Level Preset · Live HUD Density
+                </div>
+                {(['IL', 'AL', 'MC', 'SNF'] as CareLevel[]).map((lvl) => {
+                  const preset = CARE_LEVEL_PRESETS[lvl];
+                  const isActive = lvl === careLevel;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => {
+                        setCareLevel(lvl);
+                        setOpenMenu(null);
+                      }}
+                      className={`mt-1 flex w-full flex-col rounded-lg border p-2 text-left transition cursor-pointer ${
+                        isActive
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                          : 'border-transparent hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          {preset.label}
+                        </span>
+                        <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] tabular-nums">
+                          {preset.wingName} · {preset.residentCount}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                        {preset.clinicalFocusNote}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

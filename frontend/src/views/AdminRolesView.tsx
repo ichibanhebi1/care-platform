@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Building2,
   Check,
   Cpu,
   Eye,
   Fingerprint,
+  Layers,
   Lock,
   Palette,
   Plus,
@@ -23,7 +25,16 @@ import {
   type ComplianceTrustTier,
 } from '../data/byoai';
 import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../data/themes';
-import type { EhrSubTab, RoleDefinition, RolePermissions, WorkspaceId } from '../types';
+import type {
+  EhrSubTab,
+  LockScreenRosterScope,
+  RoleDefinition,
+  RolePermissions,
+  StaffDepartment,
+  WorkspaceId,
+} from '../types';
+import { CorporateAndStateTab } from './admin/CorporateAndStateTab';
+import { ModulesAndPharmacyTab } from './admin/ModulesAndPharmacyTab';
 
 const WORKSPACE_LABELS: Array<{ id: WorkspaceId; label: string }> = [
   { id: 'today', label: 'Today Hub' },
@@ -44,7 +55,10 @@ const EHR_TAB_LABELS: Array<{ id: EhrSubTab; label: string }> = [
 ];
 
 const CAPABILITY_LABELS: Array<{
-  key: keyof Omit<RolePermissions, 'workspaces' | 'ehrTabs'>;
+  key: keyof Omit<
+    RolePermissions,
+    'workspaces' | 'ehrTabs' | 'lockScreenRosterScope' | 'canManageCorporatePortfolio'
+  >;
   label: string;
   desc: string;
 }> = [
@@ -115,6 +129,7 @@ function emptyPermissions(): RolePermissions {
       vitals: false,
       notes: false,
     },
+    lockScreenRosterScope: 'department_only',
     canAdministerMeds: false,
     canCosignControlled: false,
     canApproveAiStaging: false,
@@ -134,10 +149,12 @@ export const AdminRolesView: React.FC = () => {
     activeStaff,
     createStaffAccount,
     updateStaffRole,
+    updateStaffFloorScope,
     saveRoleDefinition,
     signInAsStaff,
     adminActiveTab,
     setAdminActiveTab,
+    activeCommunity,
     themes,
     activeTheme,
     previewTheme,
@@ -159,8 +176,10 @@ export const AdminRolesView: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newCredential, setNewCredential] = useState('');
-  const [newWing, setNewWing] = useState('Maple Wing (AL)');
-  const [newRoleId, setNewRoleId] = useState(roles[1]?.id ?? roles[0].id);
+  const [newWing, setNewWing] = useState('All Floors');
+  const [newRoleId, setNewRoleId] = useState(roles[2]?.id ?? roles[0].id);
+  const [newDepartment, setNewDepartment] = useState<StaffDepartment>('clinical');
+  const [newFloorScopeId, setNewFloorScopeId] = useState<string>('all');
   const [newPasskey, setNewPasskey] = useState(true);
 
   // AI Theme Studio state
@@ -247,7 +266,12 @@ export const AdminRolesView: React.FC = () => {
     }));
   };
 
-  const toggleCapability = (key: keyof Omit<RolePermissions, 'workspaces' | 'ehrTabs'>) => {
+  const toggleCapability = (
+    key: keyof Omit<
+      RolePermissions,
+      'workspaces' | 'ehrTabs' | 'lockScreenRosterScope' | 'canManageCorporatePortfolio'
+    >
+  ) => {
     if (!canEditRoles) return;
     setDraftRole((prev) => {
       const nextVal = !prev.permissions[key];
@@ -286,7 +310,13 @@ export const AdminRolesView: React.FC = () => {
       email: newEmail.trim(),
       credential: newCredential.trim() || 'Delegated Staff Member',
       roleId: newRoleId,
-      wingAssignment: newWing,
+      department: newDepartment,
+      assignedCommunityId: activeCommunity.id,
+      floorStationIds: newFloorScopeId === 'all' ? [] : [newFloorScopeId],
+      wingAssignment:
+        newFloorScopeId === 'all'
+          ? newWing
+          : activeCommunity.floorStations.find((f) => f.id === newFloorScopeId)?.floor ?? newWing,
       passkeyEnrolled: newPasskey,
       pinCode: String(Math.floor(100000 + Math.random() * 900000)),
       avatarInitials: initials || 'ST',
@@ -328,7 +358,9 @@ export const AdminRolesView: React.FC = () => {
             [
               { id: 'roles', label: `Role Matrix (${roles.length})`, icon: ShieldCheck },
               { id: 'staff', label: `Staff (${staffAccounts.length})`, icon: Users },
-              { id: 'appearance', label: 'Appearance & AI Theme Studio', icon: Palette },
+              { id: 'corporate', label: 'Corporate & Community Setup', icon: Building2 },
+              { id: 'modules', label: 'Facility Modules & Integrations', icon: Layers },
+              { id: 'appearance', label: 'AI Theme Studio', icon: Palette },
               { id: 'byoai', label: 'BYOAI & Privacy Airlock', icon: Cpu },
             ] as const
           ).map((item) => {
@@ -594,6 +626,81 @@ export const AdminRolesView: React.FC = () => {
               </div>
             </div>
 
+            {/* Matrix Section D: Lock Screen Roster Scope (Zero-Leak / RBAC-Scoped) */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-warm)]">
+                    4. Locked Terminal Roster Scope (lock_screen.roster_scope)
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Controls which staff tiles remain visible on the right panel when this role
+                    locks a workstation via Alt+L. Signed-out terminals always hide all staff.
+                  </p>
+                </div>
+                <span className="rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--accent-primary)]">
+                  {draftRole.permissions.lockScreenRosterScope}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {(
+                  [
+                    {
+                      id: 'all_staff',
+                      title: 'all_staff',
+                      desc: 'All active shift staff (Exec / Admin)',
+                    },
+                    {
+                      id: 'clinical_peers',
+                      title: 'clinical_peers',
+                      desc: 'Clinical & eMAR peers only (RN / QMA / CNA)',
+                    },
+                    {
+                      id: 'department_only',
+                      title: 'department_only',
+                      desc: 'Same department only (Prop / Bill / Rx)',
+                    },
+                    {
+                      id: 'self_only',
+                      title: 'self_only',
+                      desc: 'Own tile only (External Vendor / Repair)',
+                    },
+                  ] as Array<{ id: LockScreenRosterScope; title: string; desc: string }>
+                ).map((opt) => {
+                  const active = draftRole.permissions.lockScreenRosterScope === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={!canEditRoles}
+                      onClick={() =>
+                        setDraftRole((prev) => ({
+                          ...prev,
+                          permissions: {
+                            ...prev.permissions,
+                            lockScreenRosterScope: opt.id,
+                          },
+                        }))
+                      }
+                      className={`rounded-xl border p-2.5 text-left transition cursor-pointer disabled:cursor-default ${
+                        active
+                          ? 'border-[var(--accent-warm)] bg-[var(--accent-warm-soft)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <div className="font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                        {opt.title}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[var(--text-secondary)] leading-snug">
+                        {opt.desc}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {canEditRoles && (
               <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4">
                 <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
@@ -703,14 +810,40 @@ export const AdminRolesView: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                    Wing Assignment
+                    Department (for Roster Scope)
                   </label>
-                  <input
-                    type="text"
-                    value={newWing}
-                    onChange={(e) => setNewWing(e.target.value)}
+                  <select
+                    value={newDepartment}
+                    onChange={(e) => setNewDepartment(e.target.value as StaffDepartment)}
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                  />
+                  >
+                    <option value="clinical">Clinical / Nursing</option>
+                    <option value="property">Property / Maintenance</option>
+                    <option value="billing">Billing / Finance</option>
+                    <option value="pharmacy">Pharmacy</option>
+                    <option value="executive">Executive / Admin</option>
+                    <option value="vendor">External Field Vendor</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Floor / Nursing Station Scope
+                  </label>
+                  <select
+                    value={newFloorScopeId}
+                    onChange={(e) => {
+                      setNewFloorScopeId(e.target.value);
+                      if (e.target.value === 'all') setNewWing('All Floors');
+                    }}
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="all">All Floors &amp; Stations</option>
+                    {activeCommunity.floorStations.map((fs) => (
+                      <option key={fs.id} value={fs.id}>
+                        {fs.floor} · {fs.nursingStation}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div className="flex items-end pb-1">
                   <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
@@ -748,7 +881,7 @@ export const AdminRolesView: React.FC = () => {
               <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <tr>
                   <th className="px-4 py-3">Staff Member</th>
-                  <th className="px-4 py-3">Wing</th>
+                  <th className="px-4 py-3">Floor / Station Scope</th>
                   <th className="px-4 py-3">Assigned Role</th>
                   <th className="px-4 py-3">MFA Posture</th>
                   <th className="px-4 py-3 text-right">Preview Session</th>
@@ -784,13 +917,30 @@ export const AdminRolesView: React.FC = () => {
                               )}
                             </div>
                             <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                              {s.id} · {s.email}
+                              {s.id} · {s.department} · {s.email}
                             </div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-[var(--text-secondary)]">
-                        {s.wingAssignment}
+                      <td className="px-4 py-3">
+                        <select
+                          disabled={!canEditUsers}
+                          value={s.floorStationIds[0] ?? 'all'}
+                          onChange={(e) =>
+                            updateStaffFloorScope(
+                              s.id,
+                              e.target.value === 'all' ? [] : [e.target.value]
+                            )
+                          }
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)] disabled:opacity-60"
+                        >
+                          <option value="all">All Floors</option>
+                          {activeCommunity.floorStations.map((fs) => (
+                            <option key={fs.id} value={fs.id}>
+                              {fs.floor}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td className="px-4 py-3">
                         <select
@@ -837,7 +987,13 @@ export const AdminRolesView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: Appearance & AI Theme Studio */}
+      {/* TAB 3: Corporate & Community Setup (State Rulebooks & Watchdog) */}
+      {adminActiveTab === 'corporate' && <CorporateAndStateTab />}
+
+      {/* TAB 4: Facility Modules & Integrations (Licensing & Pharmacy Refill Routing) */}
+      {adminActiveTab === 'modules' && <ModulesAndPharmacyTab />}
+
+      {/* TAB 5: Appearance & AI Theme Studio */}
       {adminActiveTab === 'appearance' && (
         <div className="space-y-5">
           {/* Built-in & Facility Custom Theme Library */}

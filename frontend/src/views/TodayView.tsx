@@ -21,12 +21,15 @@ export const TodayView: React.FC = () => {
     activeStaff,
     activeRole,
     careLevel,
-    residents,
+    scopedResidents,
     triageItems,
     openResidentChart,
     openStagingItem,
     setActiveWorkspace,
     featureFlags,
+    activeCommunity,
+    activeFloorStationId,
+    activeStateRulebook,
     locale,
     use24hClock,
     t,
@@ -36,18 +39,32 @@ export const TodayView: React.FC = () => {
   const preset = CARE_LEVEL_PRESETS[careLevel];
 
   const activeTriage = useMemo(
-    () => triageItems.filter((item) => !item.resolved),
-    [triageItems]
+    () =>
+      triageItems.filter((item) => {
+        if (item.resolved) return false;
+        if (item.category === 'billing-acuity' && !featureFlags.ENABLE_BILLING) return false;
+        if (
+          (item.category === 'vitals-hold' || item.category === 'kno2-ccd' || item.category === 'wearable') &&
+          !featureFlags.ENABLE_EHR
+        )
+          return false;
+        return true;
+      }),
+    [triageItems, featureFlags.ENABLE_BILLING, featureFlags.ENABLE_EHR]
   );
 
   const visibleResidents = useMemo(() => {
     if (wingFilter === 'preset') {
-      return residents.filter(
+      return scopedResidents.filter(
         (r) => r.careLevel === careLevel || r.acuityOverride === careLevel
       );
     }
-    return residents;
-  }, [residents, wingFilter, careLevel]);
+    return scopedResidents;
+  }, [scopedResidents, wingFilter, careLevel]);
+
+  const activeStationObj = activeCommunity.floorStations.find(
+    (fs) => fs.id === activeFloorStationId
+  );
 
   const groupedMedPass = useMemo(() => {
     const dueNow: Resident[] = [];
@@ -224,12 +241,20 @@ export const TodayView: React.FC = () => {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-widest text-[var(--text-secondary)]">
+          <div className="inline-flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-widest text-[var(--text-secondary)]">
             <span
               style={{ backgroundColor: 'var(--accent-success)' }}
               className="h-1.5 w-1.5 rounded-full"
             />
-            {t.today.hubEyebrow} · {preset.label}
+            {t.today.hubEyebrow} · {activeCommunity.name} ({activeCommunity.stateCode}) ·{' '}
+            {activeStationObj
+              ? activeStationObj.floor
+              : activeStaff.floorStationIds.length > 0
+                ? activeStaff.wingAssignment
+                : 'All Floors'}
+            <span className="rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-primary)]">
+              {activeStateRulebook.ruleVersion}
+            </span>
           </div>
           <h1 className="mt-1 font-serif text-3xl text-[var(--text-primary)] tracking-tight">
             {t.today.greeting}, {activeStaff.name.split(',')[0]}.
@@ -382,7 +407,7 @@ export const TodayView: React.FC = () => {
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              All Wings (6)
+              Scoped Roster ({scopedResidents.length})
             </button>
             <button
               type="button"

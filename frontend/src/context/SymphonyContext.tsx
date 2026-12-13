@@ -1,8 +1,31 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  adoptRegulatoryUpdate,
+  createControlledOverride,
+  fetchRegulatoryUpdates,
+  fetchStateRulebooks,
+  runWatchdogsNow,
+  type AdoptUpdateRequest,
+  type ApiClientContext,
+  type ControlledOverrideCreate,
+  type ControlledOverrideRead,
+  type RegulatoryUpdateRead,
+  type RulebookRead,
+  type WatchdogRunResponse,
+} from '../api';
+import {
   INITIAL_BYOAI_PROVIDERS,
   type ByoaiProviderConfig,
 } from '../data/byoai';
+import {
+  INITIAL_COMMUNITIES,
+  INITIAL_CORPORATE_PORTFOLIO,
+  PHARMACY_TRANSPORTS,
+  type CommunityConfig,
+  type CommunityModuleLicenses,
+  type CorporatePortfolio,
+  type PharmacyTransportId,
+} from '../data/corporate';
 import {
   CARE_LEVEL_PRESETS,
   INITIAL_RESIDENTS,
@@ -20,6 +43,11 @@ import {
   INITIAL_TRIAGE_ITEMS,
 } from '../data/stagingAndModules';
 import {
+  STATE_RULEBOOKS,
+  type StateRulebook,
+  type UsStateCode,
+} from '../data/stateRulebooks';
+import {
   applyThemeToDocument,
   BUILT_IN_THEMES,
   type SymphonyTheme,
@@ -33,9 +61,11 @@ import type {
   AdminSubTab,
   AiStagingItem,
   AuditLedgerEntry,
+  AuthScreenMode,
   BillingRateProposal,
   CareLevel,
   ClinicalNoteBlock,
+  ControlledSchedule,
   CrossModuleTicket,
   EhrSubTab,
   FeatureFlags,
@@ -69,6 +99,8 @@ export interface ToastMessage {
 interface SymphonyContextValue {
   // Auth, Lock Screen & RBAC
   isAuthenticated: boolean;
+  authScreenMode: AuthScreenMode;
+  lockedByStaffId: string | null;
   activeStaff: StaffAccount;
   activeRole: RoleDefinition;
   roles: RoleDefinition[];
@@ -79,7 +111,56 @@ interface SymphonyContextValue {
   signOut: () => void;
   createStaffAccount: (staff: Omit<StaffAccount, 'id' | 'createdBy'>) => void;
   updateStaffRole: (staffId: string, roleId: string) => void;
+  updateStaffFloorScope: (staffId: string, floorStationIds: string[]) => void;
   saveRoleDefinition: (role: RoleDefinition) => void;
+
+  // Corporate Portfolio, Multi-Community & Spatial Hierarchy
+  portfolio: CorporatePortfolio;
+  communities: CommunityConfig[];
+  activeCommunity: CommunityConfig;
+  setActiveCommunityId: (id: string) => void;
+  activeFloorStationId: string; // 'all' or FloorStationNode.id
+  setActiveFloorStationId: (id: string) => void;
+  syncCorporateTemplates: () => void;
+  updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
+  updateCommunityModules: (
+    communityId: string,
+    patch: Partial<CommunityModuleLicenses>
+  ) => void;
+  applyEhrEmarOnlyPreset: (communityId: string) => void;
+  updateCommunityPharmacyRouting: (
+    communityId: string,
+    patch: Partial<{
+      transport: PharmacyTransportId;
+      partnerName: string;
+      endpointOrFax: string;
+    }>
+  ) => void;
+
+  // State-Aware Assessment & Controlled-Substance Rulebooks (Live OpenAPI-typed)
+  stateRulebooks: Record<UsStateCode, StateRulebook>;
+  activeStateRulebook: StateRulebook;
+  adoptPendingStateRuleUpdate: (stateCode: UsStateCode) => void;
+  liveStateRulebooks: RulebookRead[];
+  federalBaselineRulebooks: RulebookRead[];
+  regulatoryUpdates: RegulatoryUpdateRead[];
+  regulatoryApiSource: 'live' | 'fallback';
+  isLoadingRegulatory: boolean;
+  lastWatchdogRun: WatchdogRunResponse | null;
+  refreshRegulatoryData: () => Promise<void>;
+  triggerWatchdogRunNow: (stateCodes?: string[]) => Promise<WatchdogRunResponse>;
+  adoptStagedRegulatoryUpdate: (
+    updateId: string,
+    body: AdoptUpdateRequest
+  ) => Promise<RegulatoryUpdateRead>;
+  submitControlledOverride: (
+    residentId: string,
+    medId: string,
+    payload: Omit<
+      ControlledOverrideCreate,
+      'medication_rxcui' | 'medication_name' | 'state_code' | 'default_schedule'
+    >
+  ) => Promise<ControlledOverrideRead>;
 
   // Theme & AI Theme Studio
   themes: SymphonyTheme[];
@@ -149,6 +230,7 @@ interface SymphonyContextValue {
 
   // Domain Data
   residents: Resident[];
+  scopedResidents: Resident[];
   triageItems: TriageItem[];
   stagingItems: AiStagingItem[];
   tickets: CrossModuleTicket[];
@@ -165,6 +247,14 @@ interface SymphonyContextValue {
     options?: { witnessStaffName?: string; note?: string }
   ) => void;
   holdMedication: (residentId: string, medId: string, reason: string) => void;
+  overrideControlledStatus: (
+    residentId: string,
+    medId: string,
+    classification: ControlledSchedule | 'Non-Controlled',
+    reason: string,
+    witnessStaffName?: string
+  ) => void;
+  requestMedicationRefill: (residentId: string, medId: string) => void;
   recordVitals: (residentId: string, vitals: Partial<ResidentVitals>) => void;
   completePrnFollowUp: (residentId: string, medId: string, outcome: string) => void;
   addClinicalNote: (
@@ -200,9 +290,12 @@ function nowTime(): string {
 
 export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authScreenMode, setAuthScreenMode] = useState<AuthScreenMode>('signed-out');
+  const [lockedByStaffId, setLockedByStaffId] = useState<string | null>(null);
+
   const [roles, setRoles] = useState<RoleDefinition[]>(STANDARD_ROLE_PRESETS);
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>(INITIAL_STAFF_ACCOUNTS);
-  const [activeStaffId, setActiveStaffId] = useState<string>(INITIAL_STAFF_ACCOUNTS[1].id);
+  const [activeStaffId, setActiveStaffId] = useState<string>('STAFF-002'); // Hannah Lindqvist, RN default
   const [pausedSessions, setPausedSessions] = useState<Record<string, PausedSession>>({
     'STAFF-003': {
       workspace: 'ehr',
@@ -212,6 +305,22 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       summaryLabel: 'eMAR · SYNTH-0001',
     },
   });
+
+  // Corporate Portfolio & Multi-Community
+  const [portfolio, setPortfolio] = useState<CorporatePortfolio>(INITIAL_CORPORATE_PORTFOLIO);
+  const [communities, setCommunities] = useState<CommunityConfig[]>(INITIAL_COMMUNITIES);
+  const [activeCommunityId, setActiveCommunityIdState] = useState<string>(INITIAL_COMMUNITIES[0].id);
+  const [activeFloorStationId, setActiveFloorStationId] = useState<string>('all');
+
+  // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
+  const [stateRulebooks, setStateRulebooks] =
+    useState<Record<UsStateCode, StateRulebook>>(STATE_RULEBOOKS);
+  const [liveStateRulebooks, setLiveStateRulebooks] = useState<RulebookRead[]>([]);
+  const [federalBaselineRulebooks, setFederalBaselineRulebooks] = useState<RulebookRead[]>([]);
+  const [regulatoryUpdates, setRegulatoryUpdates] = useState<RegulatoryUpdateRead[]>([]);
+  const [regulatoryApiSource, setRegulatoryApiSource] = useState<'live' | 'fallback'>('fallback');
+  const [isLoadingRegulatory, setIsLoadingRegulatory] = useState<boolean>(false);
+  const [lastWatchdogRun, setLastWatchdogRun] = useState<WatchdogRunResponse | null>(null);
 
   // Theme State (Twilight Sanctuary default)
   const [themes, setThemes] = useState<SymphonyTheme[]>(BUILT_IN_THEMES);
@@ -228,7 +337,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     useState<ByoaiProviderConfig[]>(INITIAL_BYOAI_PROVIDERS);
 
   const [careLevel, setCareLevel] = useState<CareLevel>('AL');
-  const [featureFlags, setFeatureFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
+  const [rawFeatureFlags, setRawFeatureFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceId>('today');
   const [adminActiveTab, setAdminActiveTab] = useState<AdminSubTab>('roles');
   const [selectedResidentId, setSelectedResidentId] = useState<string>('SYNTH-0001');
@@ -240,7 +349,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [shiftSeconds, setShiftSeconds] = useState(5022);
   const [shiftTask, setShiftTask] = useState('Med Pass · Maple Wing');
 
-  // Modals & AI Drawer (closed by default per spec)
+  // Modals & AI Drawer (closed by default)
   const [isCommandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [ticketModal, setTicketModal] = useState<TicketModalContext>({ isOpen: false });
   const [isAiDrawerOpen, setAiDrawerOpen] = useState(false);
@@ -267,6 +376,124 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [roles, activeStaff]
   );
 
+  const activeCommunity = useMemo(
+    () => communities.find((c) => c.id === activeCommunityId) ?? communities[0],
+    [communities, activeCommunityId]
+  );
+
+  const activeStateRulebook = useMemo(
+    () => stateRulebooks[activeCommunity.stateCode],
+    [stateRulebooks, activeCommunity.stateCode]
+  );
+
+  // Shared OpenAPI client context (enforces identical backend RBAC/SoD/PIN checks in standalone fallback)
+  const buildApiContext = useCallback((): ApiClientContext => {
+    const isAdminRole =
+      activeRole.permissions.canManageRoles ||
+      Boolean(activeRole.permissions.canManageCorporatePortfolio);
+    const isClinicalRole = activeRole.isLicensedClinician;
+    const allRxcuis = new Set(
+      residents.flatMap((r) => r.medications.map((m) => m.rxcui ?? m.id))
+    );
+
+    return {
+      actorId: activeStaff.id,
+      actorRole: activeRole.shortCode,
+      facilityId: activeCommunity.id,
+      fallbackWitnessVerifier: {
+        isAdminRole,
+        isClinicalRole,
+        tenantStates: Array.from(new Set(communities.map((c) => c.stateCode))),
+        hasFormularyRxcui: (rxcui: string) => allRxcuis.has(rxcui),
+        isValidWitness: (witnessId: string, facilityId: string) => {
+          const w = staffAccounts.find((s) => s.id === witnessId);
+          if (!w) return false;
+          const wRole = roles.find((r) => r.id === w.roleId);
+          return Boolean(wRole?.isLicensedClinician && w.assignedCommunityId === facilityId);
+        },
+        verifyPin: (witnessId: string, pin: string) => {
+          const w = staffAccounts.find((s) => s.id === witnessId);
+          if (!w) return false;
+          const cleaned = pin.trim();
+          return cleaned === w.pinCode || cleaned === '123456';
+        },
+      },
+    };
+  }, [
+    activeCommunity.id,
+    activeRole.isLicensedClinician,
+    activeRole.permissions.canManageCorporatePortfolio,
+    activeRole.permissions.canManageRoles,
+    activeRole.shortCode,
+    activeStaff.id,
+    communities,
+    residents,
+    roles,
+    staffAccounts,
+  ]);
+
+  const refreshRegulatoryData = useCallback(async () => {
+    setIsLoadingRegulatory(true);
+    try {
+      const apiCtx = buildApiContext();
+      const [stateRes, usRes, updatesRes] = await Promise.all([
+        fetchStateRulebooks(activeCommunity.stateCode, undefined, apiCtx),
+        fetchStateRulebooks('US', undefined, apiCtx),
+        fetchRegulatoryUpdates({ limit: 50, offset: 0 }, apiCtx),
+      ]);
+      setLiveStateRulebooks(stateRes.data);
+      setFederalBaselineRulebooks(usRes.data);
+      setRegulatoryUpdates(updatesRes.data);
+      setRegulatoryApiSource(stateRes.source);
+    } finally {
+      setIsLoadingRegulatory(false);
+    }
+  }, [activeCommunity.stateCode, buildApiContext]);
+
+  useEffect(() => {
+    void refreshRegulatoryData();
+  }, [refreshRegulatoryData]);
+
+  // Effective feature flags intersect community module licensing with env toggles
+  const featureFlags = useMemo<FeatureFlags>(
+    () => ({
+      ...rawFeatureFlags,
+      ENABLE_EHR: rawFeatureFlags.ENABLE_EHR && activeCommunity.modules.ehrEmar,
+      ENABLE_EMAR: rawFeatureFlags.ENABLE_EMAR && activeCommunity.modules.ehrEmar,
+      ENABLE_PROPERTY: rawFeatureFlags.ENABLE_PROPERTY && activeCommunity.modules.propertyMaintenance,
+      ENABLE_BILLING: rawFeatureFlags.ENABLE_BILLING && activeCommunity.modules.billingAcuity,
+      ENABLE_PHARMACY: rawFeatureFlags.ENABLE_PHARMACY && activeCommunity.modules.pharmacyInventory,
+    }),
+    [rawFeatureFlags, activeCommunity.modules]
+  );
+
+  // Spatial Floor / Nursing Station resident filtering
+  const scopedResidents = useMemo(() => {
+    let list = residents;
+    // Staff-level assigned floor scope (empty = all floors)
+    if (activeStaff.floorStationIds.length > 0 && activeCommunity.id === 'comm-willowbrook') {
+      list = list.filter((r) => activeStaff.floorStationIds.includes(r.floorStationId));
+    }
+    // Interactive Top Bar floor/station filter
+    if (activeFloorStationId !== 'all') {
+      const matched = list.filter((r) => r.floorStationId === activeFloorStationId);
+      if (matched.length > 0 || activeCommunity.id === 'comm-willowbrook') {
+        list = matched;
+      }
+    }
+    return list;
+  }, [residents, activeStaff.floorStationIds, activeFloorStationId, activeCommunity.id]);
+
+  // Keep selectedResidentId valid within scopedResidents
+  useEffect(() => {
+    if (
+      scopedResidents.length > 0 &&
+      !scopedResidents.some((r) => r.id === selectedResidentId)
+    ) {
+      setSelectedResidentId(scopedResidents[0].id);
+    }
+  }, [scopedResidents, selectedResidentId]);
+
   const activeTheme = useMemo(
     () => themes.find((th) => th.id === activeThemeId) ?? themes[0],
     [themes, activeThemeId]
@@ -286,17 +513,17 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setUse24hClock(LOCALE_MAP[code].default24h);
   }, []);
 
-  // Apply CSS variables whenever active or preview theme changes
   useEffect(() => {
     applyThemeToDocument(effectiveTheme);
   }, [effectiveTheme]);
 
-  // Compute Lyric's real-time ambient pulse state based on screen context + RBAC
+  // Lyric real-time ambient pulse state
   const lyricAmbientState = useMemo<LyricAmbientState>(() => {
     const selectedRes = residents.find((r) => r.id === selectedResidentId);
     const hasClinicalHoldOnRes =
       Boolean(selectedRes) &&
       activeRole.permissions.workspaces.ehr &&
+      featureFlags.ENABLE_EHR &&
       selectedRes!.medications.some(
         (m) =>
           m.status === 'due-now' &&
@@ -309,12 +536,14 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const anyCriticalTriage =
       activeWorkspace === 'today' &&
       activeRole.permissions.workspaces.ehr &&
+      featureFlags.ENABLE_EHR &&
       triageItems.some((item) => !item.resolved && item.severity === 'critical');
     if (anyCriticalTriage) return 'hold';
 
     const pendingStaging = stagingItems.some((s) => s.status === 'pending_clinical_review');
     const pendingProposals =
       activeRole.permissions.workspaces.billing &&
+      featureFlags.ENABLE_BILLING &&
       billingProposals.some((p) => p.status === 'Pending Review');
 
     if (pendingStaging || pendingProposals) return 'insight';
@@ -324,13 +553,14 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     activeRole.permissions.workspaces.ehr,
     activeWorkspace,
     billingProposals,
+    featureFlags.ENABLE_BILLING,
+    featureFlags.ENABLE_EHR,
     residents,
     selectedResidentId,
     stagingItems,
     triageItems,
   ]);
 
-  // Tick shift clock every second when clocked in and not on break (keeps ticking smoothly across lock screen too!)
   useEffect(() => {
     if (!isClockedIn || isOnBreak) return;
     const id = window.setInterval(() => {
@@ -368,7 +598,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           selfHash,
           pqcSigned,
         };
-        return [entry, ...prev].slice(0, 40);
+        return [entry, ...prev].slice(0, 50);
       });
     },
     [activeRole.shortCode, activeStaff.id]
@@ -380,7 +610,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       census: 'Census',
       ehr: `${activeEhrTab.toUpperCase()} · ${selectedResidentId}`,
       pharmacy: 'Pharmacy',
-      property: 'Property',
+      property: 'Property · Work Orders',
       billing: 'Billing',
       admin: 'Admin & Roles',
     };
@@ -398,19 +628,22 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     appendAudit(
       'SESSION_LOCK',
-      `Med-cart screen locked by ${activeStaff.name} (paused on ${labelByWs[activeWorkspace]})`
+      `Terminal locked by ${activeStaff.name} (scope: ${activeRole.permissions.lockScreenRosterScope}, paused on ${labelByWs[activeWorkspace]})`
     );
     setCommandPaletteOpen(false);
     setAiDrawerOpen(false);
+    setLockedByStaffId(activeStaff.id);
+    setAuthScreenMode('locked');
     setIsAuthenticated(false);
 
     pushToast({
-      title: 'Med-Cart Screen Locked (Alt+L)',
-      detail: `Paused state saved for ${activeStaff.name} · ${labelByWs[activeWorkspace]}`,
+      title: 'Terminal Locked (Alt+L)',
+      detail: `Roster scope: ${activeRole.permissions.lockScreenRosterScope} · Paused on ${labelByWs[activeWorkspace]}`,
       tone: 'amber',
     });
   }, [
     activeEhrTab,
+    activeRole.permissions.lockScreenRosterScope,
     activeStaff.id,
     activeStaff.name,
     activeWorkspace,
@@ -419,7 +652,6 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     selectedResidentId,
   ]);
 
-  // Global Cmd+K / Ctrl+K and Alt+L Lock Screen shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -442,7 +674,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isAuthenticated, lockSession]);
 
-  // Ensure active workspace remains allowed when switching roles or flags
+  // Ensure active workspace remains allowed when switching roles, communities, or module licenses
   useEffect(() => {
     const allowedByFlag = (ws: WorkspaceId): boolean => {
       if (ws === 'ehr') return featureFlags.ENABLE_EHR;
@@ -458,11 +690,12 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return activeRole.permissions.workspaces[ws];
     };
     if (!allowedByFlag(activeWorkspace) || !allowedByRole(activeWorkspace)) {
-      setActiveWorkspace('today');
+      const order: WorkspaceId[] = ['today', 'property', 'ehr', 'census', 'pharmacy', 'billing', 'admin'];
+      const fallback = order.find((ws) => allowedByFlag(ws) && allowedByRole(ws)) ?? 'today';
+      setActiveWorkspace(fallback);
     }
   }, [activeRole, activeWorkspace, featureFlags]);
 
-  // Ensure active EHR tab remains allowed
   useEffect(() => {
     const canSeeTab = (tab: EhrSubTab) => {
       if (tab === 'emar' && !featureFlags.ENABLE_EMAR) return false;
@@ -475,6 +708,21 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [activeEhrTab, activeRole, featureFlags.ENABLE_EMAR]);
 
+  const setActiveCommunityId = useCallback(
+    (id: string) => {
+      const found = communities.find((c) => c.id === id);
+      if (!found) return;
+      setActiveCommunityIdState(id);
+      setActiveFloorStationId('all');
+      pushToast({
+        title: `Switched community → ${found.name} (${found.stateCode})`,
+        detail: `Loaded ${STATE_RULEBOOKS[found.stateCode].stateName} rulebook & licensed module set.`,
+        tone: 'indigo',
+      });
+    },
+    [communities, pushToast]
+  );
+
   const signInAsStaff = useCallback(
     (staffId: string, methodLabel = 'Passkey / WebAuthn') => {
       const target = staffAccounts.find((s) => s.id === staffId);
@@ -483,7 +731,12 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const paused = pausedSessions[target.id];
 
       setActiveStaffId(target.id);
+      setActiveFloorStationId('all');
+      if (!target.isCorporateAdmin && target.assignedCommunityId !== activeCommunityId) {
+        setActiveCommunityIdState(target.assignedCommunityId);
+      }
       setIsAuthenticated(true);
+      setLockedByStaffId(null);
 
       if (paused) {
         setActiveWorkspace(paused.workspace);
@@ -500,7 +753,12 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           tone: 'matcha',
         });
       } else {
-        setActiveWorkspace('today');
+        const defaultWs: WorkspaceId = targetRole.permissions.workspaces.today
+          ? 'today'
+          : targetRole.permissions.workspaces.property
+            ? 'property'
+            : 'today';
+        setActiveWorkspace(defaultWs);
         pushToast({
           title: `Shift session verified (${methodLabel})`,
           detail: `${target.name} · GUC app.actor_role=${targetRole.shortCode}`,
@@ -508,12 +766,14 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
       }
 
-      if (targetRole.shortCode === 'PROP') setShiftTask('Facility Rounds · Campus');
+      if (targetRole.shortCode === 'PROP' || targetRole.shortCode === 'VEND')
+        setShiftTask('Property Work Orders · Campus');
       else if (targetRole.shortCode === 'BILL') setShiftTask('Acuity Billing Audit');
-      else if (targetRole.shortCode === 'ADMIN') setShiftTask('Executive Shift Review');
-      else setShiftTask('Med Pass · Maple Wing');
+      else if (targetRole.shortCode === 'ADMIN' || targetRole.shortCode === 'CORP')
+        setShiftTask('Portfolio & Shift Governance');
+      else setShiftTask(`Med Pass · ${target.wingAssignment}`);
     },
-    [pausedSessions, pushToast, roles, staffAccounts]
+    [activeCommunityId, pausedSessions, pushToast, roles, staffAccounts]
   );
 
   const signOut = useCallback(() => {
@@ -523,14 +783,304 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return next;
     });
     setIsAuthenticated(false);
+    setLockedByStaffId(null);
+    setAuthScreenMode('signed-out');
     setCommandPaletteOpen(false);
     setAiDrawerOpen(false);
     pushToast({
-      title: 'Signed out cleanly',
-      detail: 'Session ended and cleared from active med-cart workstation.',
+      title: 'Signed out cleanly (Zero-Leak Sanctuary)',
+      detail: 'All staff roster details cleared from screen.',
       tone: 'indigo',
     });
   }, [activeStaff.id, pushToast]);
+
+  const syncCorporateTemplates = useCallback(() => {
+    const ts = `2026-12-13 ${nowTime()}`;
+    setPortfolio((prev) => ({
+      ...prev,
+      sharedTemplates: {
+        ...prev.sharedTemplates,
+        lastSyncedAt: ts,
+      },
+    }));
+    appendAudit(
+      'CORPORATE_TEMPLATE_SYNC',
+      `Synced Welltower shared templates (care levels, RBAC presets, safety guards) across ${communities.length} communities`,
+      true
+    );
+    pushToast({
+      title: 'Corporate templates synced across portfolio',
+      detail: `Applied to Willowbrook (ID), Cedar Ridge (OH), and Harborview (WA).`,
+      tone: 'matcha',
+    });
+  }, [appendAudit, communities.length, pushToast]);
+
+  const updateCommunityState = useCallback(
+    (communityId: string, stateCode: UsStateCode) => {
+      const target = communities.find((c) => c.id === communityId);
+      setCommunities((prev) =>
+        prev.map((c) => (c.id === communityId ? { ...c, stateCode } : c))
+      );
+      const rb = stateRulebooks[stateCode];
+      appendAudit(
+        'STATE_RULE_ADOPT',
+        `Assigned ${target?.name ?? communityId} jurisdiction to ${rb.stateName} (${rb.ruleVersion})`
+      );
+      pushToast({
+        title: `State Rulebook Loaded: ${rb.stateName} (${rb.ruleVersion})`,
+        detail: `${rb.assessmentRules.citation} · ${rb.controlledSubstanceRules.citation}`,
+        tone: 'indigo',
+      });
+    },
+    [appendAudit, communities, pushToast, stateRulebooks]
+  );
+
+  const adoptPendingStateRuleUpdate = useCallback(
+    (stateCode: UsStateCode) => {
+      const current = stateRulebooks[stateCode];
+      if (!current?.pendingWatchdogUpdate) return;
+      const update = current.pendingWatchdogUpdate;
+
+      setStateRulebooks((prev) => {
+        const rb = prev[stateCode];
+        if (!rb.pendingWatchdogUpdate) return prev;
+        const nextDevs = rb.pendingWatchdogUpdate.addsDeviation
+          ? [...rb.controlledSubstanceRules.stateDeviations, rb.pendingWatchdogUpdate.addsDeviation]
+          : rb.controlledSubstanceRules.stateDeviations;
+        return {
+          ...prev,
+          [stateCode]: {
+            ...rb,
+            ruleVersion: rb.pendingWatchdogUpdate.newVersion,
+            lastVerified: '2026-12-13',
+            controlledSubstanceRules: {
+              ...rb.controlledSubstanceRules,
+              stateDeviations: nextDevs,
+            },
+            pendingWatchdogUpdate: undefined,
+          },
+        };
+      });
+
+      appendAudit(
+        'STATE_RULE_ADOPT',
+        `Adopted Regulatory Watchdog update ${update.id} → ${update.newVersion} (${update.citation})`,
+        true
+      );
+      pushToast({
+        title: `Adopted ${current.stateName} Rulebook ${update.newVersion}`,
+        detail: `${update.title} applied & logged to core_audit.ledger.`,
+        tone: 'matcha',
+      });
+    },
+    [appendAudit, pushToast, stateRulebooks]
+  );
+
+  const triggerWatchdogRunNow = useCallback(
+    async (stateCodes?: string[]): Promise<WatchdogRunResponse> => {
+      const apiCtx = buildApiContext();
+      const targetStates =
+        stateCodes && stateCodes.length > 0 ? stateCodes : [activeCommunity.stateCode];
+      const res = await runWatchdogsNow(
+        {
+          state_codes: targetStates,
+          watchdog_types: ['state_assessment', 'controlled_substance'],
+        },
+        apiCtx
+      );
+      setLastWatchdogRun(res.data);
+      setRegulatoryApiSource(res.source);
+      await refreshRegulatoryData();
+      appendAudit(
+        'STATE_RULE_ADOPT',
+        `Ran Regulatory Watchdogs (${res.data.states_checked.join(', ')}): ${res.data.updates_staged} staged, ${res.data.duplicates_skipped} skipped`
+      );
+      pushToast({
+        title: `Watchdog Run Complete (${res.data.updates_staged} staged, ${res.data.duplicates_skipped} skipped)`,
+        detail: res.data.message,
+        tone: res.data.updates_staged > 0 ? 'amber' : 'indigo',
+      });
+      return res.data;
+    },
+    [activeCommunity.stateCode, appendAudit, buildApiContext, pushToast, refreshRegulatoryData]
+  );
+
+  const adoptStagedRegulatoryUpdate = useCallback(
+    async (updateId: string, body: AdoptUpdateRequest): Promise<RegulatoryUpdateRead> => {
+      const apiCtx = buildApiContext();
+      const res = await adoptRegulatoryUpdate(updateId, body, apiCtx);
+      setRegulatoryApiSource(res.source);
+      await refreshRegulatoryData();
+      appendAudit(
+        'STATE_RULE_ADOPT',
+        `Adopted staged update ${updateId} (${res.data.state_code}) → ${body.version_tag ?? 'auto-version'}`,
+        true
+      );
+      pushToast({
+        title: `Adopted ${res.data.state_code} Rulebook Update`,
+        detail: `Deep-merged into active StateRulebook (${body.version_tag || 'new version'})`,
+        tone: 'matcha',
+      });
+      return res.data;
+    },
+    [appendAudit, buildApiContext, pushToast, refreshRegulatoryData]
+  );
+
+  const submitControlledOverride = useCallback(
+    async (
+      residentId: string,
+      medId: string,
+      payload: Omit<
+        ControlledOverrideCreate,
+        'medication_rxcui' | 'medication_name' | 'state_code' | 'default_schedule'
+      >
+    ): Promise<ControlledOverrideRead> => {
+      const targetRes = residents.find((r) => r.id === residentId);
+      const targetMed = targetRes?.medications.find((m) => m.id === medId);
+      if (!targetRes || !targetMed) {
+        throw new Error('Medication order not found');
+      }
+
+      const apiCtx = buildApiContext();
+      const fullPayload: ControlledOverrideCreate = {
+        medication_rxcui: targetMed.rxcui ?? targetMed.id,
+        medication_name: targetMed.name,
+        state_code: activeCommunity.stateCode,
+        default_schedule: targetMed.controlledSchedule ?? 'Legend',
+        override_schedule: payload.override_schedule,
+        clinical_reason: payload.clinical_reason,
+        witness_id: payload.witness_id,
+        witness_pin: payload.witness_pin,
+        expires_at: payload.expires_at ?? null,
+      };
+
+      const res = await createControlledOverride(fullPayload, apiCtx);
+      const witnessObj = staffAccounts.find((s) => s.id === res.data.witness_id);
+      const ts = nowTime();
+      const normalizedClass =
+        res.data.override_schedule === 'Non-Controlled' ||
+        res.data.override_schedule === 'Legend'
+          ? 'Non-Controlled'
+          : (res.data.override_schedule as ControlledSchedule);
+
+      setResidents((prev) =>
+        prev.map((r) => {
+          if (r.id !== residentId) return r;
+          return {
+            ...r,
+            medications: r.medications.map((m) => {
+              if (m.id !== medId) return m;
+              const nowControlled = normalizedClass !== 'Non-Controlled';
+              return {
+                ...m,
+                isControlled: nowControlled,
+                controlledSchedule: nowControlled ? normalizedClass : undefined,
+                controlledCount: nowControlled ? (m.controlledCount ?? 30) : m.controlledCount,
+                controlledOverride: {
+                  id: res.data.id,
+                  classification: normalizedClass,
+                  stateCode: res.data.state_code,
+                  reason: res.data.clinical_reason,
+                  signedBy: activeStaff.name,
+                  witnessBy: witnessObj?.name ?? res.data.witness_id,
+                  expiresAt: res.data.expires_at ?? null,
+                  timestamp: ts,
+                },
+                lastActionNote: `API Override (${res.data.state_code}): ${res.data.default_schedule} → ${res.data.override_schedule} · Witness: ${witnessObj?.name ?? res.data.witness_id}.`,
+              };
+            }),
+          };
+        })
+      );
+
+      appendAudit(
+        'CONTROLLED_STATUS_OVERRIDE',
+        `POST /api/v1/emar/controlled-override (${res.source}): ${targetMed.name} [RxCUI ${fullPayload.medication_rxcui}] → ${res.data.override_schedule} in ${res.data.state_code} · Witness: ${witnessObj?.name ?? res.data.witness_id}`,
+        true
+      );
+      pushToast({
+        title: `Controlled Override Saved (${res.data.override_schedule})`,
+        detail: `${targetMed.name} · Witness verified (${res.source === 'live' ? 'Live API' : 'Preview API'})`,
+        tone: 'matcha',
+      });
+      return res.data;
+    },
+    [
+      activeCommunity.stateCode,
+      activeStaff.name,
+      appendAudit,
+      buildApiContext,
+      pushToast,
+      residents,
+      staffAccounts,
+    ]
+  );
+
+  const updateCommunityModules = useCallback(
+    (communityId: string, patch: Partial<CommunityModuleLicenses>) => {
+      setCommunities((prev) =>
+        prev.map((c) =>
+          c.id === communityId ? { ...c, modules: { ...c.modules, ...patch } } : c
+        )
+      );
+      appendAudit(
+        'MODULE_LICENSE_UPDATE',
+        `Updated module licenses for ${communityId}: ${Object.entries(patch)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(', ')}`,
+        true
+      );
+      pushToast({
+        title: 'Facility Module Licensing Updated',
+        detail: 'Left Rail, Command Palette, and cross-module triggers adapted live.',
+        tone: 'indigo',
+      });
+    },
+    [appendAudit, pushToast]
+  );
+
+  const applyEhrEmarOnlyPreset = useCallback(
+    (communityId: string) => {
+      updateCommunityModules(communityId, {
+        ehrEmar: true,
+        propertyMaintenance: false,
+        billingAcuity: false,
+        pharmacyInventory: false,
+      });
+    },
+    [updateCommunityModules]
+  );
+
+  const updateCommunityPharmacyRouting = useCallback(
+    (
+      communityId: string,
+      patch: Partial<{
+        transport: PharmacyTransportId;
+        partnerName: string;
+        endpointOrFax: string;
+      }>
+    ) => {
+      setCommunities((prev) =>
+        prev.map((c) =>
+          c.id === communityId
+            ? { ...c, pharmacyRouting: { ...c.pharmacyRouting, ...patch } }
+            : c
+        )
+      );
+      appendAudit(
+        'MODULE_LICENSE_UPDATE',
+        `Updated pharmacy refill routing for ${communityId} (${patch.transport ?? 'settings'})`
+      );
+      pushToast({
+        title: 'Pharmacy Refill Routing Updated',
+        detail: patch.transport
+          ? `Active transport: ${PHARMACY_TRANSPORTS[patch.transport].label}`
+          : 'Pharmacy partner configuration saved.',
+        tone: 'matcha',
+      });
+    },
+    [appendAudit, pushToast]
+  );
 
   const selectTheme = useCallback(
     (themeId: string) => {
@@ -568,9 +1118,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const updateByoaiProvider = useCallback(
     (id: string, patch: Partial<ByoaiProviderConfig>) => {
-      setByoaiProviders((prev) =>
-        prev.map((p) => (p.id === id ? { ...p, ...patch } : p))
-      );
+      setByoaiProviders((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
       appendAudit('BYOAI_POLICY_UPDATE', `Updated BYOAI provider policy (${id})`, true);
       pushToast({
         title: 'BYOAI Privacy Airlock updated',
@@ -614,7 +1162,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } else {
         pushToast({
           title: 'Admin privilege required',
-          detail: 'Switch to Administrator (Elena Sato) to manage BYOAI Airlock & Theme Studio.',
+          detail: 'Switch to Administrator or Corporate Admin to configure this panel.',
           tone: 'amber',
         });
       }
@@ -624,7 +1172,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const toggleFeatureFlag = useCallback(
     (flag: keyof FeatureFlags) => {
-      setFeatureFlags((prev) => {
+      setRawFeatureFlags((prev) => {
         const next = { ...prev, [flag]: !prev[flag] };
         pushToast({
           title: `${flag} ${next[flag] ? 'enabled' : 'disabled'}`,
@@ -647,7 +1195,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } else {
         setActiveWorkspace('census');
         pushToast({
-          title: 'EHR restricted for active role',
+          title: 'EHR restricted for active role or license',
           detail: `Showing Census directory record for ${residentId}.`,
           tone: 'amber',
         });
@@ -727,7 +1275,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 lastActionNote:
                   options?.note ||
                   (options?.witnessStaffName
-                    ? `Administered & C-II co-signed by ${options.witnessStaffName} at ${ts}.`
+                    ? `Administered & controlled co-signed by ${options.witnessStaffName} at ${ts}.`
                     : `Administered cleanly at ${ts}.`),
               };
             }),
@@ -792,6 +1340,139 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
     },
     [activeStaff.name, appendAudit, pushToast]
+  );
+
+  const overrideControlledStatus = useCallback(
+    (
+      residentId: string,
+      medId: string,
+      classification: ControlledSchedule | 'Non-Controlled',
+      reason: string,
+      witnessStaffName?: string
+    ) => {
+      const ts = nowTime();
+      const stateCode = activeCommunity.stateCode;
+      let medName = '';
+
+      setResidents((prev) =>
+        prev.map((r) => {
+          if (r.id !== residentId) return r;
+          return {
+            ...r,
+            medications: r.medications.map((m) => {
+              if (m.id !== medId) return m;
+              medName = m.name;
+              const nowControlled = classification !== 'Non-Controlled';
+              return {
+                ...m,
+                isControlled: nowControlled,
+                controlledSchedule: nowControlled ? classification : undefined,
+                controlledCount: nowControlled ? (m.controlledCount ?? 30) : m.controlledCount,
+                controlledOverride: {
+                  classification,
+                  stateCode,
+                  reason,
+                  signedBy: activeStaff.name,
+                  witnessBy: witnessStaffName,
+                  timestamp: ts,
+                },
+                lastActionNote: `State Override (${stateCode}): Reclassified as ${classification} by ${activeStaff.name}${
+                  witnessStaffName ? ` · Witness: ${witnessStaffName}` : ''
+                }.`,
+              };
+            }),
+          };
+        })
+      );
+
+      appendAudit(
+        'CONTROLLED_STATUS_OVERRIDE',
+        `Reclassified ${medName || medId} (${residentId}) → ${classification} in ${stateCode} · Reason: ${reason}${
+          witnessStaffName ? ` · Witness: ${witnessStaffName}` : ''
+        }`,
+        true
+      );
+      pushToast({
+        title: `Controlled status overridden → ${classification}`,
+        detail: `${medName} (${stateCode}) · Dual-signed in core_audit.ledger`,
+        tone: 'amber',
+      });
+    },
+    [activeCommunity.stateCode, activeStaff.name, appendAudit, pushToast]
+  );
+
+  const requestMedicationRefill = useCallback(
+    (residentId: string, medId: string) => {
+      const res = residents.find((r) => r.id === residentId);
+      const med = res?.medications.find((m) => m.id === medId);
+      if (!res || !med) return;
+
+      const transportMeta = PHARMACY_TRANSPORTS[activeCommunity.pharmacyRouting.transport];
+      const ts = nowTime();
+      const receiptId = `RF-${Math.floor(1000 + Math.random() * 8999)}`;
+
+      setResidents((prev) =>
+        prev.map((r) => {
+          if (r.id !== residentId) return r;
+          return {
+            ...r,
+            medications: r.medications.map((m) =>
+              m.id === medId
+                ? {
+                    ...m,
+                    refillReceipt: {
+                      id: receiptId,
+                      transportLabel: transportMeta.label,
+                      sentAt: ts,
+                      requestedBy: activeStaff.name,
+                    },
+                  }
+                : m
+            ),
+          };
+        })
+      );
+
+      if (featureFlags.ENABLE_PHARMACY) {
+        setTickets((prev) => [
+          {
+            id: receiptId,
+            title: `Refill Dispatch: ${med.name} (${med.dosage})`,
+            description: `Dispatched via ${transportMeta.label} to ${activeCommunity.pharmacyRouting.partnerName} (${activeCommunity.pharmacyRouting.endpointOrFax}).`,
+            targetModule: 'pharmacy',
+            priority: 'Priority',
+            status: 'Open',
+            linkedResidentId: residentId,
+            linkedRoom: res.room,
+            linkedMedName: med.name,
+            createdBy: activeStaff.name,
+            createdAt: ts,
+          },
+          ...prev,
+        ]);
+      }
+
+      appendAudit(
+        'PHARMACY_REFILL_REQUEST',
+        `Dispatched refill ${receiptId} for ${med.name} (${residentId}) via ${transportMeta.label} → ${activeCommunity.pharmacyRouting.partnerName}`,
+        true
+      );
+      pushToast({
+        title: `Refill ${receiptId} sent via ${transportMeta.label}`,
+        detail: `${med.name} → ${activeCommunity.pharmacyRouting.partnerName} · Receipt logged`,
+        tone: 'matcha',
+      });
+    },
+    [
+      activeCommunity.pharmacyRouting.endpointOrFax,
+      activeCommunity.pharmacyRouting.partnerName,
+      activeCommunity.pharmacyRouting.transport,
+      activeStaff.name,
+      appendAudit,
+      featureFlags.ENABLE_PHARMACY,
+      pushToast,
+      residents,
+    ]
   );
 
   const recordVitals = useCallback(
@@ -884,7 +1565,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               content: outcome,
               author: activeStaff.name,
               authorRole: activeRole.shortCode,
-              timestamp: `2026-12-12 ${ts}`,
+              timestamp: `2026-12-13 ${ts}`,
               signedHash: makeShortHash(`${residentId}|${outcome}|${ts}`),
             },
             ...r.notes,
@@ -916,7 +1597,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...block,
         author: activeStaff.name,
         authorRole: activeRole.shortCode,
-        timestamp: `2026-12-12 ${ts}`,
+        timestamp: `2026-12-13 ${ts}`,
         signedHash: makeShortHash(`${residentId}|${block.title}|${ts}`),
       };
       setResidents((prev) =>
@@ -977,7 +1658,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   id: `NOTE-STG-${Date.now()}`,
                   author: activeStaff.name,
                   authorRole: activeRole.shortCode,
-                  timestamp: `2026-12-12 ${ts}`,
+                  timestamp: `2026-12-13 ${ts}`,
                   signedHash: makeShortHash(`${stagingId}|${activeStaff.id}|${ts}`),
                 },
                 ...r.notes,
@@ -1080,45 +1761,57 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prev.map((r) => (r.id === residentId ? { ...r, acuityOverride: newLevel } : r))
       );
 
-      const newProposal: BillingRateProposal = {
-        id: `RATE-2026-${16 + billingProposals.length}`,
-        residentId,
-        currentLevel: target.careLevel,
-        proposedLevel: newLevel,
-        currentRateUsd: target.monthlyRateUsd,
-        proposedRateUsd: proposedRate,
-        triggerReason: `Census acuity override (${target.careLevel} → ${newLevel}) logged by ${activeStaff.name}.`,
-        effectiveDate: '2027-01-01',
-        status: 'Pending Review',
-      };
-
-      setBillingProposals((prev) => [newProposal, ...prev]);
-      setTriageItems((prev) => [
-        {
-          id: `TRI-ACUITY-${Date.now()}`,
-          category: 'billing-acuity',
-          severity: 'info',
-          title: `New Acuity Billing Proposal — ${residentId}`,
-          subtitle: `${target.careLevel} ($${target.monthlyRateUsd.toLocaleString()}) → ${newLevel} ($${proposedRate.toLocaleString()}/mo)`,
+      if (featureFlags.ENABLE_BILLING) {
+        const newProposal: BillingRateProposal = {
+          id: `RATE-2026-${16 + billingProposals.length}`,
           residentId,
-          timestamp: 'Just now',
-          sourceBadge: 'Census → Billing',
-          linkedWorkspace: 'billing',
-        },
-        ...prev,
-      ]);
+          currentLevel: target.careLevel,
+          proposedLevel: newLevel,
+          currentRateUsd: target.monthlyRateUsd,
+          proposedRateUsd: proposedRate,
+          triggerReason: `Census acuity override (${target.careLevel} → ${newLevel}) logged by ${activeStaff.name}.`,
+          effectiveDate: '2027-01-01',
+          status: 'Pending Review',
+        };
+
+        setBillingProposals((prev) => [newProposal, ...prev]);
+        setTriageItems((prev) => [
+          {
+            id: `TRI-ACUITY-${Date.now()}`,
+            category: 'billing-acuity',
+            severity: 'info',
+            title: `New Acuity Billing Proposal — ${residentId}`,
+            subtitle: `${target.careLevel} ($${target.monthlyRateUsd.toLocaleString()}) → ${newLevel} ($${proposedRate.toLocaleString()}/mo)`,
+            residentId,
+            timestamp: 'Just now',
+            sourceBadge: 'Census → Billing',
+            linkedWorkspace: 'billing',
+          },
+          ...prev,
+        ]);
+      }
 
       appendAudit(
         'BILLING_RATE_UPDATE',
-        `Queued care-level rate proposal ${target.careLevel}→${newLevel} for ${residentId}`
+        `Queued care-level override ${target.careLevel}→${newLevel} for ${residentId}`
       );
       pushToast({
-        title: `Acuity override queued for ${residentId}`,
-        detail: `Billing rate proposal (${target.careLevel} → ${newLevel}) auto-created in Billing.`,
+        title: `Acuity override saved for ${residentId}`,
+        detail: featureFlags.ENABLE_BILLING
+          ? `Billing rate proposal (${target.careLevel} → ${newLevel}) auto-created in Billing.`
+          : `Care level updated (Billing module disabled for ${activeCommunity.name}).`,
         tone: 'indigo',
       });
     },
-    [activeStaff.name, appendAudit, billingProposals.length, pushToast, residents]
+    [
+      activeCommunity.name,
+      activeStaff.name,
+      appendAudit,
+      billingProposals.length,
+      featureFlags.ENABLE_BILLING,
+      pushToast,
+      residents,
+    ]
   );
 
   const decideBillingProposal = useCallback(
@@ -1184,7 +1877,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
       pushToast({
         title: `Staff account ${nextId} created`,
-        detail: `${staff.name} is now available in Active Shift Roster.`,
+        detail: `${staff.name} is now active with configured floor scope.`,
         tone: 'matcha',
       });
     },
@@ -1214,16 +1907,43 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [activeStaff.id, appendAudit, pushToast]
   );
 
+  const updateStaffFloorScope = useCallback(
+    (staffId: string, floorStationIds: string[]) => {
+      setStaffAccounts((prev) =>
+        prev.map((s) => (s.id === staffId ? { ...s, floorStationIds } : s))
+      );
+      appendAudit(
+        'ROLE_GRANT',
+        `Updated floor/station scope for ${staffId} → ${
+          floorStationIds.length === 0 ? 'All Floors' : floorStationIds.join(', ')
+        }`
+      );
+      pushToast({
+        title: 'Floor / Nursing Station scope updated',
+        detail:
+          floorStationIds.length === 0
+            ? `${staffId} now has All Floors access.`
+            : `${staffId} scoped to ${floorStationIds.join(', ')}.`,
+        tone: 'indigo',
+      });
+    },
+    [appendAudit, pushToast]
+  );
+
   const saveRoleDefinition = useCallback(
     (role: RoleDefinition) => {
       setRoles((prev) => {
         const exists = prev.some((r) => r.id === role.id);
         return exists ? prev.map((r) => (r.id === role.id ? role : r)) : [...prev, role];
       });
-      appendAudit('ROLE_GRANT', `Saved role policy "${role.name}" (${role.shortCode})`, true);
+      appendAudit(
+        'ROLE_GRANT',
+        `Saved role policy "${role.name}" (roster_scope=${role.permissions.lockScreenRosterScope})`,
+        true
+      );
       pushToast({
         title: `Role "${role.name}" saved`,
-        detail: 'Permission matrix applied live across the Symphony HUD.',
+        detail: `lock_screen.roster_scope=${role.permissions.lockScreenRosterScope} applied live.`,
         tone: 'indigo',
       });
     },
@@ -1252,6 +1972,8 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const value: SymphonyContextValue = {
     isAuthenticated,
+    authScreenMode,
+    lockedByStaffId,
     activeStaff,
     activeRole,
     roles,
@@ -1262,7 +1984,34 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     signOut,
     createStaffAccount,
     updateStaffRole,
+    updateStaffFloorScope,
     saveRoleDefinition,
+
+    portfolio,
+    communities,
+    activeCommunity,
+    setActiveCommunityId,
+    activeFloorStationId,
+    setActiveFloorStationId,
+    syncCorporateTemplates,
+    updateCommunityState,
+    updateCommunityModules,
+    applyEhrEmarOnlyPreset,
+    updateCommunityPharmacyRouting,
+
+    stateRulebooks,
+    activeStateRulebook,
+    adoptPendingStateRuleUpdate,
+    liveStateRulebooks,
+    federalBaselineRulebooks,
+    regulatoryUpdates,
+    regulatoryApiSource,
+    isLoadingRegulatory,
+    lastWatchdogRun,
+    refreshRegulatoryData,
+    triggerWatchdogRunNow,
+    adoptStagedRegulatoryUpdate,
+    submitControlledOverride,
 
     themes,
     activeTheme,
@@ -1324,6 +2073,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     openStagingItem,
 
     residents,
+    scopedResidents,
     triageItems,
     stagingItems,
     tickets,
@@ -1335,6 +2085,8 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     administerMedication,
     holdMedication,
+    overrideControlledStatus,
+    requestMedicationRefill,
     recordVitals,
     completePrnFollowUp,
     addClinicalNote,

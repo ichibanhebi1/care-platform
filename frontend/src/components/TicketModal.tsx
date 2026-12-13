@@ -4,7 +4,7 @@ import { useSymphony } from '../context/SymphonyContext';
 import type { CrossModuleTicket } from '../types';
 
 export const TicketModal: React.FC = () => {
-  const { ticketModal, closeTicketModal, residents, createTicket } = useSymphony();
+  const { ticketModal, closeTicketModal, residents, createTicket, featureFlags } = useSymphony();
 
   const [targetModule, setTargetModule] = useState<CrossModuleTicket['targetModule']>('property');
   const [priority, setPriority] = useState<CrossModuleTicket['priority']>('Priority');
@@ -16,7 +16,16 @@ export const TicketModal: React.FC = () => {
 
   useEffect(() => {
     if (ticketModal.isOpen) {
-      setTargetModule(ticketModal.defaultModule ?? 'property');
+      const preferred = ticketModal.defaultModule ?? 'property';
+      const fallback: CrossModuleTicket['targetModule'] =
+        preferred === 'property' && !featureFlags.ENABLE_PROPERTY
+          ? featureFlags.ENABLE_PHARMACY
+            ? 'pharmacy'
+            : 'ehr'
+          : preferred === 'billing' && !featureFlags.ENABLE_BILLING
+            ? 'ehr'
+            : preferred;
+      setTargetModule(fallback);
       setPriority('Priority');
       setLinkedResidentId(ticketModal.linkedResidentId ?? '');
       setLinkedRoom(ticketModal.linkedRoom ?? '');
@@ -24,7 +33,7 @@ export const TicketModal: React.FC = () => {
       setTitle(ticketModal.prefillTitle ?? '');
       setDescription('');
     }
-  }, [ticketModal]);
+  }, [ticketModal, featureFlags.ENABLE_BILLING, featureFlags.ENABLE_PHARMACY, featureFlags.ENABLE_PROPERTY]);
 
   if (!ticketModal.isOpen) return null;
 
@@ -119,10 +128,18 @@ export const TicketModal: React.FC = () => {
                 }
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               >
-                <option value="property">Property / Maintenance</option>
-                <option value="pharmacy">Pharmacy / Dispensing</option>
-                <option value="ehr">EHR / Clinical Nursing</option>
-                <option value="billing">Billing / Revenue Office</option>
+                {featureFlags.ENABLE_PROPERTY && (
+                  <option value="property">Property › Maintenance &amp; Work Orders</option>
+                )}
+                {featureFlags.ENABLE_PHARMACY && (
+                  <option value="pharmacy">Pharmacy / Dispensing</option>
+                )}
+                {featureFlags.ENABLE_EHR && (
+                  <option value="ehr">EHR › Clinical Nursing</option>
+                )}
+                {featureFlags.ENABLE_BILLING && (
+                  <option value="billing">Billing / Revenue Office</option>
+                )}
               </select>
             </div>
             <div>

@@ -296,7 +296,7 @@ export const PropertyView: React.FC = () => {
             mod_property · Work Orders, Assets &amp; Preventive Maintenance
           </div>
           <h1 className="mt-1 font-serif text-3xl text-[var(--text-primary)]">
-            {t.nav.property} &amp; Life-Safety Operations
+            {t.nav.property} › Maintenance &amp; Work Orders
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
             Room tickets raised from nursing charts via universal + Ticket appear here instantly.

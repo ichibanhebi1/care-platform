@@ -60,7 +60,7 @@ export const LeftRail: React.FC = () => {
   }> = [
     { id: 'today', label: t.nav.today, subtitle: t.nav.todaySub, icon: Sun },
     { id: 'census', label: t.nav.census, subtitle: t.nav.censusSub, icon: BedDouble },
-    { id: 'ehr', label: t.nav.ehr, subtitle: t.nav.ehrSub, icon: Activity, flag: 'ENABLE_EHR' },
+    { id: 'ehr', label: t.nav.ehr, subtitle: 'eMAR · Plans · Notes', icon: Activity, flag: 'ENABLE_EHR' },
     {
       id: 'pharmacy',
       label: t.nav.pharmacy,
@@ -71,7 +71,7 @@ export const LeftRail: React.FC = () => {
     {
       id: 'property',
       label: t.nav.property,
-      subtitle: t.nav.propertySub,
+      subtitle: 'Maintenance · Work Orders',
       icon: Wrench,
       flag: 'ENABLE_PROPERTY',
     },

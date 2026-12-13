@@ -1,0 +1,293 @@
+import React from 'react';
+import {
+  Activity,
+  CheckCircle2,
+  CreditCard,
+  Pill,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Wrench,
+} from 'lucide-react';
+import { useSymphony } from '../../context/SymphonyContext';
+import {
+  PHARMACY_TRANSPORTS,
+  type CommunityModuleLicenses,
+  type PharmacyTransportId,
+} from '../../data/corporate';
+
+const MODULE_CARDS: Array<{
+  key: keyof CommunityModuleLicenses;
+  title: string;
+  hierarchy: string;
+  desc: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  {
+    key: 'ehrEmar',
+    title: 'EHR & eMAR',
+    hierarchy: 'EHR › eMAR · Care Plans · Assessments · Vitals · Block Notes',
+    desc: 'Primary clinical record with nested eMAR med-pass, BP hold guards, controlled counts, and state rulebooks.',
+    icon: Activity,
+  },
+  {
+    key: 'propertyMaintenance',
+    title: 'Property & Maintenance',
+    hierarchy: 'Property › Maintenance & Work Orders · Assets · Preventive Schedule',
+    desc: 'Room assets, preventive life-safety checks, and universal cross-module room tickets.',
+    icon: Wrench,
+  },
+  {
+    key: 'billingAcuity',
+    title: 'Billing & Acuity Rates',
+    hierarchy: 'Billing › Resident Rate Ledger · Acuity Rate Proposals · SOX Ledger',
+    desc: 'Monthly recurring resident billing and automated care-level rate proposals from Census & Care Plans.',
+    icon: CreditCard,
+  },
+  {
+    key: 'pharmacyInventory',
+    title: 'Pharmacy & Narcotics Inventory',
+    hierarchy: 'Pharmacy › Cycle-Fill · STAT Queue · Blister-Pack OCR · C-II Vault',
+    desc: 'Internal pharmacy coordination workspace, STAT blister requests, and vision-ocr intake staging.',
+    icon: Pill,
+  },
+];
+
+export const ModulesAndPharmacyTab: React.FC = () => {
+  const {
+    activeCommunity,
+    updateCommunityModules,
+    applyEhrEmarOnlyPreset,
+    updateCommunityPharmacyRouting,
+    auditLedger,
+  } = useSymphony();
+
+  const refillAuditEntries = auditLedger.filter(
+    (a) => a.eventType === 'PHARMACY_REFILL_REQUEST'
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Per-Community Module Licensing Toggles */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Module Licensing &amp; Clear Hierarchy · {activeCommunity.name} (
+              {activeCommunity.stateCode})
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Enable or disable modules per community. Disabling Billing or Property cleanly hides
+              them across the Left Rail, Command Palette, Today triggers, and Ticket routing.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => applyEhrEmarOnlyPreset(activeCommunity.id)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-warm)]/50 bg-[var(--accent-warm-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-warm)] hover:opacity-90 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Apply EHR/eMAR-Only Preset
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateCommunityModules(activeCommunity.id, {
+                  ehrEmar: true,
+                  propertyMaintenance: true,
+                  billingAcuity: true,
+                  pharmacyInventory: true,
+                })
+              }
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
+            >
+              Enable Full Suite
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+          {MODULE_CARDS.map((mod) => {
+            const Icon = mod.icon;
+            const enabled = activeCommunity.modules[mod.key];
+            return (
+              <div
+                key={mod.key}
+                className={`rounded-2xl border p-4 transition ${
+                  enabled
+                    ? 'border-[var(--accent-primary)]/45 bg-[var(--accent-primary-soft)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 opacity-80'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--accent-primary)]">
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-semibold text-[var(--text-primary)]">
+                        {mod.title}
+                      </div>
+                      <div className="font-mono text-[10px] text-[var(--accent-primary)] mt-0.5">
+                        {mod.hierarchy}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateCommunityModules(activeCommunity.id, { [mod.key]: !enabled })
+                    }
+                    style={{
+                      backgroundColor: enabled ? 'var(--accent-success)' : 'var(--border-strong)',
+                    }}
+                    className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
+                    aria-label={`Toggle ${mod.title}`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        enabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+                <p className="mt-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
+                  {mod.desc}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Pharmacy & Refill Routing Settings */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Pharmacy &amp; eMAR Refill Transport Routing
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Select the active refill dispatch channel used by the <strong>Request Refill</strong>{' '}
+              button on every eMAR medication row.
+            </p>
+          </div>
+          <span
+            style={{
+              backgroundColor: 'var(--accent-success-soft)',
+              color: 'var(--accent-success)',
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10.5px] font-semibold"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            TLS 1.3 + Audit Receipt
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {(Object.keys(PHARMACY_TRANSPORTS) as PharmacyTransportId[]).map((tid) => {
+            const meta = PHARMACY_TRANSPORTS[tid];
+            const isSelected = activeCommunity.pharmacyRouting.transport === tid;
+            return (
+              <button
+                key={tid}
+                type="button"
+                onClick={() =>
+                  updateCommunityPharmacyRouting(activeCommunity.id, { transport: tid })
+                }
+                className={`rounded-xl border p-3.5 text-left transition cursor-pointer ${
+                  isSelected
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    {meta.label}
+                  </span>
+                  {isSelected && (
+                    <CheckCircle2 className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
+                  )}
+                </div>
+                <div className="mt-1 font-mono text-[9.5px] text-[var(--accent-warm)]">
+                  {meta.protocolBadge}
+                </div>
+                <p className="mt-1.5 text-[11px] text-[var(--text-secondary)] leading-snug">
+                  {meta.description}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Primary LTC Pharmacy Partner
+            </label>
+            <input
+              type="text"
+              value={activeCommunity.pharmacyRouting.partnerName}
+              onChange={(e) =>
+                updateCommunityPharmacyRouting(activeCommunity.id, {
+                  partnerName: e.target.value,
+                })
+              }
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Transport Endpoint / eFax Number
+            </label>
+            <input
+              type="text"
+              value={activeCommunity.pharmacyRouting.endpointOrFax}
+              onChange={(e) =>
+                updateCommunityPharmacyRouting(activeCommunity.id, {
+                  endpointOrFax: e.target.value,
+                })
+              }
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]"
+            />
+          </div>
+        </div>
+
+        {/* Live Refill Audit Receipts */}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3.5 space-y-2">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+              <Send className="h-3.5 w-3.5 text-[var(--accent-success)]" />
+              Recent eMAR Refill Transmission Receipts ({refillAuditEntries.length})
+            </span>
+            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+              core_audit.ledger
+            </span>
+          </div>
+          {refillAuditEntries.length === 0 ? (
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              No refills dispatched yet in this session — click <strong>Request Refill</strong> on
+              any medication row inside <strong>EHR › eMAR</strong> to test live routing.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {refillAuditEntries.slice(0, 4).map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-[11px]"
+                >
+                  <span className="text-[var(--text-primary)]">{entry.summary}</span>
+                  <span className="font-mono text-[10px] text-[var(--accent-success)] tabular-nums">
+                    {entry.timestamp} · {entry.selfHash}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+};

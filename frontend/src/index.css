@@ -151,6 +151,54 @@
   animation: lyricHoldPulse 1.7s ease-in-out infinite;
 }
 
+/* Blissful signed-out sanctuary Lyric figure-eight drift & serene card breath */
+@keyframes lyricFigureEight {
+  0% {
+    transform: translate(0px, 0px) rotate(0deg);
+  }
+  12.5% {
+    transform: translate(96px, -42px) rotate(4deg);
+  }
+  25% {
+    transform: translate(150px, 0px) rotate(0deg);
+  }
+  37.5% {
+    transform: translate(96px, 42px) rotate(-4deg);
+  }
+  50% {
+    transform: translate(0px, 0px) rotate(0deg);
+  }
+  62.5% {
+    transform: translate(-96px, -42px) rotate(-4deg);
+  }
+  75% {
+    transform: translate(-150px, 0px) rotate(0deg);
+  }
+  87.5% {
+    transform: translate(-96px, 42px) rotate(4deg);
+  }
+  100% {
+    transform: translate(0px, 0px) rotate(0deg);
+  }
+}
+
+@keyframes sanctuaryCardBreath {
+  0%, 100% {
+    box-shadow: 0 24px 60px -15px rgba(2, 6, 23, 0.72), 0 0 0 1px rgba(99, 102, 241, 0.16);
+  }
+  50% {
+    box-shadow: 0 28px 68px -12px rgba(2, 6, 23, 0.8), 0 0 28px -4px rgba(245, 158, 11, 0.18);
+  }
+}
+
+.animate-lyric-figure8 {
+  animation: lyricFigureEight 22s ease-in-out infinite;
+}
+
+.animate-sanctuary-breath {
+  animation: sanctuaryCardBreath 7s ease-in-out infinite;
+}
+
 /* Subtle texture dot pattern */
 .sanctuary-grain {
   background-image: radial-gradient(var(--grain-dot) 1px, transparent 0);

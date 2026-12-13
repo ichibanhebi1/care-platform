@@ -11,6 +11,22 @@ export type WorkspaceId =
 
 export type EhrSubTab = 'emar' | 'care-plan' | 'assessments' | 'vitals' | 'notes';
 
+export type LockScreenRosterScope =
+  | 'all_staff'
+  | 'clinical_peers'
+  | 'department_only'
+  | 'self_only';
+
+export type StaffDepartment =
+  | 'executive'
+  | 'clinical'
+  | 'property'
+  | 'billing'
+  | 'pharmacy'
+  | 'vendor';
+
+export type AuthScreenMode = 'signed-out' | 'locked';
+
 export type FeatureFlags = {
   ENABLE_EHR: boolean;
   ENABLE_EMAR: boolean;
@@ -26,12 +42,14 @@ export type FeatureFlags = {
 export type RolePermissions = {
   workspaces: Record<WorkspaceId, boolean>;
   ehrTabs: Record<EhrSubTab, boolean>;
+  lockScreenRosterScope: LockScreenRosterScope;
   canAdministerMeds: boolean;
   canCosignControlled: boolean;
   canApproveAiStaging: boolean;
   canExportCrossModuleReports: boolean;
   canManageUsers: boolean;
   canManageRoles: boolean;
+  canManageCorporatePortfolio?: boolean;
   canViewFinancials: boolean;
   canViewClinicalNarratives: boolean;
 };
@@ -53,6 +71,11 @@ export interface StaffAccount {
   email: string;
   credential: string;
   roleId: string;
+  department: StaffDepartment;
+  assignedCommunityId: string;
+  isCorporateAdmin?: boolean;
+  /** Empty array = All Floors / Nursing Stations */
+  floorStationIds: string[];
   wingAssignment: string;
   passkeyEnrolled: boolean;
   pinCode: string;
@@ -88,9 +111,11 @@ export interface ResidentVitals {
 }
 
 export type MedStatus = 'due-now' | 'upcoming' | 'completed' | 'held';
+export type ControlledSchedule = 'C-II' | 'C-III' | 'C-IV' | 'C-V';
 
 export interface MedicationOrder {
   id: string;
+  rxcui?: string;
   name: string;
   dosage: string;
   route: string;
@@ -98,8 +123,24 @@ export interface MedicationOrder {
   scheduledTime: string;
   status: MedStatus;
   isControlled?: boolean;
-  controlledSchedule?: 'C-II' | 'C-III' | 'C-IV';
+  controlledSchedule?: ControlledSchedule;
   controlledCount?: number;
+  controlledOverride?: {
+    id?: string;
+    classification: ControlledSchedule | 'Non-Controlled';
+    stateCode: string;
+    reason: string;
+    signedBy: string;
+    witnessBy?: string;
+    expiresAt?: string | null;
+    timestamp: string;
+  };
+  refillReceipt?: {
+    id: string;
+    transportLabel: string;
+    sentAt: string;
+    requestedBy: string;
+  };
   isPrn?: boolean;
   prnFollowUpDueMinutes?: number;
   holdRule?: {
@@ -146,8 +187,12 @@ export interface ClinicalNoteBlock {
 export interface Resident {
   id: string; // SYNTH-0001 .. SYNTH-0006
   displayName: string;
-  room: string;
+  building: string;
   wing: string;
+  floor: string;
+  nursingStation: string;
+  floorStationId: string;
+  room: string;
   careLevel: CareLevel;
   acuityOverride?: CareLevel;
   age: number;
@@ -233,6 +278,11 @@ export interface AuditLedgerEntry {
     | 'MED_ADMIN'
     | 'MED_HOLD'
     | 'CONTROLLED_COSIGN'
+    | 'CONTROLLED_STATUS_OVERRIDE'
+    | 'STATE_RULE_ADOPT'
+    | 'PHARMACY_REFILL_REQUEST'
+    | 'CORPORATE_TEMPLATE_SYNC'
+    | 'MODULE_LICENSE_UPDATE'
     | 'AI_STAGING_APPROVE'
     | 'REPORT_EXPORT'
     | 'ROLE_GRANT'
@@ -257,6 +307,6 @@ export interface PausedSession {
   summaryLabel: string;
 }
 
-export type AdminSubTab = 'roles' | 'staff' | 'appearance' | 'byoai';
+export type AdminSubTab = 'roles' | 'staff' | 'corporate' | 'modules' | 'appearance' | 'byoai';
 export type LyricVisualMode = 'wisp' | 'glyph';
 export type LyricAmbientState = 'calm' | 'insight' | 'hold';
