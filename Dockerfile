@@ -37,6 +37,8 @@ RUN pip install --no-cache-dir --prefix=/install \
     argon2-cffi \
     pyotp \
     openai \
+    pyjwt \
+    cryptography \
     && pip install --no-cache-dir --prefix=/install \
     pytest \
     pytest-asyncio \

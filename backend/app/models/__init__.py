@@ -2,12 +2,21 @@
 # Symphony (care-platform) - SQLAlchemy 2.0 models (milestone additions)
 
 from .core_audit import LedgerEntry
+from .core_ai import RegulatoryUpdate
+from .core_auth import User, UserFacilityRole, Session
 from .core_iam import RolePreset, CustomRole, UserCustomRole
-from .clinical_emar import Medication, MedicationOrder, Administration, VitalSigns
+from .clinical_emar import Medication, MedicationOrder, Administration, VitalSigns, ControlledOverride
+from .core_org import Organization, Facility, Building, StateRulebook
 
 __all__ = [
     # core_audit additions
     "LedgerEntry",
+    # core_ai
+    "RegulatoryUpdate",
+    # core_auth
+    "User",
+    "UserFacilityRole",
+    "Session",
     # core_iam
     "RolePreset",
     "CustomRole",
@@ -17,4 +26,10 @@ __all__ = [
     "MedicationOrder",
     "Administration",
     "VitalSigns",
+    "ControlledOverride",
+    # core_org
+    "Organization",
+    "Facility",
+    "Building",
+    "StateRulebook",
 ]

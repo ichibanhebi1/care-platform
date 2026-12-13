@@ -18,7 +18,6 @@ class LedgerEntry(Base):
         Index("idx_ledger_chain", "created_at", "id"),
         Index("idx_ledger_actor", "actor_id", "created_at"),
         Index("idx_ledger_record", "table_name", "record_id"),
-        {"schema": "core_audit"},
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)

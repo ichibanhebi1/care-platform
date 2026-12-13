@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/v1/audit", tags=["audit"])
 @router.post("/verify", response_model=dict)
 async def verify_audit_chain(
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_admin_role),
+    ctx: dict = require_admin_role(),
 ):
     """
     Verify the SHA-256 hash chain integrity of core_audit.ledger.

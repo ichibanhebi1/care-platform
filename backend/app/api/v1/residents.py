@@ -1,7 +1,10 @@
 # backend/app/api/v1/residents.py
 # Symphony (care-platform) - Resident management endpoints
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional, List
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -21,7 +24,7 @@ async def list_residents(
     facility_id: Optional[UUID] = None,
     unit_id: Optional[UUID] = None,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"])),
+    ctx: dict = require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"]),
 ):
     """
     List residents with optional facility/unit filtering.
@@ -63,7 +66,7 @@ async def list_residents(
 async def get_resident(
     resident_id: UUID,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"])),
+    ctx: dict = require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"]),
 ):
     """
     Get a specific resident by ID.
@@ -106,7 +109,7 @@ async def get_resident(
 @router.get("/units", response_model=List[UnitRead])
 async def list_units(
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"])),
+    ctx: dict = require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"]),
 ):
     """List units within the current org/facility."""
     org_id = ctx.get("org_id", "")
@@ -136,7 +139,7 @@ async def list_units(
 async def get_unit(
     unit_id: UUID,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"])),
+    ctx: dict = require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"]),
 ):
     """Get a specific unit by ID."""
     org_id = ctx.get("org_id", "")
@@ -166,7 +169,7 @@ async def get_unit(
 async def list_rooms_beds(
     unit_id: Optional[UUID] = None,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"])),
+    ctx: dict = require_any_role(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "org_admin", "facility_admin"]),
 ):
     """List rooms/beds with occupancy status."""
     org_id = ctx.get("org_id", "")

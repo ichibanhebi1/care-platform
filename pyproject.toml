@@ -14,6 +14,8 @@ dependencies = [
     "argon2-cffi",
     "pyotp",
     "openai",
+    "pyjwt",
+    "cryptography",
 ]
 
 [project.optional-dependencies]

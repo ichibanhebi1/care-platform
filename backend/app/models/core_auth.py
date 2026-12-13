@@ -1,0 +1,85 @@
+# backend/app/models/core_auth.py
+# Symphony (care-platform) - core_auth models (User)
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import Boolean, CHAR, ForeignKey, Index, Text, func
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from backend.app.db.base import Base
+
+
+class User(Base):
+    """System user account (tenant scoped in core_auth)."""
+    __tablename__ = "users"
+    __table_args__ = (
+        Index("ix_users_org_email", "org_id", "email", unique=True),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    org_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    email: Mapped[str] = mapped_column(Text, nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    pin_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    full_name: Mapped[str] = mapped_column(Text, nullable=False)
+    phone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    license_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    license_state: Mapped[str | None] = mapped_column(CHAR(2), nullable=True)
+    npi: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dea_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+
+    organization: Mapped["Organization"] = relationship("Organization", lazy="joined")
+
+
+class Session(Base):
+    """Authenticated user session (core_auth)."""
+
+    __tablename__ = "sessions"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    token_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_channel: Mapped[str] = mapped_column(Text, nullable=False, default="api")
+    phi_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    expires_at: Mapped[datetime] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+
+    user: Mapped["User"] = relationship(lazy="joined")
+
+
+class UserFacilityRole(Base):
+    """User role assignment at a facility (core_auth)."""
+
+    __tablename__ = "user_facility_roles"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    facility_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facilities.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+
+    user: Mapped["User"] = relationship(lazy="joined")

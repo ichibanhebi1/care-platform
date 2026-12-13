@@ -15,12 +15,12 @@ class Unit(Base):
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
     facility_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("core_org.facilities.id", ondelete="RESTRICT"),
+        ForeignKey("facilities.id", ondelete="RESTRICT"),
         nullable=False,
     )
     building_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("core_org.buildings.id", ondelete="SET NULL"),
+        ForeignKey("buildings.id", ondelete="SET NULL"),
         nullable=True,
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -49,7 +49,7 @@ class RoomBed(Base):
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
     unit_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("mod_org_census.units.id", ondelete="RESTRICT"),
+        ForeignKey("units.id", ondelete="RESTRICT"),
         nullable=False,
     )
     room_number: Mapped[str] = mapped_column(Text, nullable=False)
@@ -77,22 +77,22 @@ class Resident(Base):
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
     org_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("core_org.organizations.id", ondelete="RESTRICT"),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
     )
     facility_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("core_org.facilities.id", ondelete="RESTRICT"),
+        ForeignKey("facilities.id", ondelete="RESTRICT"),
         nullable=False,
     )
     unit_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("mod_org_census.units.id", ondelete="SET NULL"),
+        ForeignKey("units.id", ondelete="RESTRICT"),
         nullable=True,
     )
     room_bed_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("mod_org_census.rooms_beds.id", ondelete="SET NULL"),
+        ForeignKey("rooms_beds.id", ondelete="SET NULL"),
         nullable=True,
     )
     mrn: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
@@ -100,14 +100,14 @@ class Resident(Base):
     middle_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_name: Mapped[str] = mapped_column(Text, nullable=False)
     preferred_name: Mapped[str | None] = mapped_column(Text, nullable=True)
-    date_of_birth: Mapped[datetime.date] = mapped_column(nullable=False)
+    date_of_birth: Mapped[date] = mapped_column(nullable=False)
     sex: Mapped[str | None] = mapped_column(Text, nullable=True)
     gender_identity: Mapped[str | None] = mapped_column(Text, nullable=True)
     primary_language: Mapped[str] = mapped_column(Text, nullable=False, default="en")
     marital_status: Mapped[str | None] = mapped_column(Text, nullable=True)
     religion: Mapped[str | None] = mapped_column(Text, nullable=True)
-    admission_date: Mapped[datetime.date] = mapped_column(nullable=True)
-    discharge_date: Mapped[datetime.date | None] = mapped_column(nullable=True)
+    admission_date: Mapped[date] = mapped_column(nullable=True)
+    discharge_date: Mapped[date | None] = mapped_column(nullable=True)
     discharge_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
@@ -133,34 +133,34 @@ class AdtEvent(Base):
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
     resident_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("mod_org_census.residents.id", ondelete="RESTRICT"),
+        ForeignKey("residents.id", ondelete="RESTRICT"),
         nullable=False,
     )
     event_type: Mapped[str] = mapped_column(Text, nullable=False)
     from_unit_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("mod_org_census.units.id", ondelete="SET NULL"),
+        ForeignKey("units.id", ondelete="SET NULL"),
         nullable=True,
     )
     from_room_bed_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("mod_org_census.rooms_beds.id", ondelete="SET NULL"),
+        ForeignKey("rooms_beds.id", ondelete="SET NULL"),
         nullable=True,
     )
     to_unit_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("mod_org_census.units.id", ondelete="SET NULL"),
+        ForeignKey("units.id", ondelete="SET NULL"),
         nullable=True,
     )
     to_room_bed_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("mod_org_census.rooms_beds.id", ondelete="SET NULL"),
+        ForeignKey("rooms_beds.id", ondelete="SET NULL"),
         nullable=True,
     )
     occurred_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
     recorded_by: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("core_auth.users.id", ondelete="SET NULL"),
+        ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

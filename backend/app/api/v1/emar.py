@@ -1,26 +1,35 @@
 # backend/app/api/v1/emar.py
 # Symphony (care-platform) - eMAR medication administration endpoints
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
+from uuid import UUID, uuid4
 
-from backend.app.core.rbac import require_emar_role, require_c2_witness_role, require_permission
-from backend.app.db.session import get_db
-from backend.app.models import User
+from backend.app.core.rbac import (
+    require_emar_role,
+    require_c2_witness_role,
+    require_permission,
+    require_clinical_role,
+)
+from backend.app.core.security import verify_password
+from backend.app.db.session import get_db, apply_audit_context
+from backend.app.models import User, UserFacilityRole
 from backend.app.models.mod_org_census import Resident
 from backend.app.models.clinical_emar import (
     Medication,
     MedicationOrder,
     Administration,
     VitalSigns,
+    ControlledOverride,
 )
 from backend.app.schemas.emar import (
     AdministerMedication,
     AdministerC2,
     VitalSignsRead,
 )
+from backend.app.schemas.regulatory import ControlledOverrideCreate, ControlledOverrideRead
 
 
 router = APIRouter(prefix="/api/v1/emar", tags=["emar"])
@@ -30,7 +39,7 @@ router = APIRouter(prefix="/api/v1/emar", tags=["emar"])
 async def administer_medication(
     admin_data: AdministerMedication,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_emar_role),
+    ctx: dict = require_emar_role(),
 ):
     """
     Administer a medication with full audit trail and hold validation.
@@ -232,3 +241,142 @@ async def administer_medication(
         "oxygen_saturation": admin_data.oxygen_saturation,
         "admin_audit_logged": True,
     }
+
+
+@router.post("/controlled-override", response_model=ControlledOverrideRead)
+async def create_controlled_override(
+    override_data: ControlledOverrideCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_clinical_role(),
+):
+    """
+    Clinical override of a medication's controlled schedule for a facility.
+    Registered at POST /api/v1/emar/controlled-override.
+
+    Requires: clinical role + mandatory clinical_reason + second-person witness
+    + witness shift PIN. The PIN is cryptographically verified against the
+    witness's stored Argon2id hash in core_auth.users (the same verifier as
+    auth.py). Self-witnessing (witness_id == clinician_id) is rejected.
+
+    Writes to clinical_emar.controlled_overrides and core_audit.ledger.
+    """
+    user_id_raw = ctx.get("user_id")
+    org_id_raw = ctx.get("org_id")
+    facility_id_raw = ctx.get("facility_id")
+    if not user_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="user_id missing from request context",
+        )
+    if not org_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="org_id missing from request context",
+        )
+    if not facility_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="facility_id missing from request context",
+        )
+
+    clinician_id = UUID(user_id_raw)
+    org_id = UUID(org_id_raw)
+    facility_id = UUID(facility_id_raw)
+
+    # Prevent self-witnessing (Segregation of Duties) before any witness lookup / PIN verification
+    if override_data.witness_id == clinician_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Clinician cannot witness their own controlled schedule override (Segregation of Duties)",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Verify witness exists, is active, and holds an active clinical role
+        # at the SAME facility as the clinician.
+        witness_result = await db.execute(
+            select(User).join(UserFacilityRole).where(
+                User.id == override_data.witness_id,
+                User.is_active == True,  # noqa: E712
+                UserFacilityRole.facility_id == facility_id,
+                UserFacilityRole.is_active == True,  # noqa: E712
+                UserFacilityRole.role.in_(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing"]),
+            )
+        )
+        witness = witness_result.scalar_one_or_none()
+        if not witness:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Witness must be an active clinical staff member assigned to this facility",
+            )
+
+        # Cryptographically verify the witness shift PIN against the witness's
+        # stored Argon2id hash in core_auth.users (same verifier as auth.py).
+        pin_valid = False
+        if witness.pin_hash:
+            try:
+                pin_valid = verify_password(override_data.witness_pin, witness.pin_hash)
+            except Exception:
+                # Any verification error fails closed
+                pin_valid = False
+        if not pin_valid:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid witness shift PIN",
+            )
+
+        # Verify medication exists in this facility's formulary
+        med_result = await db.execute(
+            select(Medication).where(
+                Medication.rxcui == override_data.medication_rxcui,
+                Medication.facility_id == facility_id,
+            )
+        )
+        medication = med_result.scalar_one_or_none()
+        if not medication:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Medication not found in facility formulary",
+            )
+
+        # Check for existing active override (one per facility/medication/state)
+        existing = await db.execute(
+            select(ControlledOverride).where(
+                ControlledOverride.facility_id == facility_id,
+                ControlledOverride.medication_rxcui == override_data.medication_rxcui,
+                ControlledOverride.state_code == override_data.state_code.upper(),
+                ControlledOverride.is_active == True,  # noqa: E712
+            )
+        )
+        if existing.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Active override already exists for this medication at this facility",
+            )
+
+        # Create override
+        override = ControlledOverride(
+            id=uuid4(),
+            facility_id=facility_id,
+            medication_rxcui=override_data.medication_rxcui,
+            medication_name=override_data.medication_name or medication.name,
+            state_code=override_data.state_code.upper(),
+            default_schedule=override_data.default_schedule,
+            override_schedule=override_data.override_schedule,
+            clinical_reason=override_data.clinical_reason,
+            clinician_id=clinician_id,
+            witness_id=override_data.witness_id,
+            expires_at=override_data.expires_at,
+        )
+        db.add(override)
+
+        await db.commit()
+        await db.refresh(override)
+        return override

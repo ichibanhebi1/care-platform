@@ -1,11 +1,11 @@
 # backend/app/models/core_org.py
 # Symphony (care-platform) - core_org models
 
-from datetime import datetime
+from datetime import datetime, date
 from uuid import UUID
 
 from sqlalchemy import CHAR, ForeignKey, Index, Text, func, Boolean
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base
@@ -40,7 +40,7 @@ class Facility(Base):
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
     org_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("core_org.organizations.id", ondelete="RESTRICT"),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -68,7 +68,7 @@ class Building(Base):
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
     facility_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("core_org.facilities.id", ondelete="RESTRICT"),
+        ForeignKey("facilities.id", ondelete="RESTRICT"),
         nullable=False,
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -84,3 +84,23 @@ class Building(Base):
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
 
     facility: Mapped[Facility] = relationship(lazy="joined")
+
+
+class StateRulebook(Base):
+    """Versioned state regulatory rulebooks."""
+    __tablename__ = "state_rulebooks"
+    __table_args__ = (
+        Index("ix_state_rulebooks_state_category", "state_code", "rule_category", "is_active"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    state_code: Mapped[str] = mapped_column(CHAR(2), nullable=False)
+    rule_category: Mapped[str] = mapped_column(Text, nullable=False)
+    version_tag: Mapped[str] = mapped_column(Text, nullable=False)
+    effective_date: Mapped[date] = mapped_column(nullable=False)
+    source_citation: Mapped[str] = mapped_column(Text, nullable=False)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rules_jsonb: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())

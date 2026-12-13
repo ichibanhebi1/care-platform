@@ -15,7 +15,7 @@ from backend.app.core.security import (
     decode_token,
     TokenPayload,
 )
-from backend.app.core.rbac import get_current_context, require_auth
+from backend.app.core.rbac import get_current_context
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import User
 from backend.app.config import settings
@@ -202,4 +202,4 @@ async def lock_resume(
         "org_id": token.org_id,
         "facility_id": token.facility_id,
         "time_remaining": token.exp - datetime.now(timezone.utc).timestamp(),
-    })
+    }

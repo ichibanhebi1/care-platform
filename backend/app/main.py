@@ -9,6 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config import settings
 from backend.app.db.session import get_db, engine
+from backend.app.api.v1.auth import router as auth_router
+from backend.app.api.v1.admin import router as admin_router
+from backend.app.api.v1.residents import router as residents_router
+from backend.app.api.v1.emar import router as emar_router
+from backend.app.api.v1.audit import router as audit_router
+from backend.app.api.v1.regulatory import router as regulatory_router
 
 
 @asynccontextmanager
@@ -26,6 +32,13 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+app.include_router(auth_router)
+app.include_router(admin_router)
+app.include_router(residents_router)
+app.include_router(emar_router)
+app.include_router(audit_router)
+app.include_router(regulatory_router)
 
 
 @app.get("/api/v1/healthz", tags=["health"])

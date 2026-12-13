@@ -9,7 +9,6 @@ from backend.app.core.rbac import require_admin_role, require_any_role
 from backend.app.db.session import get_db
 from backend.app.config import settings
 from backend.app.models import User, UserFacilityRole, RolePreset, CustomRole, UserCustomRole
-from backend.app.models.core_auth import role_key as role_key_enum
 from backend.app.schemas.admin import (
     CreateUser,
     AssignRole,
@@ -25,7 +24,7 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 async def create_role(
     role_data: CreateCustomRole,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_admin_role),
+    ctx: dict = require_admin_role(),
 ):
     """
     Create a custom role with permission matrix.
@@ -94,7 +93,7 @@ async def create_role(
 async def create_user(
     user_data: CreateUser,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_admin_role),
+    ctx: dict = require_admin_role(),
 ):
     """
     Provision a new staff account with role assignments.
@@ -166,7 +165,7 @@ async def create_user(
 async def assign_custom_role(
     assign_data: AssignCustomRole,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = Depends(require_admin_role),
+    ctx: dict = require_admin_role(),
 ):
     """
     Assign a custom role to a user at a facility.
