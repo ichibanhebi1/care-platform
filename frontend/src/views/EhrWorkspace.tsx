@@ -8,6 +8,7 @@ import {
   FileText,
   Flag,
   HeartPulse,
+  History,
   Lock,
   PauseOctagon,
   Pill,
@@ -22,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { SymphonyApiError } from '../api';
+import { OrderHistoryDrawer } from '../components/OrderHistoryDrawer';
 import { StatusChipBadge } from '../components/StatusChipBadge';
 import { useSymphony } from '../context/SymphonyContext';
 import { PHARMACY_TRANSPORTS } from '../data/corporate';
@@ -94,6 +96,7 @@ export const EhrWorkspace: React.FC = () => {
   const [overrideError, setOverrideError] = useState<{ status: number; detail: string } | null>(
     null
   );
+  const [historyOrder, setHistoryOrder] = useState<MedicationOrder | null>(null);
 
   const [prnModalOpen, setPrnModalOpen] = useState(false);
   const [prnOutcome, setPrnOutcome] = useState(
@@ -572,6 +575,16 @@ export const EhrWorkspace: React.FC = () => {
                               Override Controlled Status
                             </button>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() => setHistoryOrder(med)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[10.5px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+                            title="View surveyor-ready order change history (HL7, NCPDP & clinical edits)"
+                          >
+                            <History className="h-3 w-3" />
+                            Order Change History
+                          </button>
                         </div>
 
                         {med.holdRule && (
@@ -1709,6 +1722,13 @@ export const EhrWorkspace: React.FC = () => {
           </form>
         </div>
       )}
+
+      {/* Surveyor-Ready Unified Order Change History Drawer */}
+      <OrderHistoryDrawer
+        order={historyOrder}
+        residentId={resident.id}
+        onClose={() => setHistoryOrder(null)}
+      />
     </div>
   );
 };

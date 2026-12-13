@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   adoptRegulatoryUpdate,
+  appendFallbackOrderAudit,
   createControlledOverride,
   fetchRegulatoryUpdates,
   fetchStateRulebooks,
@@ -161,6 +162,7 @@ interface SymphonyContextValue {
       'medication_rxcui' | 'medication_name' | 'state_code' | 'default_schedule'
     >
   ) => Promise<ControlledOverrideRead>;
+  getApiClientContext: () => ApiClientContext;
 
   // Theme & AI Theme Studio
   themes: SymphonyTheme[];
@@ -993,6 +995,27 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
 
+      appendFallbackOrderAudit(medId, {
+        event_type: 'CONTROLLED_SCHEDULE_OVERRIDE',
+        actor_id: activeStaff.id,
+        actor_role: activeRole.shortCode,
+        session_id: 'sess-web-active',
+        org_id: portfolio.id,
+        facility_id: activeCommunity.id,
+        source_channel: 'web',
+        table_name: 'clinical_emar.controlled_overrides',
+        record_id: medId,
+        operation: 'UPDATE',
+        before_data: { schedule: res.data.default_schedule, is_controlled: Boolean(targetMed.isControlled) },
+        after_data: {
+          schedule: res.data.override_schedule,
+          state_code: res.data.state_code,
+          witness_id: res.data.witness_id,
+        },
+        reason_code: res.data.clinical_reason,
+        approver_id: res.data.witness_id,
+      });
+
       appendAudit(
         'CONTROLLED_STATUS_OVERRIDE',
         `POST /api/v1/emar/controlled-override (${res.source}): ${targetMed.name} [RxCUI ${fullPayload.medication_rxcui}] → ${res.data.override_schedule} in ${res.data.state_code} · Witness: ${witnessObj?.name ?? res.data.witness_id}`,
@@ -1291,6 +1314,21 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         Boolean(options?.witnessStaffName)
       );
 
+      appendFallbackOrderAudit(medId, {
+        event_type: options?.witnessStaffName ? 'CONTROLLED_COSIGN' : 'MED_ADMIN',
+        actor_id: activeStaff.id,
+        actor_role: activeRole.shortCode.toLowerCase(),
+        source_channel: 'web',
+        operation: 'UPDATE',
+        before_data: { status: 'due-now' },
+        after_data: {
+          status: 'completed',
+          administered_at: ts,
+          ...(options?.witnessStaffName ? { witness: options.witnessStaffName } : {}),
+        },
+        approver_id: options?.witnessStaffName ?? null,
+      });
+
       pushToast({
         title: `${medName || 'Medication'} administered`,
         detail: `${residentId} · Recorded at ${ts} in core_audit.ledger`,
@@ -1333,6 +1371,16 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
 
       appendAudit('MED_HOLD', `Held ${medName || medId} for ${residentId}: ${reason}`);
+      appendFallbackOrderAudit(medId, {
+        event_type: 'MED_HOLD',
+        actor_id: activeStaff.id,
+        actor_role: activeRole.shortCode.toLowerCase(),
+        source_channel: 'web',
+        operation: 'UPDATE',
+        before_data: { status: 'due-now' },
+        after_data: { status: 'held', hold_reason: reason, held_at: ts },
+        reason_code: 'CLINICAL_HOLD',
+      });
       pushToast({
         title: `${medName || 'Medication'} placed on clinical hold`,
         detail: `${residentId} · ${reason}`,
@@ -2012,6 +2060,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     triggerWatchdogRunNow,
     adoptStagedRegulatoryUpdate,
     submitControlledOverride,
+    getApiClientContext: buildApiContext,
 
     themes,
     activeTheme,

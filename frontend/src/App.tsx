@@ -12,9 +12,9 @@ import { EhrWorkspace } from './views/EhrWorkspace';
 import {
   BillingView,
   CensusView,
-  PharmacyView,
   PropertyView,
 } from './views/ModulePreviews';
+import { PharmacyWorkspace } from './views/pharmacy/PharmacyWorkspace';
 import { TodayView } from './views/TodayView';
 
 const SymphonyShell: React.FC = () => {
@@ -38,7 +38,7 @@ const SymphonyShell: React.FC = () => {
       case 'ehr':
         return <EhrWorkspace />;
       case 'pharmacy':
-        return <PharmacyView />;
+        return <PharmacyWorkspace />;
       case 'property':
         return <PropertyView />;
       case 'billing':

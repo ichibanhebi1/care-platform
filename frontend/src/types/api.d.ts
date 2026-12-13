@@ -272,6 +272,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/emar/orders/{order_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Order History
+         * @description Get chronological audit history for a medication order.
+         *
+         *     Returns core_audit.ledger entries with before_data/after_data diffs,
+         *     actor identity/role, source_channel (hl7_interface, ncpdp_interface, or api),
+         *     and witness metadata for surveyor/nurse review.
+         */
+        get: operations["get_order_history_api_v1_emar_orders__order_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/audit/verify": {
         parameters: {
             query?: never;
@@ -380,6 +404,276 @@ export interface paths {
          *     - Deactivates the prior active version (is_active = False).
          */
         post: operations["adopt_regulatory_update_api_v1_regulatory_updates__update_id__adopt_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Inventory
+         * @description List facility-scoped medication inventory.
+         */
+        get: operations["list_inventory_api_v1_inventory_get"];
+        put?: never;
+        /**
+         * Create Inventory Item
+         * @description Create a new facility inventory item.
+         */
+        post: operations["create_inventory_item_api_v1_inventory_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/reorder-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reorder Alerts
+         * @description Get inventory items below reorder threshold.
+         */
+        get: operations["get_reorder_alerts_api_v1_inventory_reorder_alerts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/cycle-fill-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Cycle Fill Batches
+         * @description List cycle-fill batches for the current facility.
+         */
+        get: operations["list_cycle_fill_batches_api_v1_inventory_cycle_fill_batches_get"];
+        put?: never;
+        /**
+         * Create Cycle Fill Batch
+         * @description Create a new cycle-fill batch (pharmacy manifest staging).
+         */
+        post: operations["create_cycle_fill_batch_api_v1_inventory_cycle_fill_batches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/cycle-fill-batches/{batch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Cycle Fill Batch
+         * @description Update a cycle-fill batch (admin only).
+         */
+        patch: operations["update_cycle_fill_batch_api_v1_inventory_cycle_fill_batches__batch_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/inventory/cycle-fill-batches/{batch_id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile Cycle Fill Batch
+         * @description Reconcile a cycle-fill batch (admin only).
+         */
+        post: operations["reconcile_cycle_fill_batch_api_v1_inventory_cycle_fill_batches__batch_id__reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/cycle-fill-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Cycle Fill Item
+         * @description Add a line item to a cycle-fill batch.
+         */
+        post: operations["add_cycle_fill_item_api_v1_inventory_cycle_fill_items_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Inventory Item
+         * @description Get a specific inventory item.
+         */
+        get: operations["get_inventory_item_api_v1_inventory__item_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Inventory Item
+         * @description Update an inventory item.
+         */
+        patch: operations["update_inventory_item_api_v1_inventory__item_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/inventory/{item_id}/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adjust Inventory
+         * @description Adjust inventory quantity (positive adds, negative removes).
+         */
+        post: operations["adjust_inventory_api_v1_inventory__item_id__adjust_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/narcotics/shift-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Shift Counts
+         * @description List narcotic shift counts for the facility.
+         */
+        get: operations["list_shift_counts_api_v1_narcotics_shift_counts_get"];
+        put?: never;
+        /**
+         * Create Shift Count
+         * @description Record a shift-change narcotic count.
+         *
+         *     Self-witnessing is rejected (403) before any witness lookup or PIN verification.
+         *     Witness must be active clinical staff at the same facility with a valid Argon2id PIN.
+         */
+        post: operations["create_shift_count_api_v1_narcotics_shift_counts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/narcotics/shift-counts/{count_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Resolve Discrepancy
+         * @description Resolve a narcotic count discrepancy (DON/RPh/org_admin/super_admin only).
+         *
+         *     For non-super_admin/org_admin roles, verifies the user holds an active
+         *     same-facility UserFacilityRole. Records resolved_by, resolved_at, and
+         *     resolution_notes from the request context and input.
+         */
+        patch: operations["resolve_discrepancy_api_v1_narcotics_shift_counts__count_id__resolve_patch"];
+        trace?: never;
+    };
+    "/api/v1/narcotics/discrepancy-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Discrepancy Summary
+         * @description Get summary of unresolved discrepancies for the facility.
+         */
+        get: operations["get_discrepancy_summary_api_v1_narcotics_discrepancy_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/narcotics/waste-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Waste Events
+         * @description List narcotic waste events for the facility.
+         */
+        get: operations["list_waste_events_api_v1_narcotics_waste_events_get"];
+        put?: never;
+        /**
+         * Create Waste Event
+         * @description Record a controlled-substance waste event.
+         *
+         *     Self-witnessing is rejected (403) before any witness lookup or PIN verification.
+         *     Witness must be active clinical staff at the same facility with a valid Argon2id PIN.
+         */
+        post: operations["create_waste_event_api_v1_narcotics_waste_events_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -668,10 +962,760 @@ export interface components {
              */
             mfa_enabled: boolean;
         };
+        /** CycleFillBatchCreate */
+        CycleFillBatchCreate: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /**
+             * External Batch Id
+             * @description External batch ID from pharmacy
+             */
+            external_batch_id: string;
+            /**
+             * Pharmacy Name
+             * @description Pharmacy name
+             */
+            pharmacy_name: string;
+            /**
+             * Pharmacy Ncpdp Id
+             * @description Pharmacy NCPDP ID
+             */
+            pharmacy_ncpdp_id: string;
+            /**
+             * Source Channel
+             * @description Source channel: hl7_interface | ncpdp_interface | manual
+             * @default manual
+             */
+            source_channel: string;
+            /**
+             * Cycle Start Date
+             * Format: date
+             */
+            cycle_start_date: string;
+            /**
+             * Cycle End Date
+             * Format: date
+             */
+            cycle_end_date: string;
+            /**
+             * Expected Quantity
+             * @default 0
+             */
+            expected_quantity: number | string;
+            /**
+             * Received Quantity
+             * @default 0
+             */
+            received_quantity: number | string;
+            /** Discrepancy Notes */
+            discrepancy_notes?: string | null;
+        };
+        /** CycleFillBatchRead */
+        CycleFillBatchRead: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /**
+             * External Batch Id
+             * @description External batch ID from pharmacy
+             */
+            external_batch_id: string;
+            /**
+             * Pharmacy Name
+             * @description Pharmacy name
+             */
+            pharmacy_name: string;
+            /**
+             * Pharmacy Ncpdp Id
+             * @description Pharmacy NCPDP ID
+             */
+            pharmacy_ncpdp_id: string;
+            /**
+             * Source Channel
+             * @description Source channel: hl7_interface | ncpdp_interface | manual
+             * @default manual
+             */
+            source_channel: string;
+            /**
+             * Cycle Start Date
+             * Format: date
+             */
+            cycle_start_date: string;
+            /**
+             * Cycle End Date
+             * Format: date
+             */
+            cycle_end_date: string;
+            /** Expected Quantity */
+            expected_quantity: string;
+            /** Received Quantity */
+            received_quantity: string;
+            /** Discrepancy Notes */
+            discrepancy_notes?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Reconciled By */
+            reconciled_by?: string | null;
+            /** Reconciled At */
+            reconciled_at?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** CycleFillBatchUpdate */
+        CycleFillBatchUpdate: {
+            /** Facility Id */
+            facility_id?: string | null;
+            /**
+             * Status
+             * @description Status: staged | reconciling | reconciled | discrepancy_hold
+             */
+            status?: string | null;
+            /** Received Quantity */
+            received_quantity?: number | string | null;
+            /** Discrepancy Notes */
+            discrepancy_notes?: string | null;
+            /** Reconciled By */
+            reconciled_by?: string | null;
+        };
+        /** CycleFillItemCreate */
+        CycleFillItemCreate: {
+            /**
+             * Rxcui
+             * @description RxNorm CUI for the medication
+             */
+            rxcui: string;
+            /**
+             * Medication Name
+             * @description Medication name
+             */
+            medication_name: string;
+            /** Controlled Schedule */
+            controlled_schedule?: string | null;
+            /**
+             * Expected Quantity
+             * @default 0
+             */
+            expected_quantity: number | string;
+            /**
+             * Received Quantity
+             * @default 0
+             */
+            received_quantity: number | string;
+            /** Discrepancy Notes */
+            discrepancy_notes?: string | null;
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+        };
+        /** CycleFillItemRead */
+        CycleFillItemRead: {
+            /**
+             * Rxcui
+             * @description RxNorm CUI for the medication
+             */
+            rxcui: string;
+            /**
+             * Medication Name
+             * @description Medication name
+             */
+            medication_name: string;
+            /** Controlled Schedule */
+            controlled_schedule?: string | null;
+            /** Expected Quantity */
+            expected_quantity: string;
+            /** Received Quantity */
+            received_quantity: string;
+            /** Discrepancy Notes */
+            discrepancy_notes?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Created At */
+            created_at: string;
+        };
+        /**
+         * CycleFillReconcile
+         * @description Reconcile a cycle-fill batch.
+         */
+        CycleFillReconcile: {
+            /**
+             * Received Quantity
+             * @description Total quantity received from pharmacy
+             */
+            received_quantity: number | string;
+            /**
+             * Discrepancy Notes
+             * @description Notes about discrepancies
+             */
+            discrepancy_notes?: string | null;
+        };
+        /**
+         * DiscrepancySummary
+         * @description Summary of unresolved discrepancies for a facility.
+         */
+        DiscrepancySummary: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Unresolved Count */
+            unresolved_count: number;
+            /** Total Delta */
+            total_delta: string;
+        };
+        /** FacilityInventoryCreate */
+        FacilityInventoryCreate: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Resident Id */
+            resident_id?: string | null;
+            /**
+             * Rxcui
+             * @description RxNorm CUI for the medication
+             */
+            rxcui: string;
+            /** Ndc */
+            ndc?: string | null;
+            /**
+             * Medication Name
+             * @description Medication name
+             */
+            medication_name: string;
+            /**
+             * Controlled Schedule
+             * @description DEA schedule (e.g., 'C-II', 'Legend')
+             */
+            controlled_schedule?: string | null;
+            /** Lot Number */
+            lot_number?: string | null;
+            /** Expiration Date */
+            expiration_date?: string | null;
+            /**
+             * Quantity On Hand
+             * @description Current quantity on hand
+             * @default 0
+             */
+            quantity_on_hand: number | string;
+            /**
+             * Unit Of Measure
+             * @description Unit of measure (e.g., 'tablet', 'ml', 'vial')
+             * @default tablet
+             */
+            unit_of_measure: string;
+            /**
+             * Reorder Threshold
+             * @description Reorder threshold quantity
+             * @default 0
+             */
+            reorder_threshold: number | string;
+            /**
+             * Storage Location
+             * @description Storage location (med_cart_a | narcotic_safe | emergency_kit)
+             * @default med_cart_a
+             */
+            storage_location: string;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+        };
+        /** FacilityInventoryRead */
+        FacilityInventoryRead: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Resident Id */
+            resident_id?: string | null;
+            /**
+             * Rxcui
+             * @description RxNorm CUI for the medication
+             */
+            rxcui: string;
+            /** Ndc */
+            ndc?: string | null;
+            /**
+             * Medication Name
+             * @description Medication name
+             */
+            medication_name: string;
+            /**
+             * Controlled Schedule
+             * @description DEA schedule (e.g., 'C-II', 'Legend')
+             */
+            controlled_schedule?: string | null;
+            /** Lot Number */
+            lot_number?: string | null;
+            /** Expiration Date */
+            expiration_date?: string | null;
+            /** Quantity On Hand */
+            quantity_on_hand: string;
+            /**
+             * Unit Of Measure
+             * @description Unit of measure (e.g., 'tablet', 'ml', 'vial')
+             * @default tablet
+             */
+            unit_of_measure: string;
+            /** Reorder Threshold */
+            reorder_threshold: string;
+            /**
+             * Storage Location
+             * @description Storage location (med_cart_a | narcotic_safe | emergency_kit)
+             * @default med_cart_a
+             */
+            storage_location: string;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** FacilityInventoryUpdate */
+        FacilityInventoryUpdate: {
+            /** Medication Name */
+            medication_name?: string | null;
+            /** Controlled Schedule */
+            controlled_schedule?: string | null;
+            /** Lot Number */
+            lot_number?: string | null;
+            /** Expiration Date */
+            expiration_date?: string | null;
+            /** Quantity On Hand */
+            quantity_on_hand?: number | string | null;
+            /** Unit Of Measure */
+            unit_of_measure?: string | null;
+            /** Reorder Threshold */
+            reorder_threshold?: number | string | null;
+            /** Storage Location */
+            storage_location?: string | null;
+            /** Is Active */
+            is_active?: boolean | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * InventoryAdjustment
+         * @description Adjust inventory quantity (positive = add, negative = remove).
+         */
+        InventoryAdjustment: {
+            /**
+             * Quantity Delta
+             * @description Quantity delta (positive adds, negative removes)
+             */
+            quantity_delta: number | string;
+            /**
+             * Reason
+             * @description Reason for adjustment
+             */
+            reason: string;
+            /**
+             * Source Channel
+             * @description Source channel: api | hl7_interface | ncpdp_interface
+             * @default api
+             */
+            source_channel: string;
+        };
+        /**
+         * InventoryReorderAlert
+         * @description Item that needs reordering.
+         */
+        InventoryReorderAlert: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Rxcui */
+            rxcui: string;
+            /** Medication Name */
+            medication_name: string;
+            /** Quantity On Hand */
+            quantity_on_hand: string;
+            /** Reorder Threshold */
+            reorder_threshold: string;
+            /** Storage Location */
+            storage_location: string;
+        };
+        /** NarcoticShiftCountCreate */
+        NarcoticShiftCountCreate: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /**
+             * Inventory Id
+             * Format: uuid
+             */
+            inventory_id: string;
+            /**
+             * Rxcui
+             * @description RxNorm CUI for the medication
+             */
+            rxcui: string;
+            /**
+             * Medication Name
+             * @description Medication name
+             */
+            medication_name: string;
+            /**
+             * Controlled Schedule
+             * @description Controlled substance schedule (C-II | C-III | C-IV | C-V)
+             */
+            controlled_schedule: string;
+            /**
+             * Shift Label
+             * @description Shift label (e.g., '0700-1500')
+             */
+            shift_label: string;
+            /**
+             * Outgoing Clinician Id
+             * Format: uuid
+             * @description UUID of the outgoing clinician (must not equal incoming_witness_id)
+             */
+            outgoing_clinician_id: string;
+            /**
+             * Incoming Witness Id
+             * Format: uuid
+             * @description UUID of the incoming witness (must not equal outgoing_clinician_id)
+             */
+            incoming_witness_id: string;
+            /**
+             * Witness Pin
+             * @description Witness shift PIN (verified against stored Argon2id hash)
+             */
+            witness_pin: string;
+            /**
+             * Expected Count
+             * @description Expected count from previous shift
+             * @default 0
+             */
+            expected_count: number | string;
+            /**
+             * Actual Count
+             * @description Actual count verified this shift
+             * @default 0
+             */
+            actual_count: number | string;
+            /**
+             * Waste Amount
+             * @description Waste amount documented this shift
+             * @default 0
+             */
+            waste_amount: number | string;
+            /**
+             * Clinical Reason
+             * @description Clinical reason for waste or discrepancy
+             */
+            clinical_reason?: string | null;
+        };
+        /** NarcoticShiftCountRead */
+        NarcoticShiftCountRead: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /**
+             * Inventory Id
+             * Format: uuid
+             */
+            inventory_id: string;
+            /**
+             * Rxcui
+             * @description RxNorm CUI for the medication
+             */
+            rxcui: string;
+            /**
+             * Medication Name
+             * @description Medication name
+             */
+            medication_name: string;
+            /**
+             * Controlled Schedule
+             * @description Controlled substance schedule (C-II | C-III | C-IV | C-V)
+             */
+            controlled_schedule: string;
+            /**
+             * Shift Label
+             * @description Shift label (e.g., '0700-1500')
+             */
+            shift_label: string;
+            /**
+             * Outgoing Clinician Id
+             * Format: uuid
+             * @description UUID of the outgoing clinician (must not equal incoming_witness_id)
+             */
+            outgoing_clinician_id: string;
+            /**
+             * Incoming Witness Id
+             * Format: uuid
+             * @description UUID of the incoming witness (must not equal outgoing_clinician_id)
+             */
+            incoming_witness_id: string;
+            /**
+             * Witness Pin
+             * @description Witness shift PIN (verified against stored Argon2id hash)
+             */
+            witness_pin: string;
+            /**
+             * Expected Count
+             * @description Expected count from previous shift
+             * @default 0
+             */
+            expected_count: string;
+            /**
+             * Actual Count
+             * @description Actual count verified this shift
+             * @default 0
+             */
+            actual_count: string;
+            /** Waste Amount */
+            waste_amount: string;
+            /** Clinical Reason */
+            clinical_reason: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Discrepancy Delta */
+            discrepancy_delta: string;
+            /** Discrepancy Status */
+            discrepancy_status: string;
+            /** Created At */
+            created_at: string;
+        };
+        /**
+         * NarcoticShiftCountResolve
+         * @description Resolve a discrepancy — requires DON/RPh/org_admin/super_admin.
+         */
+        NarcoticShiftCountResolve: {
+            /**
+             * Discrepancy Status
+             * @description Status: resolved (only allowed value for resolution)
+             */
+            discrepancy_status: string;
+            /**
+             * Resolution Notes
+             * @description Resolution notes
+             */
+            resolution_notes?: string | null;
+        };
+        /** NarcoticWasteEventCreate */
+        NarcoticWasteEventCreate: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /**
+             * Inventory Id
+             * Format: uuid
+             */
+            inventory_id: string;
+            /**
+             * Rxcui
+             * @description RxNorm CUI for the medication
+             */
+            rxcui: string;
+            /**
+             * Medication Name
+             * @description Medication name
+             */
+            medication_name: string;
+            /**
+             * Controlled Schedule
+             * @description Controlled substance schedule (C-II | C-III | C-IV | C-V)
+             */
+            controlled_schedule: string;
+            /**
+             * Shift Label
+             * @description Shift label (e.g., '0700-1500')
+             */
+            shift_label: string;
+            /**
+             * Outgoing Clinician Id
+             * Format: uuid
+             * @description UUID of the clinician wasting the dose
+             */
+            outgoing_clinician_id: string;
+            /**
+             * Incoming Witness Id
+             * Format: uuid
+             * @description UUID of the witnessing clinician
+             */
+            incoming_witness_id: string;
+            /**
+             * Witness Pin
+             * @description Witness shift PIN (verified against stored Argon2id hash)
+             */
+            witness_pin: string;
+            /**
+             * Waste Amount
+             * @description Amount wasted (must be > 0)
+             */
+            waste_amount: number | string;
+            /**
+             * Clinical Reason
+             * @description Clinical reason for waste
+             */
+            clinical_reason: string;
+        };
+        /** NarcoticWasteEventRead */
+        NarcoticWasteEventRead: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /**
+             * Inventory Id
+             * Format: uuid
+             */
+            inventory_id: string;
+            /**
+             * Rxcui
+             * @description RxNorm CUI for the medication
+             */
+            rxcui: string;
+            /**
+             * Medication Name
+             * @description Medication name
+             */
+            medication_name: string;
+            /**
+             * Controlled Schedule
+             * @description Controlled substance schedule (C-II | C-III | C-IV | C-V)
+             */
+            controlled_schedule: string;
+            /**
+             * Shift Label
+             * @description Shift label (e.g., '0700-1500')
+             */
+            shift_label: string;
+            /**
+             * Outgoing Clinician Id
+             * Format: uuid
+             * @description UUID of the clinician wasting the dose
+             */
+            outgoing_clinician_id: string;
+            /**
+             * Incoming Witness Id
+             * Format: uuid
+             * @description UUID of the witnessing clinician
+             */
+            incoming_witness_id: string;
+            /**
+             * Witness Pin
+             * @description Witness shift PIN (verified against stored Argon2id hash)
+             */
+            witness_pin: string;
+            /** Waste Amount */
+            waste_amount: string;
+            /** Clinical Reason */
+            clinical_reason: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Created At */
+            created_at: string;
+        };
+        /**
+         * OrderAuditEntryRead
+         * @description Audit ledger entry for a medication order change history timeline.
+         */
+        OrderAuditEntryRead: {
+            /** Id */
+            id: number;
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** Event Type */
+            event_type: string;
+            /** Actor Id */
+            actor_id?: string | null;
+            /** Actor Role */
+            actor_role?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Org Id */
+            org_id?: string | null;
+            /** Facility Id */
+            facility_id?: string | null;
+            /** Source Channel */
+            source_channel?: string | null;
+            /** Table Name */
+            table_name?: string | null;
+            /** Record Id */
+            record_id?: string | null;
+            /** Operation */
+            operation: string;
+            /** Before Data */
+            before_data?: {
+                [key: string]: unknown;
+            } | null;
+            /** After Data */
+            after_data?: {
+                [key: string]: unknown;
+            } | null;
+            /** Reason Code */
+            reason_code?: string | null;
+            /** Approver Id */
+            approver_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** RegulatoryUpdateRead */
         RegulatoryUpdateRead: {
@@ -1279,6 +2323,39 @@ export interface operations {
             };
         };
     };
+    get_order_history_api_v1_emar_orders__order_id__history_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderAuditEntryRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     verify_audit_chain_api_v1_audit_verify_post: {
         parameters: {
             query?: never;
@@ -1444,6 +2521,596 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegulatoryUpdateRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_inventory_api_v1_inventory_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacilityInventoryRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_inventory_item_api_v1_inventory_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FacilityInventoryCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacilityInventoryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reorder_alerts_api_v1_inventory_reorder_alerts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryReorderAlert"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_cycle_fill_batches_api_v1_inventory_cycle_fill_batches_get: {
+        parameters: {
+            query?: {
+                /** @description Filter by status */
+                status_filter?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleFillBatchRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_cycle_fill_batch_api_v1_inventory_cycle_fill_batches_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycleFillBatchCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleFillBatchRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_cycle_fill_batch_api_v1_inventory_cycle_fill_batches__batch_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycleFillBatchUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleFillBatchRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconcile_cycle_fill_batch_api_v1_inventory_cycle_fill_batches__batch_id__reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycleFillReconcile"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleFillBatchRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_cycle_fill_item_api_v1_inventory_cycle_fill_items_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycleFillItemCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleFillItemRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_inventory_item_api_v1_inventory__item_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacilityInventoryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_inventory_item_api_v1_inventory__item_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FacilityInventoryUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacilityInventoryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adjust_inventory_api_v1_inventory__item_id__adjust_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InventoryAdjustment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacilityInventoryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_shift_counts_api_v1_narcotics_shift_counts_get: {
+        parameters: {
+            query?: {
+                /** @description Filter by shift label */
+                shift_label?: string | null;
+                /** @description Filter by discrepancy status */
+                discrepancy_status?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NarcoticShiftCountRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_shift_count_api_v1_narcotics_shift_counts_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NarcoticShiftCountCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NarcoticShiftCountRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_discrepancy_api_v1_narcotics_shift_counts__count_id__resolve_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NarcoticShiftCountResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NarcoticShiftCountRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_discrepancy_summary_api_v1_narcotics_discrepancy_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscrepancySummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_waste_events_api_v1_narcotics_waste_events_get: {
+        parameters: {
+            query?: {
+                /** @description Filter by shift label */
+                shift_label?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NarcoticWasteEventRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_waste_event_api_v1_narcotics_waste_events_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NarcoticWasteEventCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NarcoticWasteEventRead"];
                 };
             };
             /** @description Validation Error */
