@@ -11,6 +11,9 @@ services:
     volumes:
       - ./.data/postgres:/var/lib/postgresql/data
       - ./backend/app/db/migrations/001_foundational_core.sql:/docker-entrypoint-initdb.d/001_foundational_core.sql:ro
+      - ./backend/app/db/migrations/002_core_tenancy_iam.sql:/docker-entrypoint-initdb.d/002_core_tenancy_iam.sql:ro
+      - ./backend/app/db/migrations/003_rls_policies.sql:/docker-entrypoint-initdb.d/003_rls_policies.sql:ro
+      - ./backend/app/db/migrations/004_seed.sql:/docker-entrypoint-initdb.d/004_seed.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U symphony -d symphony"]
       interval: 5s
@@ -28,7 +31,7 @@ services:
     environment:
       APP_ENV: development
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-dev}
-      DATABASE_URL: postgresql+asyncpg://symphony:***@postgres:5432/symphony
+      DATABASE_URL: postgresql+asyncpg://symphony:symphony_dev@postgres:5432/symphony
       SESSION_SECRET_KEY: dev-secret-change-in-production
       SESSION_IDLE_TIMEOUT_MINUTES: "15"
       TELEGRAM_PHI_ALLOWED: "false"

@@ -7,6 +7,75 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- =============================================================================
+-- IDEMPOTENT ROLE SETUP: Create non-superuser `symphony` role with minimal privileges
+-- Runs on every migration apply (idempotent) so existing dev DBs get the role too.
+-- =============================================================================
+DO $$
+BEGIN
+    -- Create role if it doesn't exist
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'symphony') THEN
+        CREATE ROLE symphony WITH
+            LOGIN
+            PASSWORD 'symphony_dev'
+            NOSUPERUSER
+            NOCREATEDB
+            NOCREATEROLE
+            NOINHERIT
+            NOREPLICATION
+            CONNECTION LIMIT -1;
+    ELSE
+        -- Ensure password is correct even if role exists
+        ALTER ROLE symphony WITH
+            LOGIN
+            PASSWORD 'symphony_dev'
+            NOSUPERUSER
+            NOCREATEDB
+            NOCREATEROLE
+            NOINHERIT
+            NOREPLICATION
+            CONNECTION LIMIT -1;
+    END IF;
+
+    -- Grant CONNECT on the symphony database
+    GRANT CONNECT ON DATABASE symphony TO symphony;
+
+    -- Grant schema USAGE
+    GRANT USAGE ON SCHEMA core_audit TO symphony;
+    GRANT USAGE ON SCHEMA core_org TO symphony;
+    GRANT USAGE ON SCHEMA core_auth TO symphony;
+    GRANT USAGE ON SCHEMA core_ai TO symphony;
+    GRANT USAGE ON SCHEMA mod_org_census TO symphony;
+
+    -- Grant privileges on all existing tables
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA core_audit TO symphony;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA core_org TO symphony;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA core_auth TO symphony;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA core_ai TO symphony;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA mod_org_census TO symphony;
+
+    -- Grant privileges on all existing sequences
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA core_audit TO symphony;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA core_org TO symphony;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA core_auth TO symphony;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA core_ai TO symphony;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA mod_org_census TO symphony;
+
+    -- Default privileges for future objects
+    ALTER DEFAULT PRIVILEGES IN SCHEMA core_audit GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO symphony;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA core_org GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO symphony;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA core_auth GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO symphony;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA core_ai GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO symphony;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA mod_org_census GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO symphony;
+
+    ALTER DEFAULT PRIVILEGES IN SCHEMA core_audit GRANT USAGE, SELECT ON SEQUENCES TO symphony;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA core_org GRANT USAGE, SELECT ON SEQUENCES TO symphony;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA core_auth GRANT USAGE, SELECT ON SEQUENCES TO symphony;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA core_ai GRANT USAGE, SELECT ON SEQUENCES TO symphony;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA mod_org_census GRANT USAGE, SELECT ON SEQUENCES TO symphony;
+END;
+$$;
+
+-- =============================================================================
 -- SCHEMA: core_audit
 -- =============================================================================
 CREATE SCHEMA IF NOT EXISTS core_audit;

@@ -3,7 +3,7 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, Response, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,10 +29,11 @@ app = FastAPI(
 
 
 @app.get("/api/v1/healthz", tags=["health"])
-async def healthz(db: AsyncSession = Depends(get_db)):
+async def healthz(response: Response, db: AsyncSession = Depends(get_db)):
     """
     Health check endpoint.
     Returns status, database connectivity, git commit SHA, and active feature flags.
+    Returns HTTP 503 if database is not connected, HTTP 200 if healthy.
     """
     db_connected = False
     try:
@@ -40,6 +41,9 @@ async def healthz(db: AsyncSession = Depends(get_db)):
         db_connected = True
     except Exception:
         db_connected = False
+
+    if not db_connected:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
     return {
         "status": "healthy" if db_connected else "degraded",
