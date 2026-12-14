@@ -7,7 +7,8 @@ export type WorkspaceId =
   | 'pharmacy'
   | 'property'
   | 'billing'
-  | 'admin';
+  | 'admin'
+  | 'audit';
 
 export type EhrSubTab = 'emar' | 'care-plan' | 'assessments' | 'vitals' | 'notes';
 
@@ -40,7 +41,7 @@ export type FeatureFlags = {
 };
 
 export type RolePermissions = {
-  workspaces: Record<WorkspaceId, boolean>;
+  workspaces: Record<Exclude<WorkspaceId, 'audit'>, boolean> & { audit?: boolean };
   ehrTabs: Record<EhrSubTab, boolean>;
   lockScreenRosterScope: LockScreenRosterScope;
   canAdministerMeds: boolean;

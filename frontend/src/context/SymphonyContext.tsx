@@ -12,8 +12,10 @@ import {
   type ControlledOverrideRead,
   type RegulatoryUpdateRead,
   type RulebookRead,
+  type UserProfileRead,
   type WatchdogRunResponse,
 } from '../api';
+import { getLiveAccessToken } from '../features/auth/LiveAuthContext';
 import {
   INITIAL_BYOAI_PROVIDERS,
   type ByoaiProviderConfig,
@@ -108,6 +110,7 @@ interface SymphonyContextValue {
   staffAccounts: StaffAccount[];
   pausedSessions: Record<string, PausedSession>;
   signInAsStaff: (staffId: string, methodLabel?: string) => void;
+  syncLiveProfileToShell: (profile: UserProfileRead) => void;
   lockSession: () => void;
   signOut: () => void;
   createStaffAccount: (staff: Omit<StaffAccount, 'id' | 'createdBy'>) => void;
@@ -412,6 +415,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
 
     return {
+      authToken: getLiveAccessToken(),
       actorId: activeStaff.id,
       actorRole: activeRole.shortCode,
       facilityId: activeCommunity.id,
@@ -628,6 +632,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       property: 'Property · Work Orders',
       billing: 'Billing',
       admin: 'Admin & Roles',
+      audit: 'Audit Ledger',
     };
 
     setPausedSessions((prev) => ({
@@ -699,13 +704,23 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return true;
     };
     const allowedByRole = (ws: WorkspaceId): boolean => {
+      if (ws === 'audit') return true;
       if (ws === 'admin') {
         return activeRole.permissions.canManageUsers || activeRole.permissions.canManageRoles;
       }
-      return activeRole.permissions.workspaces[ws];
+      return Boolean(activeRole.permissions.workspaces[ws]);
     };
     if (!allowedByFlag(activeWorkspace) || !allowedByRole(activeWorkspace)) {
-      const order: WorkspaceId[] = ['today', 'property', 'ehr', 'census', 'pharmacy', 'billing', 'admin'];
+      const order: WorkspaceId[] = [
+        'today',
+        'property',
+        'ehr',
+        'census',
+        'pharmacy',
+        'billing',
+        'admin',
+        'audit',
+      ];
       const fallback = order.find((ws) => allowedByFlag(ws) && allowedByRole(ws)) ?? 'today';
       setActiveWorkspace(fallback);
     }
@@ -789,6 +804,65 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       else setShiftTask(`Med Pass · ${target.wingAssignment}`);
     },
     [activeCommunityId, pausedSessions, pushToast, roles, staffAccounts]
+  );
+
+  const syncLiveProfileToShell = useCallback(
+    (profile: UserProfileRead) => {
+      const roleKey = (profile.active_role ?? '').toLowerCase();
+      let mappedRoleId = 'role-rn-lpn';
+      if (roleKey === 'super_admin') mappedRoleId = 'role-corp-admin';
+      else if (roleKey === 'org_admin' || roleKey === 'facility_admin')
+        mappedRoleId = 'role-exec-director';
+      else if (roleKey === 'director_nursing' || roleKey === 'rph')
+        mappedRoleId = 'role-exec-director';
+      else if (roleKey === 'med_aide') mappedRoleId = 'role-med-tech';
+      else if (roleKey === 'maintenance') mappedRoleId = 'role-maintenance';
+      else if (roleKey === 'pharmacy_tech') mappedRoleId = 'role-pharmacy-tech';
+      else if (roleKey === 'cna' || roleKey === 'caregiver')
+        mappedRoleId = 'role-caregiver-cna';
+
+      const displayName = profile.full_name || profile.email;
+      const initials = displayName
+        .split(/\s+/)
+        .map((p) => p[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2);
+
+      const liveStaff: StaffAccount = {
+        id: profile.id,
+        name: displayName,
+        email: profile.email,
+        credential: (profile.active_role ?? 'STAFF').toUpperCase(),
+        roleId: mappedRoleId,
+        department:
+          profile.staff_category === 'maintenance'
+            ? 'property'
+            : profile.staff_category === 'administrative'
+              ? 'executive'
+              : 'clinical',
+        assignedCommunityId: activeCommunityId,
+        isCorporateAdmin: roleKey === 'super_admin',
+        floorStationIds: [],
+        wingAssignment: 'Live Shift Session',
+        passkeyEnrolled: Boolean(profile.passkey_registered),
+        pinCode: '',
+        avatarInitials: initials || 'SY',
+        createdBy: 'core_auth',
+      };
+
+      setStaffAccounts((prev) => {
+        const exists = prev.some((s) => s.id === liveStaff.id);
+        return exists
+          ? prev.map((s) => (s.id === liveStaff.id ? liveStaff : s))
+          : [liveStaff, ...prev];
+      });
+      setActiveStaffId(liveStaff.id);
+      setIsAuthenticated(true);
+      setLockedByStaffId(null);
+      setAuthScreenMode('signed-out');
+    },
+    [activeCommunityId]
   );
 
   const signOut = useCallback(() => {
@@ -2074,6 +2148,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     staffAccounts,
     pausedSessions,
     signInAsStaff,
+    syncLiveProfileToShell,
     lockSession,
     signOut,
     createStaffAccount,

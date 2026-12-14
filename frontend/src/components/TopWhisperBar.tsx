@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { useSymphony } from '../context/SymphonyContext';
 import { CARE_LEVEL_PRESETS } from '../data/residents';
+import { useLiveAuth } from '../features/auth/LiveAuthContext';
+import { ShiftStatusPill } from '../features/auth/ShiftStatusPill';
 import type { CareLevel } from '../types';
 import { LanguageRegionSwitcher } from './LanguageRegionSwitcher';
 import { LyricWisp } from './LyricWisp';
@@ -79,6 +81,7 @@ export const TopWhisperBar: React.FC = () => {
     openAdminTab,
     t,
   } = useSymphony();
+  const { isLiveAuthenticated, lockTerminal, logout: logoutLive } = useLiveAuth();
 
   const [openMenu, setOpenMenu] = useState<'facility' | 'clock' | 'user' | 'security' | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -587,13 +590,22 @@ export const TopWhisperBar: React.FC = () => {
           )}
         </div>
 
+        {/* Live HUD Shift Controls Pill (Step 7C) */}
+        <ShiftStatusPill />
+
         {/* Language & Regional Clinical Switcher */}
         <LanguageRegionSwitcher variant="themed" />
 
         {/* Med-Cart Lock Screen Button (Alt+L) + Sign Out */}
         <button
           type="button"
-          onClick={lockSession}
+          onClick={() => {
+            if (isLiveAuthenticated) {
+              void lockTerminal().catch(() => lockSession());
+            } else {
+              lockSession();
+            }
+          }}
           className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-warm)] transition hover:border-[var(--accent-warm)] cursor-pointer"
           title="Lock Med-Cart Screen (Alt+L) — Preserves your active resident chart & shift timer"
         >
@@ -723,7 +735,11 @@ export const TopWhisperBar: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setOpenMenu(null);
-                    lockSession();
+                    if (isLiveAuthenticated) {
+                      void lockTerminal().catch(() => lockSession());
+                    } else {
+                      lockSession();
+                    }
                   }}
                   className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-2 text-xs font-semibold text-[var(--accent-warm)] transition hover:border-[var(--accent-warm)] cursor-pointer"
                 >
@@ -734,7 +750,7 @@ export const TopWhisperBar: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setOpenMenu(null);
-                    signOut();
+                    void logoutLive().finally(() => signOut());
                   }}
                   className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-danger)] hover:text-[var(--accent-danger)] cursor-pointer"
                 >

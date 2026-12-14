@@ -3,6 +3,7 @@ import {
   Activity,
   BedDouble,
   CreditCard,
+  FileCheck2,
   Pill,
   Shield,
   SlidersHorizontal,
@@ -10,7 +11,9 @@ import {
   Sun,
   Wrench,
 } from 'lucide-react';
+import { isRoleAuthorizedForAuditConsole } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
+import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import type { FeatureFlags, WorkspaceId } from '../types';
 
 const FLAG_LIST: Array<{ key: keyof FeatureFlags; label: string }> = [
@@ -37,6 +40,7 @@ export const LeftRail: React.FC = () => {
     billingProposals,
     t,
   } = useSymphony();
+  const { profile: liveProfile } = useLiveAuth();
 
   const [flagsOpen, setFlagsOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -83,6 +87,7 @@ export const LeftRail: React.FC = () => {
       flag: 'ENABLE_BILLING',
     },
     { id: 'admin', label: t.nav.admin, subtitle: t.nav.adminSub, icon: Shield },
+    { id: 'audit', label: t.nav.audit, subtitle: t.nav.auditSub, icon: FileCheck2 },
   ];
 
   const openTriageCount = triageItems.filter((item) => !item.resolved).length;
@@ -104,10 +109,18 @@ export const LeftRail: React.FC = () => {
 
   const visibleNavItems = navItems.filter((item) => {
     if (item.flag && !featureFlags[item.flag]) return false;
+    if (item.id === 'audit') {
+      const roleCheck = liveProfile?.active_role ?? activeRole.shortCode;
+      return (
+        isRoleAuthorizedForAuditConsole(roleCheck) ||
+        isRoleAuthorizedForAuditConsole(activeRole.id) ||
+        isRoleAuthorizedForAuditConsole(activeRole.name)
+      );
+    }
     if (item.id === 'admin') {
       return activeRole.permissions.canManageUsers || activeRole.permissions.canManageRoles;
     }
-    return activeRole.permissions.workspaces[item.id];
+    return Boolean(activeRole.permissions.workspaces[item.id]);
   });
 
   return (

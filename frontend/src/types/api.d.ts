@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/api/v1/auth/session": {
+    "/api/v1/auth/login": {
         parameters: {
             query?: never;
             header?: never;
@@ -14,23 +14,20 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create Session
-         * @description Authenticate user and create access/refresh JWT session.
+         * Auth Login
+         * @description Authenticate user and establish a session.
          *
-         *     - Validates credentials against Argon2id hash
-         *     - Creates access token (idle timeout configurable)
-         *     - Creates refresh token (30-day validity)
-         *     - Sets PostgreSQL GUCs for audit trail
-         *     - Returns session data including permissions
+         *     Supports password verification plus APP_ENV=development seeded persona login
+         *     when enabled. Logs auth_login to core_audit.ledger.
          */
-        post: operations["create_session_api_v1_auth_session_post"];
+        post: operations["auth_login_api_v1_auth_login_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/lock-resume": {
+    "/api/v1/auth/logout": {
         parameters: {
             query?: never;
             header?: never;
@@ -40,14 +37,180 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Lock Resume
-         * @description Lock-screen resume verification.
-         *
-         *     - Verifies session is active and not expired
-         *     - Returns session context for lock-screen re-auth
-         *     - Records lock-resume event in audit ledger
+         * Auth Logout
+         * @description Log out the current user and record auth_logout in the audit ledger.
          */
-        post: operations["lock_resume_api_v1_auth_lock_resume_post"];
+        post: operations["auth_logout_api_v1_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Auth Me
+         * @description Return current authenticated user profile, active facility role, and lock state.
+         */
+        get: operations["auth_me_api_v1_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/shift-checkin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Shift Checkin
+         * @description Check the authenticated staff member onto the facility's active shift roster.
+         */
+        post: operations["shift_checkin_api_v1_auth_shift_checkin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/shift-checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Shift Checkout
+         * @description Check the authenticated staff member off the facility's active shift roster.
+         */
+        post: operations["shift_checkout_api_v1_auth_shift_checkout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Lock
+         * @description Lock the active terminal (set locked_at = now()).
+         */
+        post: operations["auth_lock_api_v1_auth_lock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/unlock-pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Unlock Pin
+         * @description Unlock the terminal via Argon2id shift PIN verification.
+         *
+         *     Returns 401 on invalid PIN and records session_unlocked_pin in the audit ledger.
+         */
+        post: operations["auth_unlock_pin_api_v1_auth_unlock_pin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/shift-roster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shift Roster
+         * @description Return active checked-in staff for the facility.
+         *
+         *     RBAC-scoped visibility across clinical, maintenance, and administrative
+         *     categories. family and unauthenticated users denied 403/401.
+         *     Never exposes password_hash, pin_hash, or WebAuthn credential secrets.
+         */
+        get: operations["shift_roster_api_v1_auth_shift_roster_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Passkey Options
+         * @description Generate WebAuthn/Passkey authentication challenge for active registered credentials.
+         *
+         *     Returns clean 400/404 when no passkey credential is registered for the user.
+         */
+        post: operations["passkey_options_api_v1_auth_passkey_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkey/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Passkey Verify
+         * @description Verify WebAuthn/Passkey authentication response.
+         *
+         *     Returns clean 400/404 when no passkey credential is registered for the user.
+         */
+        post: operations["passkey_verify_api_v1_auth_passkey_verify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -303,7 +466,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/audit/verify": {
+    "/api/v1/audit/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Audit Ledger
+         * @description Paginated, facility/tenant-scoped core_audit.ledger viewer.
+         */
+        get: operations["get_audit_ledger_api_v1_audit_ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/verify-chain": {
         parameters: {
             query?: never;
             header?: never;
@@ -314,14 +497,32 @@ export interface paths {
         put?: never;
         /**
          * Verify Audit Chain
-         * @description Verify the SHA-256 hash chain integrity of core_audit.ledger.
+         * @description Walk the core_audit.ledger hash chain chronologically and verify integrity.
          *
-         *     - Walks the entire ledger from oldest to newest
-         *     - Recomputes each row's hash using prev_hash → self_hash
-         *     - Reports any breaks in the chain
-         *     - Returns chain status and any discrepancies found
+         *     Returns is_valid, entries_checked, first/last event IDs, and details of
+         *     any break (broken_event_id, failure_reason).
          */
-        post: operations["verify_audit_chain_api_v1_audit_verify_post"];
+        post: operations["verify_audit_chain_api_v1_audit_verify_chain_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Audit Stats
+         * @description Return audit ledger statistics: total entries, 24h counts, unique actors, source channel breakdown.
+         */
+        get: operations["get_audit_stats_api_v1_audit_stats_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1096,6 +1297,215 @@ export interface components {
              * @description Optional expiry date/time
              */
             expires_at?: string | null;
+        };
+        /**
+         * AuditLedgerRead
+         * @description GET /api/v1/audit/ledger response.
+         */
+        AuditLedgerRead: {
+            /** Entries */
+            entries: components["schemas"]["LedgerEntryRead"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Facility Id */
+            facility_id?: string | null;
+        };
+        /**
+         * AuditStatsRead
+         * @description GET /api/v1/audit/stats response.
+         */
+        AuditStatsRead: {
+            /** Total Entries */
+            total_entries: number;
+            /** Events Last 24H */
+            events_last_24h: number;
+            /** Unique Actors Last 24H */
+            unique_actors_last_24h: number;
+            /** Events By Source Channel */
+            events_by_source_channel: {
+                [key: string]: number;
+            };
+            /** Facility Id */
+            facility_id?: string | null;
+        };
+        /**
+         * AuditVerifyChainResponse
+         * @description POST /api/v1/audit/verify-chain response.
+         */
+        AuditVerifyChainResponse: {
+            /** Is Valid */
+            is_valid: boolean;
+            /** Entries Checked */
+            entries_checked: number;
+            /** First Event Id */
+            first_event_id?: string | null;
+            /** Last Event Id */
+            last_event_id?: string | null;
+            /** Broken Event Id */
+            broken_event_id?: number | null;
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /**
+             * Verified At
+             * Format: date-time
+             */
+            verified_at: string;
+        };
+        /**
+         * AuthLockRequest
+         * @description Lock the active terminal/session.
+         */
+        AuthLockRequest: {
+            /**
+             * Source Channel
+             * @description Source channel for audit logging
+             * @default api
+             */
+            source_channel: string;
+        };
+        /**
+         * AuthLockResponse
+         * @description Lock confirmation.
+         */
+        AuthLockResponse: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Locked At
+             * Format: date-time
+             */
+            locked_at: string;
+        };
+        /**
+         * AuthLoginRequest
+         * @description Login credentials.
+         */
+        AuthLoginRequest: {
+            /**
+             * Email
+             * @description User email address
+             */
+            email: string;
+            /**
+             * Password
+             * @description User password
+             */
+            password: string;
+            /**
+             * Source Channel
+             * @description Source channel for audit logging
+             * @default api
+             */
+            source_channel: string;
+            /**
+             * Facility Id
+             * @description Facility to authenticate at (defaults to user's primary facility)
+             */
+            facility_id?: string | null;
+        };
+        /**
+         * AuthLoginResponse
+         * @description Login response with session tokens.
+         */
+        AuthLoginResponse: {
+            /** Access Token */
+            access_token: string;
+            /** Refresh Token */
+            refresh_token: string;
+            /**
+             * Token Type
+             * @default bearer
+             */
+            token_type: string;
+            /** Expires In */
+            expires_in: number;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /**
+             * Org Id
+             * Format: uuid
+             */
+            org_id: string;
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Role */
+            role: string;
+            /** Permissions */
+            permissions: string[];
+            /** Phi Allowed */
+            phi_allowed: boolean;
+        };
+        /**
+         * AuthLogoutRequest
+         * @description Logout request.
+         */
+        AuthLogoutRequest: {
+            /**
+             * Source Channel
+             * @description Source channel for audit logging
+             * @default api
+             */
+            source_channel: string;
+        };
+        /**
+         * AuthLogoutResponse
+         * @description Logout confirmation.
+         */
+        AuthLogoutResponse: {
+            /** Message */
+            message: string;
+            /**
+             * Logged Out At
+             * Format: date-time
+             */
+            logged_out_at: string;
+        };
+        /**
+         * AuthMeResponse
+         * @description GET /api/v1/auth/me response.
+         */
+        AuthMeResponse: {
+            user: components["schemas"]["UserProfileRead"];
+        };
+        /**
+         * AuthUnlockPinRequest
+         * @description Unlock terminal via Argon2id shift PIN.
+         */
+        AuthUnlockPinRequest: {
+            /**
+             * Pin
+             * @description Shift PIN (verified against stored Argon2id hash)
+             */
+            pin: string;
+        };
+        /**
+         * AuthUnlockPinResponse
+         * @description Unlock confirmation.
+         */
+        AuthUnlockPinResponse: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Unlocked At
+             * Format: date-time
+             */
+            unlocked_at: string;
         };
         /** ControlledOverrideCreate */
         ControlledOverrideCreate: {
@@ -2011,6 +2421,60 @@ export interface components {
             /** Storage Location */
             storage_location: string;
         };
+        /**
+         * LedgerEntryRead
+         * @description Single audit ledger entry.
+         */
+        LedgerEntryRead: {
+            /** Id */
+            id: number;
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** Event Type */
+            event_type: string;
+            /** Actor Id */
+            actor_id?: string | null;
+            /** Actor Role */
+            actor_role?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Org Id */
+            org_id?: string | null;
+            /** Facility Id */
+            facility_id?: string | null;
+            /** Source Channel */
+            source_channel?: string | null;
+            /** Table Name */
+            table_name?: string | null;
+            /** Record Id */
+            record_id?: string | null;
+            /** Operation */
+            operation: string;
+            /** Old Values */
+            old_values?: {
+                [key: string]: unknown;
+            } | null;
+            /** New Values */
+            new_values?: {
+                [key: string]: unknown;
+            } | null;
+            /** Prev Hash */
+            prev_hash?: string | null;
+            /** Self Hash */
+            self_hash?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Reason Code */
+            reason_code?: string | null;
+            /** Approver Id */
+            approver_id?: string | null;
+        };
         /** NarcoticShiftCountCreate */
         NarcoticShiftCountCreate: {
             /**
@@ -2348,6 +2812,90 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * PasskeyOptionsRequest
+         * @description Request WebAuthn authentication options.
+         */
+        PasskeyOptionsRequest: {
+            /**
+             * User Id
+             * @description User ID (defaults to current user)
+             */
+            user_id?: string | null;
+        };
+        /**
+         * PasskeyOptionsResponse
+         * @description WebAuthn authentication options (challenge).
+         */
+        PasskeyOptionsResponse: {
+            /**
+             * Challenge
+             * @description Base64-encoded challenge
+             */
+            challenge: string;
+            /**
+             * Rp Id
+             * @description Relying party ID
+             */
+            rp_id: string;
+            /**
+             * Allow Credentials
+             * @description Allowed credential IDs
+             */
+            allow_credentials?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * User Verification
+             * @description User verification requirement
+             * @default preferred
+             */
+            user_verification: string;
+        };
+        /**
+         * PasskeyVerifyRequest
+         * @description Verify WebAuthn authentication response.
+         */
+        PasskeyVerifyRequest: {
+            /**
+             * Credential Id
+             * @description Base64-encoded credential ID
+             */
+            credential_id: string;
+            /**
+             * Authenticator Data
+             * @description Base64-encoded authenticator data
+             */
+            authenticator_data: string;
+            /**
+             * Client Data Json
+             * @description Base64-encoded client data JSON
+             */
+            client_data_json: string;
+            /**
+             * Signature
+             * @description Base64-encoded signature
+             */
+            signature: string;
+        };
+        /**
+         * PasskeyVerifyResponse
+         * @description Passkey verification result.
+         */
+        PasskeyVerifyResponse: {
+            /** Verified */
+            verified: boolean;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /**
+             * Verified At
+             * Format: date-time
+             */
+            verified_at: string;
+        };
         /** RegulatoryUpdateRead */
         RegulatoryUpdateRead: {
             /**
@@ -2470,6 +3018,153 @@ export interface components {
             /** Updated At */
             updated_at: string;
         };
+        /**
+         * ShiftCheckinRequest
+         * @description Check into a facility shift.
+         */
+        ShiftCheckinRequest: {
+            /**
+             * Facility Id
+             * Format: uuid
+             * @description Facility to check into
+             */
+            facility_id: string;
+            /**
+             * Shift Label
+             * @description Shift label (e.g., 'Day Shift', 'Night Shift')
+             * @default Day Shift
+             */
+            shift_label: string;
+            /**
+             * Station Zone
+             * @description Station/zone assignment
+             */
+            station_zone?: string | null;
+        };
+        /**
+         * ShiftCheckinResponse
+         * @description Shift check-in confirmation.
+         */
+        ShiftCheckinResponse: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Active Role */
+            active_role: string;
+            /** Staff Category */
+            staff_category: string;
+            /** Shift Label */
+            shift_label: string;
+            /** Station Zone */
+            station_zone?: string | null;
+            /**
+             * Checked In At
+             * Format: date-time
+             */
+            checked_in_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /**
+         * ShiftCheckoutRequest
+         * @description Check out of current shift.
+         */
+        ShiftCheckoutRequest: {
+            /**
+             * Source Channel
+             * @description Source channel for audit logging
+             * @default api
+             */
+            source_channel: string;
+        };
+        /**
+         * ShiftCheckoutResponse
+         * @description Shift check-out confirmation.
+         */
+        ShiftCheckoutResponse: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Checked Out At
+             * Format: date-time
+             */
+            checked_out_at: string;
+        };
+        /**
+         * ShiftRosterEntryRead
+         * @description Single entry in the active shift roster.
+         */
+        ShiftRosterEntryRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** User Email */
+            user_email: string;
+            /** User Full Name */
+            user_full_name?: string | null;
+            /** Active Role */
+            active_role: string;
+            /** Staff Category */
+            staff_category: string;
+            /** Shift Label */
+            shift_label: string;
+            /** Station Zone */
+            station_zone?: string | null;
+            /**
+             * Checked In At
+             * Format: date-time
+             */
+            checked_in_at: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             */
+            last_activity_at: string;
+            /** Locked At */
+            locked_at?: string | null;
+            /** Is Active */
+            is_active: boolean;
+        };
+        /**
+         * ShiftRosterRead
+         * @description GET /api/v1/auth/shift-roster response.
+         */
+        ShiftRosterRead: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Staff Count */
+            staff_count: number;
+            /** Staff */
+            staff: components["schemas"]["ShiftRosterEntryRead"][];
+        };
         /** UnitRead */
         UnitRead: {
             /**
@@ -2487,6 +3182,54 @@ export interface components {
             floor?: number | null;
             /** Capacity */
             capacity?: number | null;
+        };
+        /**
+         * UserProfileRead
+         * @description Current authenticated user profile.
+         */
+        UserProfileRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name?: string | null;
+            /** Is Active */
+            is_active: boolean;
+            /** Staff Category */
+            staff_category?: string | null;
+            /** Default Facility Id */
+            default_facility_id?: string | null;
+            /**
+             * Org Id
+             * Format: uuid
+             */
+            org_id: string;
+            /**
+             * Pin Registered
+             * @default false
+             */
+            pin_registered: boolean;
+            /**
+             * Passkey Registered
+             * @default false
+             */
+            passkey_registered: boolean;
+            /**
+             * Facilities
+             * @default []
+             */
+            facilities: string[];
+            /** Active Role */
+            active_role?: string | null;
+            /**
+             * Is Locked
+             * @default false
+             */
+            is_locked: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -2538,18 +3281,18 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    create_session_api_v1_auth_session_post: {
+    auth_login_api_v1_auth_login_post: {
         parameters: {
-            query: {
-                email: string;
-                password: string;
-                source_channel?: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthLoginRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2557,9 +3300,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AuthLoginResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2573,13 +3314,47 @@ export interface operations {
             };
         };
     };
-    lock_resume_api_v1_auth_lock_resume_post: {
+    auth_logout_api_v1_auth_logout_post: {
         parameters: {
-            query: {
-                session_id: string;
-                source_channel?: string;
+            query?: never;
+            header?: {
+                authorization?: string | null;
             };
-            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthLogoutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthLogoutResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_me_api_v1_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -2591,9 +3366,248 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AuthMeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shift_checkin_api_v1_auth_shift_checkin_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShiftCheckinRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftCheckinResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shift_checkout_api_v1_auth_shift_checkout_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShiftCheckoutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftCheckoutResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_lock_api_v1_auth_lock_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthLockRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthLockResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_unlock_pin_api_v1_auth_unlock_pin_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthUnlockPinRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthUnlockPinResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shift_roster_api_v1_auth_shift_roster_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftRosterRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    passkey_options_api_v1_auth_passkey_options_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyOptionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyOptionsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    passkey_verify_api_v1_auth_passkey_verify_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyVerifyResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2985,7 +3999,87 @@ export interface operations {
             };
         };
     };
-    verify_audit_chain_api_v1_audit_verify_post: {
+    get_audit_ledger_api_v1_audit_ledger_get: {
+        parameters: {
+            query?: {
+                /** @description Max entries to return */
+                limit?: number;
+                /** @description Offset for pagination */
+                offset?: number;
+                /** @description Filter by event type */
+                event_type?: string | null;
+                /** @description Filter by table name */
+                table_name?: string | null;
+                /** @description Filter by actor ID */
+                actor_id?: string | null;
+                /** @description Filter by source channel */
+                source_channel?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLedgerRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_audit_chain_api_v1_audit_verify_chain_post: {
+        parameters: {
+            query?: {
+                /** @description Max entries to verify */
+                limit?: number;
+                /** @description Offset for verification window */
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditVerifyChainResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_audit_stats_api_v1_audit_stats_get: {
         parameters: {
             query?: never;
             header?: {
@@ -3002,9 +4096,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AuditStatsRead"];
                 };
             };
             /** @description Validation Error */

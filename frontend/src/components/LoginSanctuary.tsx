@@ -17,6 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useSymphony } from '../context/SymphonyContext';
+import { LiveAuthSignInCard } from '../features/auth/LiveAuthSignInCard';
 import { formatClinicalTime } from '../i18n';
 import type { LockScreenRosterScope, RoleDefinition, StaffAccount } from '../types';
 import { LanguageRegionSwitcher } from './LanguageRegionSwitcher';
@@ -78,7 +79,7 @@ export const LoginSanctuary: React.FC = () => {
   const activeRosterScope: LockScreenRosterScope = lockedRole.permissions.lockScreenRosterScope;
 
   const [selectedStaffId, setSelectedStaffId] = useState<string>(lockedStaff.id);
-  const [authMode, setAuthMode] = useState<'passkey' | 'pin' | 'sso'>('passkey');
+  const [authMode, setAuthMode] = useState<'live' | 'passkey' | 'pin' | 'sso'>('live');
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -293,7 +294,19 @@ export const LoginSanctuary: React.FC = () => {
 
           {/* Centered Gently Breathing Auth Card */}
           <div className="animate-sanctuary-breath w-full rounded-2xl border border-[#27354F] bg-[#131C31]/90 p-6 backdrop-blur-xl">
-            <div className="mb-5 grid grid-cols-3 gap-1 rounded-xl border border-[#27354F] bg-[#0B1120]/70 p-1 text-xs">
+            <div className="mb-5 grid grid-cols-4 gap-1 rounded-xl border border-[#27354F] bg-[#0B1120]/70 p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setAuthMode('live')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition cursor-pointer ${
+                  authMode === 'live'
+                    ? 'bg-[#6366F1] text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Live API
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -337,6 +350,8 @@ export const LoginSanctuary: React.FC = () => {
                 {t.login.tabSso}
               </button>
             </div>
+
+            {authMode === 'live' && <LiveAuthSignInCard compact />}
 
             {authMode === 'passkey' && (
               <div className="space-y-4">

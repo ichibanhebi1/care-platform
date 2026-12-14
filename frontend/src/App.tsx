@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { AiDrawer } from './components/AiDrawer';
 import { CommandPalette } from './components/CommandPalette';
 import { LeftRail } from './components/LeftRail';
@@ -7,6 +7,10 @@ import { TicketModal } from './components/TicketModal';
 import { ToastStack } from './components/ToastStack';
 import { TopWhisperBar } from './components/TopWhisperBar';
 import { SymphonyProvider, useSymphony } from './context/SymphonyContext';
+import { AuditLedgerConsole } from './features/audit/AuditLedgerConsole';
+import { LiveAuthProvider, useLiveAuth } from './features/auth/LiveAuthContext';
+import { LiveAuthSignInModal } from './features/auth/LiveAuthSignInCard';
+import { ShiftLockOverlay } from './features/auth/ShiftLockOverlay';
 import { AdminRolesView } from './views/AdminRolesView';
 import { EhrWorkspace } from './views/EhrWorkspace';
 import {
@@ -18,12 +22,21 @@ import { PharmacyWorkspace } from './views/pharmacy/PharmacyWorkspace';
 import { TodayView } from './views/TodayView';
 
 const SymphonyShell: React.FC = () => {
-  const { isAuthenticated, activeWorkspace } = useSymphony();
+  const { isAuthenticated, activeWorkspace, syncLiveProfileToShell } = useSymphony();
+  const { isLiveAuthenticated, profile } = useLiveAuth();
+
+  useEffect(() => {
+    if (isLiveAuthenticated && profile && !isAuthenticated) {
+      syncLiveProfileToShell(profile);
+    }
+  }, [isLiveAuthenticated, profile, isAuthenticated, syncLiveProfileToShell]);
 
   if (!isAuthenticated) {
     return (
       <>
         <LoginSanctuary />
+        <ShiftLockOverlay />
+        <LiveAuthSignInModal />
         <ToastStack />
       </>
     );
@@ -45,6 +58,8 @@ const SymphonyShell: React.FC = () => {
         return <BillingView />;
       case 'admin':
         return <AdminRolesView />;
+      case 'audit':
+        return <AuditLedgerConsole />;
       default:
         return <TodayView />;
     }
@@ -69,6 +84,8 @@ const SymphonyShell: React.FC = () => {
       {/* Global Overlays */}
       <CommandPalette />
       <TicketModal />
+      <ShiftLockOverlay />
+      <LiveAuthSignInModal />
       <ToastStack />
     </div>
   );
@@ -76,9 +93,11 @@ const SymphonyShell: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <SymphonyProvider>
-      <SymphonyShell />
-    </SymphonyProvider>
+    <LiveAuthProvider>
+      <SymphonyProvider>
+        <SymphonyShell />
+      </SymphonyProvider>
+    </LiveAuthProvider>
   );
 };
 
