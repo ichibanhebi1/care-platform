@@ -6,53 +6,31 @@
     "version": "0.1.0"
   },
   "paths": {
-    "/api/v1/auth/session": {
+    "/api/v1/auth/login": {
       "post": {
         "tags": [
           "auth"
         ],
-        "summary": "Create Session",
-        "description": "Authenticate user and create access/refresh JWT session.\n\n- Validates credentials against Argon2id hash\n- Creates access token (idle timeout configurable)\n- Creates refresh token (30-day validity)\n- Sets PostgreSQL GUCs for audit trail\n- Returns session data including permissions",
-        "operationId": "create_session_api_v1_auth_session_post",
-        "parameters": [
-          {
-            "name": "email",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Email"
+        "summary": "Auth Login",
+        "description": "Authenticate user and establish a session.\n\nSupports password verification plus APP_ENV=development seeded persona login\nwhen enabled. Logs auth_login to core_audit.ledger.",
+        "operationId": "auth_login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthLoginRequest"
+              }
             }
           },
-          {
-            "name": "password",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Password"
-            }
-          },
-          {
-            "name": "source_channel",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "api",
-              "title": "Source Channel"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Create Session Api V1 Auth Session Post"
+                  "$ref": "#/components/schemas/AuthLoginResponse"
                 }
               }
             }
@@ -70,32 +48,89 @@
         }
       }
     },
-    "/api/v1/auth/lock-resume": {
+    "/api/v1/auth/logout": {
       "post": {
         "tags": [
           "auth"
         ],
-        "summary": "Lock Resume",
-        "description": "Lock-screen resume verification.\n\n- Verifies session is active and not expired\n- Returns session context for lock-screen re-auth\n- Records lock-resume event in audit ledger",
-        "operationId": "lock_resume_api_v1_auth_lock_resume_post",
+        "summary": "Auth Logout",
+        "description": "Log out the current user and record auth_logout in the audit ledger.",
+        "operationId": "auth_logout_api_v1_auth_logout_post",
         "parameters": [
           {
-            "name": "session_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Session Id"
-            }
-          },
-          {
-            "name": "source_channel",
-            "in": "query",
+            "name": "authorization",
+            "in": "header",
             "required": false,
             "schema": {
-              "type": "string",
-              "default": "api",
-              "title": "Source Channel"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthLogoutRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthLogoutResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Auth Me",
+        "description": "Return current authenticated user profile, active facility role, and lock state.",
+        "operationId": "auth_me_api_v1_auth_me_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
             }
           }
         ],
@@ -105,9 +140,417 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Lock Resume Api V1 Auth Lock Resume Post"
+                  "$ref": "#/components/schemas/AuthMeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/shift-checkin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Shift Checkin",
+        "description": "Check the authenticated staff member onto the facility's active shift roster.",
+        "operationId": "shift_checkin_api_v1_auth_shift_checkin_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShiftCheckinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftCheckinResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/shift-checkout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Shift Checkout",
+        "description": "Check the authenticated staff member off the facility's active shift roster.",
+        "operationId": "shift_checkout_api_v1_auth_shift_checkout_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShiftCheckoutRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftCheckoutResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/lock": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Auth Lock",
+        "description": "Lock the active terminal (set locked_at = now()).",
+        "operationId": "auth_lock_api_v1_auth_lock_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthLockRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthLockResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/unlock-pin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Auth Unlock Pin",
+        "description": "Unlock the terminal via Argon2id shift PIN verification.\n\nReturns 401 on invalid PIN and records session_unlocked_pin in the audit ledger.",
+        "operationId": "auth_unlock_pin_api_v1_auth_unlock_pin_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthUnlockPinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthUnlockPinResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/shift-roster": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Shift Roster",
+        "description": "Return active checked-in staff for the facility.\n\nRBAC-scoped visibility across clinical, maintenance, and administrative\ncategories. family and unauthenticated users denied 403/401.\nNever exposes password_hash, pin_hash, or WebAuthn credential secrets.",
+        "operationId": "shift_roster_api_v1_auth_shift_roster_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftRosterRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/passkey/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey Options",
+        "description": "Generate WebAuthn/Passkey authentication challenge for active registered credentials.\n\nReturns clean 400/404 when no passkey credential is registered for the user.",
+        "operationId": "passkey_options_api_v1_auth_passkey_options_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyOptionsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyOptionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/passkey/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey Verify",
+        "description": "Verify WebAuthn/Passkey authentication response.\n\nReturns clean 400/404 when no passkey credential is registered for the user.",
+        "operationId": "passkey_verify_api_v1_auth_passkey_verify_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyVerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyVerifyResponse"
                 }
               }
             }
@@ -828,14 +1271,241 @@
         }
       }
     },
-    "/api/v1/audit/verify": {
+    "/api/v1/audit/ledger": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Get Audit Ledger",
+        "description": "Paginated, facility/tenant-scoped core_audit.ledger viewer.",
+        "operationId": "get_audit_ledger_api_v1_audit_ledger_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Max entries to return",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Max entries to return"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Offset for pagination",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Offset for pagination"
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by event type",
+              "title": "Event Type"
+            },
+            "description": "Filter by event type"
+          },
+          {
+            "name": "table_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by table name",
+              "title": "Table Name"
+            },
+            "description": "Filter by table name"
+          },
+          {
+            "name": "actor_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by actor ID",
+              "title": "Actor Id"
+            },
+            "description": "Filter by actor ID"
+          },
+          {
+            "name": "source_channel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by source channel",
+              "title": "Source Channel"
+            },
+            "description": "Filter by source channel"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLedgerRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/audit/verify-chain": {
       "post": {
         "tags": [
           "audit"
         ],
         "summary": "Verify Audit Chain",
-        "description": "Verify the SHA-256 hash chain integrity of core_audit.ledger.\n\n- Walks the entire ledger from oldest to newest\n- Recomputes each row's hash using prev_hash \u2192 self_hash\n- Reports any breaks in the chain\n- Returns chain status and any discrepancies found",
-        "operationId": "verify_audit_chain_api_v1_audit_verify_post",
+        "description": "Walk the core_audit.ledger hash chain chronologically and verify integrity.\n\nReturns is_valid, entries_checked, first/last event IDs, and details of\nany break (broken_event_id, failure_reason).",
+        "operationId": "verify_audit_chain_api_v1_audit_verify_chain_post",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10000,
+              "minimum": 1,
+              "description": "Max entries to verify",
+              "default": 1000,
+              "title": "Limit"
+            },
+            "description": "Max entries to verify"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Offset for verification window",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Offset for verification window"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditVerifyChainResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/audit/stats": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Get Audit Stats",
+        "description": "Return audit ledger statistics: total entries, 24h counts, unique actors, source channel breakdown.",
+        "operationId": "get_audit_stats_api_v1_audit_stats_get",
         "parameters": [
           {
             "name": "authorization",
@@ -860,9 +1530,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Verify Audit Chain Api V1 Audit Verify Post"
+                  "$ref": "#/components/schemas/AuditStatsRead"
                 }
               }
             }
@@ -3402,6 +4070,386 @@
         "title": "AssignCustomRole",
         "description": "Assign a custom role to a user at a facility."
       },
+      "AuditLedgerRead": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerEntryRead"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "facility_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facility Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entries",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "AuditLedgerRead",
+        "description": "GET /api/v1/audit/ledger response."
+      },
+      "AuditStatsRead": {
+        "properties": {
+          "total_entries": {
+            "type": "integer",
+            "title": "Total Entries"
+          },
+          "events_last_24h": {
+            "type": "integer",
+            "title": "Events Last 24H"
+          },
+          "unique_actors_last_24h": {
+            "type": "integer",
+            "title": "Unique Actors Last 24H"
+          },
+          "events_by_source_channel": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Events By Source Channel"
+          },
+          "facility_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facility Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_entries",
+          "events_last_24h",
+          "unique_actors_last_24h",
+          "events_by_source_channel"
+        ],
+        "title": "AuditStatsRead",
+        "description": "GET /api/v1/audit/stats response."
+      },
+      "AuditVerifyChainResponse": {
+        "properties": {
+          "is_valid": {
+            "type": "boolean",
+            "title": "Is Valid"
+          },
+          "entries_checked": {
+            "type": "integer",
+            "title": "Entries Checked"
+          },
+          "first_event_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Event Id"
+          },
+          "last_event_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event Id"
+          },
+          "broken_event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broken Event Id"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Verified At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_valid",
+          "entries_checked",
+          "verified_at"
+        ],
+        "title": "AuditVerifyChainResponse",
+        "description": "POST /api/v1/audit/verify-chain response."
+      },
+      "AuthLockRequest": {
+        "properties": {
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel",
+            "description": "Source channel for audit logging",
+            "default": "api"
+          }
+        },
+        "type": "object",
+        "title": "AuthLockRequest",
+        "description": "Lock the active terminal/session."
+      },
+      "AuthLockResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id"
+          },
+          "locked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Locked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "locked_at"
+        ],
+        "title": "AuthLockResponse",
+        "description": "Lock confirmation."
+      },
+      "AuthLoginRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "description": "User email address"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password",
+            "description": "User password"
+          },
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel",
+            "description": "Source channel for audit logging",
+            "default": "api"
+          },
+          "facility_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facility Id",
+            "description": "Facility to authenticate at (defaults to user's primary facility)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "AuthLoginRequest",
+        "description": "Login credentials."
+      },
+      "AuthLoginResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "refresh_token": {
+            "type": "string",
+            "title": "Refresh Token"
+          },
+          "token_type": {
+            "type": "string",
+            "title": "Token Type",
+            "default": "bearer"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Org Id"
+          },
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "phi_allowed": {
+            "type": "boolean",
+            "title": "Phi Allowed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "refresh_token",
+          "expires_in",
+          "user_id",
+          "org_id",
+          "facility_id",
+          "role",
+          "permissions",
+          "phi_allowed"
+        ],
+        "title": "AuthLoginResponse",
+        "description": "Login response with session tokens."
+      },
+      "AuthLogoutRequest": {
+        "properties": {
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel",
+            "description": "Source channel for audit logging",
+            "default": "api"
+          }
+        },
+        "type": "object",
+        "title": "AuthLogoutRequest",
+        "description": "Logout request."
+      },
+      "AuthLogoutResponse": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "logged_out_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Logged Out At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "logged_out_at"
+        ],
+        "title": "AuthLogoutResponse",
+        "description": "Logout confirmation."
+      },
+      "AuthMeResponse": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserProfileRead"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user"
+        ],
+        "title": "AuthMeResponse",
+        "description": "GET /api/v1/auth/me response."
+      },
+      "AuthUnlockPinRequest": {
+        "properties": {
+          "pin": {
+            "type": "string",
+            "title": "Pin",
+            "description": "Shift PIN (verified against stored Argon2id hash)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pin"
+        ],
+        "title": "AuthUnlockPinRequest",
+        "description": "Unlock terminal via Argon2id shift PIN."
+      },
+      "AuthUnlockPinResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id"
+          },
+          "unlocked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Unlocked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "unlocked_at"
+        ],
+        "title": "AuthUnlockPinResponse",
+        "description": "Unlock confirmation."
+      },
       "ControlledOverrideCreate": {
         "properties": {
           "medication_rxcui": {
@@ -5270,6 +6318,204 @@
         "title": "InventoryReorderAlert",
         "description": "Item that needs reordering."
       },
+      "LedgerEntryRead": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Event Id"
+          },
+          "event_type": {
+            "type": "string",
+            "title": "Event Type"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "actor_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Role"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "org_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org Id"
+          },
+          "facility_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facility Id"
+          },
+          "source_channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Channel"
+          },
+          "table_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Name"
+          },
+          "record_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Id"
+          },
+          "operation": {
+            "type": "string",
+            "title": "Operation"
+          },
+          "old_values": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Values"
+          },
+          "new_values": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Values"
+          },
+          "prev_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Hash"
+          },
+          "self_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Self Hash"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "approver_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approver Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "event_id",
+          "event_type",
+          "operation",
+          "created_at"
+        ],
+        "title": "LedgerEntryRead",
+        "description": "Single audit ledger entry."
+      },
       "NarcoticShiftCountCreate": {
         "properties": {
           "facility_id": {
@@ -5883,6 +7129,121 @@
         "title": "OrderAuditEntryRead",
         "description": "Audit ledger entry for a medication order change history timeline."
       },
+      "PasskeyOptionsRequest": {
+        "properties": {
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id",
+            "description": "User ID (defaults to current user)"
+          }
+        },
+        "type": "object",
+        "title": "PasskeyOptionsRequest",
+        "description": "Request WebAuthn authentication options."
+      },
+      "PasskeyOptionsResponse": {
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "title": "Challenge",
+            "description": "Base64-encoded challenge"
+          },
+          "rp_id": {
+            "type": "string",
+            "title": "Rp Id",
+            "description": "Relying party ID"
+          },
+          "allow_credentials": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Allow Credentials",
+            "description": "Allowed credential IDs"
+          },
+          "user_verification": {
+            "type": "string",
+            "title": "User Verification",
+            "description": "User verification requirement",
+            "default": "preferred"
+          }
+        },
+        "type": "object",
+        "required": [
+          "challenge",
+          "rp_id"
+        ],
+        "title": "PasskeyOptionsResponse",
+        "description": "WebAuthn authentication options (challenge)."
+      },
+      "PasskeyVerifyRequest": {
+        "properties": {
+          "credential_id": {
+            "type": "string",
+            "title": "Credential Id",
+            "description": "Base64-encoded credential ID"
+          },
+          "authenticator_data": {
+            "type": "string",
+            "title": "Authenticator Data",
+            "description": "Base64-encoded authenticator data"
+          },
+          "client_data_json": {
+            "type": "string",
+            "title": "Client Data Json",
+            "description": "Base64-encoded client data JSON"
+          },
+          "signature": {
+            "type": "string",
+            "title": "Signature",
+            "description": "Base64-encoded signature"
+          }
+        },
+        "type": "object",
+        "required": [
+          "credential_id",
+          "authenticator_data",
+          "client_data_json",
+          "signature"
+        ],
+        "title": "PasskeyVerifyRequest",
+        "description": "Verify WebAuthn authentication response."
+      },
+      "PasskeyVerifyResponse": {
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Verified At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verified",
+          "user_id",
+          "verified_at"
+        ],
+        "title": "PasskeyVerifyResponse",
+        "description": "Passkey verification result."
+      },
       "RegulatoryUpdateRead": {
         "properties": {
           "id": {
@@ -6213,6 +7574,259 @@
         ],
         "title": "RulebookRead"
       },
+      "ShiftCheckinRequest": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id",
+            "description": "Facility to check into"
+          },
+          "shift_label": {
+            "type": "string",
+            "title": "Shift Label",
+            "description": "Shift label (e.g., 'Day Shift', 'Night Shift')",
+            "default": "Day Shift"
+          },
+          "station_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Zone",
+            "description": "Station/zone assignment"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id"
+        ],
+        "title": "ShiftCheckinRequest",
+        "description": "Check into a facility shift."
+      },
+      "ShiftCheckinResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id"
+          },
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "active_role": {
+            "type": "string",
+            "title": "Active Role"
+          },
+          "staff_category": {
+            "type": "string",
+            "title": "Staff Category"
+          },
+          "shift_label": {
+            "type": "string",
+            "title": "Shift Label"
+          },
+          "station_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Zone"
+          },
+          "checked_in_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked In At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "facility_id",
+          "user_id",
+          "active_role",
+          "staff_category",
+          "shift_label",
+          "checked_in_at",
+          "expires_at"
+        ],
+        "title": "ShiftCheckinResponse",
+        "description": "Shift check-in confirmation."
+      },
+      "ShiftCheckoutRequest": {
+        "properties": {
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel",
+            "description": "Source channel for audit logging",
+            "default": "api"
+          }
+        },
+        "type": "object",
+        "title": "ShiftCheckoutRequest",
+        "description": "Check out of current shift."
+      },
+      "ShiftCheckoutResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id"
+          },
+          "checked_out_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked Out At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "checked_out_at"
+        ],
+        "title": "ShiftCheckoutResponse",
+        "description": "Shift check-out confirmation."
+      },
+      "ShiftRosterEntryRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "user_email": {
+            "type": "string",
+            "title": "User Email"
+          },
+          "user_full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Full Name"
+          },
+          "active_role": {
+            "type": "string",
+            "title": "Active Role"
+          },
+          "staff_category": {
+            "type": "string",
+            "title": "Staff Category"
+          },
+          "shift_label": {
+            "type": "string",
+            "title": "Shift Label"
+          },
+          "station_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Zone"
+          },
+          "checked_in_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked In At"
+          },
+          "last_activity_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Activity At"
+          },
+          "locked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked At"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "user_email",
+          "active_role",
+          "staff_category",
+          "shift_label",
+          "checked_in_at",
+          "last_activity_at",
+          "is_active"
+        ],
+        "title": "ShiftRosterEntryRead",
+        "description": "Single entry in the active shift roster."
+      },
+      "ShiftRosterRead": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "staff_count": {
+            "type": "integer",
+            "title": "Staff Count"
+          },
+          "staff": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftRosterEntryRead"
+            },
+            "type": "array",
+            "title": "Staff"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "staff_count",
+          "staff"
+        ],
+        "title": "ShiftRosterRead",
+        "description": "GET /api/v1/auth/shift-roster response."
+      },
       "UnitRead": {
         "properties": {
           "id": {
@@ -6263,6 +7877,106 @@
           "unit_type"
         ],
         "title": "UnitRead"
+      },
+      "UserProfileRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "staff_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staff Category"
+          },
+          "default_facility_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Facility Id"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Org Id"
+          },
+          "pin_registered": {
+            "type": "boolean",
+            "title": "Pin Registered",
+            "default": false
+          },
+          "passkey_registered": {
+            "type": "boolean",
+            "title": "Passkey Registered",
+            "default": false
+          },
+          "facilities": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Facilities",
+            "default": []
+          },
+          "active_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Role"
+          },
+          "is_locked": {
+            "type": "boolean",
+            "title": "Is Locked",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "is_active",
+          "org_id"
+        ],
+        "title": "UserProfileRead",
+        "description": "Current authenticated user profile."
       },
       "ValidationError": {
         "properties": {

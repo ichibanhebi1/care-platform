@@ -5,6 +5,7 @@
 -- Enable extensions
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS citext;
 
 -- =============================================================================
 -- IDEMPOTENT ROLE SETUP: Create non-superuser `symphony` role with minimal privileges
@@ -35,6 +36,13 @@ BEGIN
             NOREPLICATION
             CONNECTION LIMIT -1;
     END IF;
+
+    -- Create schemas first
+    CREATE SCHEMA IF NOT EXISTS core_audit;
+    CREATE SCHEMA IF NOT EXISTS core_org;
+    CREATE SCHEMA IF NOT EXISTS core_auth;
+    CREATE SCHEMA IF NOT EXISTS core_ai;
+    CREATE SCHEMA IF NOT EXISTS mod_org_census;
 
     -- Grant CONNECT on the symphony database
     GRANT CONNECT ON DATABASE symphony TO symphony;
@@ -445,15 +453,14 @@ CREATE TABLE core_auth.user_facility_roles (
     granted_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at      TIMESTAMPTZ,
     is_active       BOOLEAN NOT NULL DEFAULT TRUE,
-    -- Segregation of Duties: actor granting a role cannot be the same as the approver
-    -- for reversing entries in financial/controlled substance contexts.
-    -- This check constraint ensures the grantor != the user for high-privilege roles.
+    -- Unique constraint for active roles
     CONSTRAINT chk_sod_role_grant CHECK (
         role NOT IN ('org_admin', 'facility_admin', 'director_nursing', 'rph', 'md', 'do', 'np', 'pa')
         OR granted_by <> user_id
-    ),
-    UNIQUE (user_id, facility_id, role) WHERE is_active
+    )
 );
+
+CREATE UNIQUE INDEX ix_user_facility_roles_active_unique ON core_auth.user_facility_roles (user_id, facility_id, role) WHERE is_active;
 
 CREATE TABLE core_auth.sessions (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),

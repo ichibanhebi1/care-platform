@@ -1,109 +1,458 @@
 # backend/app/api/v1/audit.py
-# Symphony (care-platform) - Audit ledger verification endpoint
+# Symphony (care-platform) - Audit Ledger Viewer & Cryptographic Chain Verification Console
 
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timedelta, timezone
+from typing import Optional, List
+from uuid import UUID, uuid4
+import json
+import hashlib
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
 
-from backend.app.core.rbac import require_admin_role
-from backend.app.db.session import get_db
+from backend.app.core.rbac import require_any_role
+from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models.core_audit import LedgerEntry
-from backend.app.config import settings
-
+from backend.app.schemas.audit import (
+    LedgerEntryRead,
+    AuditLedgerRead,
+    AuditVerifyChainResponse,
+    AuditStatsRead,
+)
 
 router = APIRouter(prefix="/api/v1/audit", tags=["audit"])
 
+# Roles permitted to access the audit console
+AUDIT_CONSOLE_ROLES = ["director_nursing", "rph", "facility_admin", "org_admin", "super_admin"]
 
-@router.post("/verify", response_model=dict)
-async def verify_audit_chain(
-    db: AsyncSession = Depends(get_db),
-    ctx: dict = require_admin_role(),
-):
-    """
-    Verify the SHA-256 hash chain integrity of core_audit.ledger.
-    
-    - Walks the entire ledger from oldest to newest
-    - Recomputes each row's hash using prev_hash → self_hash
-    - Reports any breaks in the chain
-    - Returns chain status and any discrepancies found
-    """
-    # Query all ledger entries ordered by creation
+
+def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
+    """Fail closed if user_id / org_id / facility_id is missing from the auth context."""
+    user_id = ctx.get("user_id")
+    org_id = ctx.get("org_id")
+    facility_id = ctx.get("facility_id")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="user_id missing from request context",
+        )
+    if not org_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="org_id missing from request context",
+        )
+    if not facility_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="facility_id missing from request context",
+        )
+    return user_id, org_id, facility_id
+
+
+async def _verify_same_facility_role(
+    db: AsyncSession,
+    user_id: UUID,
+    facility_id: UUID,
+) -> None:
+    """Verify a user holds an active UserFacilityRole at the given facility."""
+    from backend.app.models import User, UserFacilityRole
+
     result = await db.execute(
-        select(LedgerEntry)
-        .order_by(LedgerEntry.created_at.asc(), LedgerEntry.id.asc())
+        select(User).join(UserFacilityRole).where(
+            User.id == user_id,
+            User.is_active == True,  # noqa: E712
+            UserFacilityRole.facility_id == facility_id,
+            UserFacilityRole.is_active == True,  # noqa: E712
+        )
     )
-    entries = result.scalars().all()
-    
+    if not result.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User must have an active role at this facility",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Canonical SHA-256 hash chain verification
+# ---------------------------------------------------------------------------
+
+def _verify_hash_chain(entries: list[dict]) -> tuple[bool, int, Optional[UUID], Optional[int], Optional[str]]:
+    """Walk the ledger hash chain chronologically and verify integrity.
+
+    Canonical format matches core_audit.fn_compute_ledger_hash():
+    SHA-256 of concat_ws('|', event_id, event_type, COALESCE(actor_id::TEXT,''),
+        COALESCE(actor_role,''), COALESCE(session_id::TEXT,''),
+        COALESCE(org_id::TEXT,''), COALESCE(facility_id::TEXT,''),
+        COALESCE(source_channel,''), COALESCE(table_name,''),
+        COALESCE(record_id::TEXT,''), operation,
+        COALESCE(old_values::TEXT,''), COALESCE(new_values::TEXT,''),
+        COALESCE(encode(prev_hash,'hex'),''), COALESCE(reason_code,''),
+        COALESCE(approver_id::TEXT,''))
+    Returns (is_valid, entries_checked, first_event_id, broken_event_id, failure_reason).
+    """
     if not entries:
-        return {
-            "chain_integrity": "unknown",
-            "total_entries": 0,
-            "message": "No audit entries found in ledger",
-            "discrepancies": [],
-        }
-    
-    discrepancies = []
-    chain_breaks = 0
-    prev_hash: str | None = None
-    
+        return True, 0, None, None, None
+
+    first_event_id = entries[0]["event_id"]
+    entries_checked = 0
+    prev_computed_hash_hex = None
+
     for idx, entry in enumerate(entries):
-        # Expected prev_hash should be the previous row's self_hash
-        # For the first row, prev_hash should be NULL (or genesis hash)
-        if idx == 0:
-            # Genesis row: prev_hash should be NULL or a known seed
-            if entry.prev_hash is not None:
-                # Check if it's a valid hex string (genesis might have a seed)
-                try:
-                    import hashlib
-                    entry.prev_hash_hex = entry.prev_hash.hex() if entry.prev_hash else None
-                except Exception:
-                    discrepancies.append({
-                        "entry_id": entry.id,
-                        "entry_event_id": str(entry.event_id),
-                        "issue": "First ledger entry has non-NULL prev_hash (expected NULL for genesis)",
-                        "expected": "NULL (genesis)",
-                        "actual": entry.prev_hash.hex() if entry.prev_hash else None,
-                    })
-                    chain_breaks += 1
-            prev_hash = entry.self_hash.hex() if entry.self_hash else None
+        entries_checked += 1
+        event_id = entry["event_id"]
+        actor_id = entry.get("actor_id")
+        actor_role = entry.get("actor_role") or ""
+        event_type = entry.get("event_type", "")
+        operation = entry.get("operation", "")
+        session_id = entry.get("session_id")
+        org_id = entry.get("org_id")
+        facility_id = entry.get("facility_id")
+        source_channel = entry.get("source_channel") or ""
+        table_name = entry.get("table_name") or ""
+        record_id = entry.get("record_id")
+        
+        old_vals = entry.get("old_values")
+        if old_vals is not None:
+            if isinstance(old_vals, (dict, list)):
+                old_values_str = json.dumps(old_vals, sort_keys=True)
+            else:
+                old_values_str = str(old_vals)
         else:
-            # Verify prev_hash matches previous row's self_hash
-            prev_entry_self_hash = entries[idx - 1].self_hash
-            
-            # Convert both to hex for comparison
-            try:
-                actual_prev_hex = entry.prev_hash.hex() if entry.prev_hash else None
-                expected_prev_hex = prev_entry_self_hash.hex() if prev_entry_self_hash else None
-            except Exception as e:
-                actual_prev_hex = None
-                expected_prev_hex = None
-            
-            if actual_prev_hex != expected_prev_hex:
-                discrepancies.append({
-                    "entry_id": entry.id,
-                    "entry_event_id": str(entry.event_id),
-                    "issue": "Hash chain break: prev_hash does not match previous row's self_hash",
-                    "expected": expected_prev_hex,
-                    "actual": actual_prev_hex,
-                })
-                chain_breaks += 1
-            
-            # Also verify self_hash computation (deterministic check)
-            # Recompute from known fields (simplified - full recompute would need all columns)
-            # For now, just check that prev_hash chain is consistent
-            
-            prev_hash = expected_prev_hex
-    
-    # Compute overall chain integrity
-    total = len(entries)
-    integrity_ok = chain_breaks == 0
-    
-    return {
-        "chain_integrity": "valid" if integrity_ok else "broken",
-        "total_entries": total,
-        "chain_start": entries[0].created_at.isoformat() if entries else None,
-        "chain_end": entries[-1].created_at.isoformat() if entries else None,
-        "discrepancies": discrepancies,
-        "verified_at": func.now().isoformat(),
-        "verified_by_role": ctx.get("role", ""),
-    }
+            old_values_str = ""
+        
+        new_vals = entry.get("new_values")
+        if new_vals is not None:
+            if isinstance(new_vals, (dict, list)):
+                new_values_str = json.dumps(new_vals, sort_keys=True)
+            else:
+                new_values_str = str(new_vals)
+        else:
+            new_values_str = ""
+
+        reason_code = entry.get("reason_code") or ""
+        approver_id = entry.get("approver_id")
+        self_hash = entry.get("self_hash")
+        stored_prev_hash = entry.get("prev_hash")
+
+        # Handle prev_hash linkage and offset > 0 safely
+        if idx == 0:
+            if stored_prev_hash:
+                prev_hash_hex = stored_prev_hash.hex() if isinstance(stored_prev_hash, bytes) else str(stored_prev_hash)
+            else:
+                prev_hash_hex = ""
+        else:
+            prev_entry = entries[idx - 1]
+            prev_self_hash = prev_entry.get("self_hash")
+            if stored_prev_hash and prev_self_hash:
+                stored_hex = stored_prev_hash.hex() if isinstance(stored_prev_hash, bytes) else str(stored_prev_hash)
+                prev_hex = prev_self_hash.hex() if isinstance(prev_self_hash, bytes) else str(prev_self_hash)
+                if stored_hex != prev_hex:
+                    return False, entries_checked, first_event_id, entry["id"], (
+                        f"Prev hash linkage broken at ledger entry id={entry['id']} event_id={event_id}"
+                    )
+            prev_hash_hex = prev_computed_hash_hex or ""
+
+        # Build canonical hash input matching core_audit.fn_compute_ledger_hash
+        hash_input = "|".join([
+            str(event_id),
+            event_type,
+            str(actor_id) if actor_id else "",
+            actor_role,
+            str(session_id) if session_id else "",
+            str(org_id) if org_id else "",
+            str(facility_id) if facility_id else "",
+            source_channel,
+            table_name,
+            str(record_id) if record_id else "",
+            operation,
+            old_values_str,
+            new_values_str,
+            prev_hash_hex,
+            reason_code,
+            str(approver_id) if approver_id else "",
+        ])
+        computed_hash = hashlib.sha256(hash_input.encode("utf-8")).digest()
+
+        # Compare computed hash with stored self_hash
+        if isinstance(self_hash, str):
+            stored_hash = bytes.fromhex(self_hash)
+        else:
+            stored_hash = self_hash or b""
+
+        if computed_hash != stored_hash:
+            return False, entries_checked, first_event_id, entry["id"], (
+                f"Hash mismatch at ledger entry id={entry['id']} event_id={event_id}"
+            )
+
+        prev_computed_hash_hex = computed_hash.hex()
+
+    return True, entries_checked, first_event_id, None, None
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/audit/ledger
+# ---------------------------------------------------------------------------
+
+@router.get("/ledger", response_model=AuditLedgerRead, status_code=status.HTTP_200_OK)
+async def get_audit_ledger(
+    limit: int = Query(50, ge=1, le=200, description="Max entries to return"),
+    offset: int = Query(0, ge=0, description="Offset for pagination"),
+    event_type: Optional[str] = Query(None, description="Filter by event type"),
+    table_name: Optional[str] = Query(None, description="Filter by table name"),
+    actor_id: Optional[UUID] = Query(None, description="Filter by actor ID"),
+    source_channel: Optional[str] = Query(None, description="Filter by source channel"),
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(AUDIT_CONSOLE_ROLES),
+):
+    """Paginated, facility/tenant-scoped core_audit.ledger viewer."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+    role = ctx.get("role")
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=role,
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # For non-org_admin/super_admin, verify same-facility active role
+        if role not in ("org_admin", "super_admin"):
+            await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
+
+        # Build query - facility-scoped via org_id tenant filter
+        query = select(LedgerEntry).where(LedgerEntry.org_id == UUID(org_id_raw))
+        if role not in ("org_admin", "super_admin"):
+            query = query.where(LedgerEntry.facility_id == facility_id)
+
+        if event_type:
+            query = query.where(LedgerEntry.event_type == event_type)
+        if table_name:
+            query = query.where(LedgerEntry.table_name == table_name)
+        if actor_id:
+            query = query.where(LedgerEntry.actor_id == actor_id)
+        if source_channel:
+            query = query.where(LedgerEntry.source_channel == source_channel)
+
+        # Get total count
+        count_query = select(func.count()).select_from(query.subquery())
+        total_result = await db.execute(count_query)
+        total = total_result.scalar_one() or 0
+
+        # Paginate, newest first
+        query = query.order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc())
+        query = query.offset(offset).limit(limit)
+        result = await db.execute(query)
+        entries = result.scalars().all()
+
+        return AuditLedgerRead(
+            entries=[
+                LedgerEntryRead(
+                    id=e.id,
+                    event_id=e.event_id,
+                    event_type=e.event_type,
+                    actor_id=e.actor_id,
+                    actor_role=e.actor_role,
+                    session_id=e.session_id,
+                    org_id=e.org_id,
+                    facility_id=e.facility_id,
+                    source_channel=e.source_channel,
+                    table_name=e.table_name,
+                    record_id=e.record_id,
+                    operation=e.operation,
+                    old_values=e.old_values,
+                    new_values=e.new_values,
+                    prev_hash=e.prev_hash.hex() if e.prev_hash else None,
+                    self_hash=e.self_hash.hex() if e.self_hash else None,
+                    created_at=e.created_at,
+                    reason_code=e.reason_code,
+                    approver_id=e.approver_id,
+                )
+                for e in entries
+            ],
+            total=total,
+            limit=limit,
+            offset=offset,
+            facility_id=facility_id,
+        )
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/audit/verify-chain
+# ---------------------------------------------------------------------------
+
+@router.post("/verify-chain", response_model=AuditVerifyChainResponse, status_code=status.HTTP_200_OK)
+async def verify_audit_chain(
+    limit: int = Query(1000, ge=1, le=10000, description="Max entries to verify"),
+    offset: int = Query(0, ge=0, description="Offset for verification window"),
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(AUDIT_CONSOLE_ROLES),
+):
+    """Walk the core_audit.ledger hash chain chronologically and verify integrity.
+
+    Returns is_valid, entries_checked, first/last event IDs, and details of
+    any break (broken_event_id, failure_reason).
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+    role = ctx.get("role")
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=role,
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # For non-org_admin/super_admin, verify same-facility active role
+        if role not in ("org_admin", "super_admin"):
+            await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
+
+        # Fetch ledger entries chronologically (oldest first for chain walk)
+        query = select(LedgerEntry).where(LedgerEntry.org_id == UUID(org_id_raw))
+        if role not in ("org_admin", "super_admin"):
+            query = query.where(LedgerEntry.facility_id == facility_id)
+
+        result = await db.execute(
+            query
+            .order_by(LedgerEntry.created_at.asc(), LedgerEntry.id.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+        entries = result.scalars().all()
+
+        if not entries:
+            return AuditVerifyChainResponse(
+                is_valid=True,
+                entries_checked=0,
+                first_event_id=None,
+                last_event_id=None,
+                broken_event_id=None,
+                failure_reason=None,
+                verified_at=datetime.now(timezone.utc),
+            )
+
+        # Convert to dicts for hash chain verification
+        entry_dicts = []
+        for e in entries:
+            entry_dicts.append({
+                "id": e.id,
+                "event_id": e.event_id,
+                "actor_id": e.actor_id,
+                "actor_role": e.actor_role,
+                "event_type": e.event_type,
+                "operation": e.operation,
+                "session_id": e.session_id,
+                "org_id": e.org_id,
+                "facility_id": e.facility_id,
+                "source_channel": e.source_channel,
+                "table_name": e.table_name,
+                "record_id": e.record_id,
+                "created_at": e.created_at.isoformat() if e.created_at else "",
+                "new_values": e.new_values or {},
+                "old_values": e.old_values or {},
+                "reason_code": e.reason_code,
+                "approver_id": e.approver_id,
+                "self_hash": e.self_hash,
+                "prev_hash": e.prev_hash,
+            })
+
+        is_valid, entries_checked, first_event_id, broken_event_id, failure_reason = (
+            _verify_hash_chain(entry_dicts)
+        )
+
+        last_event_id = entries[-1].event_id
+
+        return AuditVerifyChainResponse(
+            is_valid=is_valid,
+            entries_checked=entries_checked,
+            first_event_id=first_event_id,
+            last_event_id=last_event_id,
+            broken_event_id=broken_event_id,
+            failure_reason=failure_reason,
+            verified_at=datetime.now(timezone.utc),
+        )
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/audit/stats
+# ---------------------------------------------------------------------------
+
+@router.get("/stats", response_model=AuditStatsRead, status_code=status.HTTP_200_OK)
+async def get_audit_stats(
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(AUDIT_CONSOLE_ROLES),
+):
+    """Return audit ledger statistics: total entries, 24h counts, unique actors, source channel breakdown."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+    role = ctx.get("role")
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=role,
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # For non-org_admin/super_admin, verify same-facility active role
+        if role not in ("org_admin", "super_admin"):
+            await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
+
+        base_filter = [LedgerEntry.org_id == UUID(org_id_raw)]
+        if role not in ("org_admin", "super_admin"):
+            base_filter.append(LedgerEntry.facility_id == facility_id)
+
+        # Total entries
+        total_result = await db.execute(
+            select(func.count(LedgerEntry.id)).where(*base_filter)
+        )
+        total_entries = total_result.scalar_one() or 0
+
+        # Last 24h events
+        last_24h = datetime.now(timezone.utc) - timedelta(hours=24)
+        events_24h_result = await db.execute(
+            select(func.count(LedgerEntry.id)).where(
+                *base_filter,
+                LedgerEntry.created_at >= last_24h,
+            )
+        )
+        events_last_24h = events_24h_result.scalar_one() or 0
+
+        # Unique actors in 24h
+        unique_actors_result = await db.execute(
+            select(func.count(func.distinct(LedgerEntry.actor_id))).where(
+                *base_filter,
+                LedgerEntry.created_at >= last_24h,
+                LedgerEntry.actor_id.is_not(None),
+            )
+        )
+        unique_actors_last_24h = unique_actors_result.scalar_one() or 0
+
+        # Events by source channel
+        channel_result = await db.execute(
+            select(
+                LedgerEntry.source_channel,
+                func.count(LedgerEntry.id),
+            ).where(
+                *base_filter,
+            ).group_by(LedgerEntry.source_channel)
+        )
+        events_by_source_channel = {
+            row[0] or "unknown": row[1] for row in channel_result.all()
+        }
+
+    return AuditStatsRead(
+        total_entries=total_entries,
+        events_last_24h=events_last_24h,
+        unique_actors_last_24h=unique_actors_last_24h,
+        events_by_source_channel=events_by_source_channel,
+        facility_id=facility_id,
+    )

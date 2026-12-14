@@ -107,9 +107,10 @@ CREATE TABLE core_iam.custom_roles (
     created_by      UUID NOT NULL REFERENCES core_auth.users(id) ON DELETE RESTRICT,
     is_active       BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (org_id, name) WHERE is_active
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX ix_custom_roles_active_unique ON core_iam.custom_roles (org_id, name) WHERE is_active;
 
 -- User-CustomRole assignments (tenant-scoped)
 CREATE TABLE core_iam.user_custom_roles (
@@ -124,9 +125,10 @@ CREATE TABLE core_iam.user_custom_roles (
     -- SOX: Segregation of Duties - grantor cannot be the same as user for admin/custom roles
     CONSTRAINT chk_sod_custom_role_grant CHECK (
         granted_by <> user_id
-    ),
-    UNIQUE (user_id, custom_role_id, facility_id) WHERE is_active
+    )
 );
+
+CREATE UNIQUE INDEX ix_user_custom_roles_active_unique ON core_iam.user_custom_roles (user_id, custom_role_id, facility_id) WHERE is_active;
 
 -- Indexes
 CREATE INDEX idx_custom_roles_org ON core_iam.custom_roles (org_id, is_active);
@@ -170,9 +172,10 @@ CREATE TABLE clinical_emar.medications (
     hold_parameters     JSONB DEFAULT '{}',            -- e.g., {"systolic_bp_min": 90, "heart_rate_max": 120}
     is_active           BOOLEAN NOT NULL DEFAULT TRUE,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (facility_id, name, strength, dosage_form) WHERE is_active
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX ix_medications_active_unique ON clinical_emar.medications (facility_id, name, strength, dosage_form) WHERE is_active;
 
 -- Medication Orders (prescriptions)
 CREATE TABLE clinical_emar.medication_orders (
