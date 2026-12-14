@@ -20,5 +20,4 @@
 - Twilight Sanctuary / 8-locale UI rules: enforced at the API layer (not in this milestone's backend scope).
 
 ## Next Planned Step
-- Step 6C: Frontend diversion analytics dashboard UI (React components for `/api/v1/analytics/diversion-*`), then Step 7: Advanced reporting & compliance exports.
-- Docker `symphony-dev-web` Nginx reverse proxy live on port `8401` (serves SPA + proxies `/api/` to `symphony-dev-api:8000`), `symphony-dev-api` on port `8400`, `symphony-dev-db` on port `5436`.
+- Step 6C: Frontend diversion analytics dashboard UI (React components for `/api/v1/analytics/diversion-*`) — COMPLETE (served via `symphony-dev-web` on port `8401`), then Step 7: Advanced reporting & compliance exports.
