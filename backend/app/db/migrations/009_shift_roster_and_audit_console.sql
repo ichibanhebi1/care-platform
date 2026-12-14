@@ -132,6 +132,7 @@ ALTER TABLE core_audit.ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE core_audit.ledger FORCE ROW LEVEL SECURITY;
 
 -- Audit console readers can view ledger entries for their tenant.
+DROP POLICY IF EXISTS pol_ledger_tenant_isolation ON core_audit.ledger;
 DROP POLICY IF EXISTS pol_core_audit_ledger_tenant_read ON core_audit.ledger;
 CREATE POLICY pol_core_audit_ledger_tenant_read ON core_audit.ledger
     FOR SELECT

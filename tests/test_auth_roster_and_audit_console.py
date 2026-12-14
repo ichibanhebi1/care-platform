@@ -277,10 +277,9 @@ async def test_shift_checkin_success():
     )
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A, facility_id=FACILITY_ID_A)
 
-    # Queue order: _get_user_facility_role (before apply_audit_context),
-    #   apply_audit_context SET LOCAL [], existing shift [], insert [],
-    #   apply_audit_context RESET LOCAL []
-    db = FakeSession(execute_rows=[[(user, ufr)], [], [], [], []])
+    # Queue order: apply_audit_context SET LOCAL [], _get_user_facility_role [(user, ufr)],
+    #   existing shift [], insert [], apply_audit_context RESET LOCAL []
+    db = FakeSession(execute_rows=[[], [(user, ufr)], [], [], []])
     result = await shift_checkin(
         ShiftCheckinRequest(facility_id=FACILITY_ID_A, shift_label="Day Shift"),
         db,
@@ -298,8 +297,8 @@ async def test_shift_checkin_success():
 async def test_shift_checkin_no_active_role_403():
     """Check-in denied when user has no active role at the facility."""
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A, facility_id=FACILITY_ID_B)
-    # Queue: _get_user_facility_role [] (no role found)
-    db = FakeSession(execute_rows=[[]])
+    # Queue: apply_audit_context SET LOCAL [], _get_user_facility_role [] (no role found)
+    db = FakeSession(execute_rows=[[], []])
     with pytest.raises(Exception) as exc:
         await shift_checkin(
             ShiftCheckinRequest(facility_id=FACILITY_ID_B),
@@ -318,10 +317,9 @@ async def test_shift_checkin_already_active_400():
     )
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A, facility_id=FACILITY_ID_A)
 
-    # Queue: _get_user_facility_role [(user, ufr)],
-    #   apply_audit_context SET LOCAL [], existing shift [(SESSION_ID,)],
-    #   apply_audit_context RESET LOCAL []
-    db = FakeSession(execute_rows=[[(user, ufr)], [], [(SESSION_ID,)], []])
+    # Queue: apply_audit_context SET LOCAL [], _get_user_facility_role [(user, ufr)],
+    #   existing shift [(SESSION_ID,)], apply_audit_context RESET LOCAL []
+    db = FakeSession(execute_rows=[[], [(user, ufr)], [(SESSION_ID,)], []])
     with pytest.raises(Exception) as exc:
         await shift_checkin(
             ShiftCheckinRequest(facility_id=FACILITY_ID_A),
