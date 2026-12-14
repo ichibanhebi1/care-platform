@@ -26,15 +26,19 @@ BEGIN
             CONNECTION LIMIT -1;
     ELSE
         -- Ensure password is correct even if role exists
-        ALTER ROLE symphony WITH
-            LOGIN
-            PASSWORD 'symphony_dev'
-            NOSUPERUSER
-            NOCREATEDB
-            NOCREATEROLE
-            NOINHERIT
-            NOREPLICATION
-            CONNECTION LIMIT -1;
+        BEGIN
+            ALTER ROLE symphony WITH
+                LOGIN
+                PASSWORD 'symphony_dev'
+                NOSUPERUSER
+                NOCREATEDB
+                NOCREATEROLE
+                NOINHERIT
+                NOREPLICATION
+                CONNECTION LIMIT -1;
+        EXCEPTION WHEN others THEN
+            NULL;
+        END;
     END IF;
 
     -- Create schemas first

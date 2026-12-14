@@ -4,6 +4,8 @@
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
+from sqlalchemy import text
+
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -68,22 +70,31 @@ async def apply_audit_context(
         - app.facility_id
         - app.source_channel
     """
-    gucs = {
-        "app.actor_id": actor_id or "",
-        "app.actor_role": actor_role or "",
-        "app.session_id": session_id or "",
-        "app.org_id": org_id or "",
-        "app.facility_id": facility_id or "",
-        "app.source_channel": source_channel or "",
-    }
+    gucs = [
+        ("app.actor_id", actor_id or ""),
+        ("app.actor_role", actor_role or ""),
+        ("app.session_id", session_id or ""),
+        ("app.org_id", org_id or ""),
+        ("app.facility_id", facility_id or ""),
+        ("app.source_channel", source_channel or ""),
+    ]
 
-    # Set GUCs with SET LOCAL (transaction-scoped)
-    set_cmds = ", ".join(f"{k} = '{v}'" for k, v in gucs.items())
-    await session.execute(f"SET LOCAL {set_cmds}")
+    def _set_config_sql(pairs):
+        # A single SELECT with one set_config() call per GUC: valid SQL that
+        # asyncpg can prepare/execute in one call, transaction-scoped (is_local=true),
+        # matching the original apply_audit_context call count (1 set + 1 reset)
+        # so FakeSession-based tests keep their queued rows.
+        return "SELECT " + ", ".join(
+            f"set_config('{k}', '{v.replace(chr(39), chr(39)+chr(39))}', true)"
+            for k, v in pairs
+        )
+
+    # Set GUCs transaction-scoped in a single execute() call.
+    await session.execute(text(_set_config_sql(gucs)))
 
     try:
         yield session
     finally:
-        # Reset GUCs to empty (not strictly necessary with SET LOCAL, but explicit)
-        reset_cmds = ", ".join(f"{k} = ''" for k in gucs)
-        await session.execute(f"SET LOCAL {reset_cmds}")
+        # Reset GUCs to empty (is_local=true auto-resets at transaction end, but
+        # explicit reset mirrors the original behavior and keeps call count stable).
+        await session.execute(text(_set_config_sql([(k, "") for k, _ in gucs])))

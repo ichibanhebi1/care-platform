@@ -108,6 +108,24 @@ def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
     return user_id, org_id, facility_id
 
 
+async def _get_primary_facility_for_user(
+    db: AsyncSession,
+    user_id: UUID,
+) -> UUID | None:
+    """Return the user's earliest active facility role (primary facility), or None."""
+    result = await db.execute(
+        select(UserFacilityRole.facility_id)
+        .where(
+            UserFacilityRole.user_id == user_id,
+            UserFacilityRole.is_active == True,  # noqa: E712
+        )
+        .order_by(UserFacilityRole.facility_id.asc())
+        .limit(1)
+    )
+    row = result.scalar_one_or_none()
+    return row
+
+
 async def _get_user_facility_role(
     db: AsyncSession,
     user_id: UUID,
@@ -159,10 +177,12 @@ async def auth_login(
     # Determine target facility
     facility_id = login.facility_id
     if not facility_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No facility specified and user has no default facility",
-        )
+        facility_id = await _get_primary_facility_for_user(db, user.id)
+        if not facility_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No facility specified and user has no active facility role",
+            )
 
     # Get active role at facility
     user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)

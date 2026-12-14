@@ -385,6 +385,41 @@ BEGIN
     VALUES (v_cna_id, v_facility_id, 'cna', v_don_id)
     ON CONFLICT (user_id, facility_id, role) WHERE is_active DO NOTHING;
 
+    -- Test Personas for live login buttons on port 8401
+    INSERT INTO core_auth.users (id, org_id, email, password_hash, pin_hash, full_name, phone, license_number, license_state, npi, is_active, mfa_enabled)
+    VALUES 
+    (
+        'a1111111-2222-3333-4444-555555555555'::UUID, v_org_id, 'don@willowbrook.test',
+        '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5',
+        '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5',
+        'Dr. Nora Nursing, RN', '(208) 555-1002', 'RN123456', 'ID', '1003002001', TRUE, FALSE
+    ),
+    (
+        'b2222222-3333-4444-5555-666666666666'::UUID, v_org_id, 'rph@willowbrook.test',
+        '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5',
+        '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5',
+        'Paula Pharmacist, RPh', '(208) 555-1007', 'RPh789012', 'ID', '1003002005', TRUE, FALSE
+    ),
+    (
+        'c3333333-4444-5555-6666-777777777777'::UUID, v_org_id, 'rn@willowbrook.test',
+        '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5',
+        '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5',
+        'Rachel Nurse, RN', '(208) 555-1003', 'RN234567', 'ID', '1003002002', TRUE, FALSE
+    )
+    ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name;
+
+    INSERT INTO core_auth.user_facility_roles (user_id, facility_id, role, granted_by)
+    SELECT id, v_facility_id, 'director_nursing', v_admin_id FROM core_auth.users WHERE email = 'don@willowbrook.test'
+    ON CONFLICT (user_id, facility_id, role) WHERE is_active DO NOTHING;
+
+    INSERT INTO core_auth.user_facility_roles (user_id, facility_id, role, granted_by)
+    SELECT id, v_facility_id, 'rph', v_admin_id FROM core_auth.users WHERE email = 'rph@willowbrook.test'
+    ON CONFLICT (user_id, facility_id, role) WHERE is_active DO NOTHING;
+
+    INSERT INTO core_auth.user_facility_roles (user_id, facility_id, role, granted_by)
+    SELECT id, v_facility_id, 'rn', v_don_id FROM core_auth.users WHERE email = 'rn@willowbrook.test'
+    ON CONFLICT (user_id, facility_id, role) WHERE is_active DO NOTHING;
+
     RAISE NOTICE 'Seeded 8 staff accounts with role assignments';
 END $$;
 

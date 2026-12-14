@@ -161,10 +161,21 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA core_auth TO symphony;
 ALTER DEFAULT PRIVILEGES IN SCHEMA core_auth GRANT SELECT, INSERT, UPDATE ON TABLES TO symphony;
 ALTER DEFAULT PRIVILEGES IN SCHEMA core_auth GRANT USAGE, SELECT ON SEQUENCES TO symphony;
 
--- =============================================================================
+-- ============================================================================
+-- Persist live DDL fixes applied to symphony-dev-db so a fresh build matches.
+-- Idempotent: safe to re-run on databases where these already exist.
+-- ============================================================================
+ALTER TABLE core_auth.users ADD COLUMN IF NOT EXISTS pin_hash TEXT;
+ALTER TABLE core_auth.user_facility_roles ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE core_auth.user_facility_roles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE core_auth.sessions ALTER COLUMN token_hash TYPE text USING token_hash::text;
+ALTER TABLE core_auth.sessions ALTER COLUMN token_hash DROP NOT NULL;
+
+-- ============================================================================
 -- AUDIT TRIGGER on core_auth.active_shift_sessions
--- =============================================================================
+-- ============================================================================
 DROP TRIGGER IF EXISTS trg_audit_active_shift_sessions ON core_auth.active_shift_sessions;
 CREATE TRIGGER trg_audit_active_shift_sessions
 AFTER INSERT OR UPDATE OR DELETE ON core_auth.active_shift_sessions
 FOR EACH ROW EXECUTE FUNCTION core_audit.fn_audit_row_change();
+

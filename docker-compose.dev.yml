@@ -10,14 +10,6 @@ services:
       - "5436:5432"
     volumes:
       - ./.data/postgres:/var/lib/postgresql/data
-      - ./backend/app/db/migrations/001_foundational_core.sql:/docker-entrypoint-initdb.d/001_foundational_core.sql:ro
-      - ./backend/app/db/migrations/002_core_tenancy_iam.sql:/docker-entrypoint-initdb.d/002_core_tenancy_iam.sql:ro
-      - ./backend/app/db/migrations/003_rls_policies.sql:/docker-entrypoint-initdb.d/003_rls_policies.sql:ro
-      - ./backend/app/db/migrations/004_seed.sql:/docker-entrypoint-initdb.d/004_seed.sql:ro
-      - ./backend/app/db/migrations/005_regulatory_watchdogs.sql:/docker-entrypoint-initdb.d/005_regulatory_watchdogs.sql:ro
-      - ./backend/app/db/migrations/006_inventory_and_narcotics.sql:/docker-entrypoint-initdb.d/006_inventory_and_narcotics.sql:ro
-      - ./backend/app/db/migrations/007_emar_med_pass_and_interfaces.sql:/docker-entrypoint-initdb.d/007_emar_med_pass_and_interfaces.sql:ro
-      - ./backend/app/db/migrations/008_diversion_analytics.sql:/docker-entrypoint-initdb.d/008_diversion_analytics.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U symphony -d symphony"]
       interval: 5s

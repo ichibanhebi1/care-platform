@@ -4,7 +4,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, CHAR, ForeignKey, Index, Text, func
+from sqlalchemy import Boolean, CHAR, DateTime, ForeignKey, Index, Text, func
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -55,7 +55,7 @@ class Session(Base):
     token_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_channel: Mapped[str] = mapped_column(Text, nullable=False, default="api")
     phi_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    expires_at: Mapped[datetime] = mapped_column(nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
 
     user: Mapped["User"] = relationship(lazy="joined")
