@@ -85,11 +85,16 @@ ROLE_STAFF_CATEGORY = {
 }
 
 
-def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
+def _require_ctx_fields(ctx) -> tuple[str, str, str]:
     """Fail closed if user_id / org_id / facility_id is missing from the auth context."""
-    user_id = ctx.get("user_id")
-    org_id = ctx.get("org_id")
-    facility_id = ctx.get("facility_id")
+    if hasattr(ctx, "get"):
+        user_id = ctx.get("user_id")
+        org_id = ctx.get("org_id")
+        facility_id = ctx.get("facility_id")
+    else:
+        user_id = getattr(ctx, "user_id", None)
+        org_id = getattr(ctx, "org_id", None)
+        facility_id = getattr(ctx, "facility_id", None)
     if not user_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

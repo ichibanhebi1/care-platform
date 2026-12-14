@@ -6,7 +6,7 @@ from typing import Annotated, Callable, Optional
 from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config import settings
@@ -38,6 +38,10 @@ class AuthContext:
         self.permissions = token.perissions if hasattr(token, 'perissions') else token.permissions
         self.source_channel = token.source_channel
         self.phi_allowed = token.phi_allowed
+
+    def get(self, key: str, default=None):
+        """Dict-compatible accessor so AuthContext can be used where a dict is expected."""
+        return getattr(self, key, default)
 
     def has_permission(self, permission: str) -> bool:
         """Check if current context has a specific permission."""
@@ -139,23 +143,32 @@ async def get_current_context(
     # Build permissions from role preset + custom roles
     permissions = _build_permissions(token.role, ufr, db)
     
-    # Create context with merged permissions
+    # Create context with merged permissions (exclude permissions from model_dump
+    # to avoid passing it twice — once via **dump and once as a kwarg).
     token_with_perms = TokenPayload(
-        **token.model_dump(),
+        **token.model_dump(exclude={"permissions"}),
         permissions=permissions,
     )
     
     ctx = AuthContext(token_with_perms, user, ufr, db)
     
-    # Set PostgreSQL GUCs for audit trail
-    from backend.app.db.session import apply_audit_context
+    # Set PostgreSQL GUCs for audit trail (single SET_CONFIG SELECT so asyncpg
+    # can prepare it in one call — comma-separated SET LOCAL is invalid SQL).
     await db.execute(
-        f"SET LOCAL app.actor_id = '{ctx.user_id}', "
-        f"app.actor_role = '{ctx.role}', "
-        f"app.session_id = '{ctx.session_id}', "
-        f"app.org_id = '{ctx.org_id}', "
-        f"app.facility_id = '{ctx.facility_id}', "
-        f"app.source_channel = '{ctx.source_channel}'"
+        text(
+            "SELECT "
+            + ", ".join(
+                f"set_config('{k}', '{v}', true)"
+                for k, v in {
+                    "app.actor_id": ctx.user_id,
+                    "app.actor_role": ctx.role,
+                    "app.session_id": ctx.session_id,
+                    "app.org_id": ctx.org_id,
+                    "app.facility_id": ctx.facility_id,
+                    "app.source_channel": ctx.source_channel,
+                }.items()
+            )
+        )
     )
     
     # Attach to request state for downstream access
