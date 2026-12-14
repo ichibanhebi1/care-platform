@@ -328,6 +328,20 @@ async def auth_logout(
             new_values={"action": "auth_logout"},
         )
         db.add(ledger_entry)
+        # Clear any active (locked) shift session for this user/facility so a
+        # terminal lock does not persist across a full password sign-out / sign-in.
+        await db.execute(
+            text(
+                """
+                UPDATE core_auth.active_shift_sessions
+                SET locked_at = NULL
+                WHERE user_id = :user_id
+                  AND facility_id = :facility_id
+                  AND is_active = TRUE
+                """
+            ),
+            {"user_id": UUID(user_id_raw), "facility_id": UUID(facility_id_raw)},
+        )
         await db.commit()
 
     return AuthLogoutResponse(
@@ -892,7 +906,7 @@ async def passkey_options(
     # Return 404 to indicate no registered credentials
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail="No passkey credential registered for this user",
+        detail="No passkey registered for this profile",
     )
 
 
@@ -911,5 +925,5 @@ async def passkey_verify(
     # No passkey credential registry implemented in this milestone
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail="No passkey credential registered for this user",
+        detail="No passkey registered for this profile",
     )
