@@ -173,24 +173,24 @@ export const ShiftStatusPill: React.FC = () => {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] transition hover:border-[var(--border-strong)] cursor-pointer"
+        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] transition hover:border-[var(--border-strong)] cursor-pointer min-w-0 overflow-hidden"
       >
         <span
           style={{ backgroundColor: catSpec.bg, color: catSpec.fg }}
-          className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+          className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold shrink-0"
         >
           {categoryLabel}
         </span>
-        <span className="font-mono text-[10.5px] font-semibold text-[var(--text-primary)]">
+        <span className="font-mono text-[10.5px] font-semibold text-[var(--text-primary)] truncate max-w-[70px] shrink-0">
           {activeShift?.active_role ?? profile.active_role ?? 'staff'}
         </span>
         {activeShift ? (
-          <span className="hidden xl:inline text-[10.5px] text-[var(--text-secondary)]">
+          <span className="hidden xl:inline text-[10.5px] text-[var(--text-secondary)] truncate max-w-[130px] shrink-0">
             · {activeShift.shift_label}
             {activeShift.station_zone ? ` (${activeShift.station_zone})` : ''}
           </span>
         ) : (
-          <span className="hidden xl:inline text-[10.5px] text-[var(--text-muted)]">
+          <span className="hidden xl:inline text-[10.5px] text-[var(--text-muted)] truncate max-w-[120px] shrink-0">
             · {t.authLive.notCheckedIn}
           </span>
         )}

@@ -214,7 +214,7 @@ export const ShiftLockOverlay: React.FC = () => {
       </div>
 
       {/* Top Sanctuary Header */}
-      <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 px-6 py-4">
+      <header className="relative z-10 w-full max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 px-4 sm:px-6 py-4">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-500/10 text-amber-300">
             <Lock className="h-4 w-4" />

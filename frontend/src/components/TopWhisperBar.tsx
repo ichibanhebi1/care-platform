@@ -142,24 +142,24 @@ export const TopWhisperBar: React.FC = () => {
             ) : (
               <Building2 className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
             )}
-            <div className="hidden xl:flex items-center gap-1.5 text-xs">
+            <div className="hidden xl:flex items-center gap-1.5 text-xs min-w-0 overflow-hidden">
               {isCorpUser && (
                 <>
-                  <span className="font-mono text-[10.5px] font-semibold text-[var(--accent-warm)]">
+                  <span className="font-mono text-[10.5px] font-semibold text-[var(--accent-warm)] shrink-0">
                     Welltower
                   </span>
-                  <span className="text-[var(--text-muted)]">›</span>
+                  <span className="text-[var(--text-muted)] shrink-0">›</span>
                 </>
               )}
-              <span className="font-semibold text-[var(--text-primary)]">
+              <span className="font-semibold text-[var(--text-primary)] truncate max-w-[170px] shrink-0">
                 {activeCommunity.name} ({activeCommunity.stateCode})
               </span>
-              <span className="text-[var(--text-muted)]">—</span>
-              <span className="font-medium text-[var(--accent-primary)]">
+              <span className="text-[var(--text-muted)] shrink-0">—</span>
+              <span className="font-medium text-[var(--accent-primary)] truncate max-w-[110px] shrink-0">
                 {activeStation ? activeStation.floor : currentPreset.label}
               </span>
             </div>
-            <span className="hidden md:inline xl:hidden text-xs font-semibold text-[var(--accent-primary)]">
+            <span className="hidden md:inline xl:hidden text-xs font-semibold text-[var(--accent-primary)] truncate max-w-[150px] shrink-0">
               {activeCommunity.name.split(' ')[0]} ({activeCommunity.stateCode}) ·{' '}
               {activeStation ? activeStation.careLevelTag : careLevel}
             </span>
