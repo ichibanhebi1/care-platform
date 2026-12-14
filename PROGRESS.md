@@ -2,7 +2,7 @@
 
 ## Active Commit & Branch
 - Branch: `main`
-- Milestone: Step 4 + Step 5 + Step 6 + Step 7 (Live Auth, Lock-Screen Shift Roster, and Audit Ledger Console) complete & committed.
+- Milestone: Step 4 + Step 5 + Step 6 + Step 7 + Step 7C (4d5e13d) complete & committed.
 
 ## Applied Migrations (symphony-dev-db)
 - `001_foundational_core.sql`, `002_core_tenancy_iam.sql`, `003_rls_policies.sql`, `004_seed.sql`, `005_regulatory_watchdogs.sql`, `006_inventory_and_narcotics.sql`, `007_emar_med_pass_and_interfaces.sql`, `008_diversion_analytics.sql`, `009_shift_roster_and_audit_console.sql`
@@ -19,5 +19,5 @@
 - Argon2id witness PIN (`verify_password`) SoD checks: `witness_id <> clinician_id`, active same-facility clinical role, 401 on invalid PIN.
 
 ## Next Planned Step
-- Step 7C: Frontend auth, shift-roster, and audit-console UI (React components for `/api/v1/auth/shift-*`, `/api/v1/audit/*`), then Step 8: Advanced compliance reporting & audit exports.
+- Step 8: Advanced compliance reporting & audit exports.
 - Docker `symphony-dev-web` Nginx reverse proxy live on port `8401` (serves SPA + proxies `/api/` to `symphony-dev-api:8000`), `symphony-dev-api` on port `8400`, `symphony-dev-db` on port `5436`.
