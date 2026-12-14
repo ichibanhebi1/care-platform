@@ -521,3 +521,46 @@ class NarcoticWasteEvent(Base):
     inventory: Mapped["FacilityInventory"] = relationship(lazy="joined")
     outgoing_clinician: Mapped["User"] = relationship(lazy="joined", foreign_keys=[outgoing_clinician_id])
     incoming_witness: Mapped["User"] = relationship(lazy="joined", foreign_keys=[incoming_witness_id])
+
+
+class DiversionAlert(Base):
+    """Detected controlled-substance diversion anomaly awaiting review."""
+
+    __tablename__ = "diversion_alerts"
+    __table_args__ = (
+        Index("ix_diversion_alerts_facility_created", "facility_id", text("created_at DESC")),
+        Index("ix_diversion_alerts_facility_status", "facility_id", "status"),
+        Index("ix_diversion_alerts_subject_clinician", "subject_clinician_id"),
+        Index("ix_diversion_alerts_alert_type", "alert_type"),
+        Index("ix_diversion_alerts_severity", "severity"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    facility_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facilities.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    alert_type: Mapped[str] = mapped_column(Text, nullable=False)
+    severity: Mapped[str] = mapped_column(Text, nullable=False)
+    subject_clinician_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    medication_rxcui: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metric_payload_jsonb: Mapped[dict] = mapped_column(JSON, nullable=False, default={})
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="open")
+    reviewed_by: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+
+    facility: Mapped["Facility"] = relationship(lazy="joined")
+    subject_clinician: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[subject_clinician_id])
+    reviewer: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[reviewed_by])

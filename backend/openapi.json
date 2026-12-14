@@ -2504,6 +2504,414 @@
         }
       }
     },
+    "/api/v1/analytics/diversion-summary": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Diversion Summary",
+        "description": "Facility-scoped diversion KPI rollup.",
+        "operationId": "get_diversion_summary_api_v1_analytics_diversion_summary_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "description": "Lookback window in days",
+              "default": 30,
+              "title": "Days"
+            },
+            "description": "Lookback window in days"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiversionSummaryRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/diversion-trends": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Diversion Trends",
+        "description": "Chronological daily diversion trend buckets for dashboard charts.",
+        "operationId": "get_diversion_trends_api_v1_analytics_diversion_trends_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "description": "Lookback window in days",
+              "default": 30,
+              "title": "Days"
+            },
+            "description": "Lookback window in days"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiversionTrendsRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/diversion-anomalies": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Diversion Anomalies",
+        "description": "Deterministic, explainable anomaly detection for diversion indicators.",
+        "operationId": "get_diversion_anomalies_api_v1_analytics_diversion_anomalies_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "description": "Lookback window in days",
+              "default": 30,
+              "title": "Days"
+            },
+            "description": "Lookback window in days"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiversionAnomaliesRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/diversion-alerts/scan": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Scan Diversion Alerts",
+        "description": "Evaluate anomalies and idempotently stage new `open` diversion alerts.",
+        "operationId": "scan_diversion_alerts_api_v1_analytics_diversion_alerts_scan_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiversionAlertScanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiversionAlertScanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/diversion-alerts": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "List Diversion Alerts",
+        "description": "List facility-scoped diversion alerts newest first.",
+        "operationId": "list_diversion_alerts_api_v1_analytics_diversion_alerts_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            },
+            "description": "Filter by status"
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by severity",
+              "title": "Severity"
+            },
+            "description": "Filter by severity"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiversionAlertsListRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/diversion-alerts/{alert_id}/review": {
+      "patch": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Review Diversion Alert",
+        "description": "Transition alert status, deriving reviewed_by from ctx.",
+        "operationId": "review_diversion_alert_api_v1_analytics_diversion_alerts__alert_id__review_patch",
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Alert Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiversionAlertReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiversionAlertReviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/healthz": {
       "get": {
         "tags": [
@@ -3759,6 +4167,492 @@
         ],
         "title": "DiscrepancySummary",
         "description": "Summary of unresolved discrepancies for a facility."
+      },
+      "DiversionAlertRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "alert_type": {
+            "type": "string",
+            "title": "Alert Type"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "subject_clinician_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Clinician Id"
+          },
+          "medication_rxcui": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medication Rxcui"
+          },
+          "metric_payload_jsonb": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metric Payload Jsonb"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "review_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Notes"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "facility_id",
+          "alert_type",
+          "severity",
+          "metric_payload_jsonb",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DiversionAlertRead",
+        "description": "Diversion alert read response."
+      },
+      "DiversionAlertReviewRequest": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "New status: investigating | dismissed | escalated_dea"
+          },
+          "review_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Notes",
+            "description": "Review notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "DiversionAlertReviewRequest",
+        "description": "Alert review request."
+      },
+      "DiversionAlertReviewResponse": {
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Alert Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reviewed_by": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Reviewed By"
+          },
+          "reviewed_at": {
+            "type": "string",
+            "title": "Reviewed At"
+          },
+          "review_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alert_id",
+          "status",
+          "reviewed_by",
+          "reviewed_at"
+        ],
+        "title": "DiversionAlertReviewResponse",
+        "description": "Alert review result."
+      },
+      "DiversionAlertScanRequest": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "default": 30
+          }
+        },
+        "type": "object",
+        "title": "DiversionAlertScanRequest",
+        "description": "Alert scan request."
+      },
+      "DiversionAlertScanResponse": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "alerts_created": {
+            "type": "integer",
+            "title": "Alerts Created"
+          },
+          "alerts_skipped_duplicate": {
+            "type": "integer",
+            "title": "Alerts Skipped Duplicate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "days",
+          "alerts_created",
+          "alerts_skipped_duplicate"
+        ],
+        "title": "DiversionAlertScanResponse",
+        "description": "Alert scan result."
+      },
+      "DiversionAlertsListRead": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/DiversionAlertRead"
+            },
+            "type": "array",
+            "title": "Alerts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "alerts"
+        ],
+        "title": "DiversionAlertsListRead",
+        "description": "Facility-scoped diversion alerts list."
+      },
+      "DiversionAnomaliesRead": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "flags": {
+            "items": {
+              "$ref": "#/components/schemas/DiversionAnomalyFlag"
+            },
+            "type": "array",
+            "title": "Flags"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "days",
+          "flags"
+        ],
+        "title": "DiversionAnomaliesRead",
+        "description": "Deterministic anomaly detection results."
+      },
+      "DiversionAnomalyFlag": {
+        "properties": {
+          "clinician_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clinician Id"
+          },
+          "clinician_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clinician Name"
+          },
+          "medication_rxcui": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medication Rxcui"
+          },
+          "medication_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medication Name"
+          },
+          "anomaly_type": {
+            "type": "string",
+            "title": "Anomaly Type"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "metric_value": {
+            "type": "number",
+            "title": "Metric Value"
+          },
+          "threshold": {
+            "type": "number",
+            "title": "Threshold"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "anomaly_type",
+          "description",
+          "metric_value",
+          "threshold",
+          "evidence"
+        ],
+        "title": "DiversionAnomalyFlag",
+        "description": "Deterministic, explainable anomaly flag for a clinician/medication."
+      },
+      "DiversionSummaryRead": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "total_c2_administrations": {
+            "type": "integer",
+            "title": "Total C2 Administrations",
+            "default": 0
+          },
+          "total_override_elevated_administrations": {
+            "type": "integer",
+            "title": "Total Override Elevated Administrations",
+            "default": 0
+          },
+          "after_hours_c2_count": {
+            "type": "integer",
+            "title": "After Hours C2 Count",
+            "default": 0
+          },
+          "total_waste_events": {
+            "type": "integer",
+            "title": "Total Waste Events",
+            "default": 0
+          },
+          "total_wasted_quantity": {
+            "type": "number",
+            "title": "Total Wasted Quantity",
+            "default": 0.0
+          },
+          "unresolved_shift_discrepancies": {
+            "type": "integer",
+            "title": "Unresolved Shift Discrepancies",
+            "default": 0
+          },
+          "cumulative_discrepancy_delta": {
+            "type": "number",
+            "title": "Cumulative Discrepancy Delta",
+            "default": 0.0
+          },
+          "active_controlled_overrides": {
+            "type": "integer",
+            "title": "Active Controlled Overrides",
+            "default": 0
+          },
+          "open_diversion_alerts": {
+            "type": "integer",
+            "title": "Open Diversion Alerts",
+            "default": 0
+          },
+          "investigating_diversion_alerts": {
+            "type": "integer",
+            "title": "Investigating Diversion Alerts",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "days"
+        ],
+        "title": "DiversionSummaryRead",
+        "description": "Facility-scoped diversion KPI rollup."
+      },
+      "DiversionTrendEntry": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "c2_administrations": {
+            "type": "integer",
+            "title": "C2 Administrations",
+            "default": 0
+          },
+          "waste_events": {
+            "type": "integer",
+            "title": "Waste Events",
+            "default": 0
+          },
+          "discrepancies_flagged": {
+            "type": "integer",
+            "title": "Discrepancies Flagged",
+            "default": 0
+          },
+          "after_hours_c2": {
+            "type": "integer",
+            "title": "After Hours C2",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "date"
+        ],
+        "title": "DiversionTrendEntry",
+        "description": "Daily bucket for diversion trend charts."
+      },
+      "DiversionTrendsRead": {
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/DiversionTrendEntry"
+            },
+            "type": "array",
+            "title": "Buckets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facility_id",
+          "days",
+          "buckets"
+        ],
+        "title": "DiversionTrendsRead",
+        "description": "Chronological daily diversion trend buckets."
       },
       "FacilityInventoryCreate": {
         "properties": {
