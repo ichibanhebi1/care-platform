@@ -1,7 +1,7 @@
 # PROGRESS.md — Symphony (care-platform) Single Source of Truth
 
 ## Active Commit & Branch
-- Branch: `main` @ `3da3e3b`
+- Branch: `main` @ `e6f8d41`
 - Milestone: Step 4 (Medication Inventory, Cycle-Fill Reconciliation, Shift Narcotic Counts, Order Audit History) + Step 5 (eMAR Med-Pass Execution, Vital-Sign Hold Guardrails, HL7/NCPDP Parser) complete & committed.
 
 ## Applied Migrations (symphony-dev-db)
