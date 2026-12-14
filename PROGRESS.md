@@ -9,7 +9,7 @@
 - All migrations applied to `symphony-dev-db`; `clinical_emar` contains 6 tables (facility_inventory, cycle_fill_batches, cycle_fill_items, narcotic_shift_counts, narcotic_waste_events, inbound_interface_messages) + `administrations` extended with `inventory_id`/`override_id`.
 
 ## Test & OpenAPI Status
-- `pytest -v`: **79 passed, 0 errors, 0 Pydantic warnings** across 6 test files.
+- `pytest -v`: **83 passed, 0 errors, 0 warnings** across 6 test files.
 - `backend/openapi.json`: **re-exported** — 34 paths including `/api/v1/emar/administer`, `/api/v1/interfaces/hl7`, `/api/v1/interfaces/ncpdp`, `/api/v1/inventory/*`, `/api/v1/narcotics/*`.
 
 ## Core Guardrails
@@ -20,4 +20,4 @@
 - Twilight Sanctuary / 8-locale UI rules: enforced at the API layer (not in this milestone's backend scope).
 
 ## Next Planned Step
-- Step 6: CII/Diversion analytics dashboard backend (`/api/v1/analytics/diversion-*`) + frontend `*C` milestone (React admin UI for eMAR med-pass, interface inbox, and diversion report).
+- Step 5C: Frontend med-pass administration UI + pharmacy interface feed UI (React components for `/api/v1/emar/administer` and `/api/v1/interfaces/*`), then Step 6: CII/Diversion analytics dashboard backend (`/api/v1/analytics/diversion-*`).

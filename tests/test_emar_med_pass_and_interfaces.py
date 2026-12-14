@@ -588,6 +588,179 @@ def test_ncpdp_to_order_actions_cancelrx():
 
 
 # ---------------------------------------------------------------------------
+# Pharmacy interface -> order history E2E integration tests
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_hl7_interface_creates_order_with_audit_context():
+    """POST /api/v1/interfaces/hl7 (OMP^O09) creates a MedicationOrder inside
+    apply_audit_context(source_channel='hl7_interface') with facility_id scoping."""
+    from backend.app.api.v1.interfaces import receive_hl7
+
+    ctx = _ctx(role="pharmacy_tech", user_id=CLINICIAN_ID_A, facility_id=FACILITY_ID_A)
+
+    payload = InterfaceMessageCreate(
+        source_channel="hl7_interface",
+        message_type="OMP^O09",
+        external_message_id="HL7-001",
+        sending_pharmacy_name="Willowbrook Pharmacy",
+        sending_pharmacy_ncpdp_id="123456",
+        raw_payload=(
+            "MSH|^~\\&|PHARM-A|Willowbrook|SYS|SYS|202401010000||OMP^O09|MSG001|P|2.5.1\n"
+            "PID|1||MRN123||SYNTH^RESIDENT\n"
+            "ORC|NW|PLACER001|FILLER001||SC\n"
+            "RXO|1||||10mg||Oxycodone 10mg||Tablet|||PO\n"
+        ),
+    )
+
+    # Queue: SET_LOCAL, idempotency check [], Resident [], Medication [], SET_LOCAL(ledger insert), RESET_LOCAL
+    resident = _user(RESIDENT_ID_A, "resident", FACILITY_ID_A)
+    # _user returns a User, not a Resident; use a Resident object instead
+    from backend.app.models.mod_org_census import Resident as ResidentModel
+    resident_row = ResidentModel(
+        id=RESIDENT_ID_A,
+        org_id=ORG_ID,
+        facility_id=FACILITY_ID_A,
+        mrn="SYNTH-0001",
+        first_name="Synth",
+        last_name="Resident",
+        date_of_birth=date(1950, 1, 1),
+        is_active=True,
+    )
+    db = FakeSession(execute_rows=[[], [], [resident_row], [], []])
+
+    result = await receive_hl7(payload, db, ctx)
+
+    assert result.processing_status == "processed"
+    assert result.external_message_id == "MSG001"
+    assert result.source_channel == "hl7_interface"
+    assert db.committed
+
+
+@pytest.mark.asyncio
+async def test_ncpdp_interface_creates_order_with_audit_context():
+    """POST /api/v1/interfaces/ncpdp (NewRx) creates a MedicationOrder inside
+    apply_audit_context(source_channel='ncpdp_interface') with facility_id scoping."""
+    from backend.app.api.v1.interfaces import receive_ncpdp
+
+    ctx = _ctx(role="pharmacy_tech", user_id=CLINICIAN_ID_A, facility_id=FACILITY_ID_A)
+
+    payload = InterfaceMessageCreate(
+        source_channel="ncpdp_interface",
+        message_type="NEWRX",
+        external_message_id="RX-001",
+        sending_pharmacy_name="Willowbrook Pharmacy",
+        sending_pharmacy_ncpdp_id="123456",
+        raw_payload=(
+            "<MessageType>NewRx</MessageType>\n"
+            "<MessageID>RX-001</MessageID>\n"
+            "<SenderName>Willowbrook Pharmacy</SenderName>\n"
+            "<SenderNCPdpID>123456</SenderNCPdpID>\n"
+            "<MedicationName>Lisinopril 20mg</MedicationName>\n"
+            "<Dose>20mg</Dose>\n"
+        ),
+    )
+
+    # Queue: SET_LOCAL, idempotency check [], Resident [], Medication [], RESET_LOCAL
+    from backend.app.models.mod_org_census import Resident as ResidentModel
+    resident_row = ResidentModel(
+        id=RESIDENT_ID_A,
+        org_id=ORG_ID,
+        facility_id=FACILITY_ID_A,
+        mrn="SYNTH-0001",
+        first_name="Synth",
+        last_name="Resident",
+        date_of_birth=date(1950, 1, 1),
+        is_active=True,
+    )
+    db = FakeSession(execute_rows=[[], [], [resident_row], [], []])
+
+    result = await receive_ncpdp(payload, db, ctx)
+
+    assert result.processing_status == "processed"
+    assert result.external_message_id == "RX-001"
+    assert result.source_channel == "ncpdp_interface"
+    assert db.committed
+
+
+# ---------------------------------------------------------------------------
+# Pharmacy interface discontinue / CancelRx -> is_active flip tests
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_hl7_discontinue_flips_is_active():
+    """HL7 ORC|DC message flips matching active MedicationOrder.is_active to False
+    inside apply_audit_context(source_channel='hl7_interface')."""
+    from backend.app.api.v1.interfaces import receive_hl7
+
+    ctx = _ctx(role="pharmacy_tech", user_id=CLINICIAN_ID_A, facility_id=FACILITY_ID_A)
+
+    order = _order(id_val=ORDER_ID_A, facility_id=FACILITY_ID_A)
+    order.is_active = True
+
+    payload = InterfaceMessageCreate(
+        source_channel="hl7_interface",
+        message_type="OMP^O09",
+        external_message_id="HL7-DISC-001",
+        sending_pharmacy_name="Willowbrook Pharmacy",
+        sending_pharmacy_ncpdp_id="123456",
+        raw_payload=(
+            "MSH|^~\\&|PHARM-A|Willowbrook|SYS|SYS|202401010000||OMP^O09|MSG001|P|2.5.1\n"
+            "PID|1||MRN123||SYNTH^RESIDENT\n"
+            "ORC|DC|PLACER001|FILLER001||CA\n"
+            "RXO|1||||10mg||Oxycodone 10mg||Tablet|||PO\n"
+        ),
+    )
+
+    # Queue: SET_LOCAL, idempotency check [], discontinue select [order], RESET_LOCAL
+    db = FakeSession(execute_rows=[[], [], [order], []])
+
+    result = await receive_hl7(payload, db, ctx)
+
+    assert result.processing_status == "processed"
+    assert order.is_active is False
+    assert order.end_date == date.today()
+    assert db.committed
+
+
+@pytest.mark.asyncio
+async def test_ncpdp_cancelrx_flips_is_active():
+    """NCPDP CancelRx flips matching active MedicationOrder.is_active to False
+    inside apply_audit_context(source_channel='ncpdp_interface')."""
+    from backend.app.api.v1.interfaces import receive_ncpdp
+
+    ctx = _ctx(role="pharmacy_tech", user_id=CLINICIAN_ID_A, facility_id=FACILITY_ID_A)
+
+    order = _order(id_val=ORDER_ID_A, facility_id=FACILITY_ID_A)
+    order.is_active = True
+
+    payload = InterfaceMessageCreate(
+        source_channel="ncpdp_interface",
+        message_type="CANRX",
+        external_message_id="RX-CANCEL-001",
+        sending_pharmacy_name="Willowbrook Pharmacy",
+        sending_pharmacy_ncpdp_id="123456",
+        raw_payload=(
+            "<MessageType>CancelRx</MessageType>\n"
+            "<MessageID>RX-CANCEL-001</MessageID>\n"
+            "<SenderName>Willowbrook Pharmacy</SenderName>\n"
+            "<SenderNCPdpID>123456</SenderNCPdpID>\n"
+            "<MedicationName>Oxycodone 10mg</MedicationName>\n"
+        ),
+    )
+
+    # Queue: SET_LOCAL, idempotency check [], discontinue select [order], RESET_LOCAL
+    db = FakeSession(execute_rows=[[], [], [order], []])
+
+    result = await receive_ncpdp(payload, db, ctx)
+
+    assert result.processing_status == "processed"
+    assert order.is_active is False
+    assert order.end_date == date.today()
+    assert db.committed
+
+
+# ---------------------------------------------------------------------------
 # Interface message idempotency & dedup tests
 # ---------------------------------------------------------------------------
 
@@ -638,12 +811,89 @@ async def test_interface_duplicate_ignored_on_replay():
 # Order history shows hl7_interface vs api diffs in sequence
 # ---------------------------------------------------------------------------
 
-def test_get_order_history_placeholder():
-    """Order history endpoint already exists in emar.py (GET /orders/{order_id}/history).
-    This test verifies the route is registered and returns typed OrderAuditEntryRead."""
-    from backend.app.api.v1.emar import router
-    paths = [route.path for route in router.routes]
-    assert "/api/v1/emar/orders/{order_id}/history" in paths
+@pytest.mark.asyncio
+async def test_get_order_history_chronological_source_channel_diff():
+    """GET /api/v1/emar/orders/{order_id}/history returns chronological entries
+    distinguishing hl7_interface / ncpdp_interface changes from manual api edits."""
+    from backend.app.api.v1.emar import get_order_history
+    from backend.app.models.core_audit import LedgerEntry
+
+    order = _order(id_val=ORDER_ID_A)
+    ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
+
+    # Build audit ledger entries: api edit first, then hl7_interface, then ncpdp_interface
+    now = datetime.now(timezone.utc)
+    ledger_entries = [
+        LedgerEntry(
+            id=1,
+            event_id=uuid4(),
+            event_type="phi_write",
+            actor_id=CLINICIAN_ID_A,
+            actor_role="rn",
+            session_id=uuid4(),
+            org_id=ORG_ID,
+            facility_id=FACILITY_ID_A,
+            source_channel="api",
+            table_name="clinical_emar.medication_orders",
+            record_id=ORDER_ID_A,
+            operation="UPDATE",
+            old_values={"dose": "5mg"},
+            new_values={"dose": "10mg"},
+            created_at=now,
+        ),
+        LedgerEntry(
+            id=2,
+            event_id=uuid4(),
+            event_type="phi_write",
+            actor_id=CLINICIAN_ID_A,
+            actor_role="pharmacy_tech",
+            session_id=uuid4(),
+            org_id=ORG_ID,
+            facility_id=FACILITY_ID_A,
+            source_channel="hl7_interface",
+            table_name="clinical_emar.medication_orders",
+            record_id=ORDER_ID_A,
+            operation="UPDATE",
+            old_values={"route": "PO"},
+            new_values={"route": "IV"},
+            created_at=now,
+        ),
+        LedgerEntry(
+            id=3,
+            event_id=uuid4(),
+            event_type="phi_write",
+            actor_id=CLINICIAN_ID_A,
+            actor_role="rph",
+            session_id=uuid4(),
+            org_id=ORG_ID,
+            facility_id=FACILITY_ID_A,
+            source_channel="ncpdp_interface",
+            table_name="clinical_emar.medication_orders",
+            record_id=ORDER_ID_A,
+            operation="UPDATE",
+            old_values={"frequency": "BID"},
+            new_values={"frequency": "TID"},
+            created_at=now,
+        ),
+    ]
+
+    # Queue: SET_LOCAL, Order select, LedgerEntry select, RESET_LOCAL
+    db = FakeSession(execute_rows=[[], [order], ledger_entries, []])
+
+    result = await get_order_history(ORDER_ID_A, db, ctx)
+
+    assert len(result) == 3
+    # Chronological order by (created_at, id)
+    assert result[0]["source_channel"] == "api"
+    assert result[1]["source_channel"] == "hl7_interface"
+    assert result[2]["source_channel"] == "ncpdp_interface"
+    assert result[0]["operation"] == "UPDATE"
+    assert result[0]["before_data"] == {"dose": "5mg"}
+    assert result[0]["after_data"] == {"dose": "10mg"}
+    assert result[1]["before_data"] == {"route": "PO"}
+    assert result[1]["after_data"] == {"route": "IV"}
+    assert result[2]["before_data"] == {"frequency": "BID"}
+    assert result[2]["after_data"] == {"frequency": "TID"}
 
 
 # ---------------------------------------------------------------------------
@@ -669,8 +919,9 @@ async def test_resolve_effective_schedule_returns_dea_schedule_when_no_override(
         async def execute(self, stmt):
             return FakeResult([])
 
-    result = await _resolve_effective_schedule(FakeDb(), med, FACILITY_ID_A)
+    result, override = await _resolve_effective_schedule(FakeDb(), med, FACILITY_ID_A)
     assert result == "C-III"
+    assert override is None
 
 
 @pytest.mark.asyncio
@@ -682,8 +933,9 @@ async def test_resolve_effective_schedule_returns_override_schedule():
         async def execute(self, stmt):
             return FakeResult([override])
 
-    result = await _resolve_effective_schedule(FakeDb(), med, FACILITY_ID_A)
+    result, active_override = await _resolve_effective_schedule(FakeDb(), med, FACILITY_ID_A)
     assert result == "C-V"
+    assert active_override is override
 
 
 # ---------------------------------------------------------------------------

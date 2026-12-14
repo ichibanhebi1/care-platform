@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
 from datetime import datetime, timezone
@@ -100,19 +100,27 @@ async def _resolve_effective_schedule(
     db: AsyncSession,
     medication: Medication,
     facility_id: UUID,
-) -> str:
-    """Resolve effective controlled schedule: medication schedule merged with any active override."""
+) -> tuple[str, ControlledOverride | None]:
+    """Resolve effective controlled schedule: medication schedule merged with any active override.
+
+    Returns (effective_schedule, active_override). An override is "active" when
+    is_active=True and (expires_at IS NULL OR expires_at > now).
+    """
     override_result = await db.execute(
         select(ControlledOverride).where(
             ControlledOverride.facility_id == facility_id,
             ControlledOverride.medication_rxcui == medication.rxcui,
             ControlledOverride.is_active == True,  # noqa: E712
+            or_(
+                ControlledOverride.expires_at.is_(None),
+                ControlledOverride.expires_at > func.now(),
+            ),
         )
     )
     override = override_result.scalar_one_or_none()
     if override:
-        return override.override_schedule
-    return medication.dea_schedule or "Legend"
+        return override.override_schedule, override
+    return medication.dea_schedule or "Legend", None
 
 
 router = APIRouter(prefix="/api/v1/emar", tags=["emar"])
@@ -180,12 +188,17 @@ async def administer_medication(
             )
 
         # Resolve effective controlled schedule (medication + active override)
-        effective_schedule = await _resolve_effective_schedule(db, medication, facility_id)
-        requires_dual_witness = effective_schedule == "C-II"
+        effective_schedule, active_override = await _resolve_effective_schedule(
+            db, medication, facility_id
+        )
+        requires_dual_witness = effective_schedule == "C-II" or active_override is not None
 
         # Witness enforcement for C-II or active facility override
         witnessed_by = None
         override_applied = False
+        effective_override_id = (
+            admin_data.override_id or (active_override.id if active_override else None)
+        )
         if requires_dual_witness:
             if not admin_data.witness_id:
                 raise HTTPException(
@@ -208,10 +221,10 @@ async def administer_medication(
             witnessed_by = admin_data.witness_id
 
         # Check for active controlled override applied to this administration
-        if admin_data.override_id:
+        if effective_override_id:
             override_result = await db.execute(
                 select(ControlledOverride).where(
-                    ControlledOverride.id == admin_data.override_id,
+                    ControlledOverride.id == effective_override_id,
                     ControlledOverride.facility_id == facility_id,
                     ControlledOverride.is_active == True,  # noqa: E712
                 )
@@ -325,7 +338,7 @@ async def administer_medication(
             refusal_reason=refusal_reason,
             notes=admin_data.notes,
             inventory_id=admin_data.inventory_id,
-            override_id=admin_data.override_id,
+            override_id=effective_override_id,
         )
         db.add(administration)
         await db.flush()

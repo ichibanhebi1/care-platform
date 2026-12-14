@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.rbac import require_any_role, require_clinical_role
@@ -331,7 +331,7 @@ async def receive_hl7(
                 parsed_summary_jsonb=parsed,
                 processing_status="duplicate_ignored",
                 error_detail=None,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
 
         # Apply order actions (pharmacy-driven creates/updates/discontinuations)
@@ -354,13 +354,25 @@ async def receive_hl7(
                     )
                 )
                 med_row = med.scalar_one_or_none()
+                if not med_row:
+                    med_row = Medication(
+                        id=uuid4(),
+                        facility_id=facility_id,
+                        name=action.get("medication_name") or "Unmapped Pharmacy Medication",
+                        rxcui=None,
+                        dea_schedule="Legend",
+                        hold_parameters={},
+                        is_active=True,
+                    )
+                    db.add(med_row)
+                    await db.flush()
 
                 order = MedicationOrder(
                     id=uuid4(),
                     org_id=UUID(org_id_raw),
                     facility_id=facility_id,
                     resident_id=resident_row.id,
-                    medication_id=med_row.id if med_row else uuid4(),
+                    medication_id=med_row.id,
                     prescriber_id=UUID(user_id_raw),
                     dose=action.get("dose", "1 tablet"),
                     route=action.get("route", "PO"),
@@ -372,12 +384,21 @@ async def receive_hl7(
 
             elif action["action"] == "discontinue":
                 # Discontinue matching active orders for this facility
-                await db.execute(
-                    select(MedicationOrder).where(
-                        MedicationOrder.facility_id == facility_id,
-                        MedicationOrder.is_active == True,  # noqa: E712
-                    )
+                disc_query = select(MedicationOrder).where(
+                    MedicationOrder.facility_id == facility_id,
+                    MedicationOrder.is_active == True,  # noqa: E712
                 )
+                med_name = action.get("medication_name")
+                if med_name:
+                    disc_query = disc_query.join(Medication).where(
+                        Medication.name == med_name,
+                        Medication.is_active == True,  # noqa: E712
+                    )
+                disc_result = await db.execute(disc_query)
+                for disc_order in disc_result.scalars().all():
+                    disc_order.is_active = False
+                    disc_order.end_date = date.today()
+                await db.flush()
 
         # Log the interface message
         msg = InboundInterfaceMessage(
@@ -463,7 +484,7 @@ async def receive_ncpdp(
                 parsed_summary_jsonb=parsed,
                 processing_status="duplicate_ignored",
                 error_detail=None,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
 
         order_actions = _ncpdp_to_order_actions(parsed)
@@ -484,13 +505,25 @@ async def receive_ncpdp(
                     )
                 )
                 med_row = med.scalar_one_or_none()
+                if not med_row:
+                    med_row = Medication(
+                        id=uuid4(),
+                        facility_id=facility_id,
+                        name=action.get("medication_name") or "Unmapped Pharmacy Medication",
+                        rxcui=None,
+                        dea_schedule="Legend",
+                        hold_parameters={},
+                        is_active=True,
+                    )
+                    db.add(med_row)
+                    await db.flush()
 
                 order = MedicationOrder(
                     id=uuid4(),
                     org_id=UUID(org_id_raw),
                     facility_id=facility_id,
                     resident_id=resident_row.id,
-                    medication_id=med_row.id if med_row else uuid4(),
+                    medication_id=med_row.id,
                     prescriber_id=UUID(user_id_raw),
                     dose=action.get("dose", "1 tablet"),
                     route="PO",
@@ -501,12 +534,21 @@ async def receive_ncpdp(
                 db.add(order)
 
             elif action["action"] == "discontinue":
-                await db.execute(
-                    select(MedicationOrder).where(
-                        MedicationOrder.facility_id == facility_id,
-                        MedicationOrder.is_active == True,  # noqa: E712
-                    )
+                disc_query = select(MedicationOrder).where(
+                    MedicationOrder.facility_id == facility_id,
+                    MedicationOrder.is_active == True,  # noqa: E712
                 )
+                med_name = action.get("medication_name")
+                if med_name:
+                    disc_query = disc_query.join(Medication).where(
+                        Medication.name == med_name,
+                        Medication.is_active == True,  # noqa: E712
+                    )
+                disc_result = await db.execute(disc_query)
+                for disc_order in disc_result.scalars().all():
+                    disc_order.is_active = False
+                    disc_order.end_date = date.today()
+                await db.flush()
 
         msg = InboundInterfaceMessage(
             id=uuid4(),
