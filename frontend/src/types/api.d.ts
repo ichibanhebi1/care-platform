@@ -230,12 +230,19 @@ export interface paths {
         put?: never;
         /**
          * Administer Medication
-         * @description Administer a medication with full audit trail and hold validation.
+         * @description Administer a medication with full med-pass guardrails and audit trail.
          *
-         *     - Live systolic BP hold validation (C-II controlled substance enforcement)
-         *     - C-II witness co-sign requirement
-         *     - Append-only ledger write on every mutation
-         *     - Vital signs capture at administration time
+         *     - Fail-closed ctx fields (user_id -> 401, org_id/facility_id -> 403)
+         *     - apply_audit_context at start of every transaction
+         *     - Vital-sign hold validation against medication hold_parameters:
+         *       blocks 'administered' status with 422 when a hold threshold is breached
+         *       unless documented as held_vital_sign
+         *     - Effective controlled schedule resolution (medication.dea_schedule merged
+         *       with any active ControlledOverride for (facility_id, rxcui)):
+         *       requires independent same-facility licensed clinical witness and
+         *       Argon2id witness_pin verification when effective schedule is C-II or
+         *       an active facility override exists
+         *     - Atomic inventory decrement when inventory_id supplied (400 if stock < 0)
          */
         post: operations["administer_medication_api_v1_emar_administer_post"];
         delete?: never;
@@ -680,6 +687,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/interfaces/hl7": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive Hl7
+         * @description Receive and parse an inbound HL7 v2.5.1 message (OMP^O09 / RDE^O11).
+         *
+         *     Idempotent: replaying the same (facility_id, source_channel, external_message_id)
+         *     returns `duplicate_ignored` without mutating orders.
+         */
+        post: operations["receive_hl7_api_v1_interfaces_hl7_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/interfaces/ncpdp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive Ncpdp
+         * @description Receive and parse an inbound NCPDP SCRIPT message (NewRx / RxChangeResponse / CancelRx).
+         *
+         *     Idempotent: replaying the same (facility_id, source_channel, external_message_id)
+         *     returns `duplicate_ignored` without mutating orders.
+         */
+        post: operations["receive_ncpdp_api_v1_interfaces_ncpdp_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/interfaces/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Interface Messages
+         * @description List inbound interface messages for the tenant's facility.
+         */
+        get: operations["list_interface_messages_api_v1_interfaces_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/healthz": {
         parameters: {
             query?: never;
@@ -708,7 +781,7 @@ export interface components {
     schemas: {
         /**
          * AdministerMedication
-         * @description Administer medication payload.
+         * @description Administer medication payload with med-pass guardrails.
          */
         AdministerMedication: {
             /**
@@ -768,6 +841,98 @@ export interface components {
              * @default false
              */
             was_refused: boolean;
+            /**
+             * Refusal Reason
+             * @description Reason for refusal if was_refused is true
+             */
+            refusal_reason?: string | null;
+            /**
+             * Respiratory Rate
+             * @description Respiratory rate at administration
+             */
+            respiratory_rate?: number | null;
+            /**
+             * Witness Id
+             * @description Witness UUID for C-II / controlled-override dual-sign
+             */
+            witness_id?: string | null;
+            /**
+             * Witness Pin
+             * @description Witness shift PIN (Argon2id-verified against core_auth.users.pin_hash)
+             */
+            witness_pin?: string | null;
+            /**
+             * Inventory Id
+             * @description Facility inventory item to decrement on administered dose
+             */
+            inventory_id?: string | null;
+            /**
+             * Override Id
+             * @description Active controlled override reference for this administration
+             */
+            override_id?: string | null;
+        };
+        /**
+         * AdministerMedicationRead
+         * @description Medication administration read response.
+         */
+        AdministerMedicationRead: {
+            /**
+             * Administration Id
+             * Format: uuid
+             */
+            administration_id: string;
+            /**
+             * Resident Id
+             * Format: uuid
+             */
+            resident_id: string;
+            /**
+             * Medication Id
+             * Format: uuid
+             */
+            medication_id: string;
+            /** Dose Given */
+            dose_given: string;
+            /** Route */
+            route: string;
+            /** Administered At */
+            administered_at: string;
+            /** Was Held */
+            was_held: boolean;
+            /** Hold Reason */
+            hold_reason?: string | null;
+            /** Was Refused */
+            was_refused: boolean;
+            /** Refusal Reason */
+            refusal_reason?: string | null;
+            /** Witnessed By */
+            witnessed_by?: string | null;
+            /** Systolic Bp */
+            systolic_bp?: number | null;
+            /** Diastolic Bp */
+            diastolic_bp?: number | null;
+            /** Heart Rate */
+            heart_rate?: number | null;
+            /** Temperature */
+            temperature?: string | null;
+            /** Oxygen Saturation */
+            oxygen_saturation?: number | null;
+            /**
+             * Inventory Decremented
+             * @default false
+             */
+            inventory_decremented: boolean;
+            /**
+             * Override Applied
+             * @default false
+             */
+            override_applied: boolean;
+            /**
+             * Audit Logged
+             * @default true
+             */
+            audit_logged: boolean;
         };
         /** AdoptUpdateRequest */
         AdoptUpdateRequest: {
@@ -1331,6 +1496,83 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * InterfaceMessageCreate
+         * @description Inbound pharmacy interface message submission (HL7 v2.5.1 / NCPDP SCRIPT).
+         */
+        InterfaceMessageCreate: {
+            /**
+             * Source Channel
+             * @description Source channel: 'hl7_interface' | 'ncpdp_interface'
+             */
+            source_channel: string;
+            /**
+             * Message Type
+             * @description Message type: 'OMP^O09' | 'RDE^O11' | 'NEWRX' | 'RXCHG' | 'CANRX'
+             */
+            message_type: string;
+            /**
+             * External Message Id
+             * @description HL7 MSH-10 control ID or NCPDP Message ID (used for idempotency)
+             */
+            external_message_id: string;
+            /**
+             * Sending Pharmacy Name
+             * @description Sending pharmacy name
+             */
+            sending_pharmacy_name?: string | null;
+            /**
+             * Sending Pharmacy Ncpdp Id
+             * @description Sending pharmacy NCPDP ID
+             */
+            sending_pharmacy_ncpdp_id?: string | null;
+            /**
+             * Raw Payload
+             * @description Raw HL7/NCPDP message payload
+             */
+            raw_payload: string;
+        };
+        /**
+         * InterfaceMessageRead
+         * @description Inbound interface message read response.
+         */
+        InterfaceMessageRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Source Channel */
+            source_channel: string;
+            /** Message Type */
+            message_type: string;
+            /** External Message Id */
+            external_message_id: string;
+            /** Sending Pharmacy Name */
+            sending_pharmacy_name?: string | null;
+            /** Sending Pharmacy Ncpdp Id */
+            sending_pharmacy_ncpdp_id?: string | null;
+            /** Raw Payload Hash */
+            raw_payload_hash: string;
+            /** Parsed Summary Jsonb */
+            parsed_summary_jsonb: {
+                [key: string]: unknown;
+            };
+            /** Processing Status */
+            processing_status: string;
+            /** Error Detail */
+            error_detail?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * InventoryAdjustment
@@ -2272,9 +2514,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AdministerMedicationRead"];
                 };
             };
             /** @description Validation Error */
@@ -3111,6 +3351,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NarcoticWasteEventRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_hl7_api_v1_interfaces_hl7_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterfaceMessageCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterfaceMessageRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_ncpdp_api_v1_interfaces_ncpdp_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterfaceMessageCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterfaceMessageRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_interface_messages_api_v1_interfaces_messages_get: {
+        parameters: {
+            query?: {
+                /** @description Filter by 'hl7_interface' | 'ncpdp_interface' */
+                source_channel?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterfaceMessageRead"][];
                 };
             };
             /** @description Validation Error */

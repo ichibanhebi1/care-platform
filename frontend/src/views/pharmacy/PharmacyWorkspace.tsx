@@ -9,6 +9,7 @@ import {
   Package,
   Pill,
   Plus,
+  Radio,
   RefreshCw,
   ShieldAlert,
   Sparkles,
@@ -20,6 +21,7 @@ import {
   createInventoryItem,
   fetchCycleFillBatches,
   fetchDiscrepancySummary,
+  fetchInterfaceMessages,
   fetchInventory,
   fetchNarcoticShiftCounts,
   fetchNarcoticWasteEvents,
@@ -38,13 +40,14 @@ import {
   CycleFillReconcileDrawer,
   formatSourceChannelBadge,
 } from './CycleFillReconcileDrawer';
+import { InterfacesFeedTab } from './InterfacesFeedTab';
 import {
   PartialDoseWasteModal,
   ResolveDiscrepancyModal,
   ShiftNarcoticCountModal,
 } from './NarcoticsModals';
 
-type PharmacySubTab = 'inventory' | 'cycle-fill' | 'narcotics' | 'ocr-queue';
+type PharmacySubTab = 'inventory' | 'cycle-fill' | 'narcotics' | 'interfaces' | 'ocr-queue';
 
 const STORAGE_LABELS: Record<string, string> = {
   med_cart_a: 'Med Cart A',
@@ -78,6 +81,7 @@ export const PharmacyWorkspace: React.FC = () => {
   const [shiftCounts, setShiftCounts] = useState<NarcoticShiftCountRead[]>([]);
   const [wasteEvents, setWasteEvents] = useState<NarcoticWasteEventRead[]>([]);
   const [discrepancySummary, setDiscrepancySummary] = useState<DiscrepancySummary | null>(null);
+  const [interfaceCount, setInterfaceCount] = useState<number>(5);
 
   // Modals & Drawers
   const [adjustTarget, setAdjustTarget] = useState<FacilityInventoryRead | null>(null);
@@ -104,13 +108,14 @@ export const PharmacyWorkspace: React.FC = () => {
     setLoading(true);
     try {
       const ctx = getApiClientContext();
-      const [invRes, alertRes, batchRes, countRes, wasteRes, discRes] = await Promise.all([
+      const [invRes, alertRes, batchRes, countRes, wasteRes, discRes, ifmRes] = await Promise.all([
         fetchInventory(undefined, ctx),
         fetchReorderAlerts(ctx),
         fetchCycleFillBatches(ctx),
         fetchNarcoticShiftCounts(ctx),
         fetchNarcoticWasteEvents(ctx),
         fetchDiscrepancySummary(ctx),
+        fetchInterfaceMessages(undefined, ctx),
       ]);
       setInventory(invRes.data);
       setReorderAlerts(alertRes.data);
@@ -118,6 +123,7 @@ export const PharmacyWorkspace: React.FC = () => {
       setShiftCounts(countRes.data);
       setWasteEvents(wasteRes.data);
       setDiscrepancySummary(discRes.data);
+      setInterfaceCount(ifmRes.data.length);
       setApiSource(invRes.source);
     } finally {
       setLoading(false);
@@ -262,6 +268,11 @@ export const PharmacyWorkspace: React.FC = () => {
                 id: 'narcotics',
                 label: `Narcotics & Waste (${discrepancySummary?.unresolved_count ?? 0})`,
                 icon: Lock,
+              },
+              {
+                id: 'interfaces',
+                label: `Interfaces (HL7 / NCPDP) (${interfaceCount})`,
+                icon: Radio,
               },
               { id: 'ocr-queue', label: `OCR & Tickets (${pharmTickets.length})`, icon: Sparkles },
             ] as const
@@ -853,7 +864,12 @@ export const PharmacyWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 4: Existing Blister-Pack OCR & Cross-Module Pharmacy Queue */}
+      {/* TAB 4: Inbound HL7 v2.5.1 / NCPDP SCRIPT Pharmacy Interfaces */}
+      {subTab === 'interfaces' && (
+        <InterfacesFeedTab onMessageCountChange={setInterfaceCount} />
+      )}
+
+      {/* TAB 5: Existing Blister-Pack OCR & Cross-Module Pharmacy Queue */}
       {subTab === 'ocr-queue' && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">

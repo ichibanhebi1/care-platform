@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
+  Boxes,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { SymphonyApiError } from '../api';
+import { MedPassAdministerModal } from '../components/MedPassAdministerModal';
 import { OrderHistoryDrawer } from '../components/OrderHistoryDrawer';
 import { StatusChipBadge } from '../components/StatusChipBadge';
 import { useSymphony } from '../context/SymphonyContext';
@@ -49,8 +50,6 @@ export const EhrWorkspace: React.FC = () => {
     featureFlags,
     activeCommunity,
     activeStateRulebook,
-    administerMedication,
-    holdMedication,
     submitControlledOverride,
     requestMedicationRefill,
     recordVitals,
@@ -75,13 +74,7 @@ export const EhrWorkspace: React.FC = () => {
   const [hrVal, setHrVal] = useState(String(resident.vitals.heartRate));
   const [spo2Val, setSpo2Val] = useState(String(resident.vitals.spo2));
 
-  const [holdModalMed, setHoldModalMed] = useState<MedicationOrder | null>(null);
-  const [holdReason, setHoldReason] = useState(
-    'Systolic BP below ordered hold parameter (<100 mmHg)'
-  );
-
-  const [cosignMed, setCosignMed] = useState<MedicationOrder | null>(null);
-  const [witnessId, setWitnessId] = useState('');
+  const [medPassTarget, setMedPassTarget] = useState<MedicationOrder | null>(null);
 
   const [overrideMed, setOverrideMed] = useState<MedicationOrder | null>(null);
   const [overrideClass, setOverrideClass] = useState<ControlledSchedule | 'Non-Controlled'>('C-V');
@@ -125,13 +118,10 @@ export const EhrWorkspace: React.FC = () => {
   }, [staffAccounts, activeStaff.id, activeCommunity.id, roles]);
 
   useEffect(() => {
-    if (eligibleWitnesses.length > 0 && !witnessId) {
-      setWitnessId(eligibleWitnesses[0].id);
-    }
     if (eligibleWitnesses.length > 0 && !overrideWitnessId) {
       setOverrideWitnessId(eligibleWitnesses[0].id);
     }
-  }, [eligibleWitnesses, witnessId, overrideWitnessId]);
+  }, [eligibleWitnesses, overrideWitnessId]);
 
   const activeTransportMeta = PHARMACY_TRANSPORTS[activeCommunity.pharmacyRouting.transport];
 
@@ -165,18 +155,7 @@ export const EhrWorkspace: React.FC = () => {
       });
       return;
     }
-    if (med.holdRule?.type === 'sbp-min' && resident.vitals.systolic < med.holdRule.threshold) {
-      setHoldModalMed(med);
-      setHoldReason(
-        `Systolic BP ${resident.vitals.systolic}/${resident.vitals.diastolic} mmHg violates ${med.holdRule.label}`
-      );
-      return;
-    }
-    if (med.isControlled) {
-      setCosignMed(med);
-      return;
-    }
-    administerMedication(resident.id, med.id);
+    setMedPassTarget(med);
   };
 
   useEffect(() => {
@@ -639,6 +618,19 @@ export const EhrWorkspace: React.FC = () => {
                               {med.administeredBy}
                               {med.cosignedBy ? ` · Co-sign: ${med.cosignedBy}` : ''}
                             </span>
+                            {med.inventoryDecremented && (
+                              <span
+                                style={{
+                                  backgroundColor: 'var(--accent-success-soft)',
+                                  color: 'var(--accent-success)',
+                                }}
+                                className="mt-1 inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold"
+                                title={med.inventoryLotLabel}
+                              >
+                                <Boxes className="h-2.5 w-2.5" />
+                                Stock -1 Verified
+                              </span>
+                            )}
                           </div>
                         ) : med.status === 'held' ? (
                           <span
@@ -1101,161 +1093,13 @@ export const EhrWorkspace: React.FC = () => {
         </div>
       </div>
 
-      {/* Modal: Live Systolic BP Hold Guard */}
-      {holdModalMed && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          onClick={() => setHoldModalMed(null)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-[var(--accent-danger)]/50 bg-[var(--bg-card)] p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-[var(--accent-danger)]">
-                <AlertTriangle className="h-5 w-5 shrink-0" />
-                <h3 className="text-sm font-semibold">Clinical Systolic BP Hold Guard</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHoldModalMed(null)}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-              <strong className="text-[var(--text-primary)]">{holdModalMed.name}</strong> (
-              {holdModalMed.dosage}) carries parameter <strong>{holdModalMed.holdRule?.label}</strong>.
-              Resident <span className="font-mono">{resident.id}</span> latest BP is{' '}
-              <strong className="text-[var(--accent-danger)] tabular-nums">
-                {resident.vitals.systolic}/{resident.vitals.diastolic} mmHg
-              </strong>
-              .
-            </p>
-
-            <div className="mt-3">
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Hold Documentation Reason
-              </label>
-              <textarea
-                rows={2}
-                value={holdReason}
-                onChange={(e) => setHoldReason(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-danger)] focus:outline-none"
-              />
-            </div>
-
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setHoldModalMed(null);
-                  setVitalsModalOpen(true);
-                }}
-                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
-              >
-                {t.ehr.recheckBpBtn} [F2]
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  holdMedication(resident.id, holdModalMed.id, holdReason);
-                  setHoldModalMed(null);
-                }}
-                style={{ backgroundColor: 'var(--accent-danger)' }}
-                className="rounded-lg px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
-              >
-                Confirm Clinical Hold
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Controlled Substance Witness Co-Sign */}
-      {cosignMed && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          onClick={() => setCosignMed(null)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-[var(--accent-primary)]">
-                <Lock className="h-4 w-4" />
-                <h3 className="text-sm font-semibold">{t.ehr.controlledLabel} Co-Sign</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCosignMed(null)}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div
-              style={{ backgroundColor: 'var(--accent-primary-soft)' }}
-              className="mt-3 rounded-xl border border-[var(--border-subtle)] p-3 text-xs space-y-1 tabular-nums"
-            >
-              <div className="font-semibold text-[var(--text-primary)]">
-                {cosignMed.name} · {cosignMed.dosage}
-              </div>
-              <div className="text-[var(--text-secondary)]">
-                Current blister count: <strong>{cosignMed.controlledCount}</strong> → After pull:{' '}
-                <strong>{Math.max(0, (cosignMed.controlledCount ?? 1) - 1)}</strong>
-              </div>
-              <div className="font-mono text-[10.5px] text-[var(--accent-primary)]">
-                SOX Segregation of Duties enforced: actor_id != approver_id
-              </div>
-            </div>
-
-            <div className="mt-3">
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Licensed Witness Co-Signer
-              </label>
-              <select
-                value={witnessId}
-                onChange={(e) => setWitnessId(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
-              >
-                {eligibleWitnesses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} ({w.id})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setCosignMed(null)}
-                className="rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const witness = eligibleWitnesses.find((w) => w.id === witnessId);
-                  administerMedication(resident.id, cosignMed.id, {
-                    witnessStaffName: witness?.name ?? 'Marcus Okafor, LPN',
-                  });
-                  setCosignMed(null);
-                }}
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-                className="rounded-lg px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
-              >
-                Verify Count &amp; Co-Sign
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modal: Unified Step 5 Med-Pass Execution & Vital-Sign Hold Guardrail (POST /api/v1/emar/administer) */}
+      <MedPassAdministerModal
+        med={medPassTarget}
+        resident={resident}
+        eligibleWitnesses={eligibleWitnesses}
+        onClose={() => setMedPassTarget(null)}
+      />
 
       {/* Modal: Record Vitals [F2] */}
       {vitalsModalOpen && (

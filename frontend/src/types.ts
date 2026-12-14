@@ -152,6 +152,10 @@ export interface MedicationOrder {
   administeredBy?: string;
   administeredAt?: string;
   cosignedBy?: string;
+  inventoryDecremented?: boolean;
+  inventoryLotLabel?: string;
+  overrideApplied?: boolean;
+  wasRefused?: boolean;
 }
 
 export interface CarePlanGoal {

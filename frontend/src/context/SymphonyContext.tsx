@@ -246,9 +246,22 @@ interface SymphonyContextValue {
   administerMedication: (
     residentId: string,
     medId: string,
-    options?: { witnessStaffName?: string; note?: string }
+    options?: {
+      witnessStaffName?: string;
+      note?: string;
+      inventoryDecremented?: boolean;
+      inventoryLotLabel?: string;
+      overrideApplied?: boolean;
+      wasRefused?: boolean;
+      skipFallbackAudit?: boolean;
+    }
   ) => void;
-  holdMedication: (residentId: string, medId: string, reason: string) => void;
+  holdMedication: (
+    residentId: string,
+    medId: string,
+    reason: string,
+    options?: { skipFallbackAudit?: boolean }
+  ) => void;
   overrideControlledStatus: (
     residentId: string,
     medId: string,
@@ -1271,7 +1284,15 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (
       residentId: string,
       medId: string,
-      options?: { witnessStaffName?: string; note?: string }
+      options?: {
+        witnessStaffName?: string;
+        note?: string;
+        inventoryDecremented?: boolean;
+        inventoryLotLabel?: string;
+        overrideApplied?: boolean;
+        wasRefused?: boolean;
+        skipFallbackAudit?: boolean;
+      }
     ) => {
       const ts = nowTime();
       let medName = '';
@@ -1284,22 +1305,29 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               if (m.id !== medId) return m;
               medName = m.name;
               const nextCount =
-                m.isControlled && typeof m.controlledCount === 'number'
+                !options?.wasRefused && m.isControlled && typeof m.controlledCount === 'number'
                   ? Math.max(0, m.controlledCount - 1)
                   : m.controlledCount;
               return {
                 ...m,
-                status: 'completed',
+                status: options?.wasRefused ? 'held' : 'completed',
                 controlledCount: nextCount,
                 administeredBy: activeStaff.name,
                 administeredAt: ts,
                 cosignedBy: options?.witnessStaffName,
-                prnFollowUpDueMinutes: m.isPrn ? 60 : m.prnFollowUpDueMinutes,
+                inventoryDecremented: Boolean(options?.inventoryDecremented),
+                inventoryLotLabel: options?.inventoryLotLabel,
+                overrideApplied: Boolean(options?.overrideApplied),
+                wasRefused: Boolean(options?.wasRefused),
+                prnFollowUpDueMinutes:
+                  !options?.wasRefused && m.isPrn ? 60 : m.prnFollowUpDueMinutes,
                 lastActionNote:
                   options?.note ||
-                  (options?.witnessStaffName
-                    ? `Administered & controlled co-signed by ${options.witnessStaffName} at ${ts}.`
-                    : `Administered cleanly at ${ts}.`),
+                  (options?.wasRefused
+                    ? `Resident refused dose at ${ts}.`
+                    : options?.witnessStaffName
+                      ? `Administered & controlled co-signed by ${options.witnessStaffName} at ${ts}.`
+                      : `Administered cleanly at ${ts}.`),
               };
             }),
           };
@@ -1307,39 +1335,55 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
 
       appendAudit(
-        options?.witnessStaffName ? 'CONTROLLED_COSIGN' : 'MED_ADMIN',
-        `${medName || medId} administered to ${residentId}${
+        options?.wasRefused
+          ? 'MED_HOLD'
+          : options?.witnessStaffName
+            ? 'CONTROLLED_COSIGN'
+            : 'MED_ADMIN',
+        `${medName || medId} ${options?.wasRefused ? 'refused by' : 'administered to'} ${residentId}${
           options?.witnessStaffName ? ` (Witness: ${options.witnessStaffName})` : ''
-        }`,
+        }${options?.inventoryDecremented ? ' · Stock -1' : ''}`,
         Boolean(options?.witnessStaffName)
       );
 
-      appendFallbackOrderAudit(medId, {
-        event_type: options?.witnessStaffName ? 'CONTROLLED_COSIGN' : 'MED_ADMIN',
-        actor_id: activeStaff.id,
-        actor_role: activeRole.shortCode.toLowerCase(),
-        source_channel: 'web',
-        operation: 'UPDATE',
-        before_data: { status: 'due-now' },
-        after_data: {
-          status: 'completed',
-          administered_at: ts,
-          ...(options?.witnessStaffName ? { witness: options.witnessStaffName } : {}),
-        },
-        approver_id: options?.witnessStaffName ?? null,
-      });
+      if (!options?.skipFallbackAudit) {
+        appendFallbackOrderAudit(medId, {
+          event_type: options?.witnessStaffName ? 'CONTROLLED_COSIGN' : 'MED_ADMIN',
+          actor_id: activeStaff.id,
+          actor_role: activeRole.shortCode.toLowerCase(),
+          source_channel: 'web',
+          operation: 'UPDATE',
+          before_data: { status: 'due-now' },
+          after_data: {
+            status: options?.wasRefused ? 'held' : 'completed',
+            administered_at: ts,
+            ...(options?.witnessStaffName ? { witness: options.witnessStaffName } : {}),
+            ...(options?.inventoryDecremented ? { inventory_decremented: true } : {}),
+          },
+          approver_id: options?.witnessStaffName ?? null,
+        });
+      }
 
       pushToast({
-        title: `${medName || 'Medication'} administered`,
-        detail: `${residentId} · Recorded at ${ts} in core_audit.ledger`,
-        tone: 'matcha',
+        title: options?.wasRefused
+          ? `${medName || 'Medication'} marked refused`
+          : `${medName || 'Medication'} administered`,
+        detail: `${residentId} · Recorded at ${ts}${
+          options?.inventoryDecremented ? ' · Facility stock decremented (-1)' : ''
+        }`,
+        tone: options?.wasRefused ? 'amber' : 'matcha',
       });
     },
-    [activeStaff.name, appendAudit, pushToast]
+    [activeRole.shortCode, activeStaff.id, activeStaff.name, appendAudit, pushToast]
   );
 
   const holdMedication = useCallback(
-    (residentId: string, medId: string, reason: string) => {
+    (
+      residentId: string,
+      medId: string,
+      reason: string,
+      options?: { skipFallbackAudit?: boolean }
+    ) => {
       const ts = nowTime();
       let medName = '';
       setResidents((prev) =>
@@ -1371,23 +1415,25 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
 
       appendAudit('MED_HOLD', `Held ${medName || medId} for ${residentId}: ${reason}`);
-      appendFallbackOrderAudit(medId, {
-        event_type: 'MED_HOLD',
-        actor_id: activeStaff.id,
-        actor_role: activeRole.shortCode.toLowerCase(),
-        source_channel: 'web',
-        operation: 'UPDATE',
-        before_data: { status: 'due-now' },
-        after_data: { status: 'held', hold_reason: reason, held_at: ts },
-        reason_code: 'CLINICAL_HOLD',
-      });
+      if (!options?.skipFallbackAudit) {
+        appendFallbackOrderAudit(medId, {
+          event_type: 'MED_HOLD',
+          actor_id: activeStaff.id,
+          actor_role: activeRole.shortCode.toLowerCase(),
+          source_channel: 'web',
+          operation: 'UPDATE',
+          before_data: { status: 'due-now' },
+          after_data: { status: 'held', hold_reason: reason, held_at: ts },
+          reason_code: 'CLINICAL_HOLD',
+        });
+      }
       pushToast({
         title: `${medName || 'Medication'} placed on clinical hold`,
         detail: `${residentId} · ${reason}`,
         tone: 'coral',
       });
     },
-    [activeStaff.name, appendAudit, pushToast]
+    [activeRole.shortCode, activeStaff.id, activeStaff.name, appendAudit, pushToast]
   );
 
   const overrideControlledStatus = useCallback(
