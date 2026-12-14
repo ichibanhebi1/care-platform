@@ -1,7 +1,7 @@
 # PROGRESS.md — Symphony (care-platform) Single Source of Truth
 
 ## Active Commit & Branch
-- Branch: `main` @ `617e7d1`
+- Branch: `main` @ `ff493ab`
 - Milestone: Step 4 (Medication Inventory, Cycle-Fill Reconciliation, Shift Narcotic Counts, Order Audit History) + Step 5 (eMAR Med-Pass Execution, Vital-Sign Hold Guardrails, HL7/NCPDP Parser) + Step 6 (C-II & Controlled-Substance Diversion Analytics Backend) complete & committed.
 
 ## Applied Migrations (symphony-dev-db)
@@ -21,4 +21,4 @@
 
 ## Next Planned Step
 - Step 6C: Frontend diversion analytics dashboard UI (React components for `/api/v1/analytics/diversion-*`), then Step 7: Advanced reporting & compliance exports.
-- Docker `symphony-dev-web` Nginx reverse proxy setup for production frontend serving.
+- Docker `symphony-dev-web` Nginx reverse proxy live on port `8401` (serves SPA + proxies `/api/` to `symphony-dev-api:8000`), `symphony-dev-api` on port `8400`, `symphony-dev-db` on port `5436`.

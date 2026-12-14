@@ -8,6 +8,5 @@ __pycache__
 .env
 *.log
 *.md
-frontend
 docs
 *.egg-info

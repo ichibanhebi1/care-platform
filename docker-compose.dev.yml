@@ -7,13 +7,17 @@ services:
       POSTGRES_PASSWORD: symphony_dev
       POSTGRES_DB: symphony
     ports:
-      - "127.0.0.1:5434:5432"
+      - "5436:5432"
     volumes:
       - ./.data/postgres:/var/lib/postgresql/data
       - ./backend/app/db/migrations/001_foundational_core.sql:/docker-entrypoint-initdb.d/001_foundational_core.sql:ro
       - ./backend/app/db/migrations/002_core_tenancy_iam.sql:/docker-entrypoint-initdb.d/002_core_tenancy_iam.sql:ro
       - ./backend/app/db/migrations/003_rls_policies.sql:/docker-entrypoint-initdb.d/003_rls_policies.sql:ro
       - ./backend/app/db/migrations/004_seed.sql:/docker-entrypoint-initdb.d/004_seed.sql:ro
+      - ./backend/app/db/migrations/005_regulatory_watchdogs.sql:/docker-entrypoint-initdb.d/005_regulatory_watchdogs.sql:ro
+      - ./backend/app/db/migrations/006_inventory_and_narcotics.sql:/docker-entrypoint-initdb.d/006_inventory_and_narcotics.sql:ro
+      - ./backend/app/db/migrations/007_emar_med_pass_and_interfaces.sql:/docker-entrypoint-initdb.d/007_emar_med_pass_and_interfaces.sql:ro
+      - ./backend/app/db/migrations/008_diversion_analytics.sql:/docker-entrypoint-initdb.d/008_diversion_analytics.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U symphony -d symphony"]
       interval: 5s
@@ -46,9 +50,6 @@ services:
       ENABLE_WEBHOOKS: "true"
     ports:
       - "8400:8000"
-    volumes:
-      - ./backend:/app/backend
-      - ./pyproject.toml:/app/pyproject.toml:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -59,6 +60,24 @@ services:
       retries: 5
       start_period: 15s
     restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: symphony-dev-web
+    ports:
+      - "8401:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
 volumes:
   postgres_data:
