@@ -753,6 +753,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analytics/diversion-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Diversion Summary
+         * @description Facility-scoped diversion KPI rollup.
+         */
+        get: operations["get_diversion_summary_api_v1_analytics_diversion_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/diversion-trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Diversion Trends
+         * @description Chronological daily diversion trend buckets for dashboard charts.
+         */
+        get: operations["get_diversion_trends_api_v1_analytics_diversion_trends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/diversion-anomalies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Diversion Anomalies
+         * @description Deterministic, explainable anomaly detection for diversion indicators.
+         */
+        get: operations["get_diversion_anomalies_api_v1_analytics_diversion_anomalies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/diversion-alerts/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan Diversion Alerts
+         * @description Evaluate anomalies and idempotently stage new `open` diversion alerts.
+         */
+        post: operations["scan_diversion_alerts_api_v1_analytics_diversion_alerts_scan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/diversion-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Diversion Alerts
+         * @description List facility-scoped diversion alerts newest first.
+         */
+        get: operations["list_diversion_alerts_api_v1_analytics_diversion_alerts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/diversion-alerts/{alert_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Review Diversion Alert
+         * @description Transition alert status, deriving reviewed_by from ctx.
+         */
+        patch: operations["review_diversion_alert_api_v1_analytics_diversion_alerts__alert_id__review_patch"];
+        trace?: never;
+    };
     "/api/v1/healthz": {
         parameters: {
             query?: never;
@@ -1349,6 +1469,275 @@ export interface components {
             unresolved_count: number;
             /** Total Delta */
             total_delta: string;
+        };
+        /**
+         * DiversionAlertRead
+         * @description Diversion alert read response.
+         */
+        DiversionAlertRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Alert Type */
+            alert_type: string;
+            /** Severity */
+            severity: string;
+            /** Subject Clinician Id */
+            subject_clinician_id?: string | null;
+            /** Medication Rxcui */
+            medication_rxcui?: string | null;
+            /** Metric Payload Jsonb */
+            metric_payload_jsonb: {
+                [key: string]: unknown;
+            };
+            /** Status */
+            status: string;
+            /** Reviewed By */
+            reviewed_by?: string | null;
+            /** Reviewed At */
+            reviewed_at?: string | null;
+            /** Review Notes */
+            review_notes?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * DiversionAlertReviewRequest
+         * @description Alert review request.
+         */
+        DiversionAlertReviewRequest: {
+            /**
+             * Status
+             * @description New status: investigating | dismissed | escalated_dea
+             */
+            status: string;
+            /**
+             * Review Notes
+             * @description Review notes
+             */
+            review_notes?: string | null;
+        };
+        /**
+         * DiversionAlertReviewResponse
+         * @description Alert review result.
+         */
+        DiversionAlertReviewResponse: {
+            /**
+             * Alert Id
+             * Format: uuid
+             */
+            alert_id: string;
+            /** Status */
+            status: string;
+            /**
+             * Reviewed By
+             * Format: uuid
+             */
+            reviewed_by: string;
+            /** Reviewed At */
+            reviewed_at: string;
+            /** Review Notes */
+            review_notes?: string | null;
+        };
+        /**
+         * DiversionAlertScanRequest
+         * @description Alert scan request.
+         */
+        DiversionAlertScanRequest: {
+            /**
+             * Days
+             * @default 30
+             */
+            days: number;
+        };
+        /**
+         * DiversionAlertScanResponse
+         * @description Alert scan result.
+         */
+        DiversionAlertScanResponse: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Days */
+            days: number;
+            /** Alerts Created */
+            alerts_created: number;
+            /** Alerts Skipped Duplicate */
+            alerts_skipped_duplicate: number;
+        };
+        /**
+         * DiversionAlertsListRead
+         * @description Facility-scoped diversion alerts list.
+         */
+        DiversionAlertsListRead: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Alerts */
+            alerts: components["schemas"]["DiversionAlertRead"][];
+        };
+        /**
+         * DiversionAnomaliesRead
+         * @description Deterministic anomaly detection results.
+         */
+        DiversionAnomaliesRead: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Days */
+            days: number;
+            /** Flags */
+            flags: components["schemas"]["DiversionAnomalyFlag"][];
+        };
+        /**
+         * DiversionAnomalyFlag
+         * @description Deterministic, explainable anomaly flag for a clinician/medication.
+         */
+        DiversionAnomalyFlag: {
+            /** Clinician Id */
+            clinician_id?: string | null;
+            /** Clinician Name */
+            clinician_name?: string | null;
+            /** Medication Rxcui */
+            medication_rxcui?: string | null;
+            /** Medication Name */
+            medication_name?: string | null;
+            /** Anomaly Type */
+            anomaly_type: string;
+            /** Description */
+            description: string;
+            /** Metric Value */
+            metric_value: number;
+            /** Threshold */
+            threshold: number;
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * DiversionSummaryRead
+         * @description Facility-scoped diversion KPI rollup.
+         */
+        DiversionSummaryRead: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Days */
+            days: number;
+            /**
+             * Total C2 Administrations
+             * @default 0
+             */
+            total_c2_administrations: number;
+            /**
+             * Total Override Elevated Administrations
+             * @default 0
+             */
+            total_override_elevated_administrations: number;
+            /**
+             * After Hours C2 Count
+             * @default 0
+             */
+            after_hours_c2_count: number;
+            /**
+             * Total Waste Events
+             * @default 0
+             */
+            total_waste_events: number;
+            /**
+             * Total Wasted Quantity
+             * @default 0
+             */
+            total_wasted_quantity: number;
+            /**
+             * Unresolved Shift Discrepancies
+             * @default 0
+             */
+            unresolved_shift_discrepancies: number;
+            /**
+             * Cumulative Discrepancy Delta
+             * @default 0
+             */
+            cumulative_discrepancy_delta: number;
+            /**
+             * Active Controlled Overrides
+             * @default 0
+             */
+            active_controlled_overrides: number;
+            /**
+             * Open Diversion Alerts
+             * @default 0
+             */
+            open_diversion_alerts: number;
+            /**
+             * Investigating Diversion Alerts
+             * @default 0
+             */
+            investigating_diversion_alerts: number;
+        };
+        /**
+         * DiversionTrendEntry
+         * @description Daily bucket for diversion trend charts.
+         */
+        DiversionTrendEntry: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * C2 Administrations
+             * @default 0
+             */
+            c2_administrations: number;
+            /**
+             * Waste Events
+             * @default 0
+             */
+            waste_events: number;
+            /**
+             * Discrepancies Flagged
+             * @default 0
+             */
+            discrepancies_flagged: number;
+            /**
+             * After Hours C2
+             * @default 0
+             */
+            after_hours_c2: number;
+        };
+        /**
+         * DiversionTrendsRead
+         * @description Chronological daily diversion trend buckets.
+         */
+        DiversionTrendsRead: {
+            /**
+             * Facility Id
+             * Format: uuid
+             */
+            facility_id: string;
+            /** Days */
+            days: number;
+            /** Buckets */
+            buckets: components["schemas"]["DiversionTrendEntry"][];
         };
         /** FacilityInventoryCreate */
         FacilityInventoryCreate: {
@@ -3455,6 +3844,216 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InterfaceMessageRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_diversion_summary_api_v1_analytics_diversion_summary_get: {
+        parameters: {
+            query?: {
+                /** @description Lookback window in days */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiversionSummaryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_diversion_trends_api_v1_analytics_diversion_trends_get: {
+        parameters: {
+            query?: {
+                /** @description Lookback window in days */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiversionTrendsRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_diversion_anomalies_api_v1_analytics_diversion_anomalies_get: {
+        parameters: {
+            query?: {
+                /** @description Lookback window in days */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiversionAnomaliesRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scan_diversion_alerts_api_v1_analytics_diversion_alerts_scan_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiversionAlertScanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiversionAlertScanResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_diversion_alerts_api_v1_analytics_diversion_alerts_get: {
+        parameters: {
+            query?: {
+                /** @description Filter by status */
+                status?: string | null;
+                /** @description Filter by severity */
+                severity?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiversionAlertsListRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_diversion_alert_api_v1_analytics_diversion_alerts__alert_id__review_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                alert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiversionAlertReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiversionAlertReviewResponse"];
                 };
             };
             /** @description Validation Error */

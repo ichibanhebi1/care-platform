@@ -9,6 +9,7 @@ import {
   Package,
   Pill,
   Plus,
+  Radar,
   Radio,
   RefreshCw,
   ShieldAlert,
@@ -21,11 +22,13 @@ import {
   createInventoryItem,
   fetchCycleFillBatches,
   fetchDiscrepancySummary,
+  fetchDiversionSummary,
   fetchInterfaceMessages,
   fetchInventory,
   fetchNarcoticShiftCounts,
   fetchNarcoticWasteEvents,
   fetchReorderAlerts,
+  isRoleAuthorizedForDiversion,
   SymphonyApiError,
   type CycleFillBatchRead,
   type DiscrepancySummary,
@@ -40,6 +43,7 @@ import {
   CycleFillReconcileDrawer,
   formatSourceChannelBadge,
 } from './CycleFillReconcileDrawer';
+import { DiversionAnalyticsTab } from './DiversionAnalyticsTab';
 import { InterfacesFeedTab } from './InterfacesFeedTab';
 import {
   PartialDoseWasteModal,
@@ -47,7 +51,13 @@ import {
   ShiftNarcoticCountModal,
 } from './NarcoticsModals';
 
-type PharmacySubTab = 'inventory' | 'cycle-fill' | 'narcotics' | 'interfaces' | 'ocr-queue';
+type PharmacySubTab =
+  | 'inventory'
+  | 'cycle-fill'
+  | 'narcotics'
+  | 'diversion'
+  | 'interfaces'
+  | 'ocr-queue';
 
 const STORAGE_LABELS: Record<string, string> = {
   med_cart_a: 'Med Cart A',
@@ -58,6 +68,7 @@ const STORAGE_LABELS: Record<string, string> = {
 export const PharmacyWorkspace: React.FC = () => {
   const {
     activeCommunity,
+    activeRole,
     getApiClientContext,
     tickets,
     advanceTicketStatus,
@@ -82,6 +93,12 @@ export const PharmacyWorkspace: React.FC = () => {
   const [wasteEvents, setWasteEvents] = useState<NarcoticWasteEventRead[]>([]);
   const [discrepancySummary, setDiscrepancySummary] = useState<DiscrepancySummary | null>(null);
   const [interfaceCount, setInterfaceCount] = useState<number>(5);
+  const [diversionAlertCount, setDiversionAlertCount] = useState<number | null>(null);
+
+  const canViewDiversion =
+    isRoleAuthorizedForDiversion(activeRole.id) ||
+    isRoleAuthorizedForDiversion(activeRole.shortCode) ||
+    isRoleAuthorizedForDiversion(activeRole.name);
 
   // Modals & Drawers
   const [adjustTarget, setAdjustTarget] = useState<FacilityInventoryRead | null>(null);
@@ -125,10 +142,23 @@ export const PharmacyWorkspace: React.FC = () => {
       setDiscrepancySummary(discRes.data);
       setInterfaceCount(ifmRes.data.length);
       setApiSource(invRes.source);
+
+      if (canViewDiversion) {
+        try {
+          const divRes = await fetchDiversionSummary(30, ctx);
+          setDiversionAlertCount(
+            divRes.data.open_diversion_alerts + divRes.data.investigating_diversion_alerts
+          );
+        } catch {
+          setDiversionAlertCount(null);
+        }
+      } else {
+        setDiversionAlertCount(null);
+      }
     } finally {
       setLoading(false);
     }
-  }, [getApiClientContext]);
+  }, [getApiClientContext, canViewDiversion]);
 
   useEffect(() => {
     void loadAll();
@@ -268,6 +298,14 @@ export const PharmacyWorkspace: React.FC = () => {
                 id: 'narcotics',
                 label: `Narcotics & Waste (${discrepancySummary?.unresolved_count ?? 0})`,
                 icon: Lock,
+              },
+              {
+                id: 'diversion',
+                label:
+                  diversionAlertCount !== null
+                    ? `Diversion Analytics (${diversionAlertCount})`
+                    : 'Diversion Analytics',
+                icon: Radar,
               },
               {
                 id: 'interfaces',
@@ -864,7 +902,12 @@ export const PharmacyWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 4: Inbound HL7 v2.5.1 / NCPDP SCRIPT Pharmacy Interfaces */}
+      {/* TAB 4: Controlled-Substance Diversion Analytics & Alert Review */}
+      {subTab === 'diversion' && (
+        <DiversionAnalyticsTab onActiveAlertCountChange={setDiversionAlertCount} />
+      )}
+
+      {/* TAB 5: Inbound HL7 v2.5.1 / NCPDP SCRIPT Pharmacy Interfaces */}
       {subTab === 'interfaces' && (
         <InterfacesFeedTab onMessageCountChange={setInterfaceCount} />
       )}
