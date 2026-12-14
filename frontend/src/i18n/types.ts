@@ -581,4 +581,38 @@ export interface TranslationDict {
     emptyLedger: string;
     refreshBtn: string;
   };
+  adminHub: {
+    title: string;
+    subtitle: string;
+    tabUserSettings: string;
+    tabAuditLedger: string;
+    tabStaffRoles: string;
+    tabRegulatoryLog: string;
+    tabSecurityPolicies: string;
+    tabFacilitySettings: string;
+    uiThemeTitle: string;
+    uiThemeSubtitle: string;
+    languageLocaleTitle: string;
+    languageLocaleSubtitle: string;
+    passwordPinTitle: string;
+    passwordPinSubtitle: string;
+    currentPasswordLabel: string;
+    newPasswordLabel: string;
+    newShiftPinLabel: string;
+    updateCredentialsBtn: string;
+    credentialsUpdatedToast: string;
+    passkeyStatusTitle: string;
+    passkeyRegistered: string;
+    passkeyNotRegistered: string;
+    testPasskeyBtn: string;
+    regulatoryLogTitle: string;
+    regulatoryLogDesc: string;
+    securityPoliciesTitle: string;
+    securityPoliciesDesc: string;
+    policyPasswordTitle: string;
+    policyMfaTitle: string;
+    policySsoTitle: string;
+    policyGeofenceTitle: string;
+    policyIdleLockTitle: string;
+  };
 }

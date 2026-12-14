@@ -357,7 +357,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [careLevel, setCareLevel] = useState<CareLevel>('AL');
   const [rawFeatureFlags, setRawFeatureFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceId>('today');
-  const [adminActiveTab, setAdminActiveTab] = useState<AdminSubTab>('roles');
+  const [adminActiveTab, setAdminActiveTab] = useState<AdminSubTab>('user-settings');
   const [selectedResidentId, setSelectedResidentId] = useState<string>('SYNTH-0001');
   const [activeEhrTab, setActiveEhrTab] = useState<EhrSubTab>('emar');
 
@@ -623,54 +623,16 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [activeRole.shortCode, activeStaff.id]
   );
 
+  // Legacy compatibility shim: terminal lock is unified onto LiveAuthContext.lockTerminal()
   const lockSession = useCallback(() => {
-    const labelByWs: Record<WorkspaceId, string> = {
-      today: 'Today Hub',
-      census: 'Census',
-      ehr: `${activeEhrTab.toUpperCase()} · ${selectedResidentId}`,
-      pharmacy: 'Pharmacy',
-      property: 'Property · Work Orders',
-      billing: 'Billing',
-      admin: 'Admin & Roles',
-      audit: 'Audit Ledger',
-    };
-
-    setPausedSessions((prev) => ({
-      ...prev,
-      [activeStaff.id]: {
-        workspace: activeWorkspace,
-        selectedResidentId,
-        activeEhrTab,
-        pausedAt: nowTime(),
-        summaryLabel: labelByWs[activeWorkspace],
-      },
-    }));
-
-    appendAudit(
-      'SESSION_LOCK',
-      `Terminal locked by ${activeStaff.name} (scope: ${activeRole.permissions.lockScreenRosterScope}, paused on ${labelByWs[activeWorkspace]})`
-    );
     setCommandPaletteOpen(false);
     setAiDrawerOpen(false);
-    setLockedByStaffId(activeStaff.id);
-    setAuthScreenMode('locked');
-    setIsAuthenticated(false);
-
     pushToast({
-      title: 'Terminal Locked (Alt+L)',
-      detail: `Roster scope: ${activeRole.permissions.lockScreenRosterScope} · Paused on ${labelByWs[activeWorkspace]}`,
+      title: 'Live session required to lock terminal',
+      detail: 'Sign in with a live backend session to lock the terminal with Argon2id PIN unlock.',
       tone: 'amber',
     });
-  }, [
-    activeEhrTab,
-    activeRole.permissions.lockScreenRosterScope,
-    activeStaff.id,
-    activeStaff.name,
-    activeWorkspace,
-    appendAudit,
-    pushToast,
-    selectedResidentId,
-  ]);
+  }, [pushToast]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -680,19 +642,13 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setCommandPaletteOpen((prev) => !prev);
         }
       }
-      if (e.altKey && e.key.toLowerCase() === 'l') {
-        e.preventDefault();
-        if (isAuthenticated) {
-          lockSession();
-        }
-      }
       if (e.key === 'Escape') {
         setCommandPaletteOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isAuthenticated, lockSession]);
+  }, [isAuthenticated]);
 
   // Ensure active workspace remains allowed when switching roles, communities, or module licenses
   useEffect(() => {
@@ -704,10 +660,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return true;
     };
     const allowedByRole = (ws: WorkspaceId): boolean => {
-      if (ws === 'audit') return true;
-      if (ws === 'admin') {
-        return activeRole.permissions.canManageUsers || activeRole.permissions.canManageRoles;
-      }
+      if (ws === 'audit' || ws === 'admin') return true;
       return Boolean(activeRole.permissions.workspaces[ws]);
     };
     if (!allowedByFlag(activeWorkspace) || !allowedByRole(activeWorkspace)) {

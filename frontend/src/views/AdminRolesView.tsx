@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Check,
   Cpu,
   Eye,
+  FileCheck2,
   Fingerprint,
   Layers,
   Lock,
@@ -11,7 +12,10 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Scale,
+  Settings,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   UserPlus,
@@ -25,6 +29,8 @@ import {
   type ComplianceTrustTier,
 } from '../data/byoai';
 import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../data/themes';
+import { AuditLedgerConsole } from '../features/audit/AuditLedgerConsole';
+import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import type {
   EhrSubTab,
   LockScreenRosterScope,
@@ -33,8 +39,37 @@ import type {
   StaffDepartment,
   WorkspaceId,
 } from '../types';
+import {
+  RegulatoryLogPlaceholderTab,
+  SecurityPoliciesPreviewTab,
+  UserSettingsTab,
+} from './admin/AdminSubTabsPanels';
 import { CorporateAndStateTab } from './admin/CorporateAndStateTab';
 import { ModulesAndPharmacyTab } from './admin/ModulesAndPharmacyTab';
+
+type PrimaryAdminTab =
+  | 'user-settings'
+  | 'audit-ledger'
+  | 'staff-roles'
+  | 'regulatory-log'
+  | 'security-policies'
+  | 'facility-settings';
+
+function resolveCanonicalAdminRole(
+  liveRole: string | null | undefined,
+  fallbackRole: RoleDefinition
+): string {
+  if (liveRole && liveRole.trim()) return liveRole.trim().toLowerCase();
+  const id = fallbackRole.id.toLowerCase();
+  const code = fallbackRole.shortCode.toLowerCase();
+  if (id === 'role-corp-admin' || code === 'corp') return 'super_admin';
+  if (id === 'role-exec-director' || code === 'admin') return 'org_admin';
+  if (code === 'don') return 'director_nursing';
+  if (code === 'rph') return 'rph';
+  if (id === 'role-rn-lpn' || code === 'rn') return 'rn';
+  if (id === 'role-med-tech' || code === 'qma') return 'med_tech';
+  return code;
+}
 
 const WORKSPACE_LABELS: Array<{ id: WorkspaceId; label: string }> = [
   { id: 'today', label: 'Today Hub' },
@@ -164,7 +199,106 @@ export const AdminRolesView: React.FC = () => {
     byoaiProviders,
     updateByoaiProvider,
     setPrimaryByoaiProvider,
+    t,
   } = useSymphony();
+  const { profile: liveProfile } = useLiveAuth();
+
+  const canonicalRole = useMemo(
+    () => resolveCanonicalAdminRole(liveProfile?.active_role, activeRole),
+    [liveProfile?.active_role, activeRole]
+  );
+
+  // Inner sub-section selectors for Staff & Roles and Facility Settings
+  const [staffRolesSub, setStaffRolesSub] = useState<'roles' | 'staff'>('roles');
+  const [facilitySub, setFacilitySub] = useState<'corporate' | 'modules' | 'appearance' | 'byoai'>(
+    'corporate'
+  );
+
+  const visibleTabs = useMemo(() => {
+    const canAuditOrReg = ['director_nursing', 'rph', 'facility_admin', 'org_admin', 'super_admin'].includes(
+      canonicalRole
+    );
+    const canStaffRoles = ['director_nursing', 'facility_admin', 'org_admin', 'super_admin'].includes(
+      canonicalRole
+    );
+    const canFacilityOrSec = ['facility_admin', 'org_admin', 'super_admin'].includes(canonicalRole);
+
+    const list: Array<{
+      id: PrimaryAdminTab;
+      label: string;
+      icon: React.FC<{ className?: string }>;
+    }> = [{ id: 'user-settings', label: t.adminHub.tabUserSettings, icon: Settings }];
+
+    if (canAuditOrReg) {
+      list.push({ id: 'audit-ledger', label: t.adminHub.tabAuditLedger, icon: FileCheck2 });
+    }
+    if (canStaffRoles) {
+      list.push({ id: 'staff-roles', label: t.adminHub.tabStaffRoles, icon: Users });
+    }
+    if (canAuditOrReg) {
+      list.push({ id: 'regulatory-log', label: t.adminHub.tabRegulatoryLog, icon: Scale });
+    }
+    if (canFacilityOrSec) {
+      list.push({
+        id: 'security-policies',
+        label: t.adminHub.tabSecurityPolicies,
+        icon: ShieldAlert,
+      });
+      list.push({
+        id: 'facility-settings',
+        label: t.adminHub.tabFacilitySettings,
+        icon: Building2,
+      });
+    }
+    return list;
+  }, [canonicalRole, t.adminHub]);
+
+  // Normalize legacy deep-links & enforce role-based tab fallback
+  const activePrimaryTab: PrimaryAdminTab = useMemo(() => {
+    let mapped: PrimaryAdminTab = 'user-settings';
+    if (adminActiveTab === 'roles' || adminActiveTab === 'staff' || adminActiveTab === 'staff-roles') {
+      mapped = 'staff-roles';
+    } else if (
+      adminActiveTab === 'corporate' ||
+      adminActiveTab === 'modules' ||
+      adminActiveTab === 'appearance' ||
+      adminActiveTab === 'byoai' ||
+      adminActiveTab === 'facility-settings'
+    ) {
+      mapped = 'facility-settings';
+    } else if (
+      adminActiveTab === 'user-settings' ||
+      adminActiveTab === 'audit-ledger' ||
+      adminActiveTab === 'regulatory-log' ||
+      adminActiveTab === 'security-policies'
+    ) {
+      mapped = adminActiveTab;
+    }
+
+    if (visibleTabs.some((tab) => tab.id === mapped)) {
+      return mapped;
+    }
+    return 'user-settings';
+  }, [adminActiveTab, visibleTabs]);
+
+  useEffect(() => {
+    if (adminActiveTab === 'roles' || adminActiveTab === 'staff') {
+      setStaffRolesSub(adminActiveTab);
+    } else if (
+      adminActiveTab === 'corporate' ||
+      adminActiveTab === 'modules' ||
+      adminActiveTab === 'appearance' ||
+      adminActiveTab === 'byoai'
+    ) {
+      setFacilitySub(adminActiveTab);
+    }
+  }, [adminActiveTab]);
+
+  useEffect(() => {
+    if (activePrimaryTab !== adminActiveTab && !['roles', 'staff', 'corporate', 'modules', 'appearance', 'byoai'].includes(adminActiveTab)) {
+      setAdminActiveTab(activePrimaryTab);
+    }
+  }, [activePrimaryTab, adminActiveTab, setAdminActiveTab]);
 
   // Roles editor state
   const [selectedRoleId, setSelectedRoleId] = useState<string>(roles[0].id);
@@ -337,35 +471,25 @@ export const AdminRolesView: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-7xl space-y-5 p-5 sm:p-6">
-      {/* Header & 4-Tab Bar */}
+      {/* Header & Role-Filtered Admin Tab Bar */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-[var(--accent-primary)]">
             <Shield className="h-3.5 w-3.5" />
-            core_auth · RBAC, AI Theme Studio &amp; BYOAI Airlock
+            core_auth · {canonicalRole}
           </div>
           <h1 className="mt-1 font-serif text-3xl text-[var(--text-primary)]">
-            Admin, Roles &amp; Sanctuary Governance
+            {t.adminHub.title}
           </h1>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Manage RBAC matrices, staff accounts, facility appearance presets, AI-composed themes,
-            and HIPAA/SOX BYOAI trust tiers.
+            {t.adminHub.subtitle}
           </p>
         </div>
 
         <div className="flex flex-wrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs gap-1">
-          {(
-            [
-              { id: 'roles', label: `Role Matrix (${roles.length})`, icon: ShieldCheck },
-              { id: 'staff', label: `Staff (${staffAccounts.length})`, icon: Users },
-              { id: 'corporate', label: 'Corporate & Community Setup', icon: Building2 },
-              { id: 'modules', label: 'Facility Modules & Integrations', icon: Layers },
-              { id: 'appearance', label: 'AI Theme Studio', icon: Palette },
-              { id: 'byoai', label: 'BYOAI & Privacy Airlock', icon: Cpu },
-            ] as const
-          ).map((item) => {
+          {visibleTabs.map((item) => {
             const Icon = item.icon;
-            const active = adminActiveTab === item.id;
+            const active = activePrimaryTab === item.id;
             return (
               <button
                 key={item.id}
@@ -390,8 +514,56 @@ export const AdminRolesView: React.FC = () => {
         </div>
       </div>
 
+      {/* SUB-TAB: User Settings (ALL authenticated roles) */}
+      {activePrimaryTab === 'user-settings' && <UserSettingsTab />}
+
+      {/* SUB-TAB: Audit Ledger (director_nursing, rph, facility_admin, org_admin, super_admin) */}
+      {activePrimaryTab === 'audit-ledger' && <AuditLedgerConsole embedded />}
+
+      {/* SUB-TAB: Regulatory Log (director_nursing, rph, facility_admin, org_admin, super_admin) */}
+      {activePrimaryTab === 'regulatory-log' && <RegulatoryLogPlaceholderTab />}
+
+      {/* SUB-TAB: Security & Access Policies (facility_admin, org_admin, super_admin) */}
+      {activePrimaryTab === 'security-policies' && <SecurityPoliciesPreviewTab />}
+
+      {/* SUB-TAB: Staff & Roles Inner Switcher */}
+      {activePrimaryTab === 'staff-roles' && (
+        <div className="flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 w-fit text-xs">
+          <button
+            type="button"
+            onClick={() => setStaffRolesSub('roles')}
+            style={
+              staffRolesSub === 'roles'
+                ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                : undefined
+            }
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
+              staffRolesSub === 'roles' ? '' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Role Matrix ({roles.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStaffRolesSub('staff')}
+            style={
+              staffRolesSub === 'staff'
+                ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                : undefined
+            }
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
+              staffRolesSub === 'staff' ? '' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Staff Accounts ({staffAccounts.length})
+          </button>
+        </div>
+      )}
+
       {/* TAB 1: Role Presets & Custom Role Builder */}
-      {adminActiveTab === 'roles' && (
+      {activePrimaryTab === 'staff-roles' && staffRolesSub === 'roles' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <div className="lg:col-span-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -722,7 +894,7 @@ export const AdminRolesView: React.FC = () => {
       )}
 
       {/* TAB 2: Staff Accounts */}
-      {adminActiveTab === 'staff' && (
+      {activePrimaryTab === 'staff-roles' && staffRolesSub === 'staff' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-[var(--text-secondary)]">
@@ -987,14 +1159,53 @@ export const AdminRolesView: React.FC = () => {
         </div>
       )}
 
+      {/* SUB-TAB: Facility Settings Inner Switcher */}
+      {activePrimaryTab === 'facility-settings' && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 w-fit text-xs">
+          {(
+            [
+              { id: 'corporate', label: 'Corporate & State Setup', icon: Building2 },
+              { id: 'modules', label: 'Modules & Pharmacy Routing', icon: Layers },
+              { id: 'appearance', label: 'AI Theme Studio', icon: Palette },
+              { id: 'byoai', label: 'BYOAI & Privacy Airlock', icon: Cpu },
+            ] as const
+          ).map((sub) => {
+            const Icon = sub.icon;
+            const active = facilitySub === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => setFacilitySub(sub.id)}
+                style={
+                  active
+                    ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                    : undefined
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
+                  active ? '' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {sub.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* TAB 3: Corporate & Community Setup (State Rulebooks & Watchdog) */}
-      {adminActiveTab === 'corporate' && <CorporateAndStateTab />}
+      {activePrimaryTab === 'facility-settings' && facilitySub === 'corporate' && (
+        <CorporateAndStateTab />
+      )}
 
       {/* TAB 4: Facility Modules & Integrations (Licensing & Pharmacy Refill Routing) */}
-      {adminActiveTab === 'modules' && <ModulesAndPharmacyTab />}
+      {activePrimaryTab === 'facility-settings' && facilitySub === 'modules' && (
+        <ModulesAndPharmacyTab />
+      )}
 
       {/* TAB 5: Appearance & AI Theme Studio */}
-      {adminActiveTab === 'appearance' && (
+      {activePrimaryTab === 'facility-settings' && facilitySub === 'appearance' && (
         <div className="space-y-5">
           {/* Built-in & Facility Custom Theme Library */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
@@ -1210,8 +1421,8 @@ export const AdminRolesView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 4: BYOAI Providers & HIPAA/SOX Privacy Airlock */}
-      {adminActiveTab === 'byoai' && (
+      {/* TAB 6: BYOAI Providers & HIPAA/SOX Privacy Airlock */}
+      {activePrimaryTab === 'facility-settings' && facilitySub === 'byoai' && (
         <div className="space-y-5">
           {/* Provider Matrix */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">

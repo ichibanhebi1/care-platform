@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useSymphony } from '../context/SymphonyContext';
+import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import type { CareLevel, WorkspaceId } from '../types';
 
 interface PaletteAction {
@@ -41,10 +42,11 @@ export const CommandPalette: React.FC = () => {
     openTicketModal,
     setAiDrawerOpen,
     setCareLevel,
-    lockSession,
     signOut,
     t,
   } = useSymphony();
+  const { isLiveAuthenticated, lockTerminal, logout: logoutLive, setSignInModalOpen } =
+    useLiveAuth();
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -140,10 +142,16 @@ export const CommandPalette: React.FC = () => {
     items.push({
       id: 'act-lock',
       group: 'Quick Actions',
-      title: 'Lock Med-Cart Screen (Alt+L)',
-      subtitle: 'Pause active chart/tab and return to Active Shift Roster',
+      title: 'Lock Terminal (Ctrl+L)',
+      subtitle: 'Lock active terminal and open Live Active Shift Roster',
       icon: <Lock className="h-4 w-4 text-[var(--accent-warm)]" />,
-      run: () => lockSession(),
+      run: () => {
+        if (isLiveAuthenticated) {
+          void lockTerminal();
+        } else {
+          setSignInModalOpen(true);
+        }
+      },
     });
     items.push({
       id: 'act-signout',
@@ -151,7 +159,9 @@ export const CommandPalette: React.FC = () => {
       title: 'Sign Out to Staff Gateway',
       subtitle: 'End current session completely',
       icon: <LogOut className="h-4 w-4 text-[var(--text-secondary)]" />,
-      run: () => signOut(),
+      run: () => {
+        void logoutLive().finally(() => signOut());
+      },
     });
 
     (['IL', 'AL', 'MC', 'SNF'] as CareLevel[]).forEach((lvl) => {
@@ -169,7 +179,9 @@ export const CommandPalette: React.FC = () => {
   }, [
     activeRole,
     featureFlags,
-    lockSession,
+    isLiveAuthenticated,
+    lockTerminal,
+    logoutLive,
     openAdminTab,
     openResidentChart,
     openTicketModal,
@@ -177,6 +189,7 @@ export const CommandPalette: React.FC = () => {
     setActiveWorkspace,
     setAiDrawerOpen,
     setCareLevel,
+    setSignInModalOpen,
     signOut,
     t,
   ]);

@@ -8,13 +8,11 @@ import {
   Globe2,
   Layers,
   Lock,
-  LogOut,
   Pause,
   Play,
   Plus,
   Search,
   ShieldCheck,
-  UserCheck,
 } from 'lucide-react';
 import { useSymphony } from '../context/SymphonyContext';
 import { CARE_LEVEL_PRESETS } from '../data/residents';
@@ -62,14 +60,8 @@ export const TopWhisperBar: React.FC = () => {
     stagingItems,
     activeStaff,
     activeRole,
-    staffAccounts,
-    roles,
-    signInAsStaff,
-    lockSession,
-    signOut,
     auditLedger,
     lyricVisualMode,
-    setLyricVisualMode,
     lyricAmbientState,
     portfolio,
     communities,
@@ -79,11 +71,12 @@ export const TopWhisperBar: React.FC = () => {
     setActiveFloorStationId,
     activeStateRulebook,
     openAdminTab,
+    pushToast,
     t,
   } = useSymphony();
-  const { isLiveAuthenticated, lockTerminal, logout: logoutLive } = useLiveAuth();
+  const { isLiveAuthenticated, lockTerminal, setSignInModalOpen } = useLiveAuth();
 
-  const [openMenu, setOpenMenu] = useState<'facility' | 'clock' | 'user' | 'security' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'facility' | 'clock' | 'security' | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
 
   const isCorpUser = Boolean(
@@ -126,45 +119,30 @@ export const TopWhisperBar: React.FC = () => {
   return (
     <header
       ref={barRef}
-      className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-3.5 backdrop-blur-md transition-colors"
+      className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-3.5 backdrop-blur-md transition-colors"
     >
       {/* Left Cluster: Facility/Care-Level Switcher + Cmd+K Search */}
-      <div className="flex items-center gap-1.5 min-w-0">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         {/* Facility / Corporate Portfolio / Floor / Care-Level Switcher */}
-        <div className="relative min-w-0">
+        <div className="relative min-w-0 shrink-0">
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'facility' ? null : 'facility')}
-            className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1.5 text-left transition hover:border-[var(--border-strong)] cursor-pointer"
+            className="flex min-w-0 max-w-[230px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-left transition hover:border-[var(--border-strong)] cursor-pointer"
+            title={`${activeCommunity.name} (${activeCommunity.stateCode}) — ${
+              activeStation ? activeStation.floor : currentPreset.label
+            }`}
           >
             {isCorpUser ? (
               <Globe2 className="h-4 w-4 text-[var(--accent-warm)] shrink-0" />
             ) : (
               <Building2 className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
             )}
-            <div className="hidden xl:flex items-center gap-1.5 text-xs min-w-0 overflow-hidden">
-              {isCorpUser && (
-                <>
-                  <span className="font-mono text-[10.5px] font-semibold text-[var(--accent-warm)] shrink-0">
-                    Welltower
-                  </span>
-                  <span className="text-[var(--text-muted)] shrink-0">›</span>
-                </>
-              )}
-              <span className="font-semibold text-[var(--text-primary)] truncate max-w-[170px] shrink-0">
-                {activeCommunity.name} ({activeCommunity.stateCode})
-              </span>
-              <span className="text-[var(--text-muted)] shrink-0">—</span>
-              <span className="font-medium text-[var(--accent-primary)] truncate max-w-[110px] shrink-0">
-                {activeStation ? activeStation.floor : currentPreset.label}
-              </span>
-            </div>
-            <span className="hidden md:inline xl:hidden text-xs font-semibold text-[var(--accent-primary)] truncate max-w-[150px] shrink-0">
-              {activeCommunity.name.split(' ')[0]} ({activeCommunity.stateCode}) ·{' '}
-              {activeStation ? activeStation.careLevelTag : careLevel}
+            <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--text-primary)]">
+              {activeCommunity.name} ({activeCommunity.stateCode})
             </span>
-            <span className="md:hidden text-xs font-semibold text-[var(--accent-primary)]">
-              {activeCommunity.stateCode} · {careLevel}
+            <span className="hidden sm:inline shrink-0 rounded bg-[var(--bg-card)] px-1 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-primary)]">
+              {activeStation ? activeStation.careLevelTag : careLevel}
             </span>
             <ChevronDown className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
           </button>
@@ -332,19 +310,21 @@ export const TopWhisperBar: React.FC = () => {
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1.5 text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="flex min-w-0 flex-1 max-w-md items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
           title="Open Command Palette (Cmd+K)"
         >
-          <Search className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
-          <span className="hidden 2xl:inline">{t.topBar.searchPlaceholder}</span>
-          <span className="hidden sm:inline-flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+          <span className="flex min-w-0 items-center gap-2">
+            <Search className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
+            <span className="truncate">{t.topBar.searchPlaceholder}</span>
+          </span>
+          <span className="hidden sm:inline-flex shrink-0 items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
             <Command className="h-2.5 w-2.5" />K
           </span>
         </button>
       </div>
 
-      {/* Right Cluster: Time Clock, + Ticket, Lyric Companion, Security, i18n, Lock, User Badge */}
-      <div className="flex shrink-0 items-center gap-1.5">
+      {/* Right Cluster: Time Clock, + Ticket, Lyric Companion, Security, i18n, Lock, Unified User/Shift Pill */}
+      <div className="flex shrink-0 items-center gap-2">
         {/* Ambient Shift Time Clock Pill */}
         {featureFlags.ENABLE_TIME_TRACKING && (
           <div className="relative">
@@ -590,177 +570,37 @@ export const TopWhisperBar: React.FC = () => {
           )}
         </div>
 
-        {/* Live HUD Shift Controls Pill (Step 7C) */}
-        <ShiftStatusPill />
-
         {/* Language & Regional Clinical Switcher */}
         <LanguageRegionSwitcher variant="themed" />
 
-        {/* Med-Cart Lock Screen Button (Alt+L) + Sign Out */}
+        {/* Unified Terminal Lock Button (Ctrl+L -> LiveAuthContext.lockTerminal) */}
         <button
           type="button"
           onClick={() => {
             if (isLiveAuthenticated) {
-              void lockTerminal().catch(() => lockSession());
+              void lockTerminal().catch((err) => {
+                pushToast({
+                  title: 'Unable to lock terminal',
+                  detail: err instanceof Error ? err.message : 'Lock request failed.',
+                  tone: 'coral',
+                });
+              });
             } else {
-              lockSession();
+              setSignInModalOpen(true);
             }
           }}
           className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-warm)] transition hover:border-[var(--accent-warm)] cursor-pointer"
-          title="Lock Med-Cart Screen (Alt+L) — Preserves your active resident chart & shift timer"
+          title="Lock Terminal (Ctrl+L)"
         >
           <Lock className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden md:inline">{t.topBar.lockBtn}</span>
           <span className="hidden 2xl:inline rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-1 font-mono text-[9.5px] text-[var(--text-muted)]">
-            Alt+L
+            Ctrl+L
           </span>
         </button>
 
-        {/* Active User / Role Badge + Companion Style Toggle + Sign Out */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setOpenMenu(openMenu === 'user' ? null : 'user')}
-            className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2 py-1 text-left transition hover:border-[var(--border-strong)] cursor-pointer"
-          >
-            <div
-              className="flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-bold text-white shrink-0"
-              style={{ backgroundColor: activeRole.accentColor }}
-            >
-              {activeStaff.avatarInitials}
-            </div>
-            <div className="hidden lg:block leading-tight">
-              <div className="text-xs font-semibold text-[var(--text-primary)] max-w-[115px] truncate">
-                {activeStaff.name}
-              </div>
-              <div className="text-[10.5px] text-[var(--text-secondary)] truncate max-w-[115px]">
-                {activeRole.name}
-              </div>
-            </div>
-            <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-          </button>
-
-          {openMenu === 'user' && (
-            <div className="absolute right-0 mt-2 w-76 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 shadow-2xl">
-              <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5 border border-[var(--border-subtle)]">
-                <div className="text-xs font-semibold text-[var(--text-primary)]">
-                  {activeStaff.name}
-                </div>
-                <div className="text-[11px] text-[var(--text-secondary)]">
-                  {activeStaff.credential}
-                </div>
-                <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
-                  <span className="rounded bg-[var(--bg-card)] px-1.5 py-0.5 border border-[var(--border-subtle)] text-[var(--text-primary)]">
-                    {activeRole.shortCode}
-                  </span>
-                  <span>·</span>
-                  <span>{activeStaff.wingAssignment}</span>
-                </div>
-              </div>
-
-              {/* Lyric Companion Visual Style Toggle */}
-              <div className="mt-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
-                  {t.topBar.companionStyleLabel}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setLyricVisualMode('wisp')}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 font-medium transition cursor-pointer ${
-                      lyricVisualMode === 'wisp'
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
-                        : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <LyricWisp mode="wisp" state={lyricAmbientState} size={16} />
-                    <span className="truncate">Lyric Wisp</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLyricVisualMode('glyph')}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 font-medium transition cursor-pointer ${
-                      lyricVisualMode === 'glyph'
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
-                        : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <LyricWisp mode="glyph" state={lyricAmbientState} size={16} />
-                    <span className="truncate">Zen Glyph</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="mt-2.5 px-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Quick Live Role Switcher
-              </div>
-              <div className="mt-1 max-h-44 space-y-1 overflow-y-auto">
-                {staffAccounts.map((s) => {
-                  const r = roles.find((role) => role.id === s.roleId) ?? roles[0];
-                  const isCurrent = s.id === activeStaff.id;
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => {
-                        signInAsStaff(s.id, 'Quick Role Switch');
-                        setOpenMenu(null);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
-                        isCurrent
-                          ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
-                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate">{s.name}</div>
-                        <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
-                          {r.name}
-                        </div>
-                      </div>
-                      {isCurrent ? (
-                        <UserCheck className="h-3.5 w-3.5 text-[var(--accent-primary)] shrink-0" />
-                      ) : (
-                        <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                          {r.shortCode}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-[var(--border-subtle)] pt-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    if (isLiveAuthenticated) {
-                      void lockTerminal().catch(() => lockSession());
-                    } else {
-                      lockSession();
-                    }
-                  }}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-2 text-xs font-semibold text-[var(--accent-warm)] transition hover:border-[var(--accent-warm)] cursor-pointer"
-                >
-                  <Lock className="h-3.5 w-3.5" />
-                  {t.topBar.lockBtn} (Alt+L)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    void logoutLive().finally(() => signOut());
-                  }}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-danger)] hover:text-[var(--accent-danger)] cursor-pointer"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  {t.topBar.signOutBtn}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        {/* Single Unified User & Shift Control Pill */}
+        <ShiftStatusPill />
       </div>
     </header>
   );

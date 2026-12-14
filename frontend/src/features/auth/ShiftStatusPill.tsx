@@ -8,6 +8,7 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  Settings,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
@@ -34,6 +35,14 @@ function categoryStyle(cat: string | null | undefined): {
   return { bg: 'var(--accent-success-soft)', fg: 'var(--accent-success)', key: 'clinical' };
 }
 
+function initialsFor(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase() || 'SY';
+}
+
 export const ShiftStatusPill: React.FC = () => {
   const {
     profile,
@@ -45,7 +54,14 @@ export const ShiftStatusPill: React.FC = () => {
     lockTerminal,
     logout,
   } = useLiveAuth();
-  const { signOut: signOutShell, pushToast, t } = useSymphony();
+  const {
+    activeStaff,
+    activeRole,
+    openAdminTab,
+    signOut: signOutShell,
+    pushToast,
+    t,
+  } = useSymphony();
 
   const [open, setOpen] = useState(false);
   const [shiftLabel, setShiftLabel] = useState(activeShift?.shift_label ?? 'Day Shift');
@@ -66,25 +82,21 @@ export const ShiftStatusPill: React.FC = () => {
     return () => window.removeEventListener('mousedown', onOutside);
   }, []);
 
-  if (!isLiveAuthenticated || !profile) {
-    return (
-      <button
-        type="button"
-        onClick={() => setSignInModalOpen(true)}
-        style={{
-          backgroundColor: 'var(--accent-primary-soft)',
-          color: 'var(--accent-primary)',
-        }}
-        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[11px] font-semibold transition hover:border-[var(--accent-primary)] cursor-pointer"
-        title={t.authLive.signInSubtitle}
-      >
-        <KeyRound className="h-3.5 w-3.5" />
-        <span className="hidden lg:inline">{t.authLive.connectLiveBtn}</span>
-      </button>
-    );
-  }
-
-  const catSpec = categoryStyle(activeShift?.staff_category ?? profile.staff_category);
+  const displayName =
+    isLiveAuthenticated && profile ? (profile.full_name ?? profile.email) : activeStaff.name;
+  const displayRole =
+    isLiveAuthenticated && profile
+      ? (activeShift?.active_role ?? profile.active_role ?? 'staff')
+      : activeRole.shortCode;
+  const catSpec = categoryStyle(
+    isLiveAuthenticated && profile
+      ? (activeShift?.staff_category ?? profile.staff_category)
+      : activeStaff.department === 'property'
+        ? 'maintenance'
+        : activeStaff.department === 'executive'
+          ? 'administrative'
+          : 'clinical'
+  );
   const categoryLabel =
     catSpec.key === 'maintenance'
       ? t.authLive.categoryMaintenance
@@ -125,7 +137,7 @@ export const ShiftStatusPill: React.FC = () => {
       await checkOutShift();
       pushToast({
         title: t.authLive.shiftPillCheckOut,
-        detail: profile.email,
+        detail: profile?.email ?? activeStaff.email,
         tone: 'indigo',
       });
     } catch (err) {
@@ -142,6 +154,11 @@ export const ShiftStatusPill: React.FC = () => {
   };
 
   const handleLock = async () => {
+    if (!isLiveAuthenticated) {
+      setOpen(false);
+      setSignInModalOpen(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -168,33 +185,46 @@ export const ShiftStatusPill: React.FC = () => {
     setBusy(false);
   };
 
+  const handleOpenUserSettings = () => {
+    setOpen(false);
+    openAdminTab('user-settings');
+  };
+
   return (
     <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] transition hover:border-[var(--border-strong)] cursor-pointer min-w-0 overflow-hidden"
+        className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2 py-1 text-left transition hover:border-[var(--border-strong)] cursor-pointer overflow-hidden"
+        title={`${displayName} · ${displayRole}`}
       >
-        <span
-          style={{ backgroundColor: catSpec.bg, color: catSpec.fg }}
-          className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold shrink-0"
+        <div
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-bold text-white"
+          style={{ backgroundColor: activeRole.accentColor }}
         >
-          {categoryLabel}
-        </span>
-        <span className="font-mono text-[10.5px] font-semibold text-[var(--text-primary)] truncate max-w-[70px] shrink-0">
-          {activeShift?.active_role ?? profile.active_role ?? 'staff'}
-        </span>
-        {activeShift ? (
-          <span className="hidden xl:inline text-[10.5px] text-[var(--text-secondary)] truncate max-w-[130px] shrink-0">
-            · {activeShift.shift_label}
-            {activeShift.station_zone ? ` (${activeShift.station_zone})` : ''}
+          {initialsFor(displayName)}
+        </div>
+        <div className="hidden lg:flex flex-col leading-tight min-w-0 max-w-[155px]">
+          <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+            {displayName}
           </span>
-        ) : (
-          <span className="hidden xl:inline text-[10.5px] text-[var(--text-muted)] truncate max-w-[120px] shrink-0">
-            · {t.authLive.notCheckedIn}
-          </span>
-        )}
-        <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+          <div className="flex items-center gap-1 text-[10px]">
+            <span
+              style={{ backgroundColor: catSpec.bg, color: catSpec.fg }}
+              className="rounded px-1 py-px font-mono font-semibold"
+            >
+              {displayRole}
+            </span>
+            {activeShift ? (
+              <span className="truncate text-[var(--text-secondary)]">
+                {activeShift.shift_label}
+              </span>
+            ) : (
+              <span className="truncate text-[var(--text-muted)]">{categoryLabel}</span>
+            )}
+          </div>
+        </div>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
       </button>
 
       {open && (
@@ -204,10 +234,23 @@ export const ShiftStatusPill: React.FC = () => {
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] truncate">
                 <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-success)] shrink-0" />
-                {profile.full_name ?? profile.email}
+                {displayName}
               </div>
               <div className="mt-0.5 font-mono text-[10.5px] text-[var(--text-muted)] truncate">
-                {profile.email} · {profile.active_role ?? 'staff'}
+                {profile?.email ?? activeStaff.email} · {displayRole}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span
+                  style={{ backgroundColor: catSpec.bg, color: catSpec.fg }}
+                  className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                >
+                  {categoryLabel}
+                </span>
+                {activeShift?.station_zone && (
+                  <span className="truncate text-[10.5px] text-[var(--text-secondary)]">
+                    {activeShift.station_zone}
+                  </span>
+                )}
               </div>
             </div>
             <span
@@ -236,59 +279,87 @@ export const ShiftStatusPill: React.FC = () => {
             </div>
           )}
 
-          {/* Shift Check-In Form */}
-          <form onSubmit={(e) => void handleCheckIn(e)} className="space-y-2">
-            <div>
-              <label className="mb-1 flex items-center gap-1 text-[10.5px] font-semibold text-[var(--text-secondary)]">
-                <Clock className="h-3 w-3" />
-                {t.authLive.shiftLabelField}
-              </label>
-              <input
-                type="text"
-                required
-                value={shiftLabel}
-                onChange={(e) => setShiftLabel(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-              />
-            </div>
+          {/* User Settings Direct Link */}
+          <button
+            type="button"
+            onClick={handleOpenUserSettings}
+            className="flex w-full items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Settings className="h-3.5 w-3.5" />
+              {t.adminHub.tabUserSettings}
+            </span>
+            <span className="font-mono text-[10px] text-[var(--text-muted)]">Admin →</span>
+          </button>
 
-            <div>
-              <label className="mb-1 flex items-center gap-1 text-[10.5px] font-semibold text-[var(--text-secondary)]">
-                <MapPin className="h-3 w-3" />
-                {t.authLive.stationZoneField}
-              </label>
-              <input
-                type="text"
-                value={stationZone}
-                onChange={(e) => setStationZone(e.target.value)}
-                placeholder={t.authLive.stationZonePlaceholder}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-              />
-            </div>
+          {/* Shift Check-In / Check-Out (Live Authenticated) or Connect Live API */}
+          {isLiveAuthenticated ? (
+            <form onSubmit={(e) => void handleCheckIn(e)} className="space-y-2">
+              <div>
+                <label className="mb-1 flex items-center gap-1 text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                  <Clock className="h-3 w-3" />
+                  {t.authLive.shiftLabelField}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={shiftLabel}
+                  onChange={(e) => setShiftLabel(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+              </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <button
-                type="submit"
-                disabled={busy}
-                style={{ backgroundColor: 'var(--accent-success)' }}
-                className="inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
-              >
-                <LogIn className="h-3 w-3" />
-                {t.authLive.shiftPillCheckIn}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleCheckOut()}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
-              >
-                <UserCheck className="h-3 w-3" />
-                {t.authLive.shiftPillCheckOut}
-              </button>
-            </div>
-          </form>
+              <div>
+                <label className="mb-1 flex items-center gap-1 text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                  <MapPin className="h-3 w-3" />
+                  {t.authLive.stationZoneField}
+                </label>
+                <input
+                  type="text"
+                  value={stationZone}
+                  onChange={(e) => setStationZone(e.target.value)}
+                  placeholder={t.authLive.stationZonePlaceholder}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+              </div>
 
-          {/* Terminal Lock & Sign Out */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  style={{ backgroundColor: 'var(--accent-success)' }}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  <LogIn className="h-3 w-3" />
+                  {t.authLive.shiftPillCheckIn}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleCheckOut()}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
+                >
+                  <UserCheck className="h-3 w-3" />
+                  {t.authLive.shiftPillCheckOut}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setSignInModalOpen(true);
+              }}
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              {t.authLive.connectLiveBtn}
+            </button>
+          )}
+
+          {/* Terminal Lock (always enabled when authenticated, even if activeShift is null) & Sign Out */}
           <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-subtle)] pt-2.5">
             <button
               type="button"
@@ -299,6 +370,7 @@ export const ShiftStatusPill: React.FC = () => {
                 color: 'var(--accent-warm)',
               }}
               className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              title="Lock Terminal (Ctrl+L)"
             >
               <Lock className="h-3 w-3" />
               {t.authLive.shiftPillLockTerminal}

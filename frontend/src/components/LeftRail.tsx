@@ -109,6 +109,10 @@ export const LeftRail: React.FC = () => {
 
   const visibleNavItems = navItems.filter((item) => {
     if (item.flag && !featureFlags[item.flag]) return false;
+    if (item.id === 'admin') {
+      // Admin workspace stays visible for ALL authenticated roles (internal sub-tabs are role-filtered)
+      return true;
+    }
     if (item.id === 'audit') {
       const roleCheck = liveProfile?.active_role ?? activeRole.shortCode;
       return (
@@ -116,9 +120,6 @@ export const LeftRail: React.FC = () => {
         isRoleAuthorizedForAuditConsole(activeRole.id) ||
         isRoleAuthorizedForAuditConsole(activeRole.name)
       );
-    }
-    if (item.id === 'admin') {
-      return activeRole.permissions.canManageUsers || activeRole.permissions.canManageRoles;
     }
     return Boolean(activeRole.permissions.workspaces[item.id]);
   });

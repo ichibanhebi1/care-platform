@@ -22,14 +22,56 @@ import { PharmacyWorkspace } from './views/pharmacy/PharmacyWorkspace';
 import { TodayView } from './views/TodayView';
 
 const SymphonyShell: React.FC = () => {
-  const { isAuthenticated, activeWorkspace, syncLiveProfileToShell } = useSymphony();
-  const { isLiveAuthenticated, profile } = useLiveAuth();
+  const {
+    isAuthenticated,
+    activeWorkspace,
+    syncLiveProfileToShell,
+    setCommandPaletteOpen,
+    setAiDrawerOpen,
+    pushToast,
+  } = useSymphony();
+  const { isLiveAuthenticated, isLocked, profile, lockTerminal, setSignInModalOpen } =
+    useLiveAuth();
 
   useEffect(() => {
     if (isLiveAuthenticated && profile && !isAuthenticated) {
       syncLiveProfileToShell(profile);
     }
   }, [isLiveAuthenticated, profile, isAuthenticated, syncLiveProfileToShell]);
+
+  // Unified Ctrl+L global lock shortcut routed directly to LiveAuthContext.lockTerminal()
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        if (!isAuthenticated || isLocked) return;
+        setCommandPaletteOpen(false);
+        setAiDrawerOpen(false);
+        if (isLiveAuthenticated) {
+          void lockTerminal().catch((err) => {
+            pushToast({
+              title: 'Unable to lock terminal',
+              detail: err instanceof Error ? err.message : 'Lock request failed.',
+              tone: 'coral',
+            });
+          });
+        } else {
+          setSignInModalOpen(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isAuthenticated,
+    isLiveAuthenticated,
+    isLocked,
+    lockTerminal,
+    pushToast,
+    setAiDrawerOpen,
+    setCommandPaletteOpen,
+    setSignInModalOpen,
+  ]);
 
   if (!isAuthenticated) {
     return (

@@ -312,6 +312,18 @@ export interface PausedSession {
   summaryLabel: string;
 }
 
-export type AdminSubTab = 'roles' | 'staff' | 'corporate' | 'modules' | 'appearance' | 'byoai';
+export type AdminSubTab =
+  | 'user-settings'
+  | 'audit-ledger'
+  | 'staff-roles'
+  | 'regulatory-log'
+  | 'security-policies'
+  | 'facility-settings'
+  | 'roles'
+  | 'staff'
+  | 'corporate'
+  | 'modules'
+  | 'appearance'
+  | 'byoai';
 export type LyricVisualMode = 'wisp' | 'glyph';
 export type LyricAmbientState = 'calm' | 'insight' | 'hold';

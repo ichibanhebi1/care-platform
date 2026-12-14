@@ -33,7 +33,14 @@ import { useLiveAuth } from '../auth/LiveAuthContext';
 
 const PAGE_LIMIT = 20;
 
-const SOURCE_CHANNEL_OPTIONS = ['api', 'web', 'hl7', 'ncpdp', 'fhir', 'trigger', 'telegram'];
+const SOURCE_CHANNEL_OPTIONS = [
+  'web_ui',
+  'hl7_inbound',
+  'ncpdp_inbound',
+  'fhir_api',
+  'ai_agent',
+  'system_cron',
+];
 
 function truncateMiddle(val: string | null | undefined, start = 8, end = 6): string {
   if (!val) return '—';
@@ -54,7 +61,7 @@ function formatTimestamp(iso: string): string {
   });
 }
 
-export const AuditLedgerConsole: React.FC = () => {
+export const AuditLedgerConsole: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { activeRole, pushToast, t } = useSymphony();
   const { accessToken, profile, isLiveAuthenticated, setSignInModalOpen } = useLiveAuth();
 
@@ -227,7 +234,7 @@ export const AuditLedgerConsole: React.FC = () => {
   const channelBreakdown = Object.entries(stats?.events_by_source_channel ?? {});
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5 p-5 sm:p-6">
+    <div className={embedded ? 'space-y-5' : 'mx-auto max-w-7xl space-y-5 p-5 sm:p-6'}>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
