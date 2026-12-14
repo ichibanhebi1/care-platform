@@ -80,10 +80,10 @@ CREATE TABLE clinical_emar.controlled_overrides (
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- Segregation of Duties: Clinician cannot be their own witness for schedule overrides
-    CONSTRAINT chk_sod_override_witness CHECK (clinician_id <> witness_id),
-    -- Only one active override per facility/medication/state combination
-    UNIQUE (facility_id, medication_rxcui, state_code) WHERE is_active
+    CONSTRAINT chk_sod_override_witness CHECK (clinician_id <> witness_id)
 );
+
+CREATE UNIQUE INDEX ix_controlled_overrides_active_unique ON clinical_emar.controlled_overrides (facility_id, medication_rxcui, state_code) WHERE is_active;
 
 -- Indexes
 CREATE INDEX idx_controlled_overrides_facility ON clinical_emar.controlled_overrides (facility_id, is_active);
