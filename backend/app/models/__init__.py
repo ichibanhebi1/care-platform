@@ -16,6 +16,7 @@ from .clinical_emar import (
     CycleFillItem,
     NarcoticShiftCount,
     NarcoticWasteEvent,
+    InboundInterfaceMessage,
 )
 from .core_org import Organization, Facility, Building, StateRulebook
 
@@ -43,6 +44,7 @@ __all__ = [
     "CycleFillItem",
     "NarcoticShiftCount",
     "NarcoticWasteEvent",
+    "InboundInterfaceMessage",
     # core_org
     "Organization",
     "Facility",

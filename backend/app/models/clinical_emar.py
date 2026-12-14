@@ -170,18 +170,63 @@ class Administration(Base):
         PG_UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
     verified_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # Med-Pass: inventory decrement link + controlled override reference
+    inventory_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facility_inventory.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    override_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("controlled_overrides.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
 
     __table_args__ = (
         Index("ix_administrations_resident", "resident_id", text("administered_at DESC")),
         Index("ix_administrations_order", "medication_order_id", text("administered_at DESC")),
+        Index("ix_administrations_inventory", "inventory_id"),
+        Index("ix_administrations_override", "override_id"),
     )
 
     resident: Mapped["Resident"] = relationship(lazy="joined")
     medication_order: Mapped["MedicationOrder"] = relationship(lazy="joined")
     medication: Mapped["Medication"] = relationship(lazy="joined")
     witness: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[witnessed_by])
+    inventory: Mapped["FacilityInventory | None"] = relationship(lazy="joined", foreign_keys=[inventory_id])
+    override: Mapped["ControlledOverride | None"] = relationship(lazy="joined", foreign_keys=[override_id])
+
+
+class InboundInterfaceMessage(Base):
+    """Idempotent log of inbound pharmacy interface messages (HL7/NCPDP)."""
+
+    __tablename__ = "inbound_interface_messages"
+    __table_args__ = (
+        Index("ix_inbound_interface_messages_facility", "facility_id", text("created_at DESC")),
+        Index("ix_inbound_interface_messages_external", "external_message_id"),
+        Index("ix_inbound_interface_messages_status", "processing_status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    facility_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("facilities.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    source_channel: Mapped[str] = mapped_column(Text, nullable=False)
+    message_type: Mapped[str] = mapped_column(Text, nullable=False)
+    external_message_id: Mapped[str] = mapped_column(Text, nullable=False)
+    sending_pharmacy_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sending_pharmacy_ncpdp_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    raw_payload_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    parsed_summary_jsonb: Mapped[dict] = mapped_column(JSON, nullable=False, default={})
+    processing_status: Mapped[str] = mapped_column(Text, nullable=False, default="processed")
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+
+    facility: Mapped["Facility"] = relationship(lazy="joined")
 
 
 class VitalSigns(Base):

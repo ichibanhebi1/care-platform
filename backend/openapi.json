@@ -650,7 +650,7 @@
           "emar"
         ],
         "summary": "Administer Medication",
-        "description": "Administer a medication with full audit trail and hold validation.\n\n- Live systolic BP hold validation (C-II controlled substance enforcement)\n- C-II witness co-sign requirement\n- Append-only ledger write on every mutation\n- Vital signs capture at administration time",
+        "description": "Administer a medication with full med-pass guardrails and audit trail.\n\n- Fail-closed ctx fields (user_id -> 401, org_id/facility_id -> 403)\n- apply_audit_context at start of every transaction\n- Vital-sign hold validation against medication hold_parameters:\n  blocks 'administered' status with 422 when a hold threshold is breached\n  unless documented as held_vital_sign\n- Effective controlled schedule resolution (medication.dea_schedule merged\n  with any active ControlledOverride for (facility_id, rxcui)):\n  requires independent same-facility licensed clinical witness and\n  Argon2id witness_pin verification when effective schedule is C-II or\n  an active facility override exists\n- Atomic inventory decrement when inventory_id supplied (400 if stock < 0)",
         "operationId": "administer_medication_api_v1_emar_administer_post",
         "parameters": [
           {
@@ -686,9 +686,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Administer Medication Api V1 Emar Administer Post"
+                  "$ref": "#/components/schemas/AdministerMedicationRead"
                 }
               }
             }
@@ -2314,6 +2312,198 @@
         }
       }
     },
+    "/api/v1/interfaces/hl7": {
+      "post": {
+        "tags": [
+          "interfaces"
+        ],
+        "summary": "Receive Hl7",
+        "description": "Receive and parse an inbound HL7 v2.5.1 message (OMP^O09 / RDE^O11).\n\nIdempotent: replaying the same (facility_id, source_channel, external_message_id)\nreturns `duplicate_ignored` without mutating orders.",
+        "operationId": "receive_hl7_api_v1_interfaces_hl7_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterfaceMessageCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterfaceMessageRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interfaces/ncpdp": {
+      "post": {
+        "tags": [
+          "interfaces"
+        ],
+        "summary": "Receive Ncpdp",
+        "description": "Receive and parse an inbound NCPDP SCRIPT message (NewRx / RxChangeResponse / CancelRx).\n\nIdempotent: replaying the same (facility_id, source_channel, external_message_id)\nreturns `duplicate_ignored` without mutating orders.",
+        "operationId": "receive_ncpdp_api_v1_interfaces_ncpdp_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterfaceMessageCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterfaceMessageRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interfaces/messages": {
+      "get": {
+        "tags": [
+          "interfaces"
+        ],
+        "summary": "List Interface Messages",
+        "description": "List inbound interface messages for the tenant's facility.",
+        "operationId": "list_interface_messages_api_v1_interfaces_messages_get",
+        "parameters": [
+          {
+            "name": "source_channel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by 'hl7_interface' | 'ncpdp_interface'",
+              "title": "Source Channel"
+            },
+            "description": "Filter by 'hl7_interface' | 'ncpdp_interface'"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InterfaceMessageRead"
+                  },
+                  "title": "Response List Interface Messages Api V1 Interfaces Messages Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/healthz": {
       "get": {
         "tags": [
@@ -2465,6 +2655,83 @@
             "title": "Was Refused",
             "description": "Whether the resident refused the dose",
             "default": false
+          },
+          "refusal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal Reason",
+            "description": "Reason for refusal if was_refused is true"
+          },
+          "respiratory_rate": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 60.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Respiratory Rate",
+            "description": "Respiratory rate at administration"
+          },
+          "witness_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Witness Id",
+            "description": "Witness UUID for C-II / controlled-override dual-sign"
+          },
+          "witness_pin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Witness Pin",
+            "description": "Witness shift PIN (Argon2id-verified against core_auth.users.pin_hash)"
+          },
+          "inventory_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inventory Id",
+            "description": "Facility inventory item to decrement on administered dose"
+          },
+          "override_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Id",
+            "description": "Active controlled override reference for this administration"
           }
         },
         "type": "object",
@@ -2473,7 +2740,163 @@
           "dose_given"
         ],
         "title": "AdministerMedication",
-        "description": "Administer medication payload."
+        "description": "Administer medication payload with med-pass guardrails."
+      },
+      "AdministerMedicationRead": {
+        "properties": {
+          "administration_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Administration Id"
+          },
+          "resident_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Resident Id"
+          },
+          "medication_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Medication Id"
+          },
+          "dose_given": {
+            "type": "string",
+            "title": "Dose Given"
+          },
+          "route": {
+            "type": "string",
+            "title": "Route"
+          },
+          "administered_at": {
+            "type": "string",
+            "title": "Administered At"
+          },
+          "was_held": {
+            "type": "boolean",
+            "title": "Was Held"
+          },
+          "hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Reason"
+          },
+          "was_refused": {
+            "type": "boolean",
+            "title": "Was Refused"
+          },
+          "refusal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal Reason"
+          },
+          "witnessed_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Witnessed By"
+          },
+          "systolic_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Systolic Bp"
+          },
+          "diastolic_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diastolic Bp"
+          },
+          "heart_rate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heart Rate"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
+          },
+          "oxygen_saturation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oxygen Saturation"
+          },
+          "inventory_decremented": {
+            "type": "boolean",
+            "title": "Inventory Decremented",
+            "default": false
+          },
+          "override_applied": {
+            "type": "boolean",
+            "title": "Override Applied",
+            "default": false
+          },
+          "audit_logged": {
+            "type": "boolean",
+            "title": "Audit Logged",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "administration_id",
+          "resident_id",
+          "medication_id",
+          "dose_given",
+          "route",
+          "administered_at",
+          "was_held",
+          "was_refused"
+        ],
+        "title": "AdministerMedicationRead",
+        "description": "Medication administration read response."
       },
       "AdoptUpdateRequest": {
         "properties": {
@@ -3721,6 +4144,156 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "InterfaceMessageCreate": {
+        "properties": {
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel",
+            "description": "Source channel: 'hl7_interface' | 'ncpdp_interface'"
+          },
+          "message_type": {
+            "type": "string",
+            "title": "Message Type",
+            "description": "Message type: 'OMP^O09' | 'RDE^O11' | 'NEWRX' | 'RXCHG' | 'CANRX'"
+          },
+          "external_message_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "External Message Id",
+            "description": "HL7 MSH-10 control ID or NCPDP Message ID (used for idempotency)"
+          },
+          "sending_pharmacy_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sending Pharmacy Name",
+            "description": "Sending pharmacy name"
+          },
+          "sending_pharmacy_ncpdp_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sending Pharmacy Ncpdp Id",
+            "description": "Sending pharmacy NCPDP ID"
+          },
+          "raw_payload": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Raw Payload",
+            "description": "Raw HL7/NCPDP message payload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_channel",
+          "message_type",
+          "external_message_id",
+          "raw_payload"
+        ],
+        "title": "InterfaceMessageCreate",
+        "description": "Inbound pharmacy interface message submission (HL7 v2.5.1 / NCPDP SCRIPT)."
+      },
+      "InterfaceMessageRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "facility_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Facility Id"
+          },
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel"
+          },
+          "message_type": {
+            "type": "string",
+            "title": "Message Type"
+          },
+          "external_message_id": {
+            "type": "string",
+            "title": "External Message Id"
+          },
+          "sending_pharmacy_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sending Pharmacy Name"
+          },
+          "sending_pharmacy_ncpdp_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sending Pharmacy Ncpdp Id"
+          },
+          "raw_payload_hash": {
+            "type": "string",
+            "title": "Raw Payload Hash"
+          },
+          "parsed_summary_jsonb": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parsed Summary Jsonb"
+          },
+          "processing_status": {
+            "type": "string",
+            "title": "Processing Status"
+          },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "facility_id",
+          "source_channel",
+          "message_type",
+          "external_message_id",
+          "raw_payload_hash",
+          "parsed_summary_jsonb",
+          "processing_status",
+          "created_at"
+        ],
+        "title": "InterfaceMessageRead",
+        "description": "Inbound interface message read response."
       },
       "InventoryAdjustment": {
         "properties": {
