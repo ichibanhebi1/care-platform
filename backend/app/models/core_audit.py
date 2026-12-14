@@ -4,7 +4,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import JSON, BigInteger, LargeBinary, ForeignKey, Index, Text, func
+from sqlalchemy import JSON, BigInteger, LargeBinary, ForeignKey, Index, Text, func, DateTime
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID, BYTEA
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -36,6 +36,6 @@ class LedgerEntry(Base):
     new_values: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     prev_hash: Mapped[bytes | None] = mapped_column(BYTEA, nullable=True)
     self_hash: Mapped[bytes] = mapped_column(BYTEA, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     reason_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     approver_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)

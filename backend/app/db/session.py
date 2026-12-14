@@ -66,6 +66,7 @@ async def apply_audit_context(
         - app.actor_id
         - app.actor_role
         - app.session_id
+        - app.tenant_id   (mirrors app.org_id for RLS current_tenant_id())
         - app.org_id
         - app.facility_id
         - app.source_channel
@@ -74,6 +75,7 @@ async def apply_audit_context(
         ("app.actor_id", actor_id or ""),
         ("app.actor_role", actor_role or ""),
         ("app.session_id", session_id or ""),
+        ("app.tenant_id", org_id or ""),
         ("app.org_id", org_id or ""),
         ("app.facility_id", facility_id or ""),
         ("app.source_channel", source_channel or ""),

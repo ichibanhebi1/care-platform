@@ -102,7 +102,7 @@ CREATE TABLE core_audit.ledger (
     session_id      UUID,                    -- Set via GUC
     org_id          UUID,                    -- Set via GUC
     facility_id     UUID,                    -- Set via GUC
-    source_channel  TEXT,                    -- Set via GUC (web, api, telegram, hl7, fhir, ncpdp)
+    source_channel  TEXT,                    -- Set via GUC (web, api, web_ui, hl7, fhir, ncpdp)
     table_name      TEXT,                    -- Target table (if applicable)
     record_id       UUID,                    -- Target record PK (if applicable)
     operation       TEXT,                    -- INSERT, UPDATE, DELETE, READ
@@ -470,10 +470,10 @@ CREATE TABLE core_auth.sessions (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES core_auth.users(id) ON DELETE CASCADE,
     token_hash      BYTEA NOT NULL,               -- SHA-256 of session token
-    source_channel  TEXT NOT NULL,                -- web, api, telegram, hl7, fhir, ncpdp
+    source_channel  TEXT NOT NULL,                -- web, api, web_ui, hl7, fhir, ncpdp
     ip_address      INET,
     user_agent      TEXT,
-    phi_allowed     BOOLEAN NOT NULL DEFAULT TRUE, -- FALSE for telegram channel
+    phi_allowed     BOOLEAN NOT NULL DEFAULT TRUE, -- FALSE for web_ui channel
     expires_at      TIMESTAMPTZ NOT NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     revoked_at      TIMESTAMPTZ
@@ -606,7 +606,7 @@ CREATE SCHEMA IF NOT EXISTS core_ai;
 CREATE TABLE core_ai.staging_queue (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     intent_type     TEXT NOT NULL,                -- 'vision-ocr', 'fast-extract', 'deep-reasoning'
-    source_channel  TEXT NOT NULL,                -- 'web', 'api', 'telegram', 'hl7', 'fhir', 'ncpdp', 'voice', 'photo'
+    source_channel  TEXT NOT NULL,                -- 'web', 'api', 'web_ui', 'hl7', 'fhir', 'ncpdp', 'voice', 'photo'
     source_reference TEXT,                        -- Original input reference (file ID, message ID, HL7 control ID)
     source_org_id   UUID NOT NULL REFERENCES core_org.organizations(id) ON DELETE RESTRICT,
     source_facility_id UUID REFERENCES core_org.facilities(id) ON DELETE SET NULL,

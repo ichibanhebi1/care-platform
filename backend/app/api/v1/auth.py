@@ -276,6 +276,40 @@ async def auth_login(
             new_values={"action": "auth_login", "facility_id": str(facility_id)},
         )
         db.add(ledger_entry)
+        # Auto-start an active shift session if none exists for this user/facility,
+        # so signing in immediately places the user on the Live Shift Roster.
+        existing_shift = await db.execute(
+            text(
+                """
+                SELECT id FROM core_auth.active_shift_sessions
+                WHERE user_id = :user_id
+                  AND facility_id = :facility_id
+                  AND is_active = TRUE
+                ORDER BY checked_in_at DESC LIMIT 1
+                """
+            ),
+            {"user_id": user.id, "facility_id": facility_id},
+        )
+        if not existing_shift.first():
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO core_auth.active_shift_sessions
+                    (org_id, facility_id, user_id, active_role, staff_category,
+                     shift_label, station_zone, is_active, expires_at)
+                    VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
+                            'Active Shift', 'General Floor', TRUE,
+                            now() + interval '24 hours')
+                    """
+                ),
+                {
+                    "org_id": user.org_id,
+                    "facility_id": facility_id,
+                    "user_id": user.id,
+                    "role": ufr.role,
+                    "staff_category": ROLE_STAFF_CATEGORY.get(ufr.role, "clinical"),
+                },
+            )
         await db.commit()
 
     return AuthLoginResponse(
@@ -634,7 +668,8 @@ async def auth_lock(
         facility_id=facility_id_raw,
         source_channel=lock.source_channel,
     ):
-        # Find active shift session
+        # Find active shift session; auto-create one if none exists (e.g. after
+        # /shift-checkout) so locking the terminal always succeeds.
         shift_result = await db.execute(
             text("""
                 SELECT id FROM core_auth.active_shift_sessions
@@ -645,10 +680,30 @@ async def auth_lock(
         )
         shift_row = shift_result.first()
         if not shift_row:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No active shift found for this user at this facility",
+            shift_insert = await db.execute(
+                text("""
+                    INSERT INTO core_auth.active_shift_sessions
+                    (org_id, facility_id, user_id, active_role, staff_category,
+                     shift_label, station_zone, is_active, expires_at)
+                    VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
+                            'Active Shift', 'General Floor', TRUE,
+                            now() + interval '24 hours')
+                    RETURNING id
+                """),
+                {
+                    "org_id": UUID(org_id_raw),
+                    "facility_id": facility_id,
+                    "user_id": user_id,
+                    "role": ctx.get("role"),
+                    "staff_category": ROLE_STAFF_CATEGORY.get(ctx.get("role"), "clinical"),
+                },
             )
+            shift_row = shift_insert.first()
+            if not shift_row:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to create active shift session",
+                )
 
         session_id = shift_row[0]
 
