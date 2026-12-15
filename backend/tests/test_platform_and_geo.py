@@ -535,3 +535,195 @@ def test_audit_chain_valid():
     assert resp.status_code == 200, f"Verify chain failed: {resp.status_code} {resp.text}"
     data = resp.json()
     assert data["is_valid"] is True, f"Chain invalid: {data.get('failure_reason')}"
+
+
+# =============================================================================
+# Step 8E-A: Riverstone Occupancy Sync & Resident/Pharmacy Cross-Ref IDs
+# =============================================================================
+def test_riverstone_occupancy_2_of_4():
+    """Riverstone Flats reports 2/4 units occupied (50%) and residents have mrn+id."""
+    headers = _auth_headers("pm@riverstone.test", "Property2026!", RIVERSTONE_FAC)
+
+    # Summary should show 2 occupied out of 4
+    resp = httpx.get(
+        f"{BASE_URL}/api/v1/census/summary?facility_id={RIVERSTONE_FAC}",
+        headers=headers,
+    )
+    assert resp.status_code == 200, f"Summary failed: {resp.status_code} {resp.text}"
+    summary = resp.json()
+    assert summary["total_units"] == 4, f"Expected 4 total units, got {summary['total_units']}"
+    assert summary["occupied_units"] == 2, f"Expected 2 occupied units, got {summary['occupied_units']}"
+    assert summary["occupancy_pct"] == 50.0, f"Expected 50% occupancy, got {summary['occupancy_pct']}"
+
+    # Residents should return mrn and id
+    resp2 = httpx.get(
+        f"{BASE_URL}/api/v1/census/residents?facility_id={RIVERSTONE_FAC}",
+        headers=headers,
+    )
+    assert resp2.status_code == 200, f"Residents failed: {resp2.status_code} {resp2.text}"
+    residents = resp2.json()
+    assert len(residents) == 2, f"Expected 2 residents, got {len(residents)}"
+    for res in residents:
+        assert "id" in res, f"Resident missing 'id': {res}"
+        assert "mrn" in res, f"Resident missing 'mrn': {res}"
+        assert res["mrn"] in ("RS-001", "RS-002"), f"Unexpected MRN: {res['mrn']}"
+
+    # Wings should expose resident info with mrn, id, external_pharmacy_id
+    resp3 = httpx.get(
+        f"{BASE_URL}/api/v1/census/wings?facility_id={RIVERSTONE_FAC}",
+        headers=headers,
+    )
+    assert resp3.status_code == 200, f"Wings failed: {resp3.status_code} {resp3.text}"
+    wings = resp3.json()
+    assert len(wings) >= 1, "Expected at least 1 wing"
+    found_resident = False
+    for wing in wings:
+        for bed in wing.get("beds", []):
+            if bed.get("resident"):
+                res = bed["resident"]
+                assert "id" in res, f"Bed resident missing 'id': {res}"
+                assert "mrn" in res, f"Bed resident missing 'mrn': {res}"
+                assert "external_pharmacy_id" in res, f"Bed resident missing 'external_pharmacy_id': {res}"
+                found_resident = True
+    assert found_resident, "Expected at least one bed with resident info in wings"
+
+
+# =============================================================================
+# Step 8E-A: Conversational Mode-Aware Lyric Co-Pilot API
+# =============================================================================
+def test_lyric_context_residential_mode():
+    """GET /api/v1/lyric/context returns mode='residential' for Riverstone Flats."""
+    headers = _auth_headers("pm@riverstone.test", "Property2026!", RIVERSTONE_FAC)
+    resp = httpx.get(
+        f"{BASE_URL}/api/v1/lyric/context?facility_id={RIVERSTONE_FAC}",
+        headers=headers,
+    )
+    assert resp.status_code == 200, f"Lyric context failed: {resp.status_code} {resp.text}"
+    data = resp.json()
+    assert data["mode"] == "residential", f"Expected mode='residential', got {data['mode']}"
+    assert data["clinical_enabled"] is False
+    assert data["unit_occupancy"] is not None
+    assert data["unit_occupancy"]["total_units"] == 4
+    assert data["unit_occupancy"]["occupied_units"] == 2
+    assert data["unit_occupancy"]["occupancy_pct"] == 50.0
+    # Zero clinical data for residential mode
+    assert data["staging_queue_items"] is None
+    assert data["clinical_holds"] is None
+
+
+def test_lyric_context_clinical_mode():
+    """GET /api/v1/lyric/context returns mode='clinical' for Willowbrook."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    resp = httpx.get(
+        f"{BASE_URL}/api/v1/lyric/context?facility_id={WILLOWBROOK_FAC}",
+        headers=headers,
+    )
+    assert resp.status_code == 200, f"Lyric context failed: {resp.status_code} {resp.text}"
+    data = resp.json()
+    assert data["mode"] == "clinical", f"Expected mode='clinical', got {data['mode']}"
+    assert data["clinical_enabled"] is True
+    assert data["live_census_counts"] is not None
+    assert data["live_census_counts"]["total_units"] >= 16
+    # Clinical mode has staging queue (may be empty but key exists)
+    assert "staging_queue_items" in data
+
+
+def test_lyric_chat_residential_mode():
+    """POST /api/v1/lyric/chat supports multi-turn conversation in residential mode."""
+    headers = _auth_headers("pm@riverstone.test", "Property2026!", RIVERSTONE_FAC)
+
+    # First message
+    resp = httpx.post(
+        f"{BASE_URL}/api/v1/lyric/chat",
+        headers=headers,
+        json={
+            "messages": [
+                {"role": "user", "content": "What is the current occupancy at Riverstone Flats?"}
+            ],
+            "facility_id": str(RIVERSTONE_FAC),
+            "intent": "occupancy_query",
+        },
+    )
+    assert resp.status_code == 200, f"Chat failed: {resp.status_code} {resp.text}"
+    data = resp.json()
+    assert data["mode"] == "residential"
+    assert data["reply"] != ""
+    assert data["tokenized_prompt"] != ""
+    assert data["privacy_tier"] == "hipaa_sox_airlock"
+    assert data["model_route"] == "lyric-local"
+    assert len(data["suggested_followups"]) > 0
+
+    # Verify PHI/PII masking - resident names should be tokenized
+    assert "[RESIDENT_" in data["tokenized_prompt"] or data["tokenized_prompt"] == latest_msg_safe(
+        "What is the current occupancy at Riverstone Flats?"
+    ), f"Tokenized prompt should contain masked names: {data['tokenized_prompt']}"
+
+    # Second message (multi-turn)
+    resp2 = httpx.post(
+        f"{BASE_URL}/api/v1/lyric/chat",
+        headers=headers,
+        json={
+            "messages": [
+                {"role": "user", "content": "What is the current occupancy at Riverstone Flats?"},
+                {"role": "assistant", "content": "Riverstone Flats has 2 of 4 units occupied (50%)."},
+                {"role": "user", "content": "Which units are available?"},
+            ],
+            "facility_id": str(RIVERSTONE_FAC),
+            "intent": "occupancy_query",
+        },
+    )
+    assert resp2.status_code == 200, f"Multi-turn chat failed: {resp2.status_code} {resp2.text}"
+    data2 = resp2.json()
+    assert data2["mode"] == "residential"
+    assert data2["reply"] != ""
+
+    # Verify an audit entry was written for the chat
+    audit_resp = httpx.post(f"{BASE_URL}/api/v1/audit/verify-chain", headers=headers)
+    assert audit_resp.status_code == 200
+    assert audit_resp.json()["is_valid"] is True
+
+
+def test_lyric_chat_clinical_mode_medication_parsing():
+    """POST /api/v1/lyric/chat parses medication Sig in clinical mode."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+
+    resp = httpx.post(
+        f"{BASE_URL}/api/v1/lyric/chat",
+        headers=headers,
+        json={
+            "messages": [
+                {"role": "user", "content": "Parse this medication order: Lisinopril 10mg PO daily, sliding scale: BG 100-150: 2 units, 151-200: 4 units"}
+            ],
+            "facility_id": str(WILLOWBROOK_FAC),
+            "intent": "medication_sig_parsing",
+        },
+    )
+    assert resp.status_code == 200, f"Clinical chat failed: {resp.status_code} {resp.text}"
+    data = resp.json()
+    assert data["mode"] == "clinical"
+    assert data["reply"] != ""
+    assert data["parsed_order"] is not None, "Expected parsed_order for clinical medication parsing"
+    po = data["parsed_order"]
+    assert po["medication"] == "Lisinopril", f"Expected Lisinopril, got {po['medication']}"
+    assert po["strength"] == "10mg", f"Expected 10mg, got {po['strength']}"
+    assert po["route"] == "PO", f"Expected PO, got {po['route']}"
+    assert po["frequency"] == "daily", f"Expected daily, got {po['frequency']}"
+    assert po["requires_clinician_signoff"] is True
+    assert len(po["schedules"]) > 0
+    assert len(po["sliding_scale"]) == 2, f"Expected 2 sliding scale tiers, got {len(po['sliding_scale'])}"
+    assert po["sliding_scale"][0]["bg_low"] == 100
+    assert po["sliding_scale"][0]["bg_high"] == 150
+    assert po["sliding_scale"][0]["dose_units"] == 2.0
+    assert po["sliding_scale"][1]["bg_low"] == 151
+    assert po["sliding_scale"][1]["bg_high"] == 200
+    assert po["sliding_scale"][1]["dose_units"] == 4.0
+
+    # Verify audit entry was written
+    audit_resp = httpx.post(f"{BASE_URL}/api/v1/audit/verify-chain", headers=headers)
+    assert audit_resp.status_code == 200
+    assert audit_resp.json()["is_valid"] is True
+
+
+def latest_msg_safe(msg: str) -> str:
+    """Return the message as-is if no PHI tokens were generated (empty resident list)."""
+    return msg

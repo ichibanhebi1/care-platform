@@ -119,6 +119,7 @@ class BedRead(BedBase):
     wing_id: Optional[UUID] = None
     created_at: datetime
     updated_at: datetime
+    resident: Optional["ResidentSummary"] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -188,6 +189,7 @@ class ResidentRead(ResidentBase):
     org_id: UUID
     facility_id: UUID
     current_bed_id: Optional[UUID] = None
+    external_pharmacy_id: Optional[str] = None
     admitted_at: Optional[datetime] = None
     discharged_at: Optional[datetime] = None
     created_at: datetime
@@ -200,6 +202,7 @@ class ResidentSummary(BaseModel):
     """Lightweight resident summary for nested wing/bed views."""
     id: UUID
     mrn: str
+    external_pharmacy_id: Optional[str] = None
     first_name: str
     last_name: str
     preferred_name: Optional[str] = None
