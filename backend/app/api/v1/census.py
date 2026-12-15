@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +14,7 @@ from backend.app.core.rbac import require_any_role
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import Facility
 from backend.app.models.census import Wing, Bed, CensusResident, OccupancyEvent
+from backend.app.models.core_auth import UserFacilityRole
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.census import (
     PropertyBase,
@@ -45,6 +47,12 @@ CENSUS_ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin", "director_nu
 # Roles permitted to read census (all clinical + maintenance + admin)
 CENSUS_READ_ROLES = CENSUS_ADMIN_ROLES + ["rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]
 
+# Roles that can manage/archive properties
+PROPERTY_ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin"]
+
+# Roles that are facility-scoped (not org-wide)
+FACILITY_SCOPED_ROLES = ["facility_admin", "director_nursing", "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]
+
 
 def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
     user_id = ctx.get("user_id")
@@ -57,6 +65,46 @@ def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
     if not facility_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="facility_id missing from request context")
     return user_id, org_id, facility_id
+
+
+async def _get_accessible_facility_ids(
+    db: AsyncSession,
+    user_id: UUID,
+    org_id: UUID,
+    role: str,
+) -> set[UUID]:
+    """Return the set of facility IDs the user can access."""
+    # Org-wide roles can see all facilities in their org
+    if role in ("super_admin", "org_admin"):
+        result = await db.execute(
+            select(Facility.id).where(Facility.org_id == org_id, Facility.is_active == True)  # noqa: E712
+        )
+        return {row[0] for row in result.all()}
+
+    # Facility-scoped roles: only facilities they're assigned to via user_facility_roles
+    result = await db.execute(
+        select(UserFacilityRole.facility_id).where(
+            UserFacilityRole.user_id == user_id,
+            UserFacilityRole.is_active == True,  # noqa: E712
+        )
+    )
+    return {row[0] for row in result.all()}
+
+
+async def _check_facility_access(
+    db: AsyncSession,
+    user_id: UUID,
+    org_id: UUID,
+    role: str,
+    facility_id: UUID,
+) -> None:
+    """Raise 403 if the user cannot access the given facility."""
+    accessible = await _get_accessible_facility_ids(db, user_id, org_id, role)
+    if facility_id not in accessible:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied to facility {facility_id}",
+        )
 
 
 async def _get_facility_or_404(db: AsyncSession, facility_id: UUID, org_id: UUID) -> Facility:
@@ -99,6 +147,9 @@ async def list_properties(
 ):
     """List org properties including property_type and clinical_enabled."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id = UUID(user_id_raw)
+    org_id = UUID(org_id_raw)
+    role = ctx.get("role", "")
 
     async with apply_audit_context(
         db,
@@ -109,8 +160,13 @@ async def list_properties(
         facility_id=facility_id_raw,
         source_channel=ctx.get("source_channel", "api"),
     ):
+        accessible = await _get_accessible_facility_ids(db, user_id, org_id, role)
         result = await db.execute(
-            select(Facility).where(Facility.org_id == UUID(org_id_raw)).order_by(Facility.name)
+            select(Facility).where(
+                Facility.org_id == org_id,
+                Facility.id.in_(accessible),
+                Facility.is_active == True,  # noqa: E712
+            ).order_by(Facility.name)
         )
         return result.scalars().all()
 
@@ -184,7 +240,13 @@ async def list_wings_with_beds(
 ):
     """Nested buildings/wings -> units/beds with occupying resident summary."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id = UUID(user_id_raw)
+    org_id = UUID(org_id_raw)
+    role = ctx.get("role", "")
     target_facility = facility_id or UUID(facility_id_raw)
+
+    # Enforce facility-scoped access
+    await _check_facility_access(db, user_id, org_id, role, target_facility)
 
     async with apply_audit_context(
         db,
@@ -387,7 +449,13 @@ async def list_residents(
 ):
     """List residents, filterable by facility_id, wing_id, status, search."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id = UUID(user_id_raw)
+    org_id = UUID(org_id_raw)
+    role = ctx.get("role", "")
     target_facility = facility_id or UUID(facility_id_raw)
+
+    # Enforce facility-scoped access
+    await _check_facility_access(db, user_id, org_id, role, target_facility)
 
     async with apply_audit_context(
         db,
@@ -519,7 +587,13 @@ async def census_summary(
 ):
     """Returns clinical_enabled, total/occupied/available beds, occupancy %, isolation/fall-risk counts, LOA count."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id = UUID(user_id_raw)
+    org_id = UUID(org_id_raw)
+    role = ctx.get("role", "")
     target_facility = facility_id or UUID(facility_id_raw)
+
+    # Enforce facility-scoped access
+    await _check_facility_access(db, user_id, org_id, role, target_facility)
 
     async with apply_audit_context(
         db,
@@ -584,3 +658,116 @@ async def census_summary(
             isolation_precaution_count=isolation_precaution_count,
             occupancy_pct=round(occupancy_pct, 2),
         )
+
+
+# ---------------------------------------------------------------------------
+# Property archive (soft-delete)
+# ---------------------------------------------------------------------------
+@router.delete("/properties/{facility_id}", status_code=status.HTTP_200_OK)
+async def archive_property(
+    facility_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(PROPERTY_ADMIN_ROLES),
+):
+    """Soft-archive a property (is_active = FALSE) if it has no active/LOA residents."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id = UUID(user_id_raw)
+    org_id = UUID(org_id_raw)
+    role = ctx.get("role", "")
+
+    # Enforce facility-scoped access
+    await _check_facility_access(db, user_id, org_id, role, facility_id)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Check for active/LOA residents
+        resident_count = await db.execute(
+            select(func.count(CensusResident.id)).where(
+                CensusResident.facility_id == facility_id,
+                CensusResident.status.in_(["active", "loa"]),
+            )
+        )
+        active_count = resident_count.scalar_one() or 0
+        if active_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot archive facility {facility_id}: {active_count} active/LOA residents remain",
+            )
+
+        # Soft-archive
+        await db.execute(
+            text(
+                """
+                UPDATE core_org.facilities
+                SET is_active = FALSE, updated_at = now()
+                WHERE id = :facility_id
+                """
+            ),
+            {"facility_id": facility_id},
+        )
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=user_id,
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=org_id,
+            facility_id=facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_org.facilities",
+            record_id=facility_id,
+            operation="UPDATE",
+            new_values={"action": "archive_property", "is_active": False},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+
+        return {"message": f"Property {facility_id} archived", "is_active": False}
+
+
+# ---------------------------------------------------------------------------
+# Address autocomplete
+# ---------------------------------------------------------------------------
+@router.get("/address-autocomplete", status_code=status.HTTP_200_OK)
+async def address_autocomplete(q: str = Query(..., min_length=3)):
+    """Query OpenStreetMap Nominatim for address suggestions."""
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            resp = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "format": "jsonv2",
+                    "addressdetails": 1,
+                    "countrycodes": "us",
+                    "limit": 5,
+                    "q": q,
+                },
+                headers={"User-Agent": "SymphonyCarePlatform/1.0"},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except Exception:
+        return []
+
+    results = []
+    for item in data:
+        addr = item.get("address", {})
+        results.append(
+            {
+                "label": item.get("display_name", ""),
+                "address_line1": addr.get("house_number", "")
+                + (" " + addr.get("road", "") if addr.get("road") else ""),
+                "city": addr.get("city", addr.get("town", addr.get("village", ""))),
+                "state": addr.get("state", ""),
+                "postal_code": addr.get("postcode", ""),
+                "timezone": "America/Denver",  # Nominatim doesn't provide timezone
+            }
+        )
+    return results

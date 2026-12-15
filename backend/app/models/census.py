@@ -10,6 +10,7 @@ from sqlalchemy import (
     ARRAY,
     Boolean,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -50,8 +51,8 @@ class Wing(Base):
     care_level: Mapped[str | None] = mapped_column(Text, nullable=True)
     floor_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
 
     facility: Mapped["Facility"] = relationship(lazy="joined")
     beds: Mapped[List["Bed"]] = relationship(lazy="select", back_populates="wing")
@@ -100,10 +101,8 @@ class Bed(Base):
     precautions: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, server_default="{}"
     )
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=func.now(), onupdate=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
 
     wing: Mapped["Wing | None"] = relationship(lazy="joined", back_populates="beds")
     resident: Mapped["CensusResident | None"] = relationship(lazy="joined", back_populates="current_bed")
@@ -161,12 +160,10 @@ class CensusResident(Base):
         ForeignKey("core_census.beds.id", ondelete="SET NULL"),
         nullable=True,
     )
-    admitted_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    discharged_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=func.now(), onupdate=func.now()
-    )
+    admitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    discharged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
 
     facility: Mapped["Facility"] = relationship(lazy="joined")
     current_bed: Mapped["Bed | None"] = relationship(lazy="joined", back_populates="resident")
@@ -229,8 +226,8 @@ class OccupancyEvent(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
-    effective_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
 
     resident: Mapped["CensusResident"] = relationship(lazy="joined", back_populates="occupancy_events")
     facility: Mapped["Facility"] = relationship(lazy="joined")

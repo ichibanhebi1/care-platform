@@ -602,3 +602,36 @@ BEGIN
     AND r.mrn LIKE 'RS-%'
     ON CONFLICT DO NOTHING;
 END $$;
+
+-- =============================================================================
+-- SEED: Property Manager user for Riverstone Flats
+-- =============================================================================
+DO $$
+BEGIN
+    INSERT INTO core_auth.users (id, org_id, email, password_hash, pin_hash, full_name, phone, is_active, mfa_enabled)
+    VALUES (
+        '66666666-6666-6666-6666-666666666666'::UUID,
+        'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::UUID,
+        'pm@riverstone.test',
+        '$argon2id$v=19$m=65536,t=3,p=4$zozTB2hjhmzeOe/Josqn0Q$YhqQomYv4ohtkPnMtDiHcGN5QsDRtJh9DaqcswbvAnw',
+        '$argon2id$v=19$m=65536,t=3,p=4$fpkZPSFA1qL7lXrQ6+I+CA$avWdT5xcl9Qr6M45P1aa0EMdp1fS8Vyw9djga3Ga0FY',
+        'Property Manager',
+        '(208) 555-0202',
+        TRUE, FALSE
+    )
+    ON CONFLICT (email) DO UPDATE SET
+        password_hash = EXCLUDED.password_hash,
+        pin_hash = EXCLUDED.pin_hash,
+        is_active = EXCLUDED.is_active,
+        full_name = EXCLUDED.full_name;
+
+    INSERT INTO core_auth.user_facility_roles (user_id, facility_id, role, granted_by, is_active)
+    VALUES (
+        '66666666-6666-6666-6666-666666666666'::UUID,
+        'cccccccc-cccc-cccc-cccc-cccccccccccc'::UUID,
+        'facility_admin',
+        'a1111111-2222-3333-4444-555555555555'::UUID,
+        TRUE
+    )
+    ON CONFLICT (user_id, facility_id, role) WHERE is_active DO NOTHING;
+END $$;
