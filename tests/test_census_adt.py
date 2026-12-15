@@ -425,12 +425,18 @@ def test_transfer_unassigned_resident_no_500():
     subprocess.run([
         "docker", "exec", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
         "-c",
+        "SET app.tenant_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; "
+        "SET app.actor_role = 'director_nursing'; "
+        "SET app.facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; "
         "UPDATE core_census.residents SET current_bed_id = NULL "
         "WHERE facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' AND mrn = 'SYNTH-0001';",
     ], capture_output=True)
     subprocess.run([
         "docker", "exec", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
         "-c",
+        "SET app.tenant_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; "
+        "SET app.actor_role = 'director_nursing'; "
+        "SET app.facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; "
         "UPDATE core_census.beds SET status = 'available', turn_status = 'ready' "
         "WHERE facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' "
         "AND id IN (SELECT DISTINCT current_bed_id FROM core_census.residents "
