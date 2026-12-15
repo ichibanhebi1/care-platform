@@ -11,8 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  formatFriendlyApiError,
   getRecordedOccupantEvents,
-  SymphonyApiError,
   updateCensusResident,
   type AdtEventRead,
   type BedRead,
@@ -154,13 +154,7 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
         tone: 'matcha',
       });
     } catch (err) {
-      setEditError(
-        err instanceof SymphonyApiError
-          ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : 'Unable to save profile.'
-      );
+      setEditError(formatFriendlyApiError(err, 'Unable to save profile.'));
     } finally {
       setSaving(false);
     }

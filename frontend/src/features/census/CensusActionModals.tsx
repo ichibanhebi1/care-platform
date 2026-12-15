@@ -1,17 +1,146 @@
-import React, { useState } from 'react';
-import { AlertTriangle, ArrowRightLeft, Building2, LogOut, UserPlus, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  ArrowRightLeft,
+  Building2,
+  Loader2,
+  LogOut,
+  MapPin,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import {
   adtAdmit,
   adtDischarge,
   adtTransfer,
+  archiveProperty,
   createProperty,
-  SymphonyApiError,
+  fetchAddressAutocomplete,
+  formatFriendlyApiError,
+  type AddressSuggestion,
   type BedRead,
   type PropertyRead,
   type PropertyType,
   type ResidentRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+
+const US_STATE_NAME_TO_CODE: Record<string, string> = {
+  alabama: 'AL',
+  alaska: 'AK',
+  arizona: 'AZ',
+  arkansas: 'AR',
+  california: 'CA',
+  colorado: 'CO',
+  connecticut: 'CT',
+  delaware: 'DE',
+  'district of columbia': 'DC',
+  florida: 'FL',
+  georgia: 'GA',
+  hawaii: 'HI',
+  idaho: 'ID',
+  illinois: 'IL',
+  indiana: 'IN',
+  iowa: 'IA',
+  kansas: 'KS',
+  kentucky: 'KY',
+  louisiana: 'LA',
+  maine: 'ME',
+  maryland: 'MD',
+  massachusetts: 'MA',
+  michigan: 'MI',
+  minnesota: 'MN',
+  mississippi: 'MS',
+  missouri: 'MO',
+  montana: 'MT',
+  nebraska: 'NE',
+  nevada: 'NV',
+  'new hampshire': 'NH',
+  'new jersey': 'NJ',
+  'new mexico': 'NM',
+  'new york': 'NY',
+  'north carolina': 'NC',
+  'north dakota': 'ND',
+  ohio: 'OH',
+  oklahoma: 'OK',
+  oregon: 'OR',
+  pennsylvania: 'PA',
+  'rhode island': 'RI',
+  'south carolina': 'SC',
+  'south dakota': 'SD',
+  tennessee: 'TN',
+  texas: 'TX',
+  utah: 'UT',
+  vermont: 'VT',
+  virginia: 'VA',
+  washington: 'WA',
+  'west virginia': 'WV',
+  wisconsin: 'WI',
+  wyoming: 'WY',
+};
+
+function normalizeUsStateCode(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 2) return trimmed.toUpperCase();
+  return US_STATE_NAME_TO_CODE[trimmed.toLowerCase()] ?? trimmed.slice(0, 2).toUpperCase();
+}
+
+function inferTimezoneFromState(stateCode: string, fallbackTz?: string): string {
+  const code = stateCode.toUpperCase();
+  const pacific = new Set(['CA', 'NV', 'OR', 'WA']);
+  const mountain = new Set(['CO', 'ID', 'MT', 'NM', 'UT', 'WY']);
+  const central = new Set([
+    'AL',
+    'AR',
+    'IA',
+    'IL',
+    'KS',
+    'LA',
+    'MN',
+    'MO',
+    'MS',
+    'ND',
+    'NE',
+    'OK',
+    'SD',
+    'TN',
+    'TX',
+    'WI',
+  ]);
+  const eastern = new Set([
+    'CT',
+    'DC',
+    'DE',
+    'FL',
+    'GA',
+    'IN',
+    'KY',
+    'MA',
+    'MD',
+    'ME',
+    'MI',
+    'NC',
+    'NH',
+    'NJ',
+    'NY',
+    'OH',
+    'PA',
+    'RI',
+    'SC',
+    'VA',
+    'VT',
+    'WV',
+  ]);
+  if (code === 'AZ') return 'America/Phoenix';
+  if (code === 'AK') return 'America/Anchorage';
+  if (code === 'HI') return 'Pacific/Honolulu';
+  if (pacific.has(code)) return 'America/Los_Angeles';
+  if (mountain.has(code)) return 'America/Denver';
+  if (central.has(code)) return 'America/Chicago';
+  if (eastern.has(code)) return 'America/New_York';
+  return fallbackTz || 'America/Denver';
+}
 
 function formatUnitLabel(bed: BedRead): string {
   return bed.bed_label ? `${bed.room_number}-${bed.bed_label}` : bed.room_number;
@@ -47,13 +176,83 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
   const [name, setName] = useState('');
   const [propertyType, setPropertyType] = useState<PropertyType>('assisted_living');
   const [clinicalEnabled, setClinicalEnabled] = useState(true);
+  const [addressLine1, setAddressLine1] = useState('');
   const [city, setCity] = useState('');
   const [state, setState] = useState('ID');
+  const [postalCode, setPostalCode] = useState('');
   const [timezone, setTimezone] = useState('America/Denver');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Live address autocomplete state
+  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const skipNextAutocompleteRef = useRef(false);
+
+  useEffect(() => {
+    if (!open) {
+      setSuggestions([]);
+      setShowSuggestions(false);
+      setError(null);
+      return;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (skipNextAutocompleteRef.current) {
+      skipNextAutocompleteRef.current = false;
+      return;
+    }
+    const query = addressLine1.trim();
+    if (query.length < 3) {
+      setSuggestions([]);
+      setShowSuggestions(false);
+      setLoadingSuggestions(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingSuggestions(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const results = await fetchAddressAutocomplete(query, getApiClientContext());
+        if (!cancelled) {
+          setSuggestions(results);
+          setShowSuggestions(results.length > 0);
+        }
+      } catch {
+        if (!cancelled) {
+          setSuggestions([]);
+          setShowSuggestions(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingSuggestions(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [addressLine1, open, getApiClientContext]);
+
   if (!open) return null;
+
+  const handleSelectSuggestion = (item: AddressSuggestion) => {
+    skipNextAutocompleteRef.current = true;
+    const normalizedState = item.state ? normalizeUsStateCode(item.state) : state;
+    setAddressLine1(item.address_line1 || item.label);
+    if (item.city) setCity(item.city);
+    if (normalizedState) setState(normalizedState);
+    if (item.postal_code) setPostalCode(item.postal_code);
+    setTimezone(inferTimezoneFromState(normalizedState, item.timezone));
+    setSuggestions([]);
+    setShowSuggestions(false);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,8 +265,10 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
           name: name.trim(),
           property_type: propertyType,
           clinical_enabled: clinicalEnabled,
+          address_line1: addressLine1.trim() || null,
           city: city.trim() || null,
           state: state.trim().toUpperCase() || null,
+          postal_code: postalCode.trim() || null,
           timezone,
         },
         getApiClientContext()
@@ -80,17 +281,15 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
         tone: 'matcha',
       });
       setName('');
+      setAddressLine1('');
       setCity('');
+      setPostalCode('');
+      setSuggestions([]);
+      setShowSuggestions(false);
       onCreated(res.data);
       onClose();
     } catch (err) {
-      setError(
-        err instanceof SymphonyApiError
-          ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : 'Unable to create property.'
-      );
+      setError(formatFriendlyApiError(err, 'Unable to create property.'));
     } finally {
       setSubmitting(false);
     }
@@ -186,8 +385,69 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
             />
           </label>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
+          {/* Street Address + Live Autocomplete */}
+          <div className="relative">
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="block text-xs font-medium text-slate-300">
+                {t.censusHud.streetAddressLabel}
+              </label>
+              {loadingSuggestions && (
+                <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-400">
+                  <Loader2 className="h-3 w-3 animate-spin text-indigo-300" />
+                  {t.censusHud.searchingAddresses}
+                </span>
+              )}
+            </div>
+            <div className="relative">
+              <MapPin className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+              <input
+                type="text"
+                value={addressLine1}
+                onChange={(e) => setAddressLine1(e.target.value)}
+                onFocus={() => {
+                  if (suggestions.length > 0) setShowSuggestions(true);
+                }}
+                onBlur={() => {
+                  window.setTimeout(() => setShowSuggestions(false), 150);
+                }}
+                placeholder={t.censusHud.streetAddressPlaceholder}
+                autoComplete="off"
+                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] py-2.5 pl-9 pr-3.5 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+
+            {showSuggestions && suggestions.length > 0 && (
+              <div
+                role="listbox"
+                className="absolute left-0 right-0 top-full z-20 mt-1.5 max-h-52 overflow-y-auto rounded-xl border border-white/10 bg-[#0B0F17] p-1 shadow-2xl"
+              >
+                {suggestions.map((s, idx) => (
+                  <button
+                    key={`${s.label}-${idx}`}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      handleSelectSuggestion(s);
+                    }}
+                    className="flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left text-xs text-slate-200 transition hover:bg-indigo-500/15 hover:text-white cursor-pointer"
+                  >
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-slate-100">
+                        {s.address_line1 || s.label}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-400">
+                        {[s.city, s.state, s.postal_code].filter(Boolean).join(', ') || s.label}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-12 gap-3">
+            <div className="col-span-5">
               <label className="mb-1.5 block text-xs font-medium text-slate-300">
                 {t.censusHud.cityLabel}
               </label>
@@ -196,10 +456,10 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 placeholder="Boise"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-indigo-400 focus:outline-none"
               />
             </div>
-            <div>
+            <div className="col-span-3">
               <label className="mb-1.5 block text-xs font-medium text-slate-300">
                 {t.censusHud.stateLabel}
               </label>
@@ -207,26 +467,48 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
                 type="text"
                 maxLength={2}
                 value={state}
-                onChange={(e) => setState(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value.toUpperCase();
+                  setState(next);
+                  if (next.length === 2) {
+                    setTimezone(inferTimezoneFromState(next, timezone));
+                  }
+                }}
                 placeholder="ID"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs uppercase text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs uppercase text-slate-100 focus:border-indigo-400 focus:outline-none"
               />
             </div>
-            <div>
+            <div className="col-span-4">
               <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                {t.censusHud.timezoneLabel}
+                {t.censusHud.postalCodeLabel}
               </label>
-              <select
-                value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-2.5 py-2 text-xs text-slate-100"
-              >
-                <option value="America/Denver">Mountain</option>
-                <option value="America/Los_Angeles">Pacific</option>
-                <option value="America/Chicago">Central</option>
-                <option value="America/New_York">Eastern</option>
-              </select>
+              <input
+                type="text"
+                value={postalCode}
+                onChange={(e) => setPostalCode(e.target.value)}
+                placeholder="83702"
+                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 tabular-nums focus:border-indigo-400 focus:outline-none"
+              />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              {t.censusHud.timezoneLabel}
+            </label>
+            <select
+              value={timezone}
+              onChange={(e) => setTimezone(e.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-indigo-400 focus:outline-none"
+            >
+              <option value="America/New_York">Eastern (America/New_York)</option>
+              <option value="America/Chicago">Central (America/Chicago)</option>
+              <option value="America/Denver">Mountain (America/Denver)</option>
+              <option value="America/Phoenix">Arizona (America/Phoenix)</option>
+              <option value="America/Los_Angeles">Pacific (America/Los_Angeles)</option>
+              <option value="America/Anchorage">Alaska (America/Anchorage)</option>
+              <option value="Pacific/Honolulu">Hawaii (Pacific/Honolulu)</option>
+            </select>
           </div>
         </div>
 
@@ -323,13 +605,7 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
       onCompleted();
       onClose();
     } catch (err) {
-      setError(
-        err instanceof SymphonyApiError
-          ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : 'Operation failed.'
-      );
+      setError(formatFriendlyApiError(err, 'Unable to complete move-in.'));
     } finally {
       setSubmitting(false);
     }
@@ -531,13 +807,7 @@ export const TransferModal: React.FC<TransferModalProps> = ({
       onCompleted();
       onClose();
     } catch (err) {
-      setError(
-        err instanceof SymphonyApiError
-          ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : 'Transfer failed.'
-      );
+      setError(formatFriendlyApiError(err, 'Unable to complete transfer.'));
     } finally {
       setSubmitting(false);
     }
@@ -724,13 +994,7 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
       onCompleted();
       onClose();
     } catch (err) {
-      setError(
-        err instanceof SymphonyApiError
-          ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : 'Operation failed.'
-      );
+      setError(formatFriendlyApiError(err, 'Unable to complete move-out.'));
     } finally {
       setSubmitting(false);
     }
@@ -854,6 +1118,133 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
           </button>
         </div>
       </form>
+    </div>
+  );
+};
+
+// ============================================================================
+// 5. Archive Property Confirmation Modal
+// ============================================================================
+
+interface ArchivePropertyModalProps {
+  open: boolean;
+  property: PropertyRead | null;
+  onClose: () => void;
+  onArchived: (propertyId: string) => void;
+}
+
+export const ArchivePropertyModal: React.FC<ArchivePropertyModalProps> = ({
+  open,
+  property,
+  onClose,
+  onArchived,
+}) => {
+  const { getApiClientContext, pushToast, t } = useSymphony();
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setError(null);
+      setSubmitting(false);
+    }
+  }, [open]);
+
+  if (!open || !property) return null;
+
+  const addressSummary = [
+    property.address_line1,
+    property.city,
+    property.state,
+    property.postal_code,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const handleConfirm = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      await archiveProperty(property.id, getApiClientContext());
+      pushToast({
+        title: t.censusHud.propertyArchivedToast,
+        detail: property.name,
+        tone: 'amber',
+      });
+      onArchived(property.id);
+      onClose();
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to archive property.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-5"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-500/25 bg-rose-500/10 text-rose-300">
+              <Archive className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="font-serif text-xl text-slate-50">
+                {t.censusHud.archivePropertyTitle}
+              </h2>
+              <p className="text-xs text-slate-400">{t.censusHud.archivePropertySubtitle}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-[#0B0F17]/75 p-4 space-y-1">
+          <div className="text-sm font-semibold text-slate-100">{property.name}</div>
+          {addressSummary && <div className="text-xs text-slate-400">{addressSummary}</div>}
+        </div>
+
+        <p className="text-xs leading-relaxed text-slate-300">
+          {t.censusHud.archivePropertyConfirmMsg}
+        </p>
+
+        {error && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="flex items-center justify-end gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+          >
+            {t.common.cancel}
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void handleConfirm()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
+          >
+            <Archive className="h-3.5 w-3.5" />
+            {submitting ? t.common.loading : t.censusHud.archivePropertyConfirmBtn}
+          </button>
+        </div>
+      </div>
     </div>
   );
 };

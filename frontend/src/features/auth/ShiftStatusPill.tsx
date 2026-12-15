@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   ChevronDown,
   Clock,
   KeyRound,
@@ -12,7 +13,7 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
-import { SymphonyApiError } from '../../api';
+import { formatFriendlyApiError } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from './LiveAuthContext';
 
@@ -106,6 +107,7 @@ export const ShiftStatusPill: React.FC = () => {
 
   const handleCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (activeShift) return;
     setBusy(true);
     setError(null);
     try {
@@ -118,13 +120,7 @@ export const ShiftStatusPill: React.FC = () => {
         tone: 'matcha',
       });
     } catch (err) {
-      setError(
-        err instanceof SymphonyApiError
-          ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : 'Shift check-in failed.'
-      );
+      setError(formatFriendlyApiError(err, 'Unable to complete shift check-in.'));
     } finally {
       setBusy(false);
     }
@@ -141,13 +137,7 @@ export const ShiftStatusPill: React.FC = () => {
         tone: 'indigo',
       });
     } catch (err) {
-      setError(
-        err instanceof SymphonyApiError
-          ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : 'Shift check-out failed.'
-      );
+      setError(formatFriendlyApiError(err, 'Unable to complete shift check-out.'));
     } finally {
       setBusy(false);
     }
@@ -165,13 +155,7 @@ export const ShiftStatusPill: React.FC = () => {
       await lockTerminal();
       setOpen(false);
     } catch (err) {
-      setError(
-        err instanceof SymphonyApiError
-          ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : 'Failed to lock terminal.'
-      );
+      setError(formatFriendlyApiError(err, 'Unable to lock terminal right now.'));
     } finally {
       setBusy(false);
     }
@@ -326,24 +310,53 @@ export const ShiftStatusPill: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="submit"
-                  disabled={busy}
-                  style={{ backgroundColor: 'var(--accent-success)' }}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                >
-                  <LogIn className="h-3 w-3" />
-                  {t.authLive.shiftPillCheckIn}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleCheckOut()}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
-                >
-                  <UserCheck className="h-3 w-3" />
-                  {t.authLive.shiftPillCheckOut}
-                </button>
+                {activeShift ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled
+                      style={{
+                        backgroundColor: 'var(--accent-success-soft)',
+                        color: 'var(--accent-success)',
+                      }}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[11px] font-semibold opacity-85 cursor-not-allowed"
+                    >
+                      <CheckCircle2 className="h-3 w-3" />
+                      {t.authLive.activeShiftState}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleCheckOut()}
+                      style={{ backgroundColor: 'var(--accent-primary)' }}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      <UserCheck className="h-3 w-3" />
+                      {t.authLive.shiftPillCheckOut}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      style={{ backgroundColor: 'var(--accent-success)' }}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      <LogIn className="h-3 w-3" />
+                      {t.authLive.shiftPillCheckIn}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleCheckOut()}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <UserCheck className="h-3 w-3" />
+                      {t.authLive.shiftPillCheckOut}
+                    </button>
+                  </>
+                )}
               </div>
             </form>
           ) : (

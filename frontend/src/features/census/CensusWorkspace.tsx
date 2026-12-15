@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   Building2,
   CheckCircle2,
   LayoutGrid,
@@ -15,7 +16,7 @@ import {
   fetchCensusSummary,
   fetchProperties,
   fetchWings,
-  SymphonyApiError,
+  formatFriendlyApiError,
   updateBedTurnStatus,
   type BedRead,
   type CensusSummary,
@@ -27,11 +28,14 @@ import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
 import {
   AddPropertyModal,
+  ArchivePropertyModal,
   DischargeMoveOutModal,
   MoveInAdmitModal,
   TransferModal,
 } from './CensusActionModals';
 import { OccupantDrawer } from './OccupantDrawer';
+
+type UnitStatusFilter = 'all' | 'available' | 'occupied' | 'make_ready' | 'reserved' | 'isolation';
 
 function formatUsdMonthly(cents: number): string {
   return (cents / 100).toLocaleString(undefined, {
@@ -63,6 +67,7 @@ export const CensusWorkspace: React.FC = () => {
   const canAddProperty = ['director_nursing', 'facility_admin', 'org_admin', 'super_admin'].includes(
     canonicalRole
   );
+  const canArchiveProperty = ['facility_admin', 'org_admin', 'super_admin'].includes(canonicalRole);
   const canMarkReady = [
     'maintenance',
     'director_nursing',
@@ -78,6 +83,7 @@ export const CensusWorkspace: React.FC = () => {
   const [summary, setSummary] = useState<CensusSummary | null>(null);
 
   const [viewMode, setViewMode] = useState<'board' | 'roster'>('board');
+  const [unitStatusFilter, setUnitStatusFilter] = useState<UnitStatusFilter>('all');
   const [rosterSearch, setRosterSearch] = useState('');
   const [rosterStatusFilter, setRosterStatusFilter] = useState<string>('all');
   const [loading, setLoading] = useState(false);
@@ -86,6 +92,7 @@ export const CensusWorkspace: React.FC = () => {
   // Slide-over drawer & guided modals
   const [selectedOccupant, setSelectedOccupant] = useState<ResidentRead | null>(null);
   const [addPropertyOpen, setAddPropertyOpen] = useState(false);
+  const [archivePropertyOpen, setArchivePropertyOpen] = useState(false);
   const [admitModalBed, setAdmitModalBed] = useState<BedRead | null>(null);
   const [admitModalOpen, setAdmitModalOpen] = useState(false);
   const [transferOccupant, setTransferOccupant] = useState<ResidentRead | null>(null);
@@ -99,6 +106,13 @@ export const CensusWorkspace: React.FC = () => {
   // Strict Contextual Silence toggle
   const clinicalEnabled = activeProperty ? activeProperty.clinical_enabled : true;
 
+  // Never keep 'isolation' filter active on a residential-only property
+  useEffect(() => {
+    if (!clinicalEnabled && unitStatusFilter === 'isolation') {
+      setUnitStatusFilter('all');
+    }
+  }, [clinicalEnabled, unitStatusFilter]);
+
   const loadProperties = useCallback(async () => {
     try {
       const res = await fetchProperties(getApiClientContext());
@@ -107,13 +121,7 @@ export const CensusWorkspace: React.FC = () => {
         prev && res.data.some((p) => p.id === prev) ? prev : (res.data[0]?.id ?? '')
       );
     } catch (err) {
-      setError(
-        err instanceof SymphonyApiError
-          ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : 'Unable to load properties.'
-      );
+      setError(formatFriendlyApiError(err, 'Unable to load properties.'));
     }
   }, [getApiClientContext]);
 
@@ -136,13 +144,7 @@ export const CensusWorkspace: React.FC = () => {
           prev ? (resRes.data.find((r) => r.id === prev.id) ?? null) : null
         );
       } catch (err) {
-        setError(
-          err instanceof SymphonyApiError
-            ? `HTTP ${err.status}: ${err.detail}`
-            : err instanceof Error
-              ? err.message
-              : 'Unable to load occupancy data.'
-        );
+        setError(formatFriendlyApiError(err, 'Unable to load occupancy data.'));
       } finally {
         setLoading(false);
       }
@@ -187,6 +189,66 @@ export const CensusWorkspace: React.FC = () => {
     [residents]
   );
 
+  const matchesUnitStatusFilter = useCallback(
+    (bed: BedRead, filter: UnitStatusFilter): boolean => {
+      const occupant = occupantByBedId.get(bed.id) ?? null;
+      const isOccupied = Boolean(occupant) || bed.status === 'occupied';
+      const isTurn = !isOccupied && (bed.turn_status !== 'ready' || bed.status === 'maintenance');
+      const isReserved = !isOccupied && !isTurn && (bed.status === 'reserved' || bed.status === 'hold');
+      const isAvailable = !isOccupied && !isTurn && !isReserved && bed.status === 'available';
+
+      switch (filter) {
+        case 'all':
+          return true;
+        case 'available':
+          return isAvailable;
+        case 'occupied':
+          return isOccupied;
+        case 'make_ready':
+          return isTurn;
+        case 'reserved':
+          return isReserved;
+        case 'isolation':
+          if (!clinicalEnabled) return false;
+          return (
+            Boolean(occupant?.isolation_precaution) ||
+            bed.precautions.some((p) => p.toLowerCase().includes('isolat'))
+          );
+        default:
+          return true;
+      }
+    },
+    [occupantByBedId, clinicalEnabled]
+  );
+
+  const unitFilterCounts = useMemo(() => {
+    const counts: Record<UnitStatusFilter, number> = {
+      all: allBeds.length,
+      available: 0,
+      occupied: 0,
+      make_ready: 0,
+      reserved: 0,
+      isolation: 0,
+    };
+    for (const bed of allBeds) {
+      if (matchesUnitStatusFilter(bed, 'available')) counts.available += 1;
+      if (matchesUnitStatusFilter(bed, 'occupied')) counts.occupied += 1;
+      if (matchesUnitStatusFilter(bed, 'make_ready')) counts.make_ready += 1;
+      if (matchesUnitStatusFilter(bed, 'reserved')) counts.reserved += 1;
+      if (clinicalEnabled && matchesUnitStatusFilter(bed, 'isolation')) counts.isolation += 1;
+    }
+    return counts;
+  }, [allBeds, matchesUnitStatusFilter, clinicalEnabled]);
+
+  const filteredWings = useMemo(() => {
+    return wings
+      .map((wing) => ({
+        ...wing,
+        beds: wing.beds.filter((bed) => matchesUnitStatusFilter(bed, unitStatusFilter)),
+      }))
+      .filter((wing) => unitStatusFilter === 'all' || wing.beds.length > 0);
+  }, [wings, matchesUnitStatusFilter, unitStatusFilter]);
+
   const filteredRoster = useMemo(() => {
     const q = rosterSearch.trim().toLowerCase();
     return residents.filter((r) => {
@@ -213,12 +275,7 @@ export const CensusWorkspace: React.FC = () => {
     } catch (err) {
       pushToast({
         title: 'Unable to update turn status',
-        detail:
-          err instanceof SymphonyApiError
-            ? `HTTP ${err.status}: ${err.detail}`
-            : err instanceof Error
-              ? err.message
-              : 'Request failed.',
+        detail: formatFriendlyApiError(err, 'Request failed.'),
         tone: 'coral',
       });
     }
@@ -264,6 +321,7 @@ export const CensusWorkspace: React.FC = () => {
             onChange={(e) => {
               setSelectedPropertyId(e.target.value);
               setSelectedOccupant(null);
+              setUnitStatusFilter('all');
             }}
             className="rounded-xl border border-white/10 bg-[var(--bg-card)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] focus:border-indigo-400 focus:outline-none cursor-pointer"
           >
@@ -313,6 +371,18 @@ export const CensusWorkspace: React.FC = () => {
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
+
+          {canArchiveProperty && activeProperty && (
+            <button
+              type="button"
+              onClick={() => setArchivePropertyOpen(true)}
+              title={t.censusHud.archivePropertyBtn}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-400/40 hover:text-rose-200 cursor-pointer"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              <span>{t.censusHud.archivePropertyBtn}</span>
+            </button>
+          )}
 
           {canAddProperty && (
             <button
@@ -388,7 +458,57 @@ export const CensusWorkspace: React.FC = () => {
       {/* VIEW 1: Quiet Zen Unit / Bed Board */}
       {viewMode === 'board' && (
         <div className="space-y-6">
-          {wings.map((wing) => (
+          {/* Zen Unit Status Filter Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'all', label: t.censusHud.filterAll, count: unitFilterCounts.all },
+                { id: 'available', label: t.censusHud.filterAvailable, count: unitFilterCounts.available },
+                { id: 'occupied', label: t.censusHud.filterOccupied, count: unitFilterCounts.occupied },
+                { id: 'make_ready', label: t.censusHud.filterMakeReady, count: unitFilterCounts.make_ready },
+                { id: 'reserved', label: t.censusHud.filterReserved, count: unitFilterCounts.reserved },
+                ...(clinicalEnabled
+                  ? [
+                      {
+                        id: 'isolation' as const,
+                        label: t.censusHud.filterIsolation,
+                        count: unitFilterCounts.isolation,
+                      },
+                    ]
+                  : []),
+              ] as Array<{ id: UnitStatusFilter; label: string; count: number }>
+            ).map((pill) => {
+              const active = unitStatusFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setUnitStatusFilter(pill.id)}
+                  className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                    active
+                      ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-100'
+                      : 'border-white/10 bg-white/[0.02] text-slate-400 hover:border-white/20 hover:text-slate-200'
+                  }`}
+                >
+                  <span>{pill.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.25 font-mono text-[10.5px] tabular-nums ${
+                      active ? 'bg-indigo-400/25 text-indigo-100' : 'bg-white/[0.05] text-slate-400'
+                    }`}
+                  >
+                    {pill.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {filteredWings.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.015] p-10 text-center text-xs text-slate-400">
+              {t.censusHud.emptyFilteredUnits}
+            </div>
+          ) : (
+            filteredWings.map((wing) => (
             <section key={wing.id} className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
@@ -411,7 +531,8 @@ export const CensusWorkspace: React.FC = () => {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {wing.beds.map((bed) => {
                   const occupant = occupantByBedId.get(bed.id) ?? null;
-                  const isTurn = bed.status !== 'occupied' && bed.turn_status !== 'ready';
+                  const isTurn = bed.status !== 'occupied' && (bed.turn_status !== 'ready' || bed.status === 'maintenance');
+                  const isReserved = !isTurn && (bed.status === 'reserved' || bed.status === 'hold');
                   const isAvailable = bed.status === 'available' && bed.turn_status === 'ready';
                   const unitTitle = bed.bed_label
                     ? `${bed.room_number}-${bed.bed_label}`
@@ -525,14 +646,24 @@ export const CensusWorkspace: React.FC = () => {
                   return (
                     <div
                       key={bed.id}
-                      className="flex flex-col justify-between rounded-2xl border border-dashed border-white/15 bg-white/[0.015] p-5 min-h-[136px]"
+                      className={`flex flex-col justify-between rounded-2xl border p-5 min-h-[136px] ${
+                        isReserved
+                          ? 'border-indigo-400/25 bg-indigo-500/[0.04]'
+                          : 'border-dashed border-white/15 bg-white/[0.015]'
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-semibold text-slate-300">
                           {unitTitle}
                         </span>
-                        <span className="text-[10.5px] font-medium text-slate-500">
-                          {t.censusHud.availableBadge}
+                        <span
+                          className={`text-[10.5px] font-medium ${
+                            isReserved
+                              ? 'rounded-full bg-indigo-500/15 px-2 py-0.5 text-indigo-300'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {isReserved ? t.censusHud.filterReserved : t.censusHud.availableBadge}
                         </span>
                       </div>
 
@@ -562,7 +693,8 @@ export const CensusWorkspace: React.FC = () => {
                 })}
               </div>
             </section>
-          ))}
+            ))
+          )}
         </div>
       )}
 
@@ -675,6 +807,22 @@ export const CensusWorkspace: React.FC = () => {
         onCreated={(prop) => {
           setProperties((prev) => [...prev, prop]);
           setSelectedPropertyId(prop.id);
+          setUnitStatusFilter('all');
+        }}
+      />
+
+      <ArchivePropertyModal
+        open={archivePropertyOpen}
+        property={activeProperty}
+        onClose={() => setArchivePropertyOpen(false)}
+        onArchived={(archivedId) => {
+          setProperties((prev) => {
+            const next = prev.filter((p) => p.id !== archivedId);
+            setSelectedPropertyId(next[0]?.id ?? '');
+            return next;
+          });
+          setSelectedOccupant(null);
+          setUnitStatusFilter('all');
         }}
       />
 

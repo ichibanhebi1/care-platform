@@ -60,6 +60,31 @@ export class SymphonyApiError extends Error {
   }
 }
 
+/**
+ * Strips raw "HTTP 400:" / "HTTP 500:" technical prefixes and returns a calm,
+ * plain-English message suitable for clinical & operations UI banners.
+ */
+export function formatFriendlyApiError(
+  err: unknown,
+  fallback = 'Something went wrong. Please try again.'
+): string {
+  const raw =
+    err instanceof SymphonyApiError
+      ? err.detail
+      : err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+          ? err
+          : '';
+  const cleaned = raw
+    .replace(/^HTTP\s+\d{3}(?:\s+[A-Za-z -]+)?\s*[:·-]\s*/i, '')
+    .trim();
+  if (!cleaned || /^HTTP\s+\d{3}/i.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
+
 export interface ApiClientContext {
   baseUrl?: string;
   authToken?: string | null;

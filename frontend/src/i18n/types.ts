@@ -539,6 +539,7 @@ export interface TranslationDict {
     passkeyChallengeReady: string;
     switchUserSignOutBtn: string;
     refreshRosterBtn: string;
+    activeShiftState: string;
   };
   auditConsole: {
     title: string;
@@ -706,5 +707,22 @@ export interface TranslationDict {
     searchResidentsPlaceholder: string;
     searchTenantsPlaceholder: string;
     emptyRoster: string;
+    streetAddressLabel: string;
+    streetAddressPlaceholder: string;
+    postalCodeLabel: string;
+    searchingAddresses: string;
+    archivePropertyBtn: string;
+    archivePropertyTitle: string;
+    archivePropertySubtitle: string;
+    archivePropertyConfirmMsg: string;
+    archivePropertyConfirmBtn: string;
+    propertyArchivedToast: string;
+    filterAll: string;
+    filterAvailable: string;
+    filterOccupied: string;
+    filterMakeReady: string;
+    filterReserved: string;
+    filterIsolation: string;
+    emptyFilteredUnits: string;
   };
 }

@@ -58,6 +58,20 @@ export interface PropertyCreate {
   is_active?: boolean;
 }
 
+export interface AddressSuggestion {
+  label: string;
+  address_line1: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  timezone: string;
+}
+
+export interface PropertyArchiveResponse {
+  message: string;
+  is_active: boolean;
+}
+
 export interface WingRead {
   id: string;
   org_id: string;
@@ -890,7 +904,103 @@ export async function fetchProperties(
     ctx
   );
   if (live !== null) return { data: live, source: 'live' };
-  return { data: structuredClone(fallbackCensusStore.properties), source: 'fallback' };
+  return {
+    data: structuredClone(fallbackCensusStore.properties.filter((p) => p.is_active)),
+    source: 'fallback',
+  };
+}
+
+export async function archiveProperty(
+  facilityId: string,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ApiResult<PropertyArchiveResponse>> {
+  const live = await requestLiveJson<PropertyArchiveResponse>(
+    `/api/v1/census/properties/${encodeURIComponent(facilityId)}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+
+  const prop = fallbackCensusStore.properties.find((p) => p.id === facilityId);
+  if (!prop) throw new SymphonyApiError(404, 'Property not found.');
+
+  const activeCount = fallbackCensusStore.residents.filter(
+    (r) => r.facility_id === facilityId && (r.status === 'active' || r.status === 'loa')
+  ).length;
+  if (activeCount > 0) {
+    throw new SymphonyApiError(
+      409,
+      `Cannot archive ${prop.name} while ${activeCount} active occupant${activeCount === 1 ? '' : 's'} remain. Please discharge or move out all occupants first.`
+    );
+  }
+
+  prop.is_active = false;
+  prop.updated_at = new Date().toISOString();
+  return {
+    data: { message: `${prop.name} archived`, is_active: false },
+    source: 'fallback',
+  };
+}
+
+const FALLBACK_ADDRESS_DIRECTORY: AddressSuggestion[] = [
+  {
+    label: '1200 Willow Sanctuary Way, Boise, ID 83702',
+    address_line1: '1200 Willow Sanctuary Way',
+    city: 'Boise',
+    state: 'ID',
+    postal_code: '83702',
+    timezone: 'America/Denver',
+  },
+  {
+    label: '456 River View Lane, Boise, ID 83706',
+    address_line1: '456 River View Lane',
+    city: 'Boise',
+    state: 'ID',
+    postal_code: '83706',
+    timezone: 'America/Denver',
+  },
+  {
+    label: '840 Cedar Ridge Parkway, Columbus, OH 43215',
+    address_line1: '840 Cedar Ridge Parkway',
+    city: 'Columbus',
+    state: 'OH',
+    postal_code: '43215',
+    timezone: 'America/New_York',
+  },
+  {
+    label: '2150 Harborview Terrace, Bellevue, WA 98004',
+    address_line1: '2150 Harborview Terrace',
+    city: 'Bellevue',
+    state: 'WA',
+    postal_code: '98004',
+    timezone: 'America/Los_Angeles',
+  },
+  {
+    label: '725 Oakwood Commons Blvd, Austin, TX 78701',
+    address_line1: '725 Oakwood Commons Blvd',
+    city: 'Austin',
+    state: 'TX',
+    postal_code: '78701',
+    timezone: 'America/Chicago',
+  },
+];
+
+export async function fetchAddressAutocomplete(
+  query: string,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<AddressSuggestion[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 3) return [];
+
+  const live = await requestLiveJson<AddressSuggestion[]>(
+    `/api/v1/census/address-autocomplete?q=${encodeURIComponent(trimmed)}`,
+    { method: 'GET' },
+    ctx
+  );
+  if (live !== null) return live;
+
+  const q = trimmed.toLowerCase();
+  return FALLBACK_ADDRESS_DIRECTORY.filter((a) => a.label.toLowerCase().includes(q));
 }
 
 export async function createProperty(
