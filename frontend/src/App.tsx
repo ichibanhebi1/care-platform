@@ -10,11 +10,11 @@ import { SymphonyProvider, useSymphony } from './context/SymphonyContext';
 import { LiveAuthProvider, useLiveAuth } from './features/auth/LiveAuthContext';
 import { LiveAuthSignInModal } from './features/auth/LiveAuthSignInCard';
 import { ShiftLockOverlay } from './features/auth/ShiftLockOverlay';
+import { CensusWorkspace } from './features/census/CensusWorkspace';
 import { AdminRolesView } from './views/AdminRolesView';
 import { EhrWorkspace } from './views/EhrWorkspace';
 import {
   BillingView,
-  CensusView,
   PropertyView,
 } from './views/ModulePreviews';
 import { PharmacyWorkspace } from './views/pharmacy/PharmacyWorkspace';
@@ -88,7 +88,7 @@ const SymphonyShell: React.FC = () => {
       case 'today':
         return <TodayView />;
       case 'census':
-        return <CensusView />;
+        return <CensusWorkspace />;
       case 'ehr':
         return <EhrWorkspace />;
       case 'pharmacy':
