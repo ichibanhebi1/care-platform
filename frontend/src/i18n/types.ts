@@ -196,6 +196,28 @@ export interface TranslationDict {
     localOnly: string;
     baaCovered: string;
     zeroPhi: string;
+    clinicalCompanionTitle: string;
+    operationsCompanionTitle: string;
+    tabChat: string;
+    quickAskTitle: string;
+    clinicalHoldsLabel: string;
+    chipParseSig: string;
+    chipShiftHolds: string;
+    chipPendingOcr: string;
+    chipMakeReady: string;
+    chipOccupancyVacancies: string;
+    chipDraftRenewal: string;
+    welcomeClinical: string;
+    welcomeClinicalHint: string;
+    welcomeResidential: string;
+    welcomeResidentialHint: string;
+    parsedOrderTitle: string;
+    awaitingClinicianSignoff: string;
+    airlockTokenPreviewLabel: string;
+    thinkingLabel: string;
+    chatPlaceholderClinical: string;
+    chatPlaceholderResidential: string;
+    sendChatBtn: string;
   };
   pharmacy: {
     title: string;
@@ -724,6 +746,13 @@ export interface TranslationDict {
     filterReserved: string;
     filterIsolation: string;
     emptyFilteredUnits: string;
+    residentIdLabel: string;
+    residentIdShort: string;
+    tenantIdLabel: string;
+    tenantIdShort: string;
+    idCopiedToast: string;
+    pharmacyCrossRefLabel: string;
+    pharmacyUnlinkedBadge: string;
   };
   platformHud: {
     navLabel: string;
@@ -816,5 +845,6 @@ export interface TranslationDict {
     geoBadgePrefix: string;
     editGeoAccessBtn: string;
     userGeoSavedToast: string;
+    soxBadgeShort: string;
   };
 }

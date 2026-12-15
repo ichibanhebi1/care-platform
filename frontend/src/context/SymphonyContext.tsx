@@ -3,6 +3,7 @@ import {
   adoptRegulatoryUpdate,
   appendFallbackOrderAudit,
   createControlledOverride,
+  fetchPlatformOrganizations,
   fetchProperties,
   fetchRegulatoryUpdates,
   fetchStateRulebooks,
@@ -11,6 +12,7 @@ import {
   type ApiClientContext,
   type ControlledOverrideCreate,
   type ControlledOverrideRead,
+  type PlatformOrganizationRead,
   type PropertyRead,
   type RegulatoryUpdateRead,
   type RulebookRead,
@@ -139,6 +141,10 @@ interface SymphonyContextValue {
   refreshAssignedProperties: () => Promise<PropertyRead[]>;
   registerCreatedProperty: (prop: PropertyRead) => void;
   unregisterArchivedProperty: (propertyId: string) => void;
+
+  // Platform Staff Accessible Customer Corporations (/api/v1/platform/organizations)
+  platformOrganizations: PlatformOrganizationRead[];
+  refreshPlatformOrganizations: () => Promise<PlatformOrganizationRead[]>;
   syncCorporateTemplates: () => void;
   updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
   updateCommunityModules: (
@@ -347,6 +353,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     accessToken: liveAccessToken,
     facilityId: liveFacilityId,
     orgId: liveOrgId,
+    isPlatformStaff: liveIsPlatformStaff,
   } = useLiveAuth();
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -377,6 +384,9 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [propertiesLoading, setPropertiesLoading] = useState<boolean>(false);
   const [activePropertyIdState, setActivePropertyIdState] = useState<string>(() =>
     readStoredPropertyId()
+  );
+  const [platformOrganizations, setPlatformOrganizations] = useState<PlatformOrganizationRead[]>(
+    []
   );
 
   // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
@@ -585,11 +595,36 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, []);
 
+  const refreshPlatformOrganizations = useCallback(async (): Promise<
+    PlatformOrganizationRead[]
+  > => {
+    if (!liveIsPlatformStaff) {
+      setPlatformOrganizations([]);
+      return [];
+    }
+    try {
+      const res = await fetchPlatformOrganizations(buildApiContext());
+      setPlatformOrganizations(res.data);
+      return res.data;
+    } catch {
+      return [];
+    }
+  }, [buildApiContext, liveIsPlatformStaff]);
+
   // Re-fetch assigned properties whenever auth session or org changes
   useEffect(() => {
     if (!isAuthenticated && !liveAccessToken) return;
     void refreshAssignedProperties();
   }, [isAuthenticated, liveAccessToken, liveOrgId, liveFacilityId, refreshAssignedProperties]);
+
+  // Fetch accessible customer corporations for platform staff
+  useEffect(() => {
+    if (!liveIsPlatformStaff) {
+      setPlatformOrganizations([]);
+      return;
+    }
+    void refreshPlatformOrganizations();
+  }, [liveIsPlatformStaff, liveAccessToken, refreshPlatformOrganizations]);
 
   // If the active property switches to residential-only, ensure clinical workspaces redirect cleanly
   useEffect(() => {
@@ -2272,6 +2307,8 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     refreshAssignedProperties,
     registerCreatedProperty,
     unregisterArchivedProperty,
+    platformOrganizations,
+    refreshPlatformOrganizations,
     syncCorporateTemplates,
     updateCommunityState,
     updateCommunityModules,

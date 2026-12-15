@@ -75,6 +75,7 @@ export const PlatformConsoleView: React.FC = () => {
     getApiClientContext,
     setActiveWorkspace,
     refreshAssignedProperties,
+    refreshPlatformOrganizations,
     pushToast,
     t,
   } = useSymphony();
@@ -455,6 +456,7 @@ export const PlatformConsoleView: React.FC = () => {
         onClose={() => setOnboardOpen(false)}
         onCreated={(created) => {
           setOrgs((prev) => [created, ...prev]);
+          void refreshPlatformOrganizations();
         }}
       />
 

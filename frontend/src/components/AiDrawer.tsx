@@ -1,23 +1,50 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   Download,
   Eye,
   FileCode2,
   FileSpreadsheet,
   FileText,
+  Loader2,
   Lock,
+  MessageSquare,
   Search,
+  Send,
   ShieldCheck,
   Sliders,
+  Sparkles,
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  fetchLyricContext,
+  formatFriendlyApiError,
+  sendLyricChat,
+  type LyricChatRead,
+  type LyricContextRead,
+  type LyricMessage,
+  type ParsedOrder,
+} from '../api';
 import { useSymphony } from '../context/SymphonyContext';
 import { TRUST_TIER_META } from '../data/byoai';
 import { formatClinicalTime } from '../i18n';
 import { LyricWisp } from './LyricWisp';
+
+interface ChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  tokenizedPrompt?: string;
+  parsedOrder?: ParsedOrder | null;
+  suggestedFollowups?: string[];
+  modelRoute?: string;
+  privacyTier?: string;
+}
 
 const SAMPLE_PROMPTS = [
   'Residents with active vitals holds, fall risks, or billing rate proposals',
@@ -59,15 +86,88 @@ export const AiDrawer: React.FC = () => {
     lyricVisualMode,
     lyricAmbientState,
     activeByoaiProvider,
+    activeProperty,
+    activePropertyId,
+    isActivePropertyClinical,
+    getApiClientContext,
     openAdminTab,
     locale,
     use24hClock,
     t,
   } = useSymphony();
 
+  const [drawerSection, setDrawerSection] = useState<'chat' | 'staging' | 'reports'>('chat');
+  const [lyricContext, setLyricContext] = useState<LyricContextRead | null>(null);
+  const [loadingContext, setLoadingContext] = useState(false);
+
+  // Multi-turn conversational state
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [sendingChat, setSendingChat] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [expandedAirlockIds, setExpandedAirlockIds] = useState<Record<string, boolean>>({});
+  const chatBottomRef = useRef<HTMLDivElement>(null);
+
+  // Report Builder state
   const [nlQuery, setNlQuery] = useState(SAMPLE_PROMPTS[0]);
   const [enablePqcSigning, setEnablePqcSigning] = useState(true);
   const [lastReceipt, setLastReceipt] = useState<string | null>(null);
+
+  const effectiveFacilityId =
+    activePropertyId && activePropertyId !== 'all' ? activePropertyId : activeProperty?.id ?? null;
+
+  // Keep external openStagingItem() calls working smoothly in clinical mode
+  useEffect(() => {
+    if (!isActivePropertyClinical && drawerSection === 'staging') {
+      setDrawerSection('chat');
+    }
+  }, [isActivePropertyClinical, drawerSection]);
+
+  useEffect(() => {
+    if (isAiDrawerOpen && aiDrawerTab === 'reports') {
+      setDrawerSection('reports');
+    } else if (isAiDrawerOpen && aiDrawerTab === 'staging' && isActivePropertyClinical && selectedStagingId) {
+      // Only switch to staging if user explicitly navigated to staging tab via openStagingItem
+    }
+  }, [isAiDrawerOpen, aiDrawerTab, isActivePropertyClinical, selectedStagingId]);
+
+  // Reset conversation cleanly when switching property mode (zero clinical bleed into residential)
+  useEffect(() => {
+    setTurns([]);
+    setChatError(null);
+    setExpandedAirlockIds({});
+  }, [effectiveFacilityId, isActivePropertyClinical]);
+
+  // Load live mode-aware context from GET /api/v1/lyric/context?facility_id=...
+  const refreshLyricContext = useCallback(async () => {
+    if (!isAiDrawerOpen) return;
+    setLoadingContext(true);
+    try {
+      const res = await fetchLyricContext(effectiveFacilityId, getApiClientContext(), {
+        clinicalEnabled: isActivePropertyClinical,
+        facilityName: activeProperty?.name ?? (isActivePropertyClinical ? 'Willowbrook Community' : 'Riverstone Flats'),
+      });
+      setLyricContext(res.data);
+    } catch {
+      // keep existing context calmly
+    } finally {
+      setLoadingContext(false);
+    }
+  }, [
+    isAiDrawerOpen,
+    effectiveFacilityId,
+    getApiClientContext,
+    isActivePropertyClinical,
+    activeProperty?.name,
+  ]);
+
+  useEffect(() => {
+    void refreshLyricContext();
+  }, [refreshLyricContext]);
+
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [turns, sendingChat]);
 
   const selectedStaging =
     stagingItems.find((s) => s.id === selectedStagingId) ?? stagingItems[0];
@@ -79,88 +179,160 @@ export const AiDrawer: React.FC = () => {
   const activeResident = residents.find((r) => r.id === selectedResidentId) ?? residents[0];
   const tierMeta = TRUST_TIER_META[activeByoaiProvider.trustTier];
 
-  // RBAC-filtered "Context on Screen" insight card bound to active workspace & selected resident
-  const contextOnScreen = useMemo(() => {
-    const bullets: Array<{ label: string; detail: string; tone: 'danger' | 'warm' | 'primary' }> =
-      [];
+  const quickAskChips = useMemo(() => {
+    if (isActivePropertyClinical) {
+      return [
+        {
+          label: t.lyric.chipParseSig,
+          prompt:
+            'Parse medication Sig: Insulin Lispro 100 units/mL SUBQ AC & HS sliding scale: BG 150-200: 2 units; BG 201-250: 4 units; BG 251-300: 6 units',
+          intent: 'parse_sig',
+        },
+        {
+          label: t.lyric.chipShiftHolds,
+          prompt: t.lyric.chipShiftHolds,
+          intent: 'clinical_summary',
+        },
+        {
+          label: t.lyric.chipPendingOcr,
+          prompt: t.lyric.chipPendingOcr,
+          intent: 'staging_review',
+        },
+      ];
+    }
+    return [
+      {
+        label: t.lyric.chipMakeReady,
+        prompt: t.lyric.chipMakeReady,
+        intent: 'make_ready',
+      },
+      {
+        label: t.lyric.chipOccupancyVacancies,
+        prompt: t.lyric.chipOccupancyVacancies,
+        intent: 'occupancy',
+      },
+      {
+        label: t.lyric.chipDraftRenewal,
+        prompt: t.lyric.chipDraftRenewal,
+        intent: 'tenant_comm',
+      },
+    ];
+  }, [isActivePropertyClinical, t.lyric]);
 
-    const resStaging = stagingItems.filter(
-      (s) => s.residentId === activeResident.id && s.status === 'pending_clinical_review'
-    );
-    const resTickets = tickets.filter(
-      (tk) => tk.linkedResidentId === activeResident.id && tk.status !== 'Resolved'
-    );
-    const resBilling = billingProposals.filter(
-      (bp) => bp.residentId === activeResident.id && bp.status === 'Pending Review'
-    );
+  const handleSendChat = async (overridePrompt?: string, intent?: string) => {
+    const textToSend = (overridePrompt ?? chatInput).trim();
+    if (!textToSend || sendingChat) return;
 
-    if (activeRole.permissions.workspaces.ehr) {
-      const bpHold = activeResident.medications.find(
-        (m) =>
-          m.status === 'due-now' &&
-          m.holdRule?.type === 'sbp-min' &&
-          activeResident.vitals.systolic < m.holdRule.threshold
+    const userTurn: ChatTurn = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      content: textToSend,
+    };
+    const nextTurns = [...turns, userTurn];
+    setTurns(nextTurns);
+    if (!overridePrompt) setChatInput('');
+    setChatError(null);
+    setSendingChat(true);
+
+    const apiMessages: LyricMessage[] = nextTurns.map((turn) => ({
+      role: turn.role,
+      content: turn.content,
+    }));
+
+    try {
+      const res = await sendLyricChat(
+        {
+          messages: apiMessages,
+          facility_id: effectiveFacilityId,
+          intent: intent ?? null,
+        },
+        getApiClientContext(),
+        {
+          clinicalEnabled: isActivePropertyClinical,
+          facilityName:
+            activeProperty?.name ??
+            (isActivePropertyClinical ? 'Willowbrook Community' : 'Riverstone Flats'),
+        }
       );
-      if (bpHold) {
-        bullets.push({
-          label: `Clinical Hold · ${activeResident.id}`,
-          detail: `${bpHold.name} blocked by SBP ${activeResident.vitals.systolic}/${activeResident.vitals.diastolic} mmHg (<${bpHold.holdRule?.threshold}).`,
-          tone: 'danger',
-        });
-      }
-      if (resStaging.length > 0) {
-        bullets.push({
-          label: `Staged AI Order (${resStaging[0].intent})`,
-          detail: `${resStaging[0].title} awaits clinician sign-off.`,
-          tone: 'warm',
-        });
-      }
-    } else {
-      bullets.push({
-        label: 'Clinical Context Masked (RBAC)',
-        detail: `${activeRole.shortCode} scope restricts clinical chart telemetry on screen.`,
-        tone: 'primary',
-      });
+      const data: LyricChatRead = res.data;
+      const assistantTurn: ChatTurn = {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        content: data.reply,
+        tokenizedPrompt: data.tokenized_prompt,
+        parsedOrder: isActivePropertyClinical ? data.parsed_order ?? null : null,
+        suggestedFollowups: data.suggested_followups ?? [],
+        modelRoute: data.model_route,
+        privacyTier: data.privacy_tier,
+      };
+      setTurns((prev) => [...prev, assistantTurn]);
+    } catch (err) {
+      setChatError(formatFriendlyApiError(err, 'Unable to reach Lyric Co-Pilot right now.'));
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
+  // Mode-aware "Context on Screen" telemetry strip
+  const contextSummaryPills = useMemo(() => {
+    if (isActivePropertyClinical) {
+      const counts = lyricContext?.live_census_counts;
+      const liveStagingCount = lyricContext?.staging_queue_items?.length ?? pendingCount;
+      const liveHoldsCount = lyricContext?.clinical_holds?.length ?? 0;
+      return [
+        {
+          label: t.censusHud.kpiOccupancy,
+          value: counts
+            ? `${counts.occupied_units}/${counts.total_units} (${Math.round(counts.occupancy_pct)}%)`
+            : `${residents.length} active`,
+          tone: 'primary' as const,
+        },
+        {
+          label: t.lyric.tabStaging,
+          value: `${liveStagingCount}`,
+          tone: liveStagingCount > 0 ? ('warm' as const) : ('success' as const),
+        },
+        {
+          label: t.lyric.clinicalHoldsLabel,
+          value: `${liveHoldsCount}`,
+          tone: liveHoldsCount > 0 ? ('danger' as const) : ('success' as const),
+        },
+      ];
     }
 
-    if (activeRole.permissions.workspaces.property && resTickets.length > 0) {
-      bullets.push({
-        label: `Linked Room Ticket (${activeResident.room})`,
-        detail: `${resTickets[0].id}: ${resTickets[0].title}`,
-        tone: 'warm',
-      });
-    }
+    const occ = lyricContext?.unit_occupancy ?? lyricContext?.live_census_counts;
+    const mr = lyricContext?.make_ready_turn_counts;
+    const turnCount = mr ? mr.maintenance_turn + mr.cleaning + mr.inspection_pending : 0;
+    const openPropertyTickets =
+      lyricContext?.maintenance_tickets?.length ??
+      tickets.filter((tk) => tk.targetModule === 'property' && tk.status !== 'Resolved').length;
 
-    if (activeRole.permissions.workspaces.billing && resBilling.length > 0) {
-      bullets.push({
-        label: 'Acuity Billing Impact',
-        detail: `${resBilling[0].currentLevel} → ${resBilling[0].proposedLevel} (+$${(
-          resBilling[0].proposedRateUsd - resBilling[0].currentRateUsd
-        ).toLocaleString()}/mo)`,
-        tone: 'primary',
-      });
-    }
-
-    if (bullets.length === 0) {
-      bullets.push({
-        label: `Harmony Clear · ${activeWorkspace.toUpperCase()}`,
-        detail: `No active clinical holds on ${activeResident.id}. ${pendingCount} facility staging items in queue.`,
-        tone: 'primary',
-      });
-    }
-
-    return bullets.slice(0, 3);
+    return [
+      {
+        label: t.censusHud.kpiOccupancy,
+        value: occ ? `${Math.round(occ.occupancy_pct)}%` : '—',
+        tone: 'primary' as const,
+      },
+      {
+        label: t.censusHud.kpiMakeReadyTurns,
+        value: `${turnCount}`,
+        tone: turnCount > 0 ? ('warm' as const) : ('success' as const),
+      },
+      {
+        label: t.platformHud.openMaintenanceTickets,
+        value: `${openPropertyTickets}`,
+        tone: openPropertyTickets > 0 ? ('warm' as const) : ('success' as const),
+      },
+    ];
   }, [
-    activeResident,
-    activeRole.permissions.workspaces.billing,
-    activeRole.permissions.workspaces.ehr,
-    activeRole.permissions.workspaces.property,
-    activeRole.shortCode,
-    activeWorkspace,
-    billingProposals,
+    isActivePropertyClinical,
+    lyricContext,
     pendingCount,
-    stagingItems,
+    residents.length,
     tickets,
+    t.censusHud,
+    t.lyric,
+    t.platformHud,
   ]);
 
   const reportRows = useMemo(() => {
@@ -184,15 +356,17 @@ export const AiDrawer: React.FC = () => {
         const hasProposal = billingProposals.some(
           (p) => p.residentId === r.id && p.status === 'Pending Review'
         );
-        const clinicalSignal = !activeRole.permissions.canViewClinicalNarratives
-          ? '[MASKED · RBAC]'
-          : r.vitals.systolic < 100
-            ? `SBP ${r.vitals.systolic} Hold`
-            : r.vitals.wearableFlag
-              ? `AFib HR ${r.vitals.heartRate}`
-              : r.careLevel === 'SNF'
-                ? 'Post-Acute / C-II'
-                : 'Stable';
+        const clinicalSignal = !isActivePropertyClinical
+          ? 'Residential'
+          : !activeRole.permissions.canViewClinicalNarratives
+            ? '[MASKED · RBAC]'
+            : r.vitals.systolic < 100
+              ? `SBP ${r.vitals.systolic} Hold`
+              : r.vitals.wearableFlag
+                ? `AFib HR ${r.vitals.heartRate}`
+                : r.careLevel === 'SNF'
+                  ? 'Post-Acute / C-II'
+                  : 'Stable';
 
         const rateCell = activeRole.permissions.canViewFinancials
           ? `$${r.monthlyRateUsd.toLocaleString()}`
@@ -213,6 +387,7 @@ export const AiDrawer: React.FC = () => {
     residents,
     tickets,
     billingProposals,
+    isActivePropertyClinical,
     activeRole.permissions.canViewClinicalNarratives,
     activeRole.permissions.canViewFinancials,
   ]);
@@ -226,7 +401,7 @@ export const AiDrawer: React.FC = () => {
 
     if (format === 'CSV') {
       const header =
-        'resident_id,room,care_tier,clinical_signal,open_tickets,billing_proposal,monthly_rate';
+        'resident_id,room,care_tier,signal,open_tickets,billing_proposal,monthly_rate';
       const body = reportRows
         .map(
           (r) =>
@@ -256,7 +431,7 @@ export const AiDrawer: React.FC = () => {
             extension: [
               { url: 'room', valueString: r.room },
               { url: 'careTier', valueString: r.tier },
-              { url: 'clinicalSignal', valueString: r.clinicalSignal },
+              { url: 'signal', valueString: r.clinicalSignal },
             ],
           },
         })),
@@ -271,7 +446,7 @@ export const AiDrawer: React.FC = () => {
       const summary = [
         `# Symphony Governed Cross-Module Report (${format})`,
         `Query: ${nlQuery}`,
-        `Execution: SET TRANSACTION READ ONLY | RLS app.tenant_id=willowbrook | Role=${activeRole.shortCode}`,
+        `Execution: SET TRANSACTION READ ONLY | Role=${activeRole.shortCode}`,
         `Signature: ${sigFooter}`,
         '',
         ...reportRows.map(
@@ -290,7 +465,7 @@ export const AiDrawer: React.FC = () => {
     setLastReceipt(
       `${format} exported (${reportRows.length} rows) · ${
         pqcTag ? 'Hybrid ML-DSA-65 Signed' : 'HMAC-SHA256'
-      } · Logged PHI_READ + REPORT_EXPORT`
+      }`
     );
   };
 
@@ -298,23 +473,29 @@ export const AiDrawer: React.FC = () => {
     <aside
       aria-label="Lyric AI Companion Drawer"
       className={`shrink-0 overflow-hidden border-l border-[var(--border-subtle)] bg-[var(--bg-elevated)] transition-all duration-300 ease-out ${
-        isAiDrawerOpen ? 'w-[380px] opacity-100' : 'w-0 opacity-0 border-l-0'
+        isAiDrawerOpen ? 'w-[400px] opacity-100' : 'w-0 opacity-0 border-l-0'
       }`}
     >
-      <div className="flex h-full w-[380px] flex-col">
-        {/* Lyric Companion Header */}
+      <div className="flex h-full w-[400px] flex-col">
+        {/* Mode-Aware Lyric Companion Header */}
         <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-3 space-y-2">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
-                <LyricWisp mode={lyricVisualMode} state={lyricAmbientState} size={28} />
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
+                <LyricWisp
+                  mode={lyricVisualMode}
+                  state={isActivePropertyClinical ? lyricAmbientState : 'calm'}
+                  size={28}
+                />
               </div>
-              <div>
-                <div className="text-xs font-semibold text-[var(--text-primary)]">
-                  {t.lyric.title}
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                  {isActivePropertyClinical
+                    ? t.lyric.clinicalCompanionTitle
+                    : t.lyric.operationsCompanionTitle}
                 </div>
-                <div className="font-mono text-[10px] text-[var(--accent-success)]">
-                  {t.lyric.subtitle}
+                <div className="font-mono text-[10px] text-[var(--accent-success)] truncate">
+                  {activeProperty?.name ?? lyricContext?.facility_name ?? t.lyric.subtitle}
                 </div>
               </div>
             </div>
@@ -349,81 +530,99 @@ export const AiDrawer: React.FC = () => {
           </div>
         </div>
 
-        {/* RBAC-Filtered Context on Screen Card */}
-        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 px-4 py-3 space-y-2">
+        {/* Live Mode-Aware Context Strip */}
+        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 px-4 py-2.5 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              <Eye className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              <Eye className="h-3 w-3 text-[var(--accent-primary)]" />
               {t.lyric.contextOnScreen}
             </span>
-            <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+            <span className="inline-flex items-center gap-1 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+              {loadingContext && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
               {activeWorkspace.toUpperCase()} · {activeRole.shortCode}
             </span>
           </div>
 
-          <div className="space-y-1.5">
-            {contextOnScreen.map((ctx, i) => {
-              const colorVar =
-                ctx.tone === 'danger'
-                  ? 'var(--accent-danger)'
-                  : ctx.tone === 'warm'
-                    ? 'var(--accent-warm)'
-                    : 'var(--accent-primary)';
-              const softVar =
-                ctx.tone === 'danger'
-                  ? 'var(--accent-danger-soft)'
-                  : ctx.tone === 'warm'
-                    ? 'var(--accent-warm-soft)'
-                    : 'var(--accent-primary-soft)';
-
-              return (
+          <div className="grid grid-cols-3 gap-1.5 tabular-nums">
+            {contextSummaryPills.map((item) => (
+              <div
+                key={item.label}
+                className="rounded-lg border border-white/10 bg-[var(--bg-card)] px-2 py-1.5"
+              >
+                <div className="truncate text-[9.5px] text-[var(--text-muted)]">{item.label}</div>
                 <div
-                  key={i}
-                  style={{
-                    backgroundColor: softVar,
-                    borderColor: `color-mix(in srgb, ${colorVar} 30%, transparent)`,
-                  }}
-                  className="rounded-lg border px-2.5 py-2 text-[11px]"
+                  className={`mt-0.5 font-mono text-[11px] font-semibold truncate ${
+                    item.tone === 'danger'
+                      ? 'text-rose-300'
+                      : item.tone === 'warm'
+                        ? 'text-amber-300'
+                        : item.tone === 'success'
+                          ? 'text-emerald-300'
+                          : 'text-indigo-300'
+                  }`}
                 >
-                  <div style={{ color: colorVar }} className="font-semibold leading-tight">
-                    {ctx.label}
-                  </div>
-                  <div className="mt-0.5 text-[var(--text-primary)] leading-snug">{ctx.detail}</div>
+                  {item.value}
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         </div>
 
-        {/* Two Drawer Tabs */}
-        <div className="grid grid-cols-2 border-b border-[var(--border-subtle)] bg-[var(--bg-card)] p-1.5 text-xs gap-1">
+        {/* Mode-Adapted Drawer Tabs (No Staging Tab in Residential Mode) */}
+        <div
+          className={`grid border-b border-[var(--border-subtle)] bg-[var(--bg-card)] p-1.5 text-xs gap-1 ${
+            isActivePropertyClinical ? 'grid-cols-3' : 'grid-cols-2'
+          }`}
+        >
           <button
             type="button"
-            onClick={() => setAiDrawerTab('staging')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-semibold transition cursor-pointer ${
-              aiDrawerTab === 'staging'
+            onClick={() => setDrawerSection('chat')}
+            className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-semibold transition cursor-pointer ${
+              drawerSection === 'chat'
                 ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
             }`}
           >
-            <span>{t.lyric.tabStaging}</span>
-            {pendingCount > 0 && (
-              <span
-                style={{
-                  backgroundColor: 'var(--accent-warm-soft)',
-                  color: 'var(--accent-warm)',
-                }}
-                className="rounded-full px-1.5 py-0.2 font-mono text-[10px] tabular-nums"
-              >
-                {pendingCount}
-              </span>
-            )}
+            <MessageSquare className="h-3.5 w-3.5" />
+            <span>{t.lyric.tabChat}</span>
           </button>
+
+          {isActivePropertyClinical && (
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerSection('staging');
+                setAiDrawerTab('staging');
+              }}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-semibold transition cursor-pointer ${
+                drawerSection === 'staging'
+                  ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              <span>{t.lyric.tabStaging}</span>
+              {pendingCount > 0 && (
+                <span
+                  style={{
+                    backgroundColor: 'var(--accent-warm-soft)',
+                    color: 'var(--accent-warm)',
+                  }}
+                  className="rounded-full px-1.5 py-0.2 font-mono text-[10px] tabular-nums"
+                >
+                  {pendingCount}
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setAiDrawerTab('reports')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-semibold transition cursor-pointer ${
-              aiDrawerTab === 'reports'
+            onClick={() => {
+              setDrawerSection('reports');
+              setAiDrawerTab('reports');
+            }}
+            className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-semibold transition cursor-pointer ${
+              drawerSection === 'reports'
                 ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
             }`}
@@ -433,8 +632,266 @@ export const AiDrawer: React.FC = () => {
           </button>
         </div>
 
-        {/* TAB 1: Intake & Sign-Off Staging */}
-        {aiDrawerTab === 'staging' && (
+        {/* SECTION 1: Multi-Turn Conversational Lyric Co-Pilot */}
+        {drawerSection === 'chat' && (
+          <div className="flex flex-1 flex-col min-h-0">
+            <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+              {/* Quick-Ask Mode-Aware Chips */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  <Sparkles className="h-3 w-3 text-indigo-300" />
+                  {t.lyric.quickAskTitle}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {quickAskChips.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      disabled={sendingChat}
+                      onClick={() => void handleSendChat(chip.prompt, chip.intent)}
+                      className="rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/12 hover:text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Empty calm greeting */}
+              {turns.length === 0 && (
+                <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 text-xs leading-relaxed text-[var(--text-secondary)] space-y-1.5">
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    {isActivePropertyClinical
+                      ? t.lyric.welcomeClinical
+                      : t.lyric.welcomeResidential}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {isActivePropertyClinical
+                      ? t.lyric.welcomeClinicalHint
+                      : t.lyric.welcomeResidentialHint}
+                  </p>
+                </div>
+              )}
+
+              {/* Multi-Turn Message Thread */}
+              {turns.map((turn) => {
+                const isUser = turn.role === 'user';
+                const airlockOpen = Boolean(expandedAirlockIds[turn.id]);
+
+                return (
+                  <div
+                    key={turn.id}
+                    className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-2`}
+                  >
+                    <div
+                      className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                        isUser
+                          ? 'bg-indigo-500 text-white rounded-br-sm'
+                          : 'border border-white/10 bg-[var(--bg-card)] text-slate-100 rounded-bl-sm'
+                      }`}
+                    >
+                      {turn.content}
+                    </div>
+
+                    {/* Structured Parsed Medication Order Preview Card (Clinical Mode ONLY) */}
+                    {!isUser && isActivePropertyClinical && turn.parsedOrder && (
+                      <div className="w-full rounded-2xl border border-amber-400/30 bg-[#121826] p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10.5px] font-semibold uppercase tracking-wider text-indigo-300">
+                            {t.lyric.parsedOrderTitle}
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                            <Lock className="h-2.5 w-2.5" />
+                            {t.lyric.awaitingClinicianSignoff}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-[11px]">
+                          {turn.parsedOrder.medication && (
+                            <div className="rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5">
+                              <div className="text-[9.5px] text-slate-500">Medication</div>
+                              <div className="font-semibold text-slate-100">
+                                {turn.parsedOrder.medication}
+                              </div>
+                            </div>
+                          )}
+                          {turn.parsedOrder.strength && (
+                            <div className="rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5">
+                              <div className="text-[9.5px] text-slate-500">Strength / Dose</div>
+                              <div className="font-mono text-slate-100">
+                                {turn.parsedOrder.strength}
+                                {turn.parsedOrder.dosage &&
+                                turn.parsedOrder.dosage !== turn.parsedOrder.strength
+                                  ? ` · ${turn.parsedOrder.dosage}`
+                                  : ''}
+                              </div>
+                            </div>
+                          )}
+                          {turn.parsedOrder.route && (
+                            <div className="rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5">
+                              <div className="text-[9.5px] text-slate-500">Route</div>
+                              <div className="font-mono text-slate-100">
+                                {turn.parsedOrder.route}
+                              </div>
+                            </div>
+                          )}
+                          {turn.parsedOrder.frequency && (
+                            <div className="rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5">
+                              <div className="text-[9.5px] text-slate-500">Frequency</div>
+                              <div className="text-slate-100">{turn.parsedOrder.frequency}</div>
+                            </div>
+                          )}
+                        </div>
+
+                        {turn.parsedOrder.schedules.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <span className="text-[10px] text-slate-400">Schedules:</span>
+                            {turn.parsedOrder.schedules.map((sch) => (
+                              <span
+                                key={sch}
+                                className="rounded-md border border-indigo-400/25 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] text-indigo-200 tabular-nums"
+                              >
+                                {sch}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {turn.parsedOrder.sliding_scale &&
+                          turn.parsedOrder.sliding_scale.length > 0 && (
+                            <div className="rounded-xl border border-white/10 bg-[#0B0F17] overflow-hidden">
+                              <div className="border-b border-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                Sliding-Scale Tiers
+                              </div>
+                              <div className="divide-y divide-white/10 text-[11px] font-mono tabular-nums">
+                                {turn.parsedOrder.sliding_scale.map((tier, idx) => (
+                                  <div
+                                    key={idx}
+                                    className="flex items-center justify-between px-2.5 py-1.5"
+                                  >
+                                    <span className="text-slate-300">
+                                      BG {tier.bg_low}–{tier.bg_high} mg/dL
+                                    </span>
+                                    <span className="font-semibold text-emerald-300">
+                                      {tier.dose_units} units
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                      </div>
+                    )}
+
+                    {/* Collapsible Privacy Airlock Token Preview */}
+                    {!isUser && turn.tokenizedPrompt && (
+                      <div className="w-full rounded-xl border border-white/10 bg-white/[0.02]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedAirlockIds((prev) => ({
+                              ...prev,
+                              [turn.id]: !prev[turn.id],
+                            }))
+                          }
+                          className="flex w-full items-center justify-between px-3 py-1.5 text-[10.5px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                            {t.lyric.airlockTokenPreviewLabel}
+                          </span>
+                          {airlockOpen ? (
+                            <ChevronUp className="h-3 w-3" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3" />
+                          )}
+                        </button>
+                        {airlockOpen && (
+                          <div className="border-t border-white/10 px-3 py-2 space-y-1">
+                            <div className="font-mono text-[10px] text-emerald-300 break-words">
+                              {turn.tokenizedPrompt}
+                            </div>
+                            <div className="font-mono text-[9.5px] text-slate-500">
+                              {turn.modelRoute ?? 'lyric-local'} ·{' '}
+                              {turn.privacyTier ?? 'hipaa_sox_airlock'}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Suggested Follow-Ups */}
+                    {!isUser && turn.suggestedFollowups && turn.suggestedFollowups.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {turn.suggestedFollowups.slice(0, 2).map((fu) => (
+                          <button
+                            key={fu}
+                            type="button"
+                            disabled={sendingChat}
+                            onClick={() => void handleSendChat(fu)}
+                            className="rounded-full border border-white/10 bg-white/[0.02] px-2.5 py-1 text-[10px] text-indigo-300 hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
+                          >
+                            {fu}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {sendingChat && (
+                <div className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-[var(--bg-card)] px-3.5 py-2 text-xs text-slate-300">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-300" />
+                  <span>{t.lyric.thinkingLabel}</span>
+                </div>
+              )}
+
+              {chatError && (
+                <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-200">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  <span>{chatError}</span>
+                </div>
+              )}
+
+              <div ref={chatBottomRef} />
+            </div>
+
+            {/* Bottom Multi-Turn Chat Composer */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSendChat();
+              }}
+              className="border-t border-[var(--border-subtle)] bg-[var(--bg-card)] p-3"
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  placeholder={
+                    isActivePropertyClinical
+                      ? t.lyric.chatPlaceholderClinical
+                      : t.lyric.chatPlaceholderResidential
+                  }
+                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingChat || !chatInput.trim()}
+                  aria-label={t.lyric.sendChatBtn}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-500 text-white transition hover:bg-indigo-400 disabled:opacity-45 cursor-pointer"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* SECTION 2: Intake & Sign-Off Staging (STRICTLY OMITTED IN RESIDENTIAL MODE) */}
+        {isActivePropertyClinical && drawerSection === 'staging' && (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             <div
               style={{
@@ -612,8 +1069,7 @@ export const AiDrawer: React.FC = () => {
                       </div>
                       <p className="opacity-90 leading-relaxed">
                         Current role (<strong>{activeRole.name}</strong>) cannot promote AI staging
-                        items. Switch to <strong>RN Supervisor</strong> to execute electronic
-                        sign-off.
+                        items.
                       </p>
                     </div>
                   )
@@ -647,8 +1103,8 @@ export const AiDrawer: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 2: AI Custom Report Builder */}
-        {aiDrawerTab === 'reports' && (
+        {/* SECTION 3: AI Custom Report Builder */}
+        {drawerSection === 'reports' && (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             <div
               style={{
@@ -663,8 +1119,10 @@ export const AiDrawer: React.FC = () => {
               </div>
               <div className="font-mono text-[9.5px] opacity-85">
                 Role Masking ({activeRole.shortCode}): Financials{' '}
-                {activeRole.permissions.canViewFinancials ? 'VISIBLE' : 'MASKED'} · Narratives{' '}
-                {activeRole.permissions.canViewClinicalNarratives ? 'VISIBLE' : 'MASKED'}
+                {activeRole.permissions.canViewFinancials ? 'VISIBLE' : 'MASKED'}
+                {isActivePropertyClinical
+                  ? ` · Narratives ${activeRole.permissions.canViewClinicalNarratives ? 'VISIBLE' : 'MASKED'}`
+                  : ''}
               </div>
             </div>
 
@@ -698,7 +1156,9 @@ export const AiDrawer: React.FC = () => {
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <span>Live Preview ({reportRows.length} rows)</span>
-                <span className="font-mono text-[9.5px]">SYNTH-ONLY</span>
+                <span className="font-mono text-[9.5px]">
+                  {isActivePropertyClinical ? activeResident.id : 'OPERATIONS'}
+                </span>
               </div>
               <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]">
                 <table className="w-full text-left text-[10.5px] tabular-nums">
@@ -758,8 +1218,7 @@ export const AiDrawer: React.FC = () => {
                   }}
                   className="rounded-lg border border-[var(--border-subtle)] p-2.5 text-[11px]"
                 >
-                  Export disabled for <strong>{activeRole.name}</strong>. Grant{' '}
-                  <code>reports.cross_module_export</code> in Admin &amp; Roles.
+                  Export disabled for <strong>{activeRole.name}</strong>.
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2">
@@ -796,14 +1255,16 @@ export const AiDrawer: React.FC = () => {
                     <FileText className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
                     DOCX
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExport('FHIR')}
-                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
-                  >
-                    <FileCode2 className="h-3.5 w-3.5 text-[var(--accent-warm)]" />
-                    JSON / FHIR
-                  </button>
+                  {isActivePropertyClinical && (
+                    <button
+                      type="button"
+                      onClick={() => handleExport('FHIR')}
+                      className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
+                    >
+                      <FileCode2 className="h-3.5 w-3.5 text-[var(--accent-warm)]" />
+                      JSON / FHIR
+                    </button>
+                  )}
                 </div>
               )}
 

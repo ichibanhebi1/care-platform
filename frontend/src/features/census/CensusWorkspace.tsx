@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Archive,
   Building2,
+  Check,
   CheckCircle2,
+  Copy,
   LayoutGrid,
   List,
   Plus,
@@ -110,7 +112,22 @@ export const CensusWorkspace: React.FC = () => {
 
   // Slide-over drawer & guided modals
   const [selectedOccupant, setSelectedOccupant] = useState<ResidentRead | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [addPropertyOpen, setAddPropertyOpen] = useState(false);
+
+  const handleCopyId = (value: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    void navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedId(value);
+    pushToast({
+      title: `${clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel}: ${value}`,
+      detail: t.censusHud.idCopiedToast,
+      tone: 'indigo',
+    });
+    window.setTimeout(() => {
+      setCopiedId((curr) => (curr === value ? null : curr));
+    }, 1800);
+  };
   const [archivePropertyOpen, setArchivePropertyOpen] = useState(false);
   const [admitModalBed, setAdmitModalBed] = useState<BedRead | null>(null);
   const [admitModalOpen, setAdmitModalOpen] = useState(false);
@@ -596,11 +613,18 @@ export const CensusWorkspace: React.FC = () => {
 
                   if (occupant) {
                     return (
-                      <button
+                      <div
                         key={bed.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setSelectedOccupant(occupant)}
-                        className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 text-left transition hover:border-indigo-400/50 hover:bg-white/[0.03] cursor-pointer min-h-[136px]"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedOccupant(occupant);
+                          }
+                        }}
+                        className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 text-left transition hover:border-indigo-400/50 hover:bg-white/[0.03] cursor-pointer min-h-[144px]"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono text-xs font-semibold text-slate-300">
@@ -609,11 +633,31 @@ export const CensusWorkspace: React.FC = () => {
                           <span className="h-2 w-2 rounded-full bg-emerald-400" />
                         </div>
 
-                        <div className="mt-3">
+                        <div className="mt-3 space-y-1">
                           <div className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-indigo-200 transition truncate">
                             {occupant.first_name} {occupant.last_name}
                           </div>
-                          <div className="mt-0.5 text-xs text-slate-400">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => handleCopyId(occupant.mrn, e)}
+                              title={`${clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel} · ${t.common.copy}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 transition hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
+                            >
+                              <span className="text-slate-500">
+                                {clinicalEnabled
+                                  ? t.censusHud.residentIdShort
+                                  : t.censusHud.tenantIdShort}
+                              </span>
+                              <span>{occupant.mrn}</span>
+                              {copiedId === occupant.mrn ? (
+                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-2.5 w-2.5 text-slate-500" />
+                              )}
+                            </button>
+                          </div>
+                          <div className="text-xs text-slate-400">
                             {clinicalEnabled
                               ? occupant.care_level_tier ?? bed.unit_type
                               : `${bed.unit_type} · ${formatUsdMonthly(occupant.monthly_rate_cents)}/mo`}
@@ -652,7 +696,7 @@ export const CensusWorkspace: React.FC = () => {
                             )}
                           </div>
                         )}
-                      </button>
+                      </div>
                     );
                   }
 
@@ -797,18 +841,44 @@ export const CensusWorkspace: React.FC = () => {
                   : bed.room_number
                 : t.censusHud.unassignedLabel;
               return (
-                <button
+                <div
                   key={r.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setSelectedOccupant(r)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedOccupant(r);
+                    }
+                  }}
                   className="flex w-full flex-wrap items-center justify-between gap-4 px-5 py-4 text-left transition hover:bg-white/[0.025] cursor-pointer"
                 >
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-slate-100">
                       {r.first_name} {r.last_name}
                     </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-slate-400">
-                      {r.mrn} · {unitLabel}
+                    <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-400">
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyId(r.mrn, e)}
+                        title={`${clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel} · ${t.common.copy}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10.5px] text-slate-200 transition hover:border-indigo-400/50 cursor-pointer"
+                      >
+                        <span className="text-slate-500">
+                          {clinicalEnabled
+                            ? t.censusHud.residentIdLabel
+                            : t.censusHud.tenantIdLabel}:
+                        </span>
+                        <span>{r.mrn}</span>
+                        {copiedId === r.mrn ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3 text-slate-500" />
+                        )}
+                      </button>
+                      <span>·</span>
+                      <span>{unitLabel}</span>
                     </div>
                   </div>
 
@@ -825,7 +895,7 @@ export const CensusWorkspace: React.FC = () => {
                       {r.status}
                     </span>
                   </div>
-                </button>
+                </div>
               );
             })}
 

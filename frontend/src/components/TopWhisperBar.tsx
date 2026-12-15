@@ -1,19 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
+  Check,
   ChevronDown,
   Clock,
   Coffee,
   Command,
   Globe2,
+  KeyRound,
   Layers,
+  Loader2,
   Lock,
   Pause,
   Play,
   Plus,
   Search,
   ShieldCheck,
+  X,
 } from 'lucide-react';
+import {
+  createSupportAccessRequest,
+  enterPlatformOrganization,
+  formatFriendlyApiError,
+  SymphonyApiError,
+  type PlatformOrganizationRead,
+} from '../api';
 import { useSymphony } from '../context/SymphonyContext';
 import { CARE_LEVEL_PRESETS } from '../data/residents';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
@@ -74,6 +86,9 @@ export const TopWhisperBar: React.FC = () => {
     isAllPropertiesPortfolioMode,
     isActivePropertyClinical,
     setActivePropertyId,
+    refreshAssignedProperties,
+    platformOrganizations,
+    getApiClientContext,
     pushToast,
     t,
   } = useSymphony();
@@ -81,15 +96,84 @@ export const TopWhisperBar: React.FC = () => {
     isLiveAuthenticated,
     isPlatformStaff,
     isPlatformSuperAdmin,
+    orgId: liveOrgId,
     profile: liveProfile,
     enteredOrgName,
+    applyEnteredOrgSession,
     exitEnteredOrgSession,
     lockTerminal,
     setSignInModalOpen,
   } = useLiveAuth();
 
   const [openMenu, setOpenMenu] = useState<'facility' | 'clock' | 'security' | null>(null);
+  const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
+  const [soxPromptOrg, setSoxPromptOrg] = useState<PlatformOrganizationRead | null>(null);
+  const [soxReason, setSoxReason] = useState('');
+  const [soxHours, setSoxHours] = useState(4);
+  const [soxBusy, setSoxBusy] = useState(false);
+  const [soxErr, setSoxErr] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+
+  const handleSelectCustomerOrg = async (org: PlatformOrganizationRead) => {
+    setSwitchingOrgId(org.id);
+    try {
+      const res = await enterPlatformOrganization(org.id, getApiClientContext());
+      await applyEnteredOrgSession(res.data, org.name);
+      await refreshAssignedProperties();
+      if (activeWorkspace === 'platform') {
+        setActiveWorkspace('today');
+      }
+      setOpenMenu(null);
+      pushToast({
+        title: `${t.platformHud.enteredOrgToast}: ${org.name}`,
+        detail: `${res.data.role} · Audited SOX session`,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      if (err instanceof SymphonyApiError && err.status === 403) {
+        setOpenMenu(null);
+        setSoxPromptOrg(org);
+        setSoxReason('');
+        setSoxErr(null);
+      } else {
+        pushToast({
+          title: 'Unable to switch organization',
+          detail: formatFriendlyApiError(err, 'Switch failed.'),
+          tone: 'coral',
+        });
+      }
+    } finally {
+      setSwitchingOrgId(null);
+    }
+  };
+
+  const handleSubmitTopSoxRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!soxPromptOrg || !soxReason.trim()) return;
+    setSoxBusy(true);
+    setSoxErr(null);
+    try {
+      await createSupportAccessRequest(
+        {
+          target_org_id: soxPromptOrg.id,
+          reason: soxReason.trim(),
+          duration_hours: soxHours,
+        },
+        getApiClientContext()
+      );
+      pushToast({
+        title: t.platformHud.soxRequestSentToast,
+        detail: `${soxPromptOrg.name} · ${soxHours}h`,
+        tone: 'amber',
+      });
+      setSoxPromptOrg(null);
+      setSoxReason('');
+    } catch (err) {
+      setSoxErr(formatFriendlyApiError(err, 'Unable to submit SOX access request.'));
+    } finally {
+      setSoxBusy(false);
+    }
+  };
 
   const canonicalRole = (liveProfile?.active_role ?? activeRole.shortCode ?? '').toLowerCase();
   const canViewAllProperties =
@@ -223,6 +307,61 @@ export const TopWhisperBar: React.FC = () => {
                       SOX
                     </span>
                   </button>
+
+                  {/* Customer Corporations Directly Selectable in Top-Left Switcher */}
+                  {platformOrganizations.length > 0 && (
+                    <div className="pt-1.5 space-y-1">
+                      <div className="flex items-center justify-between px-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          {t.platformHud.tabCustomerCorps}
+                        </span>
+                        <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                          {platformOrganizations.length}
+                        </span>
+                      </div>
+                      {platformOrganizations.map((org) => {
+                        const isCurrentOrg =
+                          activeWorkspace !== 'platform' &&
+                          (liveOrgId === org.id || enteredOrgName === org.name);
+                        const isBusy = switchingOrgId === org.id;
+                        return (
+                          <button
+                            key={org.id}
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleSelectCustomerOrg(org)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
+                              isCurrentOrg
+                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                                : 'border-transparent hover:bg-[var(--bg-subtle)]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[var(--text-primary)] truncate">
+                                {org.name}
+                              </div>
+                              {org.legal_name && org.legal_name !== org.name && (
+                                <div className="text-[10px] text-[var(--text-muted)] truncate">
+                                  {org.legal_name}
+                                </div>
+                              )}
+                            </div>
+                            {isBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-primary)]" />
+                            ) : isCurrentOrg ? (
+                              <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                            ) : (
+                              <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
+                                {isPlatformSuperAdmin
+                                  ? t.platformHud.enterOrgBtn
+                                  : t.platformHud.soxBadgeShort}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -710,6 +849,96 @@ export const TopWhisperBar: React.FC = () => {
         {/* Single Unified User & Shift Control Pill */}
         <ShiftStatusPill />
       </div>
+
+      {/* Inline SOX Support Access Request Modal (for scoped Symphony staff clicking an org) */}
+      {soxPromptOrg && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setSoxPromptOrg(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleSubmitTopSoxRequest(e)}
+            className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-400/20 bg-amber-500/15 text-amber-300">
+                  <KeyRound className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="font-serif text-xl text-slate-50">
+                    {t.platformHud.requestSoxAccessTitle}
+                  </h2>
+                  <p className="text-xs text-slate-400">{soxPromptOrg.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSoxPromptOrg(null)}
+                className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {soxErr && (
+              <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>{soxErr}</span>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  {t.platformHud.soxReasonLabel}
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={soxReason}
+                  onChange={(e) => setSoxReason(e.target.value)}
+                  placeholder={t.platformHud.soxReasonPlaceholder}
+                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  {t.platformHud.soxDurationLabel}
+                </label>
+                <select
+                  value={soxHours}
+                  onChange={(e) => setSoxHours(Number(e.target.value))}
+                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                >
+                  <option value={2}>2 hours</option>
+                  <option value={4}>4 hours</option>
+                  <option value={8}>8 hours</option>
+                  <option value={24}>24 hours</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setSoxPromptOrg(null)}
+                className="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 cursor-pointer"
+              >
+                {t.common.cancel}
+              </button>
+              <button
+                type="submit"
+                disabled={soxBusy || !soxReason.trim()}
+                className="rounded-xl bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
+              >
+                {soxBusy ? t.common.loading : t.platformHud.requestSoxAccessBtn}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </header>
   );
 };

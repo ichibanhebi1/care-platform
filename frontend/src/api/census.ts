@@ -103,6 +103,7 @@ export interface BedRead {
   status: string;
   turn_status: string;
   precautions: string[];
+  external_pharmacy_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -140,6 +141,7 @@ export interface ResidentRead {
   org_id: string;
   facility_id: string;
   mrn: string;
+  external_pharmacy_id?: string | null;
   first_name: string;
   last_name: string;
   preferred_name?: string | null;
@@ -180,6 +182,7 @@ export interface ResidentUpdate {
   responsible_party?: ResponsiblePartyInfo | null;
   primary_physician?: string | null;
   pharmacy_name?: string | null;
+  external_pharmacy_id?: string | null;
   allergies?: Record<string, unknown> | null;
   diagnoses?: Record<string, unknown> | null;
   diet_consistency?: string | null;
@@ -518,6 +521,7 @@ const fallbackCensusStore: {
       org_id: WILLOW_ORG,
       facility_id: WILLOW_FAC,
       mrn: 'SYNTH-0001',
+      external_pharmacy_id: 'RX-FW-88401',
       first_name: 'Arthur',
       last_name: 'Mercer',
       preferred_name: 'Art',

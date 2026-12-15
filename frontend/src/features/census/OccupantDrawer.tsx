@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
+  Check,
   Clock,
+  Copy,
   Edit3,
   HeartPulse,
+  Link2,
   LogOut,
   Save,
   User,
@@ -76,6 +79,20 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [events, setEvents] = useState<AdtEventRead[]>([]);
+  const [copiedToken, setCopiedToken] = useState<string | null>(null);
+
+  const copyBadgeValue = (label: string, value: string) => {
+    void navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedToken(value);
+    pushToast({
+      title: `${label}: ${value}`,
+      detail: t.censusHud.idCopiedToast,
+      tone: 'indigo',
+    });
+    window.setTimeout(() => {
+      setCopiedToken((curr) => (curr === value ? null : curr));
+    }, 1800);
+  };
 
   // Minimal edit state
   const [preferredName, setPreferredName] = useState('');
@@ -171,16 +188,38 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
       >
         {/* Serene Drawer Header */}
         <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5">
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
-              <span>{occupant.mrn}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  copyBadgeValue(
+                    clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel,
+                    occupant.mrn
+                  )
+                }
+                title={t.common.copy}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-[10.5px] text-slate-200 transition hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
+              >
+                <span className="text-slate-400">
+                  {clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel}
+                </span>
+                <span className="font-semibold">{occupant.mrn}</span>
+                {copiedToken === occupant.mrn ? (
+                  <Check className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3 text-slate-400" />
+                )}
+              </button>
+
               <span>·</span>
               <span className="text-slate-200">{unitLabel}</span>
               <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                 {occupant.status}
               </span>
             </div>
-            <h2 className="mt-1.5 font-serif text-2xl text-slate-50 truncate">
+
+            <h2 className="font-serif text-2xl text-slate-50 truncate">
               {occupant.first_name} {occupant.last_name}
               {occupant.preferred_name ? (
                 <span className="ml-2 font-sans text-sm font-normal text-slate-400">
@@ -188,6 +227,39 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
                 </span>
               ) : null}
             </h2>
+
+            {/* Pharmacy Cross-Ref ID (PID-3) — strictly rendered ONLY when clinicalEnabled === true */}
+            {clinicalEnabled && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {occupant.external_pharmacy_id ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyBadgeValue(
+                        t.censusHud.pharmacyCrossRefLabel,
+                        occupant.external_pharmacy_id!
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/25 bg-indigo-500/10 px-2.5 py-0.5 font-mono text-[10.5px] text-indigo-200 transition hover:border-indigo-400/60 cursor-pointer"
+                  >
+                    <Link2 className="h-3 w-3 text-indigo-300" />
+                    <span className="text-indigo-300/80">{t.censusHud.pharmacyCrossRefLabel}:</span>
+                    <span className="font-semibold">{occupant.external_pharmacy_id}</span>
+                    {copiedToken === occupant.external_pharmacy_id ? (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3 text-indigo-300/80" />
+                    )}
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.025] px-2.5 py-0.5 font-mono text-[10.5px] text-slate-400">
+                    <Link2 className="h-3 w-3 text-slate-500" />
+                    <span>{t.censusHud.pharmacyCrossRefLabel}:</span>
+                    <span className="text-slate-500">{t.censusHud.pharmacyUnlinkedBadge}</span>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <button
