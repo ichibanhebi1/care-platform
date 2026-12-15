@@ -1,0 +1,585 @@
+# backend/app/api/v1/census.py
+# Symphony (care-platform) - Multi-Mode Property, Wing, Bed & Resident Census API (Step 8A)
+
+from datetime import datetime, timezone
+from typing import List, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select, func, and_, or_, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core.rbac import require_any_role
+from backend.app.db.session import get_db, apply_audit_context
+from backend.app.models import Facility
+from backend.app.models.census import Wing, Bed, CensusResident, OccupancyEvent
+from backend.app.models.core_audit import LedgerEntry
+from backend.app.schemas.census import (
+    PropertyBase,
+    PropertyCreate,
+    PropertyRead,
+    PropertyUpdate,
+    WingBase,
+    WingCreate,
+    WingRead,
+    WingWithBeds,
+    BedBase,
+    BedCreate,
+    BedRead,
+    BedUpdate,
+    BedTurnStatusUpdate,
+    ResidentBase,
+    ResidentCreate,
+    ResidentRead,
+    ResidentUpdate,
+    ResidentSummary,
+    OccupancyEventCreate,
+    OccupancyEventRead,
+    CensusSummary,
+)
+
+router = APIRouter(prefix="/api/v1/census", tags=["census"])
+
+# Roles permitted to manage census (properties, wings, beds, residents)
+CENSUS_ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin", "director_nursing"]
+# Roles permitted to read census (all clinical + maintenance + admin)
+CENSUS_READ_ROLES = CENSUS_ADMIN_ROLES + ["rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]
+
+
+def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
+    user_id = ctx.get("user_id")
+    org_id = ctx.get("org_id")
+    facility_id = ctx.get("facility_id")
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user_id missing from request context")
+    if not org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="org_id missing from request context")
+    if not facility_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="facility_id missing from request context")
+    return user_id, org_id, facility_id
+
+
+async def _get_facility_or_404(db: AsyncSession, facility_id: UUID, org_id: UUID) -> Facility:
+    result = await db.execute(
+        select(Facility).where(Facility.id == facility_id, Facility.org_id == org_id)
+    )
+    fac = result.scalar_one_or_none()
+    if not fac:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+    return fac
+
+
+async def _get_bed_or_404(db: AsyncSession, bed_id: UUID, facility_id: UUID) -> Bed:
+    result = await db.execute(
+        select(Bed).where(Bed.id == bed_id, Bed.facility_id == facility_id)
+    )
+    bed = result.scalar_one_or_none()
+    if not bed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bed not found")
+    return bed
+
+
+async def _get_resident_or_404(db: AsyncSession, resident_id: UUID, facility_id: UUID) -> CensusResident:
+    result = await db.execute(
+        select(CensusResident).where(CensusResident.id == resident_id, CensusResident.facility_id == facility_id)
+    )
+    res = result.scalar_one_or_none()
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resident not found")
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Properties
+# ---------------------------------------------------------------------------
+@router.get("/properties", response_model=List[PropertyRead], status_code=status.HTTP_200_OK)
+async def list_properties(
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_READ_ROLES),
+):
+    """List org properties including property_type and clinical_enabled."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        result = await db.execute(
+            select(Facility).where(Facility.org_id == UUID(org_id_raw)).order_by(Facility.name)
+        )
+        return result.scalars().all()
+
+
+@router.post("/properties", response_model=PropertyRead, status_code=status.HTTP_201_CREATED)
+async def create_property(
+    prop: PropertyCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES),
+):
+    """Create a new property (clinical or residential-only) with optional initial wing/beds."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        new_prop = Facility(
+            org_id=UUID(org_id_raw),
+            name=prop.name,
+            license_number=prop.license_number,
+            cms_certification_number=prop.cms_certification_number,
+            address_line1=prop.address_line1,
+            address_line2=prop.address_line2,
+            city=prop.city,
+            state=prop.state,
+            zip_code=prop.postal_code,
+            phone=prop.phone,
+            email=prop.email,
+            timezone=prop.timezone,
+            is_active=prop.is_active,
+            property_type=prop.property_type,
+            clinical_enabled=prop.clinical_enabled,
+        )
+        db.add(new_prop)
+        await db.flush()
+        await db.refresh(new_prop)
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=new_prop.id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_org.facilities",
+            record_id=new_prop.id,
+            operation="INSERT",
+            new_values={"action": "create_property", "property_type": prop.property_type, "clinical_enabled": prop.clinical_enabled},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(new_prop)
+        return new_prop
+
+
+# ---------------------------------------------------------------------------
+# Wings
+# ---------------------------------------------------------------------------
+@router.get("/wings", response_model=List[WingWithBeds], status_code=status.HTTP_200_OK)
+async def list_wings_with_beds(
+    facility_id: Optional[UUID] = Query(None, description="Filter by facility"),
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_READ_ROLES),
+):
+    """Nested buildings/wings -> units/beds with occupying resident summary."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    target_facility = facility_id or UUID(facility_id_raw)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(target_facility),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        result = await db.execute(
+            select(Wing).where(
+                Wing.facility_id == target_facility,
+                Wing.is_active == True,  # noqa: E712
+            ).order_by(Wing.name)
+        )
+        wings = result.scalars().all()
+
+        wing_results = []
+        for wing in wings:
+            bed_result = await db.execute(
+                select(Bed).where(Bed.wing_id == wing.id).order_by(Bed.room_number)
+            )
+            beds = bed_result.scalars().all()
+            bed_reads = [BedRead.model_validate(bed) for bed in beds]
+            wing_results.append(WingWithBeds.model_validate(wing, update={"beds": bed_reads}))
+
+        return wing_results
+
+
+@router.post("/wings", response_model=WingRead, status_code=status.HTTP_201_CREATED)
+async def create_wing(
+    wing: WingCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES),
+):
+    """Add a building/wing to a property."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(wing.facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        await _get_facility_or_404(db, wing.facility_id, UUID(org_id_raw))
+
+        new_wing = Wing(
+            org_id=UUID(org_id_raw),
+            facility_id=wing.facility_id,
+            name=wing.name,
+            care_level=wing.care_level,
+            floor_label=wing.floor_label,
+            is_active=wing.is_active,
+        )
+        db.add(new_wing)
+        await db.flush()
+        await db.refresh(new_wing)
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=wing.facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.wings",
+            record_id=new_wing.id,
+            operation="INSERT",
+            new_values={"action": "create_wing", "name": wing.name},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(new_wing)
+        return new_wing
+
+
+# ---------------------------------------------------------------------------
+# Beds
+# ---------------------------------------------------------------------------
+@router.post("/beds", response_model=BedRead, status_code=status.HTTP_201_CREATED)
+async def create_bed(
+    bed: BedCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES),
+):
+    """Add a unit/bed to a property."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(bed.facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        await _get_facility_or_404(db, bed.facility_id, UUID(org_id_raw))
+
+        new_bed = Bed(
+            org_id=UUID(org_id_raw),
+            facility_id=bed.facility_id,
+            wing_id=bed.wing_id,
+            room_number=bed.room_number,
+            bed_label=bed.bed_label,
+            unit_type=bed.unit_type,
+            monthly_base_rate_cents=bed.monthly_base_rate_cents,
+            status=bed.status,
+            turn_status=bed.turn_status,
+            precautions=bed.precautions,
+        )
+        db.add(new_bed)
+        await db.flush()
+        await db.refresh(new_bed)
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=bed.facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.beds",
+            record_id=new_bed.id,
+            operation="INSERT",
+            new_values={"action": "create_bed", "room_number": bed.room_number, "bed_label": bed.bed_label},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(new_bed)
+        return new_bed
+
+
+@router.patch("/beds/{bed_id}/turn-status", response_model=BedRead, status_code=status.HTTP_200_OK)
+async def update_bed_turn_status(
+    bed_id: UUID,
+    turn_update: BedTurnStatusUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES + ["maintenance"]),
+):
+    """Mark maintenance_turn -> ready (available). facility_admin, org_admin, super_admin, director_nursing, maintenance."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        bed = await _get_bed_or_404(db, bed_id, UUID(facility_id_raw))
+
+        bed.turn_status = turn_update.turn_status
+        if turn_update.turn_status == "ready":
+            bed.status = "available"
+        bed.updated_at = datetime.now(timezone.utc)
+
+        await db.flush()
+        await db.refresh(bed)
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=UUID(facility_id_raw),
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.beds",
+            record_id=bed.id,
+            operation="UPDATE",
+            new_values={"action": "update_turn_status", "turn_status": turn_update.turn_status, "status": bed.status},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(bed)
+        return bed
+
+
+# ---------------------------------------------------------------------------
+# Residents (CensusResident model)
+# ---------------------------------------------------------------------------
+@router.get("/residents", response_model=List[ResidentRead], status_code=status.HTTP_200_OK)
+async def list_residents(
+    facility_id: Optional[UUID] = Query(None),
+    wing_id: Optional[UUID] = Query(None),
+    status: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_READ_ROLES),
+):
+    """List residents, filterable by facility_id, wing_id, status, search."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    target_facility = facility_id or UUID(facility_id_raw)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(target_facility),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        query = select(CensusResident).where(CensusResident.facility_id == target_facility)
+        if wing_id:
+            query = query.where(CensusResident.current_bed_id.in_(
+                select(Bed.id).where(Bed.wing_id == wing_id)
+            ))
+        if status:
+            query = query.where(CensusResident.status == status)
+        if search:
+            like = f"%{search}%"
+            query = query.where(
+                or_(
+                    CensusResident.first_name.ilike(like),
+                    CensusResident.last_name.ilike(like),
+                    CensusResident.preferred_name.ilike(like),
+                    CensusResident.mrn.ilike(like),
+                )
+            )
+        query = query.order_by(CensusResident.last_name, CensusResident.first_name)
+        result = await db.execute(query)
+        return result.scalars().all()
+
+
+@router.get("/residents/{resident_id}", response_model=ResidentRead, status_code=status.HTTP_200_OK)
+async def get_resident(
+    resident_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_READ_ROLES),
+):
+    """Full resident profile + chronological occupancy_events."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        resident = await _get_resident_or_404(db, resident_id, UUID(facility_id_raw))
+        return resident
+
+
+@router.patch("/residents/{resident_id}", response_model=ResidentRead, status_code=status.HTTP_200_OK)
+async def update_resident(
+    resident_id: UUID,
+    update: ResidentUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES + ["rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]),
+):
+    """Update resident profile; logs profile_update with hl7_adt_trigger='A08' only if clinical_enabled=TRUE."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        resident = await _get_resident_or_404(db, resident_id, UUID(facility_id_raw))
+
+        # Determine clinical_enabled for the facility
+        fac_result = await db.execute(
+            select(Facility.clinical_enabled).where(Facility.id == UUID(facility_id_raw))
+        )
+        clinical_enabled = fac_result.scalar_one() or False
+
+        # Apply updates
+        update_data = update.model_dump(exclude_unset=True)
+        for field, value in update_data.items():
+            setattr(resident, field, value)
+        resident.updated_at = datetime.now(timezone.utc)
+
+        await db.flush()
+        await db.refresh(resident)
+
+        # Log profile_update occupancy event with conditional hl7_adt_trigger
+        hl7_trigger = "A08" if clinical_enabled else None
+        occupancy_event = OccupancyEvent(
+            org_id=UUID(org_id_raw),
+            facility_id=UUID(facility_id_raw),
+            resident_id=resident.id,
+            event_category="profile_update",
+            hl7_adt_trigger=hl7_trigger,
+            reason="Resident profile updated via API",
+            performed_by=UUID(user_id_raw),
+            effective_at=datetime.now(timezone.utc),
+        )
+        db.add(occupancy_event)
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=UUID(facility_id_raw),
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.residents",
+            record_id=resident.id,
+            operation="UPDATE",
+            new_values={"action": "profile_update", "hl7_adt_trigger": hl7_trigger, "fields_updated": list(update_data.keys())},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(resident)
+        return resident
+
+
+@router.get("/summary", response_model=CensusSummary, status_code=status.HTTP_200_OK)
+async def census_summary(
+    facility_id: Optional[UUID] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_READ_ROLES),
+):
+    """Returns clinical_enabled, total/occupied/available beds, occupancy %, isolation/fall-risk counts, LOA count."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    target_facility = facility_id or UUID(facility_id_raw)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(target_facility),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Facility clinical_enabled
+        fac_result = await db.execute(
+            select(Facility.clinical_enabled).where(Facility.id == target_facility)
+        )
+        clinical_enabled = fac_result.scalar_one() or False
+
+        # Bed counts
+        bed_stats = await db.execute(
+            select(
+                func.count(Bed.id).label("total"),
+                func.count(Bed.id).filter(Bed.status == "occupied").label("occupied"),
+                func.count(Bed.id).filter(Bed.status == "available").label("available"),
+                func.count(Bed.id).filter(Bed.status == "maintenance").label("maintenance"),
+                func.count(Bed.id).filter(Bed.status == "isolation").label("isolation"),
+            ).where(Bed.facility_id == target_facility)
+        )
+        b = bed_stats.one()
+        total_units = b.total or 0
+        occupied_units = b.occupied or 0
+        available_units = b.available or 0
+        maintenance_units = b.maintenance or 0
+        isolation_units = b.isolation or 0
+
+        # Resident counts
+        resident_stats = await db.execute(
+            select(
+                func.count(CensusResident.id).filter(CensusResident.status == "active").label("active"),
+                func.count(CensusResident.id).filter(CensusResident.status == "loa").label("loa"),
+                func.count(CensusResident.id).filter(CensusResident.fall_risk == True).label("fall_risk"),  # noqa: E712
+                func.count(CensusResident.id).filter(CensusResident.isolation_precaution == True).label("iso"),  # noqa: E712
+            ).where(CensusResident.facility_id == target_facility)
+        )
+        r = resident_stats.one()
+        occupied_residents = r.active or 0
+        loa_residents = r.loa or 0
+        fall_risk_count = r.fall_risk or 0
+        isolation_precaution_count = r.iso or 0
+
+        occupancy_pct = (occupied_units / total_units * 100) if total_units > 0 else 0.0
+
+        return CensusSummary(
+            facility_id=target_facility,
+            clinical_enabled=clinical_enabled,
+            total_units=total_units,
+            occupied_units=occupied_units,
+            available_units=available_units,
+            maintenance_units=maintenance_units,
+            isolation_units=isolation_units,
+            occupied_residents=occupied_residents,
+            loa_residents=loa_residents,
+            fall_risk_count=fall_risk_count,
+            isolation_precaution_count=isolation_precaution_count,
+            occupancy_pct=round(occupancy_pct, 2),
+        )

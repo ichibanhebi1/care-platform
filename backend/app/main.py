@@ -19,6 +19,8 @@ from backend.app.api.v1.inventory import router as inventory_router
 from backend.app.api.v1.narcotics import router as narcotics_router
 from backend.app.api.v1.interfaces import router as interfaces_router
 from backend.app.api.v1.analytics import router as analytics_router
+from backend.app.api.v1.census import router as census_router
+from backend.app.api.v1.adt import router as adt_router
 
 
 @asynccontextmanager
@@ -47,6 +49,8 @@ app.include_router(inventory_router)
 app.include_router(narcotics_router)
 app.include_router(interfaces_router)
 app.include_router(analytics_router)
+app.include_router(census_router)
+app.include_router(adt_router)
 
 
 @app.get("/api/v1/healthz", tags=["health"])
