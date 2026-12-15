@@ -437,7 +437,7 @@ def test_transfer_unassigned_resident_no_500():
         "SET app.tenant_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; "
         "SET app.actor_role = 'director_nursing'; "
         "SET app.facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; "
-        "UPDATE core_census.beds SET status = 'available', turn_status = 'ready' "
+        "UPDATE core_census.beds SET status = 'occupied', turn_status = 'ready' "
         "WHERE facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' "
         "AND id IN (SELECT DISTINCT current_bed_id FROM core_census.residents "
         "WHERE facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' AND current_bed_id IS NOT NULL);",
