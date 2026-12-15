@@ -587,11 +587,15 @@ export interface TranslationDict {
     tabUserSettings: string;
     tabAuditLedger: string;
     tabStaffRoles: string;
+    tabModulesIntegrations: string;
     tabRegulatoryLog: string;
     tabSecurityPolicies: string;
     tabFacilitySettings: string;
     uiThemeTitle: string;
     uiThemeSubtitle: string;
+    aiThemeComposerTitle: string;
+    aiThemeComposerPlaceholder: string;
+    aiThemeGenerateBtn: string;
     languageLocaleTitle: string;
     languageLocaleSubtitle: string;
     passwordPinTitle: string;

@@ -7,7 +7,6 @@ import { TicketModal } from './components/TicketModal';
 import { ToastStack } from './components/ToastStack';
 import { TopWhisperBar } from './components/TopWhisperBar';
 import { SymphonyProvider, useSymphony } from './context/SymphonyContext';
-import { AuditLedgerConsole } from './features/audit/AuditLedgerConsole';
 import { LiveAuthProvider, useLiveAuth } from './features/auth/LiveAuthContext';
 import { LiveAuthSignInModal } from './features/auth/LiveAuthSignInCard';
 import { ShiftLockOverlay } from './features/auth/ShiftLockOverlay';
@@ -99,9 +98,8 @@ const SymphonyShell: React.FC = () => {
       case 'billing':
         return <BillingView />;
       case 'admin':
-        return <AdminRolesView />;
       case 'audit':
-        return <AuditLedgerConsole />;
+        return <AdminRolesView />;
       default:
         return <TodayView />;
     }

@@ -126,6 +126,37 @@ export const BUILT_IN_THEMES: SymphonyTheme[] = [
       grainDot: 'rgba(242, 251, 247, 0.03)',
     },
   },
+  {
+    id: 'ai-adaptive-lyric',
+    name: 'AI Adaptive (Lyric)',
+    mode: 'dark',
+    isBuiltIn: true,
+    description:
+      'Lyric wisp-adaptive studio palette blending bioluminescent aurora-cyan, twilight slate, and gentle lantern gold tuned for low eye-strain clinical rounds.',
+    contrastBadge: 'WCAG AAA · 14.6:1',
+    tokens: {
+      bgCanvas: '#09101D',
+      bgElevated: '#0E1729',
+      bgCard: '#121E36',
+      bgSubtle: '#192947',
+      bgInput: '#0E1729',
+      borderSubtle: '#263C63',
+      borderStrong: '#38558A',
+      textPrimary: '#F4F8FF',
+      textSecondary: '#9AB3D5',
+      textMuted: '#6882A8',
+      accentPrimary: '#38BDF8',
+      accentPrimaryHover: '#7DD3FC',
+      accentPrimarySoft: 'rgba(56, 189, 248, 0.16)',
+      accentWarm: '#FBBF24',
+      accentWarmSoft: 'rgba(251, 191, 36, 0.15)',
+      accentSuccess: '#34D399',
+      accentSuccessSoft: 'rgba(52, 211, 153, 0.16)',
+      accentDanger: '#FB7185',
+      accentDangerSoft: 'rgba(251, 113, 133, 0.16)',
+      grainDot: 'rgba(186, 230, 253, 0.04)',
+    },
+  },
 ];
 
 /**

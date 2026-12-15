@@ -45,7 +45,7 @@ const SCOPE_LABELS: Record<LockScreenRosterScope, { label: string; desc: string 
 function summarizeScope(role: RoleDefinition): string[] {
   const tags: string[] = [];
   if (role.permissions.canManageCorporatePortfolio) tags.push('Welltower Portfolio');
-  if (role.permissions.canManageRoles || role.permissions.canManageUsers) tags.push('Admin & Roles');
+  if (role.permissions.canManageRoles || role.permissions.canManageUsers) tags.push('Admin & Security');
   if (role.permissions.canApproveAiStaging) tags.push('AI HITL');
   if (role.permissions.canAdministerMeds) tags.push('eMAR');
   if (role.permissions.workspaces.property && !role.permissions.workspaces.ehr)

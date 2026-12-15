@@ -10,13 +10,18 @@ import {
   Lock,
   Palette,
   Radar,
+  RotateCcw,
+  Save,
   Scale,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Timer,
+  Wand2,
 } from 'lucide-react';
 import { SymphonyApiError } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../../data/themes';
 import { useLiveAuth } from '../../features/auth/LiveAuthContext';
 import { LOCALE_LIST } from '../../i18n';
 
@@ -24,7 +29,10 @@ export const UserSettingsTab: React.FC = () => {
   const {
     themes,
     activeTheme,
+    previewTheme,
     selectTheme,
+    setPreviewTheme,
+    saveCustomTheme,
     locale,
     setLocale,
     use24hClock,
@@ -36,6 +44,8 @@ export const UserSettingsTab: React.FC = () => {
   } = useSymphony();
   const { profile, isLiveAuthenticated, requestPasskey } = useLiveAuth();
 
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [composedTheme, setComposedTheme] = useState<SymphonyTheme | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newShiftPin, setNewShiftPin] = useState('');
@@ -94,14 +104,19 @@ export const UserSettingsTab: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {themes.map((theme) => {
-              const selected = theme.id === activeTheme.id;
+              const selected = theme.id === activeTheme.id && !previewTheme;
+              const isAiTheme = theme.id === 'ai-adaptive-lyric' || !theme.isBuiltIn;
               return (
                 <button
                   key={theme.id}
                   type="button"
-                  onClick={() => selectTheme(theme.id)}
+                  onClick={() => {
+                    setPreviewTheme(null);
+                    setComposedTheme(null);
+                    selectTheme(theme.id);
+                  }}
                   className={`rounded-xl border p-3 text-left transition cursor-pointer ${
                     selected
                       ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
@@ -109,34 +124,103 @@ export const UserSettingsTab: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] truncate">
+                      {isAiTheme && (
+                        <Sparkles className="h-3.5 w-3.5 text-[var(--accent-primary)] shrink-0" />
+                      )}
                       {theme.name}
                     </span>
                     {selected && (
                       <CheckCircle2 className="h-3.5 w-3.5 text-[var(--accent-primary)] shrink-0" />
                     )}
                   </div>
-                  <div className="mt-2 flex items-center gap-1.5">
-                    {[
-                      theme.tokens.bgCanvas,
-                      theme.tokens.bgCard,
-                      theme.tokens.accentPrimary,
-                      theme.tokens.accentWarm,
-                      theme.tokens.accentSuccess,
-                    ].map((swatch, idx) => (
-                      <span
-                        key={idx}
-                        className="h-4 w-4 rounded-full border border-white/20"
-                        style={{ backgroundColor: swatch }}
-                      />
-                    ))}
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {[
+                        theme.tokens.bgCanvas,
+                        theme.tokens.bgCard,
+                        theme.tokens.accentPrimary,
+                        theme.tokens.accentWarm,
+                        theme.tokens.accentSuccess,
+                      ].map((swatch, idx) => (
+                        <span
+                          key={idx}
+                          className="h-4 w-4 rounded-full border border-white/20"
+                          style={{ backgroundColor: swatch }}
+                        />
+                      ))}
+                    </div>
+                    <span className="font-mono text-[9.5px] uppercase text-[var(--text-muted)]">
+                      {theme.mode}
+                    </span>
                   </div>
-                  <div className="mt-2 text-[10.5px] text-[var(--text-muted)] line-clamp-1">
+                  <div className="mt-2 text-[10.5px] text-[var(--text-muted)] line-clamp-2">
                     {theme.description}
                   </div>
                 </button>
               );
             })}
+          </div>
+
+          {/* Inline AI Adaptive Theme Composer */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <Wand2 className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                {t.adminHub.aiThemeComposerTitle}
+              </div>
+              {previewTheme && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewTheme(null);
+                    setComposedTheme(null);
+                  }}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--accent-warm)] hover:underline cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset Preview
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder={t.adminHub.aiThemeComposerPlaceholder}
+                className="min-w-[200px] flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                disabled={!aiPrompt.trim()}
+                onClick={() => {
+                  const synth = synthesizeThemeFromPrompt(aiPrompt.trim());
+                  setComposedTheme(synth);
+                  setPreviewTheme(synth);
+                }}
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-45 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {t.adminHub.aiThemeGenerateBtn}
+              </button>
+              {composedTheme && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveCustomTheme(composedTheme);
+                    setComposedTheme(null);
+                    setAiPrompt('');
+                  }}
+                  style={{ backgroundColor: 'var(--accent-success)' }}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Apply &amp; Save
+                </button>
+              )}
+            </div>
           </div>
         </section>
 

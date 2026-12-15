@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
   CheckCircle2,
+  Cpu,
   CreditCard,
+  Globe2,
   Pill,
+  Radio,
   Send,
   ShieldCheck,
   Sparkles,
@@ -56,11 +59,34 @@ const MODULE_CARDS: Array<{
 export const ModulesAndPharmacyTab: React.FC = () => {
   const {
     activeCommunity,
+    featureFlags,
+    toggleFeatureFlag,
     updateCommunityModules,
     applyEhrEmarOnlyPreset,
     updateCommunityPharmacyRouting,
     auditLedger,
+    pushToast,
   } = useSymphony();
+
+  const [connectorState, setConnectorState] = useState<Record<string, boolean>>({
+    frameworkLtc: true,
+    qs1RedSail: false,
+    pioneerRx: false,
+    mirthHl7: true,
+    aiStagingHitl: true,
+  });
+
+  const toggleConnector = (key: string, label: string) => {
+    setConnectorState((prev) => {
+      const nextVal = !prev[key];
+      pushToast({
+        title: `${label} ${nextVal ? 'enabled' : 'paused'}`,
+        detail: `${activeCommunity.name} · Integration connector state updated`,
+        tone: nextVal ? 'matcha' : 'amber',
+      });
+      return { ...prev, [key]: nextVal };
+    });
+  };
 
   const refillAuditEntries = auditLedger.filter(
     (a) => a.eventType === 'PHARMACY_REFILL_REQUEST'
@@ -155,6 +181,136 @@ export const ModulesAndPharmacyTab: React.FC = () => {
                 </div>
                 <p className="mt-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
                   {mod.desc}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Pharmacy Interfaces, HL7 / Mirth Connect, FHIR API & AI Staging Toggles */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Pharmacy Interfaces, HL7 / Mirth Connect, FHIR R4 &amp; AI Staging
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Configure LTC dispensing interfaces (FrameworkLTC, QS/1, PioneerRx), Mirth Connect
+              HL7 v2.5.1 feeds, FHIR R4 API endpoints, and mandatory HITL AI staging guardrails.
+            </p>
+          </div>
+          <span
+            style={{
+              backgroundColor: 'var(--accent-primary-soft)',
+              color: 'var(--accent-primary)',
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10.5px] font-semibold"
+          >
+            <Radio className="h-3.5 w-3.5" />
+            Governed Staging Queue
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {[
+            {
+              key: 'frameworkLtc',
+              label: 'FrameworkLTC / FrameworkECM',
+              badge: 'HL7 + NCPDP',
+              desc: 'Bi-directional LTC dispensing sync for cycle-fill manifests, STAT orders, and refill receipts.',
+              icon: Pill,
+              active: connectorState.frameworkLtc,
+              onToggle: () => toggleConnector('frameworkLtc', 'FrameworkLTC / FrameworkECM'),
+            },
+            {
+              key: 'qs1RedSail',
+              label: 'QS/1 (RedSail) Interface',
+              badge: 'NCPDP SCRIPT',
+              desc: 'Direct e-prescribing and blister-pack order feed for RedSail QS/1 partner pharmacies.',
+              icon: Pill,
+              active: connectorState.qs1RedSail,
+              onToggle: () => toggleConnector('qs1RedSail', 'QS/1 (RedSail) Interface'),
+            },
+            {
+              key: 'pioneerRx',
+              label: 'PioneerRx Connector',
+              badge: 'HL7 OMP^O09',
+              desc: 'Real-time order ingestion, RxChangeResponse handling, and lot-level stock reconciliation.',
+              icon: Pill,
+              active: connectorState.pioneerRx,
+              onToggle: () => toggleConnector('pioneerRx', 'PioneerRx Connector'),
+            },
+            {
+              key: 'mirthHl7',
+              label: 'HL7 v2.5.1 / Mirth Connect',
+              badge: 'OMP^O09 · RDE^O11',
+              desc: 'SHA-256 hashed Mirth Connect channel with external_message_id idempotency deduplication.',
+              icon: Radio,
+              active: connectorState.mirthHl7,
+              onToggle: () => toggleConnector('mirthHl7', 'HL7 v2.5.1 / Mirth Connect'),
+            },
+            {
+              key: 'fhirApi',
+              label: 'FHIR R4 & SMART on FHIR API',
+              badge: 'ENABLE_FHIR_API',
+              desc: 'Standards-based Patient, Observation, MedicationRequest & wearable telemetry endpoints.',
+              icon: Globe2,
+              active: featureFlags.ENABLE_FHIR_API,
+              onToggle: () => toggleFeatureFlag('ENABLE_FHIR_API'),
+            },
+            {
+              key: 'aiStaging',
+              label: 'AI Staging Queue (Mandatory HITL)',
+              badge: 'core_ai.staging_queue',
+              desc: 'Routes blister-pack OCR & Kno2 referrals into licensed clinician sign-off before chart write.',
+              icon: Cpu,
+              active: connectorState.aiStagingHitl,
+              onToggle: () => toggleConnector('aiStagingHitl', 'AI Staging Queue (HITL)'),
+            },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <div
+                key={item.key}
+                className={`rounded-xl border p-3.5 transition ${
+                  item.active
+                    ? 'border-[var(--accent-primary)]/45 bg-[var(--accent-primary-soft)]/50'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 opacity-80'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Icon className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
+                    <div>
+                      <div className="text-xs font-semibold text-[var(--text-primary)]">
+                        {item.label}
+                      </div>
+                      <div className="font-mono text-[9.5px] text-[var(--accent-warm)]">
+                        {item.badge}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={item.onToggle}
+                    style={{
+                      backgroundColor: item.active
+                        ? 'var(--accent-success)'
+                        : 'var(--border-strong)',
+                    }}
+                    className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
+                    aria-label={`Toggle ${item.label}`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        item.active ? 'translate-x-4.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+                <p className="mt-2 text-[11px] leading-snug text-[var(--text-secondary)]">
+                  {item.desc}
                 </p>
               </div>
             );

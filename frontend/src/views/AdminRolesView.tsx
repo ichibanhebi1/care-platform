@@ -51,6 +51,7 @@ type PrimaryAdminTab =
   | 'user-settings'
   | 'audit-ledger'
   | 'staff-roles'
+  | 'modules-integrations'
   | 'regulatory-log'
   | 'security-policies'
   | 'facility-settings';
@@ -78,7 +79,7 @@ const WORKSPACE_LABELS: Array<{ id: WorkspaceId; label: string }> = [
   { id: 'pharmacy', label: 'Pharmacy' },
   { id: 'property', label: 'Property' },
   { id: 'billing', label: 'Billing' },
-  { id: 'admin', label: 'Admin & Roles' },
+  { id: 'admin', label: 'Admin & Security' },
 ];
 
 const EHR_TAB_LABELS: Array<{ id: EhrSubTab; label: string }> = [
@@ -210,14 +211,18 @@ export const AdminRolesView: React.FC = () => {
 
   // Inner sub-section selectors for Staff & Roles and Facility Settings
   const [staffRolesSub, setStaffRolesSub] = useState<'roles' | 'staff'>('roles');
-  const [facilitySub, setFacilitySub] = useState<'corporate' | 'modules' | 'appearance' | 'byoai'>(
+  const [facilitySub, setFacilitySub] = useState<'corporate' | 'appearance' | 'byoai'>(
     'corporate'
   );
 
   const visibleTabs = useMemo(() => {
-    const canAuditOrReg = ['director_nursing', 'rph', 'facility_admin', 'org_admin', 'super_admin'].includes(
-      canonicalRole
-    );
+    const canAuditOrModules = [
+      'director_nursing',
+      'rph',
+      'facility_admin',
+      'org_admin',
+      'super_admin',
+    ].includes(canonicalRole);
     const canStaffRoles = ['director_nursing', 'facility_admin', 'org_admin', 'super_admin'].includes(
       canonicalRole
     );
@@ -229,13 +234,18 @@ export const AdminRolesView: React.FC = () => {
       icon: React.FC<{ className?: string }>;
     }> = [{ id: 'user-settings', label: t.adminHub.tabUserSettings, icon: Settings }];
 
-    if (canAuditOrReg) {
+    if (canAuditOrModules) {
       list.push({ id: 'audit-ledger', label: t.adminHub.tabAuditLedger, icon: FileCheck2 });
     }
     if (canStaffRoles) {
       list.push({ id: 'staff-roles', label: t.adminHub.tabStaffRoles, icon: Users });
     }
-    if (canAuditOrReg) {
+    if (canAuditOrModules) {
+      list.push({
+        id: 'modules-integrations',
+        label: t.adminHub.tabModulesIntegrations,
+        icon: Layers,
+      });
       list.push({ id: 'regulatory-log', label: t.adminHub.tabRegulatoryLog, icon: Scale });
     }
     if (canFacilityOrSec) {
@@ -258,9 +268,10 @@ export const AdminRolesView: React.FC = () => {
     let mapped: PrimaryAdminTab = 'user-settings';
     if (adminActiveTab === 'roles' || adminActiveTab === 'staff' || adminActiveTab === 'staff-roles') {
       mapped = 'staff-roles';
+    } else if (adminActiveTab === 'modules' || adminActiveTab === 'modules-integrations') {
+      mapped = 'modules-integrations';
     } else if (
       adminActiveTab === 'corporate' ||
-      adminActiveTab === 'modules' ||
       adminActiveTab === 'appearance' ||
       adminActiveTab === 'byoai' ||
       adminActiveTab === 'facility-settings'
@@ -286,7 +297,6 @@ export const AdminRolesView: React.FC = () => {
       setStaffRolesSub(adminActiveTab);
     } else if (
       adminActiveTab === 'corporate' ||
-      adminActiveTab === 'modules' ||
       adminActiveTab === 'appearance' ||
       adminActiveTab === 'byoai'
     ) {
@@ -295,7 +305,10 @@ export const AdminRolesView: React.FC = () => {
   }, [adminActiveTab]);
 
   useEffect(() => {
-    if (activePrimaryTab !== adminActiveTab && !['roles', 'staff', 'corporate', 'modules', 'appearance', 'byoai'].includes(adminActiveTab)) {
+    if (
+      activePrimaryTab !== adminActiveTab &&
+      !['roles', 'staff', 'modules', 'corporate', 'appearance', 'byoai'].includes(adminActiveTab)
+    ) {
       setAdminActiveTab(activePrimaryTab);
     }
   }, [activePrimaryTab, adminActiveTab, setAdminActiveTab]);
@@ -519,6 +532,9 @@ export const AdminRolesView: React.FC = () => {
 
       {/* SUB-TAB: Audit Ledger (director_nursing, rph, facility_admin, org_admin, super_admin) */}
       {activePrimaryTab === 'audit-ledger' && <AuditLedgerConsole embedded />}
+
+      {/* SUB-TAB: Modules & Integrations (director_nursing, rph, facility_admin, org_admin, super_admin) */}
+      {activePrimaryTab === 'modules-integrations' && <ModulesAndPharmacyTab />}
 
       {/* SUB-TAB: Regulatory Log (director_nursing, rph, facility_admin, org_admin, super_admin) */}
       {activePrimaryTab === 'regulatory-log' && <RegulatoryLogPlaceholderTab />}
@@ -1165,7 +1181,6 @@ export const AdminRolesView: React.FC = () => {
           {(
             [
               { id: 'corporate', label: 'Corporate & State Setup', icon: Building2 },
-              { id: 'modules', label: 'Modules & Pharmacy Routing', icon: Layers },
               { id: 'appearance', label: 'AI Theme Studio', icon: Palette },
               { id: 'byoai', label: 'BYOAI & Privacy Airlock', icon: Cpu },
             ] as const
@@ -1197,11 +1212,6 @@ export const AdminRolesView: React.FC = () => {
       {/* TAB 3: Corporate & Community Setup (State Rulebooks & Watchdog) */}
       {activePrimaryTab === 'facility-settings' && facilitySub === 'corporate' && (
         <CorporateAndStateTab />
-      )}
-
-      {/* TAB 4: Facility Modules & Integrations (Licensing & Pharmacy Refill Routing) */}
-      {activePrimaryTab === 'facility-settings' && facilitySub === 'modules' && (
-        <ModulesAndPharmacyTab />
       )}
 
       {/* TAB 5: Appearance & AI Theme Studio */}

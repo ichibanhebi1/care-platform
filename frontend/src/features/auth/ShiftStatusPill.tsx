@@ -289,7 +289,9 @@ export const ShiftStatusPill: React.FC = () => {
               <Settings className="h-3.5 w-3.5" />
               {t.adminHub.tabUserSettings}
             </span>
-            <span className="font-mono text-[10px] text-[var(--text-muted)]">Admin →</span>
+            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+              {t.nav.admin} →
+            </span>
           </button>
 
           {/* Shift Check-In / Check-Out (Live Authenticated) or Connect Live API */}
