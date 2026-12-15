@@ -4,7 +4,7 @@
 from datetime import datetime, date
 from uuid import UUID
 
-from sqlalchemy import CHAR, ForeignKey, Index, Text, func, Boolean
+from sqlalchemy import CHAR, ForeignKey, Index, Text, func, Boolean, Integer, DateTime
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -107,3 +107,28 @@ class StateRulebook(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+
+
+class SecurityPolicy(Base):
+    """Organization-level security policy (password expiration/complexity, session, MFA)."""
+    __tablename__ = "security_policies"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    org_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    min_password_length: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    require_uppercase: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    require_lowercase: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    require_number: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    require_special: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    password_max_age_days: Mapped[int] = mapped_column(Integer, nullable=False, default=90)
+    password_history_count: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    session_idle_timeout_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    mfa_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
+
+    organization: Mapped["Organization"] = relationship("Organization", lazy="joined")

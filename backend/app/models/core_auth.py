@@ -4,8 +4,8 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, CHAR, DateTime, ForeignKey, Index, Text, func
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy import Boolean, CHAR, DateTime, ForeignKey, Index, Text, func, text
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB, ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base
@@ -35,8 +35,23 @@ class User(Base):
     dea_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Platform staff + SOX support access
+    is_platform_staff: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    platform_role: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Password policy tracking
+    password_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    password_history: Mapped[dict] = mapped_column(JSONB, nullable=False, default={})
+    force_password_change: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Per-user geo-security
+    geo_restriction_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    geo_enforcement_mode: Mapped[str] = mapped_column(Text, nullable=False, default="enforce")
+    geo_allowed_countries: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("ARRAY['US']"))
+    geo_allowed_states: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("'{}'::text[]"))
+    geo_allowed_cidrs: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("'{}'::text[]"))
+    geo_allow_private_lan: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
 
     organization: Mapped["Organization"] = relationship("Organization", lazy="joined")
 
@@ -80,6 +95,6 @@ class UserFacilityRole(Base):
     role: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
 
     user: Mapped["User"] = relationship(lazy="joined")

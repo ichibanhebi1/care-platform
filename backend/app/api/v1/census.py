@@ -48,7 +48,8 @@ CENSUS_ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin", "director_nu
 CENSUS_READ_ROLES = CENSUS_ADMIN_ROLES + ["rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]
 
 # Roles that can manage/archive properties
-PROPERTY_ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin"]
+PROPERTY_CREATE_ROLES = ["super_admin", "org_admin"]
+PROPERTY_ARCHIVE_ROLES = ["super_admin", "org_admin", "facility_admin"]
 
 # Roles that are facility-scoped (not org-wide)
 FACILITY_SCOPED_ROLES = ["facility_admin", "director_nursing", "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]
@@ -175,7 +176,7 @@ async def list_properties(
 async def create_property(
     prop: PropertyCreate,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES),
+    ctx: dict = require_any_role(PROPERTY_CREATE_ROLES),
 ):
     """Create a new property (clinical or residential-only) with optional initial wing/beds."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
@@ -667,7 +668,7 @@ async def census_summary(
 async def archive_property(
     facility_id: UUID,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = require_any_role(PROPERTY_ADMIN_ROLES),
+    ctx: dict = require_any_role(PROPERTY_ARCHIVE_ROLES),
 ):
     """Soft-archive a property (is_active = FALSE) if it has no active/LOA residents."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)

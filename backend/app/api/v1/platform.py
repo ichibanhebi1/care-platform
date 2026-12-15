@@ -1,0 +1,838 @@
+# backend/app/api/v1/platform.py
+# Symphony (care-platform) - Platform Console, SOX Support Access Requests (Step 8D-A)
+
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select, func, and_, or_, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core.rbac import require_any_role, get_current_context, AuthContext
+from backend.app.db.session import get_db, apply_audit_context
+from backend.app.config import settings
+from backend.app.core.security import (
+    hash_password,
+    verify_password,
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+)
+from backend.app.models import User, Organization, Facility, SecurityPolicy
+from backend.app.models.core_auth import Session as AuthSession
+from backend.app.models.core_audit import LedgerEntry
+from backend.app.schemas.platform import (
+    PlatformOrganizationRead,
+    PlatformOrganizationCreate,
+    PlatformStaffRead,
+    PlatformStaffCreate,
+    PlatformStaffScopeUpdate,
+    SupportAccessRequestRead,
+    SupportAccessRequestCreate,
+    SupportAccessRequestReview,
+    EnterOrgResponse,
+    SecurityPolicyRead,
+    SecurityPolicyUpdate,
+    UserWithGeo,
+    UserGeoPolicy,
+)
+
+router = APIRouter(prefix="/api/v1/platform", tags=["platform"])
+
+PLATFORM_SUPER_ADMIN_ROLES = ["super_admin", "platform_super_admin"]
+PLATFORM_STAFF_ROLES = PLATFORM_SUPER_ADMIN_ROLES + ["platform_impl", "platform_support"]
+
+
+def _require_platform_super_admin(ctx: AuthContext):
+    if not ctx.user.is_platform_staff or ctx.user.platform_role != "platform_super_admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="platform_super_admin required",
+        )
+
+
+def _require_platform_staff(ctx: AuthContext):
+    if not ctx.user.is_platform_staff:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="platform staff required",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Platform Organizations
+# ---------------------------------------------------------------------------
+@router.get("/organizations", response_model=List[PlatformOrganizationRead])
+async def list_platform_organizations(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List all customer corporations (platform_super_admin only)."""
+    _require_platform_super_admin(ctx)
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        result = await db.execute(select(Organization).order_by(Organization.name))
+        return result.scalars().all()
+
+
+@router.post("/organizations", response_model=PlatformOrganizationRead, status_code=status.HTTP_201_CREATED)
+async def create_platform_organization(
+    org_data: PlatformOrganizationCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Onboard a brand-new customer corporation (platform_super_admin only)."""
+    _require_platform_super_admin(ctx)
+
+    new_org_id = uuid4()
+    new_fac_id = uuid4()
+    new_admin_id = uuid4()
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        # Create organization
+        new_org = Organization(
+            id=new_org_id,
+            name=org_data.name,
+            legal_name=org_data.legal_name,
+            ein=org_data.ein,
+            address_line1=org_data.address_line1,
+            city=org_data.city,
+            state=org_data.state,
+            zip_code=org_data.zip_code,
+            phone=org_data.phone,
+            email=org_data.email,
+            timezone=org_data.timezone,
+            is_active=True,
+        )
+        db.add(new_org)
+        await db.flush()
+
+        # Create initial property/facility
+        new_fac = Facility(
+            id=new_fac_id,
+            org_id=new_org_id,
+            name=org_data.property_name,
+            property_type=org_data.property_type,
+            clinical_enabled=org_data.clinical_enabled,
+            address_line1=org_data.address_line1,
+            city=org_data.city,
+            state=org_data.state,
+            zip_code=org_data.zip_code,
+            phone=org_data.phone,
+            email=org_data.email,
+            timezone=org_data.timezone,
+            is_active=True,
+        )
+        db.add(new_fac)
+        await db.flush()
+
+        # Create initial org_admin user
+        password_hash = hash_password(org_data.admin_password)
+        new_admin = User(
+            id=new_admin_id,
+            org_id=new_org_id,
+            email=org_data.admin_email,
+            password_hash=password_hash,
+            full_name=org_data.admin_full_name,
+            phone=org_data.admin_phone,
+            is_active=True,
+            mfa_enabled=False,
+            pin_hash=None,
+        )
+        db.add(new_admin)
+        await db.flush()
+
+        # Seed default security policy for new org
+        sec_policy = SecurityPolicy(org_id=new_org_id)
+        db.add(sec_policy)
+
+        await db.commit()
+        await db.refresh(new_org)
+
+    return PlatformOrganizationRead(
+        id=new_org.id,
+        name=new_org.name,
+        legal_name=new_org.legal_name,
+        is_active=new_org.is_active,
+        created_at=new_org.created_at,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Platform Staff
+# ---------------------------------------------------------------------------
+@router.get("/staff", response_model=List[PlatformStaffRead])
+async def list_platform_staff(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List internal Symphony employees (platform_super_admin only)."""
+    _require_platform_super_admin(ctx)
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        result = await db.execute(
+            select(User).where(User.is_platform_staff == True).order_by(User.email)  # noqa: E712
+        )
+        users = result.scalars().all()
+
+        staff = []
+        for u in users:
+            # Get scope orgs
+            scope_result = await db.execute(
+                select(text("target_org_id")).select_from(
+                    text("core_platform.platform_staff_scopes")
+                ).where(text("platform_user_id = :uid"), {"uid": u.id})
+            )
+            scopes = [row[0] for row in scope_result.all()]
+            staff.append(PlatformStaffRead(
+                id=u.id,
+                email=u.email,
+                full_name=u.full_name,
+                is_active=u.is_active,
+                is_platform_staff=u.is_platform_staff,
+                platform_role=u.platform_role,
+                org_id=u.org_id,
+                scopes=scopes,
+            ))
+        return staff
+
+
+@router.post("/staff", response_model=PlatformStaffRead, status_code=status.HTTP_201_CREATED)
+async def create_platform_staff(
+    staff_data: PlatformStaffCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Create internal Symphony employee (platform_super_admin only)."""
+    _require_platform_super_admin(ctx)
+
+    new_id = uuid4()
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        # Check email unique
+        existing = await db.execute(select(User).where(User.email == staff_data.email))
+        if existing.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"User with email '{staff_data.email}' already exists",
+            )
+
+        password_hash = hash_password(staff_data.password)
+        new_user = User(
+            id=new_id,
+            org_id=ctx.org_id,
+            email=staff_data.email,
+            password_hash=password_hash,
+            full_name=staff_data.full_name,
+            phone=staff_data.phone,
+            is_active=True,
+            mfa_enabled=False,
+            is_platform_staff=True,
+            platform_role=staff_data.platform_role,
+            geo_restriction_enabled=False,
+            geo_allow_private_lan=True,
+        )
+        db.add(new_user)
+        await db.flush()
+
+        # Assign scopes
+        for org_id in staff_data.scope_org_ids:
+            scope = text("""
+                INSERT INTO core_platform.platform_staff_scopes (platform_user_id, target_org_id, granted_by)
+                VALUES (:uid, :oid, :gid)
+                ON CONFLICT (platform_user_id, target_org_id) DO NOTHING
+            """)
+            await db.execute(scope, {"uid": new_id, "oid": org_id, "gid": ctx.user_id})
+
+        await db.commit()
+
+    scopes = list(staff_data.scope_org_ids)
+    return PlatformStaffRead(
+        id=new_user.id,
+        email=new_user.email,
+        full_name=new_user.full_name,
+        is_active=new_user.is_active,
+        is_platform_staff=new_user.is_platform_staff,
+        platform_role=new_user.platform_role,
+        org_id=new_user.org_id,
+        scopes=scopes,
+    )
+
+
+@router.put("/staff/{user_id}/scopes", response_model=PlatformStaffRead)
+async def update_platform_staff_scopes(
+    user_id: UUID,
+    scope_data: PlatformStaffScopeUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Assign which customer corporations a Symphony employee can support."""
+    _require_platform_super_admin(ctx)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        user_result = await db.execute(select(User).where(User.id == user_id))
+        user = user_result.scalar_one_or_none()
+        if not user or not user.is_platform_staff:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Platform staff user not found",
+            )
+
+        # Remove old scopes
+        await db.execute(
+            text("DELETE FROM core_platform.platform_staff_scopes WHERE platform_user_id = :uid"),
+            {"uid": user_id},
+        )
+
+        # Add new scopes
+        for org_id in scope_data.scope_org_ids:
+            await db.execute(
+                text("""
+                    INSERT INTO core_platform.platform_staff_scopes (platform_user_id, target_org_id, granted_by)
+                    VALUES (:uid, :oid, :gid)
+                    ON CONFLICT (platform_user_id, target_org_id) DO NOTHING
+                """),
+                {"uid": user_id, "oid": org_id, "gid": ctx.user_id},
+            )
+
+        await db.commit()
+
+    return PlatformStaffRead(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        is_active=user.is_active,
+        is_platform_staff=user.is_platform_staff,
+        platform_role=user.platform_role,
+        org_id=user.org_id,
+        scopes=list(scope_data.scope_org_ids),
+    )
+
+
+# ---------------------------------------------------------------------------
+# SOX Support Access Requests
+# ---------------------------------------------------------------------------
+@router.post("/support-requests", response_model=SupportAccessRequestRead, status_code=status.HTTP_201_CREATED)
+async def create_support_access_request(
+    req: SupportAccessRequestCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Symphony employee requests time-bound SOX access to a scoped customer corp."""
+    _require_platform_staff(ctx)
+
+    new_id = uuid4()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=req.duration_hours)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        # Verify the platform user has scope to this target org
+        scope_result = await db.execute(
+            text("""
+                SELECT 1 FROM core_platform.platform_staff_scopes
+                WHERE platform_user_id = :uid AND target_org_id = :oid
+            """),
+            {"uid": ctx.user_id, "oid": req.target_org_id},
+        )
+        if not scope_result.first():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not scoped to support this organization",
+            )
+
+        # Get target org name
+        org_result = await db.execute(select(Organization).where(Organization.id == req.target_org_id))
+        target_org = org_result.scalar_one_or_none()
+        if not target_org:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Target organization not found",
+            )
+
+        new_req = text("""
+            INSERT INTO core_platform.support_access_requests
+            (id, platform_user_id, target_org_id, reason, duration_hours, status, expires_at)
+            VALUES (:id, :uid, :oid, :reason, :hours, 'pending', :expires)
+            RETURNING id, platform_user_id, target_org_id, reason, duration_hours, status, expires_at, created_at
+        """)
+        result = await db.execute(new_req, {
+            "id": new_id,
+            "uid": ctx.user_id,
+            "oid": req.target_org_id,
+            "reason": req.reason,
+            "hours": req.duration_hours,
+            "expires": expires_at,
+        })
+        row = result.first()
+        await db.commit()
+
+    return SupportAccessRequestRead(
+        id=row[0],
+        platform_user_id=row[1],
+        platform_user_email=ctx.user.email if hasattr(ctx, 'user') else "",
+        target_org_id=row[2],
+        target_org_name=target_org.name,
+        reason=row[3],
+        duration_hours=row[4],
+        status=row[5],
+        reviewed_by=None,
+        reviewed_at=None,
+        expires_at=row[6],
+        created_at=row[7],
+    )
+
+
+@router.get("/support-requests", response_model=List[SupportAccessRequestRead])
+async def list_support_access_requests(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List pending/active support requests (org_admin or platform_super_admin)."""
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
+            result = await db.execute(
+                text("""
+                    SELECT sar.id, sar.platform_user_id, u.email, sar.target_org_id,
+                           o.name, sar.reason, sar.duration_hours, sar.status,
+                           sar.reviewed_by, sar.reviewed_at, sar.expires_at, sar.created_at
+                    FROM core_platform.support_access_requests sar
+                    JOIN core_auth.users u ON u.id = sar.platform_user_id
+                    JOIN core_org.organizations o ON o.id = sar.target_org_id
+                    WHERE sar.status IN ('pending', 'approved')
+                    ORDER BY sar.created_at DESC
+                """)
+            )
+        else:
+            # org_admin: only requests for their org
+            result = await db.execute(
+                text("""
+                    SELECT sar.id, sar.platform_user_id, u.email, sar.target_org_id,
+                           o.name, sar.reason, sar.duration_hours, sar.status,
+                           sar.reviewed_by, sar.reviewed_at, sar.expires_at, sar.created_at
+                    FROM core_platform.support_access_requests sar
+                    JOIN core_auth.users u ON u.id = sar.platform_user_id
+                    JOIN core_org.organizations o ON o.id = sar.target_org_id
+                    WHERE sar.target_org_id = :oid
+                      AND sar.status IN ('pending', 'approved')
+                    ORDER BY sar.created_at DESC
+                """),
+                {"oid": ctx.org_id},
+            )
+
+        rows = result.all()
+        requests = []
+        for row in rows:
+            requests.append(SupportAccessRequestRead(
+                id=row[0],
+                platform_user_id=row[1],
+                platform_user_email=row[2],
+                target_org_id=row[3],
+                target_org_name=row[4],
+                reason=row[5],
+                duration_hours=row[6],
+                status=row[7],
+                reviewed_by=row[8],
+                reviewed_at=row[9],
+                expires_at=row[10],
+                created_at=row[11],
+            ))
+        return requests
+
+
+@router.post("/support-requests/{request_id}/review", response_model=SupportAccessRequestRead)
+async def review_support_access_request(
+    request_id: UUID,
+    review: SupportAccessRequestReview,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """org_admin approves/denies a SOX support access request."""
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        # Find the request
+        req_result = await db.execute(
+            text("""
+                SELECT id, platform_user_id, target_org_id, status, expires_at
+                FROM core_platform.support_access_requests
+                WHERE id = :rid
+            """),
+            {"rid": request_id},
+        )
+        req_row = req_result.first()
+        if not req_row:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Support request not found",
+            )
+
+        # org_admin can only review requests for their org
+        if not (ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"):
+            if str(req_row[2]) != str(ctx.org_id):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Not authorized to review requests for this organization",
+                )
+
+        if req_row[3] != "pending":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Request already {req_row[3]}",
+            )
+
+        new_status = review.status
+        if new_status not in ("approved", "denied"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Status must be 'approved' or 'denied'",
+            )
+
+        new_expires = review.expires_at or req_row[4]
+        if new_status == "approved" and not new_expires:
+            new_expires = datetime.now(timezone.utc) + timedelta(hours=8)
+
+        await db.execute(
+            text("""
+                UPDATE core_platform.support_access_requests
+                SET status = :status, reviewed_by = :rb, reviewed_at = now(), expires_at = :expires
+                WHERE id = :rid
+            """),
+            {"status": new_status, "rb": ctx.user_id, "expires": new_expires, "rid": request_id},
+        )
+        await db.commit()
+
+        # Fetch updated row with names
+        updated = await db.execute(
+            text("""
+                SELECT sar.id, sar.platform_user_id, u.email, sar.target_org_id,
+                       o.name, sar.reason, sar.duration_hours, sar.status,
+                       sar.reviewed_by, sar.reviewed_at, sar.expires_at, sar.created_at
+                FROM core_platform.support_access_requests sar
+                JOIN core_auth.users u ON u.id = sar.platform_user_id
+                JOIN core_org.organizations o ON o.id = sar.target_org_id
+                WHERE sar.id = :rid
+            """),
+            {"rid": request_id},
+        )
+        urow = updated.first()
+
+    return SupportAccessRequestRead(
+        id=urow[0],
+        platform_user_id=urow[1],
+        platform_user_email=urow[2],
+        target_org_id=urow[3],
+        target_org_name=urow[4],
+        reason=urow[5],
+        duration_hours=urow[6],
+        status=urow[7],
+        reviewed_by=urow[8],
+        reviewed_at=urow[9],
+        expires_at=urow[10],
+        created_at=urow[11],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Enter Org (audited org-scoped session for platform staff)
+# ---------------------------------------------------------------------------
+@router.post("/enter-org/{org_id}", response_model=EnterOrgResponse)
+async def enter_org(
+    org_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Issue an audited, org-scoped session context for platform_super_admin
+    or a Symphony employee with an active approved SOX request."""
+    _require_platform_staff(ctx)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        # Verify access to target org
+        if ctx.user.platform_role == "platform_super_admin":
+            # Platform super admin can enter any org they're scoped to
+            scope_result = await db.execute(
+                text("""
+                    SELECT 1 FROM core_platform.platform_staff_scopes
+                    WHERE platform_user_id = :uid AND target_org_id = :oid
+                """),
+                {"uid": ctx.user_id, "oid": org_id},
+            )
+            if not scope_result.first():
+                # Super admin can enter any org anyway
+                pass
+        else:
+            # Non-super-admin staff needs an active approved support request
+            req_result = await db.execute(
+                text("""
+                    SELECT id FROM core_platform.support_access_requests
+                    WHERE platform_user_id = :uid
+                      AND target_org_id = :oid
+                      AND status = 'approved'
+                      AND expires_at > now()
+                """),
+                {"uid": ctx.user_id, "oid": org_id},
+            )
+            if not req_result.first():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="No active approved support request for this organization",
+                )
+
+        # Get target org and a facility
+        org_result = await db.execute(select(Organization).where(Organization.id == org_id))
+        target_org = org_result.scalar_one_or_none()
+        if not target_org:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Organization not found",
+            )
+
+        fac_result = await db.execute(
+            select(Facility).where(Facility.org_id == org_id, Facility.is_active == True).limit(1)
+        )
+        target_fac = fac_result.scalar_one_or_none()
+        if not target_fac:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No active facility in target organization",
+            )
+
+        # Create a platform-scoped session token for the target org
+        session_id = uuid4()
+        access_token = create_access_token(
+            user_id=ctx.user_id,
+            session_id=session_id,
+            org_id=org_id,
+            facility_id=target_fac.id,
+            role=ctx.user.platform_role or "platform_support",
+            permissions=["*"],
+            source_channel=ctx.source_channel,
+            phi_allowed=True,
+        )
+        refresh_token = create_refresh_token(
+            user_id=ctx.user_id,
+            session_id=session_id,
+        )
+
+        # Log enter-org to audit ledger
+        db_session = AuthSession(
+            id=session_id,
+            user_id=ctx.user_id,
+            token_hash=None,
+            source_channel=ctx.source_channel,
+            phi_allowed=True,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        )
+        db.add(db_session)
+
+        ledger_entry = LedgerEntry(
+            event_type="platform_enter_org",
+            actor_id=ctx.user_id,
+            actor_role=ctx.role,
+            session_id=session_id,
+            org_id=org_id,
+            facility_id=target_fac.id,
+            source_channel=ctx.source_channel,
+            table_name="core_org.organizations",
+            record_id=org_id,
+            operation="READ",
+            new_values={"action": "enter_org", "target_org_id": str(org_id)},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+
+    return EnterOrgResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.SESSION_IDLE_TIMEOUT_MINUTES * 60,
+        org_id=org_id,
+        facility_id=target_fac.id,
+        role=ctx.user.platform_role or "platform_support",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Security Policy
+# ---------------------------------------------------------------------------
+@router.get("/security-policy/{org_id}", response_model=SecurityPolicyRead)
+async def get_security_policy(
+    org_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Get org security policy (org_admin or platform_super_admin)."""
+    if not (ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"):
+        if str(ctx.org_id) != str(org_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to view this org's security policy",
+            )
+
+    result = await db.execute(select(SecurityPolicy).where(SecurityPolicy.org_id == org_id))
+    policy = result.scalar_one_or_none()
+    if not policy:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Security policy not found for organization",
+        )
+    return policy
+
+
+@router.put("/security-policy/{org_id}", response_model=SecurityPolicyRead)
+async def update_security_policy(
+    org_id: UUID,
+    policy_data: SecurityPolicyUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Update org security policy (org_admin or platform_super_admin)."""
+    if not (ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"):
+        if str(ctx.org_id) != str(org_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to update this org's security policy",
+            )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        result = await db.execute(select(SecurityPolicy).where(SecurityPolicy.org_id == org_id))
+        policy = result.scalar_one_or_none()
+        if not policy:
+            policy = SecurityPolicy(org_id=org_id)
+            db.add(policy)
+            await db.flush()
+
+        update_data = policy_data.model_dump(exclude_unset=True)
+        for field, value in update_data.items():
+            setattr(policy, field, value)
+        policy.updated_at = datetime.now(timezone.utc)
+
+        await db.commit()
+        await db.refresh(policy)
+
+    return policy
+
+
+# ---------------------------------------------------------------------------
+# User management with geo-security (admin endpoints)
+# ---------------------------------------------------------------------------
+@router.get("/users/{org_id}", response_model=List[UserWithGeo])
+async def list_users_with_geo(
+    org_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List users in an org with geo-security fields (org_admin or platform_super_admin)."""
+    if not (ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"):
+        if str(ctx.org_id) != str(org_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to list users for this org",
+            )
+
+    result = await db.execute(select(User).where(User.org_id == org_id).order_by(User.email))
+    users = result.scalars().all()
+
+    user_list = []
+    for u in users:
+        # Get facility assignments
+        fac_result = await db.execute(
+            text("SELECT facility_id FROM core_auth.user_facility_roles WHERE user_id = :uid AND is_active"),
+            {"uid": u.id},
+        )
+        facility_ids = [row[0] for row in fac_result.all()]
+
+        user_list.append(UserWithGeo(
+            id=u.id,
+            email=u.email,
+            full_name=u.full_name,
+            is_active=u.is_active,
+            is_platform_staff=u.is_platform_staff,
+            platform_role=u.platform_role,
+            org_id=u.org_id,
+            facility_ids=facility_ids,
+            geo_policy=UserGeoPolicy(
+                geo_restriction_enabled=u.geo_restriction_enabled,
+                geo_enforcement_mode=u.geo_enforcement_mode,
+                geo_allowed_countries=list(u.geo_allowed_countries or []),
+                geo_allowed_states=list(u.geo_allowed_states or []),
+                geo_allowed_cidrs=list(u.geo_allowed_cidrs or []),
+                geo_allow_private_lan=u.geo_allow_private_lan,
+            ),
+            password_expires_at=u.password_expires_at,
+            force_password_change=u.force_password_change,
+        ))
+    return user_list

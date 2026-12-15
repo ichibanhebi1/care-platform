@@ -24,7 +24,7 @@ from backend.app.core.security import (
     TokenPayload,
 )
 from backend.app.db.session import get_db, apply_audit_context
-from backend.app.models import User, UserFacilityRole
+from backend.app.models import User, UserFacilityRole, SecurityPolicy
 from backend.app.models.core_auth import Session as AuthSession
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.config import settings
@@ -51,6 +51,7 @@ from backend.app.schemas.auth import (
     PasskeyVerifyResponse,
     LockStatusRead,
 )
+from backend.app.schemas.platform import ChangePasswordRequest, UserGeoPolicy
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -111,6 +112,47 @@ def _require_ctx_fields(ctx) -> tuple[str, str, str]:
             detail="facility_id missing from request context",
         )
     return user_id, org_id, facility_id
+
+
+# ---------------------------------------------------------------------------
+# Password policy validation
+# ---------------------------------------------------------------------------
+async def _get_security_policy(db: AsyncSession, org_id: UUID) -> Optional[SecurityPolicy]:
+    result = await db.execute(select(SecurityPolicy).where(SecurityPolicy.org_id == org_id))
+    return result.scalar_one_or_none()
+
+
+def _validate_password_policy(
+    password: str,
+    policy: SecurityPolicy,
+    password_history: list,
+) -> tuple[bool, Optional[str]]:
+    """Validate password against org security policy. Returns (ok, error_detail)."""
+    if len(password) < policy.min_password_length:
+        return False, f"Password must be at least {policy.min_password_length} characters"
+    if policy.require_uppercase and not any(c.isupper() for c in password):
+        return False, "Password must contain at least one uppercase letter"
+    if policy.require_lowercase and not any(c.islower() for c in password):
+        return False, "Password must contain at least one lowercase letter"
+    if policy.require_number and not any(c.isdigit() for c in password):
+        return False, "Password must contain at least one digit"
+    if policy.require_special and not any(c in "!@#$%^&*()_+-=[]{}|;:,.<>?" for c in password):
+        return False, "Password must contain at least one special character"
+
+    # Password history reuse check
+    if policy.password_history_count > 0:
+        for entry in password_history[-policy.password_history_count:]:
+            if isinstance(entry, dict) and entry.get("password_hash"):
+                if verify_password(password, entry["password_hash"]):
+                    return False, "Password cannot be reused within history window"
+
+    return True, None
+
+
+def _compute_password_expiry(policy: SecurityPolicy) -> Optional[datetime]:
+    if policy.password_max_age_days == 0:
+        return None
+    return datetime.now(timezone.utc) + timedelta(days=policy.password_max_age_days)
 
 
 async def _get_primary_facility_for_user(
@@ -445,6 +487,12 @@ async def auth_me(
         )
         facility_ids = [row[0] for row in facilities_result.all()]
 
+        # Password expiry info
+        days_until_expiry = None
+        if user.password_expires_at:
+            delta = user.password_expires_at - datetime.now(timezone.utc)
+            days_until_expiry = max(0, delta.days)
+
         profile = UserProfileRead(
             id=user.id,
             email=user.email,
@@ -458,6 +506,15 @@ async def auth_me(
             facilities=facility_ids,
             active_role=active_role,
             is_locked=is_locked,
+            password_expires_at=user.password_expires_at,
+            days_until_expiry=days_until_expiry,
+            force_password_change=user.force_password_change or False,
+            geo_restriction_enabled=user.geo_restriction_enabled or False,
+            geo_enforcement_mode=user.geo_enforcement_mode or "enforce",
+            geo_allowed_countries=list(user.geo_allowed_countries or []),
+            geo_allowed_states=list(user.geo_allowed_states or []),
+            geo_allowed_cidrs=list(user.geo_allowed_cidrs or []),
+            geo_allow_private_lan=user.geo_allow_private_lan if user.geo_allow_private_lan is not None else True,
         )
 
     return AuthMeResponse(user=profile)
@@ -982,3 +1039,115 @@ async def passkey_verify(
         status_code=status.HTTP_404_NOT_FOUND,
         detail="No passkey registered for this profile",
     )
+
+
+# ---------------------------------------------------------------------------
+# Change Password (with policy enforcement)
+# ---------------------------------------------------------------------------
+@router.post("/change-password", response_model=dict, status_code=status.HTTP_200_OK)
+async def auth_change_password(
+    change: ChangePasswordRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(SHIFT_ROSTER_ROLES),
+):
+    """Change user password with org security policy enforcement.
+
+    Validates against the active organization's security_policies:
+    min_password_length, uppercase/lowercase/number/special flags,
+    and password_history_count reuse check.
+    Updates password_changed_at and computes password_expires_at.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id = UUID(user_id_raw)
+    org_id = UUID(org_id_raw)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Fetch user
+        user_result = await db.execute(select(User).where(User.id == user_id))
+        user = user_result.scalar_one_or_none()
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+            )
+
+        # Verify current password
+        if not verify_password(change.current_password, user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Current password is incorrect",
+            )
+
+        # Get security policy
+        policy = await _get_security_policy(db, org_id)
+        if not policy:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Security policy not found for organization",
+            )
+
+        # Validate new password against policy
+        history = user.password_history or []
+        ok, error = _validate_password_policy(change.new_password, policy, history)
+        if not ok:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=error,
+            )
+
+        # Hash new password
+        new_hash = hash_password(change.new_password)
+
+        # Append to password history
+        new_history = list(history) if isinstance(history, list) else []
+        new_history.append({
+            "password_hash": new_hash,
+            "changed_at": datetime.now(timezone.utc).isoformat(),
+        })
+        # Trim history to policy count
+        if policy.password_history_count > 0:
+            new_history = new_history[-policy.password_history_count:]
+
+        # Update user
+        user.password_hash = new_hash
+        user.password_history = new_history
+        user.password_changed_at = datetime.now(timezone.utc)
+        user.password_expires_at = _compute_password_expiry(policy)
+        user.force_password_change = False
+        user.updated_at = datetime.now(timezone.utc)
+
+        await db.commit()
+
+        # Log to audit ledger
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=user_id,
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=org_id,
+            facility_id=UUID(facility_id_raw),
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_auth.users",
+            record_id=user_id,
+            operation="UPDATE",
+            new_values={"action": "change_password", "password_expires_at": user.password_expires_at.isoformat() if user.password_expires_at else None},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+
+    return {
+        "message": "Password changed successfully",
+        "password_expires_at": user.password_expires_at,
+        "days_until_expiry": (
+            (user.password_expires_at - datetime.now(timezone.utc)).days
+            if user.password_expires_at else None
+        ),
+    }

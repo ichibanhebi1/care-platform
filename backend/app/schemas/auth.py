@@ -63,6 +63,17 @@ class UserProfileRead(BaseModel):
     facilities: List[UUID] = []
     active_role: Optional[str] = None
     is_locked: bool = False
+    # Password expiry
+    password_expires_at: Optional[datetime] = None
+    days_until_expiry: Optional[int] = None
+    force_password_change: bool = False
+    # Geo-security
+    geo_restriction_enabled: bool = False
+    geo_enforcement_mode: str = "enforce"
+    geo_allowed_countries: List[str] = ["US"]
+    geo_allowed_states: List[str] = []
+    geo_allowed_cidrs: List[str] = []
+    geo_allow_private_lan: bool = True
 
 
 class AuthMeResponse(BaseModel):

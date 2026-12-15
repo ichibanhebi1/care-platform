@@ -197,6 +197,11 @@ async def adt_transfer(
         new_bed = None
         if transfer.to_bed_id:
             new_bed = await _get_bed_or_404(db, transfer.to_bed_id, UUID(facility_id_raw))
+            if new_bed.status != "available":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Bed {transfer.to_bed_id} is not available (status: {new_bed.status})",
+                )
             new_bed.status = "occupied"
             new_bed.updated_at = datetime.now(timezone.utc)
             resident.current_bed_id = new_bed.id
