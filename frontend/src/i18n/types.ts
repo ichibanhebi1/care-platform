@@ -588,6 +588,10 @@ export interface TranslationDict {
     tabAuditLedger: string;
     tabStaffRoles: string;
     tabModulesIntegrations: string;
+    tabAiModels: string;
+    aiIntentRoutingTitle: string;
+    aiIntentRoutingSubtitle: string;
+    aiConfidenceFloorLabel: string;
     tabRegulatoryLog: string;
     tabSecurityPolicies: string;
     tabFacilitySettings: string;

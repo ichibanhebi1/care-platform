@@ -317,6 +317,7 @@ export type AdminSubTab =
   | 'audit-ledger'
   | 'staff-roles'
   | 'modules-integrations'
+  | 'ai-models'
   | 'regulatory-log'
   | 'security-policies'
   | 'facility-settings'

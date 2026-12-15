@@ -52,6 +52,7 @@ type PrimaryAdminTab =
   | 'audit-ledger'
   | 'staff-roles'
   | 'modules-integrations'
+  | 'ai-models'
   | 'regulatory-log'
   | 'security-policies'
   | 'facility-settings';
@@ -211,9 +212,19 @@ export const AdminRolesView: React.FC = () => {
 
   // Inner sub-section selectors for Staff & Roles and Facility Settings
   const [staffRolesSub, setStaffRolesSub] = useState<'roles' | 'staff'>('roles');
-  const [facilitySub, setFacilitySub] = useState<'corporate' | 'appearance' | 'byoai'>(
-    'corporate'
-  );
+  const [facilitySub, setFacilitySub] = useState<'corporate' | 'appearance'>('corporate');
+
+  // Lyric Intent-to-Model routing & confidence threshold state
+  const [intentAssignments, setIntentAssignments] = useState<{
+    'vision-ocr': string;
+    'fast-extract': string;
+    'deep-reasoning': string;
+  }>({
+    'vision-ocr': 'prov-local-vllm',
+    'fast-extract': 'prov-local-vllm',
+    'deep-reasoning': 'prov-gemini-vertex',
+  });
+  const [confidenceThreshold, setConfidenceThreshold] = useState<number>(92);
 
   const visibleTabs = useMemo(() => {
     const canAuditOrModules = [
@@ -246,6 +257,11 @@ export const AdminRolesView: React.FC = () => {
         label: t.adminHub.tabModulesIntegrations,
         icon: Layers,
       });
+      list.push({
+        id: 'ai-models',
+        label: t.adminHub.tabAiModels,
+        icon: Cpu,
+      });
       list.push({ id: 'regulatory-log', label: t.adminHub.tabRegulatoryLog, icon: Scale });
     }
     if (canFacilityOrSec) {
@@ -270,10 +286,11 @@ export const AdminRolesView: React.FC = () => {
       mapped = 'staff-roles';
     } else if (adminActiveTab === 'modules' || adminActiveTab === 'modules-integrations') {
       mapped = 'modules-integrations';
+    } else if (adminActiveTab === 'byoai' || adminActiveTab === 'ai-models') {
+      mapped = 'ai-models';
     } else if (
       adminActiveTab === 'corporate' ||
       adminActiveTab === 'appearance' ||
-      adminActiveTab === 'byoai' ||
       adminActiveTab === 'facility-settings'
     ) {
       mapped = 'facility-settings';
@@ -295,11 +312,7 @@ export const AdminRolesView: React.FC = () => {
   useEffect(() => {
     if (adminActiveTab === 'roles' || adminActiveTab === 'staff') {
       setStaffRolesSub(adminActiveTab);
-    } else if (
-      adminActiveTab === 'corporate' ||
-      adminActiveTab === 'appearance' ||
-      adminActiveTab === 'byoai'
-    ) {
+    } else if (adminActiveTab === 'corporate' || adminActiveTab === 'appearance') {
       setFacilitySub(adminActiveTab);
     }
   }, [adminActiveTab]);
@@ -307,7 +320,7 @@ export const AdminRolesView: React.FC = () => {
   useEffect(() => {
     if (
       activePrimaryTab !== adminActiveTab &&
-      !['roles', 'staff', 'modules', 'corporate', 'appearance', 'byoai'].includes(adminActiveTab)
+      !['roles', 'staff', 'modules', 'byoai', 'corporate', 'appearance'].includes(adminActiveTab)
     ) {
       setAdminActiveTab(activePrimaryTab);
     }
@@ -1182,7 +1195,6 @@ export const AdminRolesView: React.FC = () => {
             [
               { id: 'corporate', label: 'Corporate & State Setup', icon: Building2 },
               { id: 'appearance', label: 'AI Theme Studio', icon: Palette },
-              { id: 'byoai', label: 'BYOAI & Privacy Airlock', icon: Cpu },
             ] as const
           ).map((sub) => {
             const Icon = sub.icon;
@@ -1431,10 +1443,108 @@ export const AdminRolesView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 6: BYOAI Providers & HIPAA/SOX Privacy Airlock */}
-      {activePrimaryTab === 'facility-settings' && facilitySub === 'byoai' && (
+      {/* SUB-TAB: AI & Lyric Models (BYOAI Providers, Intent Routing, Confidence Floor & Privacy Airlock) */}
+      {activePrimaryTab === 'ai-models' && (
         <div className="space-y-5">
-          {/* Provider Matrix */}
+          {/* Lyric Intent-to-Model Assignment & HITL Confidence Floor */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  {t.adminHub.aiIntentRoutingTitle}
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {t.adminHub.aiIntentRoutingSubtitle}
+                </p>
+              </div>
+              <span
+                style={{
+                  backgroundColor: 'var(--accent-primary-soft)',
+                  color: 'var(--accent-primary)',
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 font-mono text-[10.5px] font-semibold tabular-nums"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {t.adminHub.aiConfidenceFloorLabel}: {confidenceThreshold}%
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {(
+                [
+                  {
+                    intent: 'vision-ocr' as const,
+                    label: 'vision-ocr',
+                    desc: 'Blister-pack photos & handwritten orders',
+                  },
+                  {
+                    intent: 'fast-extract' as const,
+                    label: 'fast-extract',
+                    desc: 'Structured HL7 / FHIR / NCPDP parsing',
+                  },
+                  {
+                    intent: 'deep-reasoning' as const,
+                    label: 'deep-reasoning',
+                    desc: 'Complex hybrid order & care-plan synthesis',
+                  },
+                ] as const
+              ).map((item) => (
+                <div
+                  key={item.intent}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3.5 space-y-2"
+                >
+                  <div className="font-mono text-xs font-semibold text-[var(--accent-primary)]">
+                    {item.label}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)]">{item.desc}</p>
+                  <select
+                    value={intentAssignments[item.intent]}
+                    onChange={(e) =>
+                      setIntentAssignments((prev) => ({
+                        ...prev,
+                        [item.intent]: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  >
+                    {byoaiProviders
+                      .filter((p) => p.enabled)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.vendor} · {p.model}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 px-4 py-3">
+              <div className="min-w-[220px] flex-1">
+                <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-primary)]">
+                  <span>{t.adminHub.aiConfidenceFloorLabel}</span>
+                  <span className="font-mono text-[var(--accent-warm)] tabular-nums">
+                    ≥ {confidenceThreshold}% auto-stage · &lt; {confidenceThreshold}% manual flag
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={75}
+                  max={99}
+                  value={confidenceThreshold}
+                  onChange={(e) => setConfidenceThreshold(Number(e.target.value))}
+                  className="mt-2 w-full accent-[var(--accent-primary)] cursor-pointer"
+                />
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)] max-w-xs">
+                All extracted clinical payloads still land in{' '}
+                <code className="font-mono text-[var(--text-primary)]">core_ai.staging_queue</code>{' '}
+                for licensed clinician sign-off (RN/LPN/NP/PA/MD/DO/RPh).
+              </div>
+            </div>
+          </section>
+
+          {/* Provider Matrix (Local Ollama / vLLM & Cloud Providers) */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1443,7 +1553,8 @@ export const AdminRolesView: React.FC = () => {
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
                   Route Lyric intents (`vision-ocr`, `fast-extract`, `deep-reasoning`) through
-                  air-gapped local GPUs, BAA private clouds, or strict pre-flight scrubbed APIs.
+                  air-gapped local GPUs (Ollama / vLLM), BAA private clouds, or strict pre-flight
+                  scrubbed APIs.
                 </p>
               </div>
               <span
@@ -1471,7 +1582,7 @@ export const AdminRolesView: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                             {prov.vendor}
@@ -1485,11 +1596,33 @@ export const AdminRolesView: React.FC = () => {
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
-                          {prov.model}
-                        </div>
-                        <div className="font-mono text-[10px] text-[var(--text-muted)] truncate">
-                          {prov.endpoint}
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          <div>
+                            <label className="block text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                              Model ID
+                            </label>
+                            <input
+                              type="text"
+                              value={prov.model}
+                              onChange={(e) =>
+                                updateByoaiProvider(prov.id, { model: e.target.value })
+                              }
+                              className="mt-0.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                              OpenAI-Compatible Endpoint URL
+                            </label>
+                            <input
+                              type="text"
+                              value={prov.endpoint}
+                              onChange={(e) =>
+                                updateByoaiProvider(prov.id, { endpoint: e.target.value })
+                              }
+                              className="mt-0.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-[10.5px] text-[var(--text-primary)]"
+                            />
+                          </div>
                         </div>
                       </div>
 
