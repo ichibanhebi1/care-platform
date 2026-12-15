@@ -11,6 +11,7 @@ import { LiveAuthProvider, useLiveAuth } from './features/auth/LiveAuthContext';
 import { LiveAuthSignInModal } from './features/auth/LiveAuthSignInCard';
 import { ShiftLockOverlay } from './features/auth/ShiftLockOverlay';
 import { CensusWorkspace } from './features/census/CensusWorkspace';
+import { PlatformConsoleView } from './features/platform/PlatformConsoleView';
 import { AdminRolesView } from './views/AdminRolesView';
 import { EhrWorkspace } from './views/EhrWorkspace';
 import {
@@ -100,6 +101,8 @@ const SymphonyShell: React.FC = () => {
       case 'admin':
       case 'audit':
         return <AdminRolesView />;
+      case 'platform':
+        return <PlatformConsoleView />;
       default:
         return <TodayView />;
     }

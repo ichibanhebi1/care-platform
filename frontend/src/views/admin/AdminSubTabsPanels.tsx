@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  Building2,
+  Check,
   CheckCircle2,
   Clock,
   Fingerprint,
@@ -10,20 +10,40 @@ import {
   Lock,
   Palette,
   Radar,
+  RefreshCw,
   RotateCcw,
   Save,
   Scale,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  Timer,
   Wand2,
+  X,
 } from 'lucide-react';
-import { SymphonyApiError } from '../../api';
+import {
+  authChangePassword,
+  fetchSecurityPolicy,
+  fetchSupportAccessRequests,
+  formatFriendlyApiError,
+  reviewSupportAccessRequest,
+  SymphonyApiError,
+  updateSecurityPolicy,
+  type SecurityPolicyRead,
+  type SupportAccessRequestRead,
+} from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../../data/themes';
 import { useLiveAuth } from '../../features/auth/LiveAuthContext';
 import { LOCALE_LIST } from '../../i18n';
+
+function formatCountdown(expiresIso: string, nowMs: number): string {
+  const diffSec = Math.max(0, Math.floor((new Date(expiresIso).getTime() - nowMs) / 1000));
+  if (diffSec === 0) return 'Expired';
+  const h = Math.floor(diffSec / 3600);
+  const m = Math.floor((diffSec % 3600) / 60);
+  const s = diffSec % 60;
+  return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+}
 
 export const UserSettingsTab: React.FC = () => {
   const {
@@ -39,22 +59,99 @@ export const UserSettingsTab: React.FC = () => {
     setUse24hClock,
     activeStaff,
     activeRole,
+    getApiClientContext,
     pushToast,
     t,
   } = useSymphony();
-  const { profile, isLiveAuthenticated, requestPasskey } = useLiveAuth();
+  const { profile, orgId, accessToken, isLiveAuthenticated, requestPasskey, refreshMe } =
+    useLiveAuth();
 
   const [aiPrompt, setAiPrompt] = useState('');
   const [composedTheme, setComposedTheme] = useState<SymphonyTheme | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newShiftPin, setNewShiftPin] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [orgPolicy, setOrgPolicy] = useState<SecurityPolicyRead | null>(null);
   const [passkeyCheckStatus, setPasskeyCheckStatus] = useState<string | null>(null);
   const [checkingPasskey, setCheckingPasskey] = useState(false);
 
-  const handlePasswordResetPreview = (e: React.FormEvent) => {
+  useEffect(() => {
+    let cancelled = false;
+    void fetchSecurityPolicy(orgId ?? profile?.org_id, getApiClientContext())
+      .then((res) => {
+        if (!cancelled) setOrgPolicy(res.data);
+      })
+      .catch(() => {
+        // leave null
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId, profile?.org_id, getApiClientContext]);
+
+  const checklistItems = orgPolicy
+    ? [
+        {
+          id: 'len',
+          label: `${t.platformHud.pwMinLengthLabel}: ${orgPolicy.min_password_length}+`,
+          met: newPassword.length >= orgPolicy.min_password_length,
+        },
+        ...(orgPolicy.require_uppercase
+          ? [{ id: 'upper', label: t.platformHud.pwRequireUpper, met: /[A-Z]/.test(newPassword) }]
+          : []),
+        ...(orgPolicy.require_lowercase
+          ? [{ id: 'lower', label: t.platformHud.pwRequireLower, met: /[a-z]/.test(newPassword) }]
+          : []),
+        ...(orgPolicy.require_number
+          ? [{ id: 'num', label: t.platformHud.pwRequireNumber, met: /\d/.test(newPassword) }]
+          : []),
+        ...(orgPolicy.require_special
+          ? [
+              {
+                id: 'spec',
+                label: t.platformHud.pwRequireSpecial,
+                met: /[^A-Za-z0-9]/.test(newPassword),
+              },
+            ]
+          : []),
+      ]
+    : [];
+
+  const handlePasswordResetPreview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPassword.trim() && !newShiftPin.trim()) return;
+    setPasswordError(null);
+
+    if (newPassword.trim() && isLiveAuthenticated && accessToken) {
+      if (!currentPassword.trim()) {
+        setPasswordError(t.platformHud.enterCurrentPasswordError);
+        return;
+      }
+      setChangingPassword(true);
+      try {
+        const res = await authChangePassword(
+          { current_password: currentPassword, new_password: newPassword },
+          { authToken: accessToken }
+        );
+        await refreshMe();
+        pushToast({
+          title: t.adminHub.credentialsUpdatedToast,
+          detail: res.message,
+          tone: 'matcha',
+        });
+        setCurrentPassword('');
+        setNewPassword('');
+        setNewShiftPin('');
+      } catch (err) {
+        setPasswordError(formatFriendlyApiError(err, 'Unable to update password.'));
+      } finally {
+        setChangingPassword(false);
+      }
+      return;
+    }
+
     pushToast({
       title: t.adminHub.credentialsUpdatedToast,
       detail: newShiftPin.trim()
@@ -286,7 +383,7 @@ export const UserSettingsTab: React.FC = () => {
       <div className="lg:col-span-5 space-y-5">
         {/* Password & Shift PIN Reset Card */}
         <form
-          onSubmit={handlePasswordResetPreview}
+          onSubmit={(e) => void handlePasswordResetPreview(e)}
           className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3.5"
         >
           <div className="flex items-center gap-2">
@@ -301,17 +398,38 @@ export const UserSettingsTab: React.FC = () => {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[11px] text-[var(--text-secondary)] flex items-center justify-between">
-            <span>
-              Principal:{' '}
-              <strong className="text-[var(--text-primary)]">
-                {profile?.email ?? activeStaff.email}
-              </strong>
-            </span>
-            <span className="font-mono text-[10px] text-[var(--accent-primary)]">
-              {profile?.active_role ?? activeRole.shortCode}
-            </span>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[11px] text-[var(--text-secondary)] space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate">
+                Principal:{' '}
+                <strong className="text-[var(--text-primary)]">
+                  {profile?.email ?? activeStaff.email}
+                </strong>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--accent-primary)]">
+                {profile?.active_role ?? activeRole.shortCode}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[10.5px]">
+              <span>{t.platformHud.passwordExpiryStatusLabel}</span>
+              <span className="font-mono text-[var(--text-primary)] tabular-nums">
+                {profile?.password_expires_at
+                  ? `${new Date(profile.password_expires_at).toLocaleDateString()} (${
+                      profile.days_until_expiry ?? 0
+                    }d)`
+                  : orgPolicy && orgPolicy.password_max_age_days === 0
+                    ? t.platformHud.nistNoExpiryBadge
+                    : t.platformHud.noExpiryScheduled}
+              </span>
+            </div>
           </div>
+
+          {passwordError && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-200">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <span>{passwordError}</span>
+            </div>
+          )}
 
           <div className="space-y-2.5">
             <div>
@@ -334,10 +452,42 @@ export const UserSettingsTab: React.FC = () => {
                 type="password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Min 12 chars · Mixed case & symbol"
+                placeholder={`Min ${orgPolicy?.min_password_length ?? 10} chars · Mixed case & symbol`}
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
               />
             </div>
+
+            {/* Live Org Password Requirements Checklist */}
+            {checklistItems.length > 0 && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 p-3 space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  {t.platformHud.passwordRequirementsTitle}
+                </div>
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                  {checklistItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`flex items-center gap-1.5 text-[11px] ${
+                        item.met ? 'text-emerald-300' : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      <CheckCircle2
+                        className={`h-3 w-3 shrink-0 ${
+                          item.met ? 'text-emerald-400' : 'text-slate-600'
+                        }`}
+                      />
+                      <span>{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+                {orgPolicy && orgPolicy.password_history_count > 0 && (
+                  <div className="pt-1 text-[10.5px] text-[var(--text-muted)]">
+                    {t.platformHud.pwHistoryLabel}: {orgPolicy.password_history_count}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
                 {t.adminHub.newShiftPinLabel}
@@ -356,11 +506,11 @@ export const UserSettingsTab: React.FC = () => {
 
           <button
             type="submit"
-            disabled={!newPassword.trim() && !newShiftPin.trim()}
+            disabled={changingPassword || (!newPassword.trim() && !newShiftPin.trim())}
             style={{ backgroundColor: 'var(--accent-primary)' }}
             className="w-full rounded-xl px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-45 cursor-pointer"
           >
-            {t.adminHub.updateCredentialsBtn}
+            {changingPassword ? t.common.loading : t.adminHub.updateCredentialsBtn}
           </button>
         </form>
 
@@ -516,43 +666,121 @@ export const RegulatoryLogPlaceholderTab: React.FC = () => {
 };
 
 export const SecurityPoliciesPreviewTab: React.FC = () => {
-  const { activeCommunity, t } = useSymphony();
+  const { activeProperty, activeCommunity, getApiClientContext, pushToast, t } = useSymphony();
+  const { orgId, profile } = useLiveAuth();
 
-  const policyCards = [
-    {
-      icon: KeyRound,
-      title: t.adminHub.policyPasswordTitle,
-      status: 'Argon2id · 12+ Chars',
-      desc: 'Minimum 12-character passphrase complexity, Argon2id hashing, breach-list screening, and 6-digit Shift PIN rotation cadence.',
-    },
-    {
-      icon: Fingerprint,
-      title: t.adminHub.policyMfaTitle,
-      status: 'REQUIRE_WEBAUTHN_MFA',
-      desc: 'Phishing-resistant FIDO2/Passkey enforcement for privileged roles (DON, RPh, Facility/Org/Super Admin) and controlled-substance witnesses.',
-    },
-    {
-      icon: Building2,
-      title: t.adminHub.policySsoTitle,
-      status: 'OIDC / SAML 2.0',
-      desc: 'Enterprise Identity Provider federation (Microsoft Entra ID, Okta, Google Workspace) with SCIM role mapping and JIT deactivation.',
-    },
-    {
-      icon: ShieldAlert,
-      title: t.adminHub.policyGeofenceTitle,
-      status: 'CIDR + Campus Fence',
-      desc: 'Facility static IP allowlisting and med-cart campus geofencing so PHI endpoints reject off-site or unrecognized network requests.',
-    },
-    {
-      icon: Timer,
-      title: t.adminHub.policyIdleLockTitle,
-      status: '5m Idle · Ctrl+L',
-      desc: 'Automatic med-cart terminal lock after configured inactivity window, preserving chart context behind the Argon2id PIN lock screen.',
-    },
-  ];
+  const targetOrgId = orgId ?? profile?.org_id ?? null;
+
+  const [policy, setPolicy] = useState<SecurityPolicyRead | null>(null);
+  const [policySource, setPolicySource] = useState<'live' | 'fallback'>('fallback');
+  const [loadingPolicy, setLoadingPolicy] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+
+  // Incoming SOX Support Access Requests
+  const [soxRequests, setSoxRequests] = useState<SupportAccessRequestRead[]>([]);
+  const [loadingSox, setLoadingSox] = useState(false);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [soxError, setSoxError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const loadData = useCallback(async () => {
+    setLoadingPolicy(true);
+    setLoadingSox(true);
+    setPolicyError(null);
+    setSoxError(null);
+    const ctx = getApiClientContext();
+    try {
+      const [polRes, reqRes] = await Promise.all([
+        fetchSecurityPolicy(targetOrgId, ctx),
+        fetchSupportAccessRequests(ctx),
+      ]);
+      setPolicy(polRes.data);
+      setPolicySource(polRes.source);
+      setSoxRequests(reqRes.data);
+    } catch (err) {
+      setPolicyError(formatFriendlyApiError(err, 'Unable to load security policy.'));
+    } finally {
+      setLoadingPolicy(false);
+      setLoadingSox(false);
+    }
+  }, [getApiClientContext, targetOrgId]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const handleSavePolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!policy) return;
+    setSavingPolicy(true);
+    setPolicyError(null);
+    try {
+      const res = await updateSecurityPolicy(
+        targetOrgId,
+        {
+          min_password_length: policy.min_password_length,
+          require_uppercase: policy.require_uppercase,
+          require_lowercase: policy.require_lowercase,
+          require_number: policy.require_number,
+          require_special: policy.require_special,
+          password_max_age_days: policy.password_max_age_days,
+          password_history_count: policy.password_history_count,
+          session_idle_timeout_minutes: policy.session_idle_timeout_minutes,
+          mfa_required: policy.mfa_required,
+        },
+        getApiClientContext()
+      );
+      setPolicy(res.data);
+      setPolicySource(res.source);
+      pushToast({
+        title: t.platformHud.securityPolicySavedToast,
+        detail:
+          res.data.password_max_age_days === 0
+            ? t.platformHud.nistNoExpiryBadge
+            : `${res.data.min_password_length}+ chars · ${res.data.password_max_age_days}d expiry`,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      setPolicyError(formatFriendlyApiError(err, 'Unable to save security policy.'));
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleReviewSox = async (reqId: string, decision: 'approved' | 'denied') => {
+    setReviewingId(reqId);
+    setSoxError(null);
+    try {
+      const res = await reviewSupportAccessRequest(
+        reqId,
+        { status: decision },
+        getApiClientContext()
+      );
+      setSoxRequests((prev) => prev.map((r) => (r.id === reqId ? res.data : r)));
+      pushToast({
+        title:
+          decision === 'approved'
+            ? t.platformHud.soxApprovedToast
+            : t.platformHud.soxDeniedToast,
+        detail: res.data.platform_user_email,
+        tone: decision === 'approved' ? 'matcha' : 'amber',
+      });
+    } catch (err) {
+      setSoxError(formatFriendlyApiError(err, 'Unable to review support access request.'));
+    } finally {
+      setReviewingId(null);
+    }
+  };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5">
         <div className="flex items-start gap-3">
           <div
@@ -567,7 +795,7 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
           <div>
             <div className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-success)]">
               <Lock className="h-3 w-3" />
-              Step 10 Readiness · {activeCommunity.name}
+              core_org.security_policies · {activeProperty?.name ?? activeCommunity.name}
             </div>
             <h2 className="mt-1 font-serif text-2xl text-[var(--text-primary)]">
               {t.adminHub.securityPoliciesTitle}
@@ -577,42 +805,261 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
             </p>
           </div>
         </div>
-        <span
-          style={{
-            backgroundColor: 'var(--accent-primary-soft)',
-            color: 'var(--accent-primary)',
-          }}
-          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-3 py-1 font-mono text-[10.5px] font-semibold"
-        >
-          <Clock className="h-3 w-3" />
-          Step 10 · Policy Engine Preview
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] text-slate-300">
+            {policySource === 'live' ? 'LIVE API' : 'PREVIEW'}
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            disabled={loadingPolicy || loadingSox}
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            aria-label={t.common.refresh}
+          >
+            <RefreshCw className={`h-4 w-4 ${loadingPolicy ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-        {policyCards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <div
-              key={card.title}
-              className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-                  <Icon className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
-                  {card.title}
-                </div>
-                <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent-warm)]">
-                  {card.status}
-                </span>
-              </div>
-              <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
-                {card.desc}
+      {/* Section 1: Live Configurable Password Expiration & Complexity Policy */}
+      <form
+        onSubmit={(e) => void handleSavePolicy(e)}
+        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-[var(--accent-primary)]" />
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                {t.adminHub.policyPasswordTitle}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {t.platformHud.passwordPolicySubtitle}
               </p>
             </div>
-          );
-        })}
-      </div>
+          </div>
+          <button
+            type="submit"
+            disabled={savingPolicy || !policy}
+            style={{ backgroundColor: 'var(--accent-primary)' }}
+            className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingPolicy ? t.common.loading : t.platformHud.saveSecurityPolicyBtn}
+          </button>
+        </div>
+
+        {policyError && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{policyError}</span>
+          </div>
+        )}
+
+        {policy && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  {t.platformHud.pwMinLengthLabel}
+                </label>
+                <input
+                  type="number"
+                  min={8}
+                  max={64}
+                  value={policy.min_password_length}
+                  onChange={(e) =>
+                    setPolicy({ ...policy, min_password_length: Math.max(8, Number(e.target.value) || 8) })
+                  }
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  {t.platformHud.pwExpiryDaysLabel}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={policy.password_max_age_days}
+                  onChange={(e) =>
+                    setPolicy({ ...policy, password_max_age_days: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] tabular-nums"
+                />
+                <div className="mt-1 text-[10.5px] text-[var(--text-muted)]">
+                  {policy.password_max_age_days === 0
+                    ? t.platformHud.nistNoExpiryBadge
+                    : t.platformHud.pwExpiryZeroHint}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  {t.platformHud.pwHistoryLabel}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={24}
+                  value={policy.password_history_count}
+                  onChange={(e) =>
+                    setPolicy({ ...policy, password_history_count: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  {t.adminHub.policyIdleLockTitle} (min)
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={120}
+                  value={policy.session_idle_timeout_minutes}
+                  onChange={(e) =>
+                    setPolicy({
+                      ...policy,
+                      session_idle_timeout_minutes: Math.max(5, Number(e.target.value) || 15),
+                    })
+                  }
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+              {(
+                [
+                  { key: 'require_uppercase', label: t.platformHud.pwRequireUpper },
+                  { key: 'require_lowercase', label: t.platformHud.pwRequireLower },
+                  { key: 'require_number', label: t.platformHud.pwRequireNumber },
+                  { key: 'require_special', label: t.platformHud.pwRequireSpecial },
+                  { key: 'mfa_required', label: t.adminHub.policyMfaTitle },
+                ] as const
+              ).map(({ key, label }) => (
+                <label
+                  key={key}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-3.5 py-2.5 text-xs text-[var(--text-primary)] cursor-pointer"
+                >
+                  <span className="font-medium">{label}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(policy[key])}
+                    onChange={(e) => setPolicy({ ...policy, [key]: e.target.checked })}
+                    className="h-4 w-4 accent-[var(--accent-primary)]"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+      </form>
+
+      {/* Section 2: Incoming SOX Support Access Requests */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 text-[var(--accent-warm)]" />
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                {t.platformHud.soxRequestsTitle}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {t.platformHud.soxRequestsSubtitle}
+              </p>
+            </div>
+          </div>
+          <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)] tabular-nums">
+            {soxRequests.length}
+          </span>
+        </div>
+
+        {soxError && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{soxError}</span>
+          </div>
+        )}
+
+        {soxRequests.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-[var(--text-muted)]">
+            {t.platformHud.soxRequestsEmpty}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {soxRequests.map((req) => {
+              const isPending = req.status === 'pending';
+              const isApproved = req.status === 'approved';
+              const countdown = formatCountdown(req.expires_at, nowMs);
+
+              return (
+                <div
+                  key={req.id}
+                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[var(--bg-subtle)]/60 p-4"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                        {req.platform_user_email}
+                      </span>
+                      <span className="text-xs text-[var(--text-muted)]">→ {req.target_org_name}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                          isPending
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : isApproved
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : 'bg-rose-500/15 text-rose-300'
+                        }`}
+                      >
+                        {req.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)]">{req.reason}</p>
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                      <span>{req.duration_hours}h requested</span>
+                      {isApproved && (
+                        <span className="inline-flex items-center gap-1 text-emerald-300">
+                          <Clock className="h-3 w-3" />
+                          {t.platformHud.soxTimeRemaining}: {countdown}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {isPending && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={reviewingId === req.id}
+                        onClick={() => void handleReviewSox(req.id, 'approved')}
+                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {t.platformHud.approveBtn}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reviewingId === req.id}
+                        onClick={() => void handleReviewSox(req.id, 'denied')}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        {t.platformHud.denyBtn}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 };

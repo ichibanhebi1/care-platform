@@ -6,8 +6,10 @@ import {
   Eye,
   FileCheck2,
   Fingerprint,
+  Globe2,
   Layers,
   Lock,
+  MapPin,
   Palette,
   Plus,
   RotateCcw,
@@ -21,7 +23,14 @@ import {
   UserPlus,
   Users,
   Wand2,
+  X,
 } from 'lucide-react';
+import {
+  fetchOrgUsersWithGeo,
+  formatFriendlyApiError,
+  updateOrgUserGeoAndFacilities,
+  type UserGeoPolicy,
+} from '../api';
 import { useSymphony } from '../context/SymphonyContext';
 import {
   runPrivacyAirlockPreview,
@@ -192,6 +201,9 @@ export const AdminRolesView: React.FC = () => {
     adminActiveTab,
     setAdminActiveTab,
     activeCommunity,
+    assignedProperties,
+    getApiClientContext,
+    pushToast,
     themes,
     activeTheme,
     previewTheme,
@@ -203,11 +215,14 @@ export const AdminRolesView: React.FC = () => {
     setPrimaryByoaiProvider,
     t,
   } = useSymphony();
-  const { profile: liveProfile } = useLiveAuth();
+  const { profile: liveProfile, orgId: liveOrgId, isPlatformSuperAdmin } = useLiveAuth();
 
   const canonicalRole = useMemo(
-    () => resolveCanonicalAdminRole(liveProfile?.active_role, activeRole),
-    [liveProfile?.active_role, activeRole]
+    () =>
+      isPlatformSuperAdmin
+        ? 'platform_super_admin'
+        : resolveCanonicalAdminRole(liveProfile?.active_role, activeRole),
+    [isPlatformSuperAdmin, liveProfile?.active_role, activeRole]
   );
 
   // Inner sub-section selectors for Staff & Roles and Facility Settings
@@ -233,11 +248,21 @@ export const AdminRolesView: React.FC = () => {
       'facility_admin',
       'org_admin',
       'super_admin',
+      'platform_super_admin',
     ].includes(canonicalRole);
-    const canStaffRoles = ['director_nursing', 'facility_admin', 'org_admin', 'super_admin'].includes(
-      canonicalRole
-    );
-    const canFacilityOrSec = ['facility_admin', 'org_admin', 'super_admin'].includes(canonicalRole);
+    const canStaffRoles = [
+      'director_nursing',
+      'facility_admin',
+      'org_admin',
+      'super_admin',
+      'platform_super_admin',
+    ].includes(canonicalRole);
+    const canFacilityOrSec = [
+      'facility_admin',
+      'org_admin',
+      'super_admin',
+      'platform_super_admin',
+    ].includes(canonicalRole);
 
     const list: Array<{
       id: PrimaryAdminTab;
@@ -341,6 +366,134 @@ export const AdminRolesView: React.FC = () => {
   const [newDepartment, setNewDepartment] = useState<StaffDepartment>('clinical');
   const [newFloorScopeId, setNewFloorScopeId] = useState<string>('all');
   const [newPasskey, setNewPasskey] = useState(true);
+  const [newAssignedPropertyIds, setNewAssignedPropertyIds] = useState<string[]>([]);
+  const [newGeoEnabled, setNewGeoEnabled] = useState(false);
+  const [newGeoMode, setNewGeoMode] = useState<'enforce' | 'audit_only'>('enforce');
+  const [newGeoCountries, setNewGeoCountries] = useState('US');
+  const [newGeoStates, setNewGeoStates] = useState('');
+  const [newGeoCidrs, setNewGeoCidrs] = useState('');
+  const [newGeoAllowLan, setNewGeoAllowLan] = useState(true);
+
+  // Per-user Geo-Security & Property Assignment state (keyed by email / userId)
+  const [userSecurityMap, setUserSecurityMap] = useState<
+    Record<string, { id: string; facility_ids: string[]; geo_policy: UserGeoPolicy }>
+  >({});
+  const [editingStaffKey, setEditingStaffKey] = useState<string | null>(null);
+  const [editFacilityIds, setEditFacilityIds] = useState<string[]>([]);
+  const [editGeo, setEditGeo] = useState<UserGeoPolicy>({
+    geo_restriction_enabled: false,
+    geo_enforcement_mode: 'enforce',
+    geo_allowed_countries: ['US'],
+    geo_allowed_states: [],
+    geo_allowed_cidrs: [],
+    geo_allow_private_lan: true,
+  });
+  const [editCountriesText, setEditCountriesText] = useState('US');
+  const [editStatesText, setEditStatesText] = useState('');
+  const [editCidrsText, setEditCidrsText] = useState('');
+  const [savingUserGeo, setSavingUserGeo] = useState(false);
+
+  useEffect(() => {
+    if (activePrimaryTab !== 'staff-roles') return;
+    let cancelled = false;
+    void fetchOrgUsersWithGeo(liveOrgId ?? liveProfile?.org_id, getApiClientContext())
+      .then((res) => {
+        if (cancelled) return;
+        const map: Record<string, { id: string; facility_ids: string[]; geo_policy: UserGeoPolicy }> = {};
+        for (const u of res.data) {
+          map[u.email.toLowerCase()] = {
+            id: u.id,
+            facility_ids: u.facility_ids,
+            geo_policy: u.geo_policy,
+          };
+          map[u.id] = {
+            id: u.id,
+            facility_ids: u.facility_ids,
+            geo_policy: u.geo_policy,
+          };
+        }
+        setUserSecurityMap((prev) => ({ ...prev, ...map }));
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePrimaryTab, liveOrgId, liveProfile?.org_id, getApiClientContext]);
+
+  const parseCsvTokens = (raw: string, upper = false): string[] =>
+    raw
+      .split(',')
+      .map((s) => (upper ? s.trim().toUpperCase() : s.trim()))
+      .filter(Boolean);
+
+  const openGeoEditorForStaff = (staffKey: string, staffEmail: string, currentFacilityIds: string[], currentGeo?: UserGeoPolicy) => {
+    const existing =
+      userSecurityMap[staffKey] ??
+      userSecurityMap[staffEmail.toLowerCase()];
+    const facIds = existing?.facility_ids ?? currentFacilityIds;
+    const geo: UserGeoPolicy = existing?.geo_policy ??
+      currentGeo ?? {
+        geo_restriction_enabled: false,
+        geo_enforcement_mode: 'enforce',
+        geo_allowed_countries: ['US'],
+        geo_allowed_states: [],
+        geo_allowed_cidrs: [],
+        geo_allow_private_lan: true,
+      };
+    setEditingStaffKey(staffKey);
+    setEditFacilityIds(facIds);
+    setEditGeo(geo);
+    setEditCountriesText(geo.geo_allowed_countries.join(', ') || 'US');
+    setEditStatesText(geo.geo_allowed_states.join(', '));
+    setEditCidrsText(geo.geo_allowed_cidrs.join(', '));
+  };
+
+  const handleSaveUserGeo = async (staffId: string, staffEmail: string) => {
+    setSavingUserGeo(true);
+    const nextGeo: UserGeoPolicy = {
+      ...editGeo,
+      geo_allowed_countries: parseCsvTokens(editCountriesText, true),
+      geo_allowed_states: parseCsvTokens(editStatesText, true),
+      geo_allowed_cidrs: parseCsvTokens(editCidrsText, false),
+    };
+    const backendUserId = userSecurityMap[staffEmail.toLowerCase()]?.id ?? staffId;
+    try {
+      await updateOrgUserGeoAndFacilities(
+        backendUserId,
+        { facility_ids: editFacilityIds, geo_policy: nextGeo },
+        getApiClientContext()
+      );
+      setUserSecurityMap((prev) => ({
+        ...prev,
+        [staffId]: { id: backendUserId, facility_ids: editFacilityIds, geo_policy: nextGeo },
+        [staffEmail.toLowerCase()]: {
+          id: backendUserId,
+          facility_ids: editFacilityIds,
+          geo_policy: nextGeo,
+        },
+      }));
+      pushToast({
+        title: t.platformHud.userGeoSavedToast,
+        detail: `${staffEmail} · ${
+          nextGeo.geo_restriction_enabled
+            ? `${t.platformHud.geoBadgePrefix}: ${nextGeo.geo_enforcement_mode}`
+            : 'Geo-restriction off'
+        }`,
+        tone: 'matcha',
+      });
+      setEditingStaffKey(null);
+    } catch (err) {
+      pushToast({
+        title: 'Unable to update user geo-security',
+        detail: formatFriendlyApiError(err, 'Save failed.'),
+        tone: 'coral',
+      });
+    } finally {
+      setSavingUserGeo(false);
+    }
+  };
 
   // AI Theme Studio state
   const [themePrompt, setThemePrompt] = useState(THEME_PROMPT_SUGGESTIONS[0]);
@@ -465,6 +618,14 @@ export const AdminRolesView: React.FC = () => {
       .slice(0, 2)
       .map((s) => s[0]?.toUpperCase() ?? '')
       .join('');
+    const createdGeoPolicy: UserGeoPolicy = {
+      geo_restriction_enabled: newGeoEnabled,
+      geo_enforcement_mode: newGeoMode,
+      geo_allowed_countries: parseCsvTokens(newGeoCountries, true),
+      geo_allowed_states: parseCsvTokens(newGeoStates, true),
+      geo_allowed_cidrs: parseCsvTokens(newGeoCidrs, false),
+      geo_allow_private_lan: newGeoAllowLan,
+    };
     createStaffAccount({
       name: newName.trim(),
       email: newEmail.trim(),
@@ -472,6 +633,8 @@ export const AdminRolesView: React.FC = () => {
       roleId: newRoleId,
       department: newDepartment,
       assignedCommunityId: activeCommunity.id,
+      assignedFacilityIds: newAssignedPropertyIds,
+      geoPolicy: createdGeoPolicy,
       floorStationIds: newFloorScopeId === 'all' ? [] : [newFloorScopeId],
       wingAssignment:
         newFloorScopeId === 'all'
@@ -481,9 +644,21 @@ export const AdminRolesView: React.FC = () => {
       pinCode: String(Math.floor(100000 + Math.random() * 900000)),
       avatarInitials: initials || 'ST',
     });
+    setUserSecurityMap((prev) => ({
+      ...prev,
+      [newEmail.trim().toLowerCase()]: {
+        id: `staff-${Date.now()}`,
+        facility_ids: newAssignedPropertyIds,
+        geo_policy: createdGeoPolicy,
+      },
+    }));
     setNewName('');
     setNewEmail('');
     setNewCredential('');
+    setNewAssignedPropertyIds([]);
+    setNewGeoEnabled(false);
+    setNewGeoStates('');
+    setNewGeoCidrs('');
     setShowCreateStaff(false);
   };
 
@@ -1058,6 +1233,127 @@ export const AdminRolesView: React.FC = () => {
                   </label>
                 </div>
               </div>
+
+              {/* Multi-Property Assignment Checkboxes */}
+              {assignedProperties.length > 0 && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3.5 space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    {t.platformHud.assignedPropertiesLabel}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {assignedProperties.map((prop) => {
+                      const checked = newAssignedPropertyIds.includes(prop.id);
+                      return (
+                        <label
+                          key={prop.id}
+                          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs cursor-pointer ${
+                            checked
+                              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--text-primary)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          <span className="truncate">{prop.name}</span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setNewAssignedPropertyIds((prev) =>
+                                prev.includes(prop.id)
+                                  ? prev.filter((id) => id !== prop.id)
+                                  : [...prev, prop.id]
+                              )
+                            }
+                            className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Individual Per-User Geo-Security Section */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <Globe2 className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                    {t.platformHud.geoSecuritySectionTitle}
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newGeoEnabled}
+                      onChange={(e) => setNewGeoEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-[var(--accent-primary)]"
+                    />
+                    {t.platformHud.geoEnableToggle}
+                  </label>
+                </div>
+
+                {newGeoEnabled && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                        {t.platformHud.geoModeLabel}
+                      </label>
+                      <select
+                        value={newGeoMode}
+                        onChange={(e) => setNewGeoMode(e.target.value as 'enforce' | 'audit_only')}
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                      >
+                        <option value="enforce">{t.platformHud.geoModeEnforce}</option>
+                        <option value="audit_only">{t.platformHud.geoModeAudit}</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                        {t.platformHud.geoAllowedCountries}
+                      </label>
+                      <input
+                        type="text"
+                        value={newGeoCountries}
+                        onChange={(e) => setNewGeoCountries(e.target.value)}
+                        placeholder="US, CA"
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                        {t.platformHud.geoAllowedStates}
+                      </label>
+                      <input
+                        type="text"
+                        value={newGeoStates}
+                        onChange={(e) => setNewGeoStates(e.target.value)}
+                        placeholder="ID, WA, OH"
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                        {t.platformHud.geoAllowedCidrs}
+                      </label>
+                      <input
+                        type="text"
+                        value={newGeoCidrs}
+                        onChange={(e) => setNewGeoCidrs(e.target.value)}
+                        placeholder="10.24.0.0/16"
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newGeoAllowLan}
+                        onChange={(e) => setNewGeoAllowLan(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+                      />
+                      {t.platformHud.geoAllowPrivateLan}
+                    </label>
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -1092,94 +1388,325 @@ export const AdminRolesView: React.FC = () => {
                 {staffAccounts.map((s) => {
                   const isSelf = s.id === activeStaff.id;
                   const rDef = roles.find((r) => r.id === s.roleId);
+                  const secEntry =
+                    userSecurityMap[s.id] ?? userSecurityMap[s.email.toLowerCase()];
+                  const effectiveGeo = secEntry?.geo_policy ?? s.geoPolicy;
+                  const effectiveFacs = secEntry?.facility_ids ?? s.assignedFacilityIds ?? [];
+                  const isEditingThisUser = editingStaffKey === s.id;
+
                   return (
-                    <tr key={s.id} className="hover:bg-[var(--bg-subtle)]/50">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            style={{ backgroundColor: rDef?.accentColor ?? '#4338CA' }}
-                            className="flex h-8 w-8 items-center justify-center rounded-lg text-[11px] font-bold text-white"
+                    <React.Fragment key={s.id}>
+                      <tr className="hover:bg-[var(--bg-subtle)]/50">
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2.5">
+                            <div
+                              style={{ backgroundColor: rDef?.accentColor ?? '#4338CA' }}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-[11px] font-bold text-white"
+                            >
+                              {s.avatarInitials}
+                            </div>
+                            <div>
+                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                                <span>{s.name}</span>
+                                {isSelf && (
+                                  <span
+                                    style={{
+                                      backgroundColor: 'var(--accent-primary-soft)',
+                                      color: 'var(--accent-primary)',
+                                    }}
+                                    className="rounded px-1.5 py-0.5 text-[10px]"
+                                  >
+                                    You
+                                  </span>
+                                )}
+                                {effectiveGeo?.geo_restriction_enabled && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                                      effectiveGeo.geo_enforcement_mode === 'enforce'
+                                        ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
+                                        : 'border-amber-400/30 bg-amber-500/12 text-amber-300'
+                                    }`}
+                                    title={`${t.platformHud.geoSecuritySectionTitle}: ${effectiveGeo.geo_enforcement_mode}`}
+                                  >
+                                    <MapPin className="h-2.5 w-2.5" />
+                                    {t.platformHud.geoBadgePrefix} ·{' '}
+                                    {effectiveGeo.geo_enforcement_mode === 'enforce'
+                                      ? t.platformHud.geoModeEnforce
+                                      : t.platformHud.geoModeAudit}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                                {s.id} · {s.department} · {s.email}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <select
+                            disabled={!canEditUsers}
+                            value={s.floorStationIds[0] ?? 'all'}
+                            onChange={(e) =>
+                              updateStaffFloorScope(
+                                s.id,
+                                e.target.value === 'all' ? [] : [e.target.value]
+                              )
+                            }
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)] disabled:opacity-60"
                           >
-                            {s.avatarInitials}
+                            <option value="all">All Floors</option>
+                            {activeCommunity.floorStations.map((fs) => (
+                              <option key={fs.id} value={fs.id}>
+                                {fs.floor}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-4 py-3">
+                          <select
+                            disabled={!canEditUsers || isSelf}
+                            value={s.roleId}
+                            onChange={(e) => updateStaffRole(s.id, e.target.value)}
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-60"
+                          >
+                            {roles.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.name} ({r.shortCode})
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            style={{
+                              backgroundColor: 'var(--accent-success-soft)',
+                              color: 'var(--accent-success)',
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-medium"
+                          >
+                            <Fingerprint className="h-3 w-3" />
+                            {s.passkeyEnrolled ? 'WebAuthn Enrolled' : 'PIN Pending'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {canEditUsers && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isEditingThisUser
+                                    ? setEditingStaffKey(null)
+                                    : openGeoEditorForStaff(s.id, s.email, effectiveFacs, effectiveGeo)
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <Globe2 className="h-3 w-3" />
+                                {t.platformHud.editGeoAccessBtn}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() => signInAsStaff(s.id, 'Admin Impersonation Preview')}
+                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] disabled:opacity-40 cursor-pointer"
+                            >
+                              {isSelf ? 'Active' : 'Preview HUD'}
+                            </button>
                           </div>
-                          <div>
-                            <div className="font-semibold text-[var(--text-primary)]">
-                              {s.name}{' '}
-                              {isSelf && (
-                                <span
-                                  style={{
-                                    backgroundColor: 'var(--accent-primary-soft)',
-                                    color: 'var(--accent-primary)',
-                                  }}
-                                  className="ml-1 rounded px-1.5 py-0.5 text-[10px]"
+                        </td>
+                      </tr>
+
+                      {/* Inline Per-User Multi-Property & Geo-Security Editor Row */}
+                      {isEditingThisUser && (
+                        <tr className="bg-[var(--bg-subtle)]/40">
+                          <td colSpan={5} className="p-4">
+                            <div className="rounded-xl border border-white/10 bg-[var(--bg-card)] p-4 space-y-4">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                                  <Globe2 className="h-4 w-4 text-[var(--accent-primary)]" />
+                                  {s.name} — {t.platformHud.geoSecuritySectionTitle} &amp;{' '}
+                                  {t.platformHud.assignedPropertiesLabel}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingStaffKey(null)}
+                                  className="rounded-lg border border-white/10 p-1 text-slate-400 hover:text-slate-100 cursor-pointer"
                                 >
-                                  You
-                                </span>
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+
+                              {/* Multi-Property Assignment Checkboxes */}
+                              {assignedProperties.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    {t.platformHud.assignedPropertiesLabel}
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                    {assignedProperties.map((prop) => {
+                                      const checked = editFacilityIds.includes(prop.id);
+                                      return (
+                                        <label
+                                          key={prop.id}
+                                          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs cursor-pointer ${
+                                            checked
+                                              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--text-primary)]'
+                                              : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                                          }`}
+                                        >
+                                          <span className="truncate">{prop.name}</span>
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() =>
+                                              setEditFacilityIds((prev) =>
+                                                prev.includes(prop.id)
+                                                  ? prev.filter((id) => id !== prop.id)
+                                                  : [...prev, prop.id]
+                                              )
+                                            }
+                                            className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+                                          />
+                                        </label>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
                               )}
+
+                              {/* Geo-Security Policy Controls */}
+                              <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={editGeo.geo_restriction_enabled}
+                                      onChange={(e) =>
+                                        setEditGeo({
+                                          ...editGeo,
+                                          geo_restriction_enabled: e.target.checked,
+                                        })
+                                      }
+                                      className="h-4 w-4 accent-[var(--accent-primary)]"
+                                    />
+                                    {t.platformHud.geoEnableToggle}
+                                  </label>
+
+                                  {editGeo.geo_restriction_enabled && (
+                                    <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5 text-[11px]">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditGeo({ ...editGeo, geo_enforcement_mode: 'enforce' })
+                                        }
+                                        className={`rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
+                                          editGeo.geo_enforcement_mode === 'enforce'
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'text-[var(--text-secondary)]'
+                                        }`}
+                                      >
+                                        {t.platformHud.geoModeEnforce}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditGeo({
+                                            ...editGeo,
+                                            geo_enforcement_mode: 'audit_only',
+                                          })
+                                        }
+                                        className={`rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
+                                          editGeo.geo_enforcement_mode === 'audit_only'
+                                            ? 'bg-amber-600 text-white'
+                                            : 'text-[var(--text-secondary)]'
+                                        }`}
+                                      >
+                                        {t.platformHud.geoModeAudit}
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {editGeo.geo_restriction_enabled && (
+                                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                    <div>
+                                      <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                                        {t.platformHud.geoAllowedCountries}
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editCountriesText}
+                                        onChange={(e) => setEditCountriesText(e.target.value)}
+                                        placeholder="US, CA"
+                                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                                        {t.platformHud.geoAllowedStates}
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editStatesText}
+                                        onChange={(e) => setEditStatesText(e.target.value)}
+                                        placeholder="ID, WA, OH"
+                                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                                        {t.platformHud.geoAllowedCidrs}
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editCidrsText}
+                                        onChange={(e) => setEditCidrsText(e.target.value)}
+                                        placeholder="10.24.0.0/16"
+                                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                                      />
+                                    </div>
+                                    <label className="sm:col-span-3 inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={editGeo.geo_allow_private_lan}
+                                        onChange={(e) =>
+                                          setEditGeo({
+                                            ...editGeo,
+                                            geo_allow_private_lan: e.target.checked,
+                                          })
+                                        }
+                                        className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+                                      />
+                                      {t.platformHud.geoAllowPrivateLan}
+                                    </label>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingStaffKey(null)}
+                                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer"
+                                >
+                                  {t.common.cancel}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingUserGeo}
+                                  onClick={() => void handleSaveUserGeo(s.id, s.email)}
+                                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Save className="h-3.5 w-3.5" />
+                                  {savingUserGeo ? t.common.loading : t.common.save}
+                                </button>
+                              </div>
                             </div>
-                            <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                              {s.id} · {s.department} · {s.email}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <select
-                          disabled={!canEditUsers}
-                          value={s.floorStationIds[0] ?? 'all'}
-                          onChange={(e) =>
-                            updateStaffFloorScope(
-                              s.id,
-                              e.target.value === 'all' ? [] : [e.target.value]
-                            )
-                          }
-                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)] disabled:opacity-60"
-                        >
-                          <option value="all">All Floors</option>
-                          {activeCommunity.floorStations.map((fs) => (
-                            <option key={fs.id} value={fs.id}>
-                              {fs.floor}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-4 py-3">
-                        <select
-                          disabled={!canEditUsers || isSelf}
-                          value={s.roleId}
-                          onChange={(e) => updateStaffRole(s.id, e.target.value)}
-                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-60"
-                        >
-                          {roles.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.name} ({r.shortCode})
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          style={{
-                            backgroundColor: 'var(--accent-success-soft)',
-                            color: 'var(--accent-success)',
-                          }}
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-medium"
-                        >
-                          <Fingerprint className="h-3 w-3" />
-                          {s.passkeyEnrolled ? 'WebAuthn Enrolled' : 'PIN Pending'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          disabled={isSelf}
-                          onClick={() => signInAsStaff(s.id, 'Admin Impersonation Preview')}
-                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] disabled:opacity-40 cursor-pointer"
-                        >
-                          {isSelf ? 'Active' : 'Preview HUD'}
-                        </button>
-                      </td>
-                    </tr>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

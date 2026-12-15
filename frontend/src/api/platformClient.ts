@@ -1,0 +1,822 @@
+import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regulatoryClient';
+
+// ============================================================================
+// Step 8D-A: Symphony Platform Console, SOX Support Access, Security Policies
+// & Per-User Geo-Security Types (mirrors backend/app/schemas/platform.py)
+// ============================================================================
+
+export interface PlatformOrganizationRead {
+  id: string;
+  name: string;
+  legal_name?: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface PlatformOrganizationCreate {
+  name: string;
+  legal_name?: string | null;
+  ein?: string | null;
+  address_line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  timezone?: string;
+  // Initial property
+  property_name: string;
+  property_type: string;
+  clinical_enabled: boolean;
+  // Initial corporate admin
+  admin_email: string;
+  admin_password: string;
+  admin_full_name: string;
+  admin_phone?: string | null;
+  admin_pin?: string;
+}
+
+export type PlatformRoleType = 'platform_super_admin' | 'platform_impl' | 'platform_support';
+
+export interface PlatformStaffRead {
+  id: string;
+  email: string;
+  full_name: string;
+  is_active: boolean;
+  is_platform_staff: boolean;
+  platform_role?: PlatformRoleType | string | null;
+  org_id: string;
+  scopes: string[];
+}
+
+export interface PlatformStaffCreate {
+  email: string;
+  password: string;
+  full_name: string;
+  phone?: string | null;
+  platform_role: PlatformRoleType | string;
+  scope_org_ids: string[];
+}
+
+export interface SupportAccessRequestRead {
+  id: string;
+  platform_user_id: string;
+  platform_user_email: string;
+  target_org_id: string;
+  target_org_name: string;
+  reason: string;
+  duration_hours: number;
+  status: 'pending' | 'approved' | 'denied' | 'expired' | 'revoked' | string;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface SupportAccessRequestCreate {
+  target_org_id: string;
+  reason: string;
+  duration_hours: number;
+}
+
+export interface SupportAccessRequestReview {
+  status: 'approved' | 'denied';
+  expires_at?: string | null;
+}
+
+export interface EnterOrgResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+  org_id: string;
+  facility_id: string;
+  role: string;
+}
+
+export interface SecurityPolicyRead {
+  id: string;
+  org_id: string;
+  min_password_length: number;
+  require_uppercase: boolean;
+  require_lowercase: boolean;
+  require_number: boolean;
+  require_special: boolean;
+  password_max_age_days: number;
+  password_history_count: number;
+  session_idle_timeout_minutes: number;
+  mfa_required: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SecurityPolicyUpdate {
+  min_password_length?: number;
+  require_uppercase?: boolean;
+  require_lowercase?: boolean;
+  require_number?: boolean;
+  require_special?: boolean;
+  password_max_age_days?: number;
+  password_history_count?: number;
+  session_idle_timeout_minutes?: number;
+  mfa_required?: boolean;
+}
+
+export interface UserGeoPolicy {
+  geo_restriction_enabled: boolean;
+  geo_enforcement_mode: 'enforce' | 'audit_only';
+  geo_allowed_countries: string[];
+  geo_allowed_states: string[];
+  geo_allowed_cidrs: string[];
+  geo_allow_private_lan: boolean;
+}
+
+export interface UserWithGeo {
+  id: string;
+  email: string;
+  full_name: string;
+  is_active: boolean;
+  is_platform_staff: boolean;
+  platform_role?: string | null;
+  org_id: string;
+  facility_ids: string[];
+  geo_policy: UserGeoPolicy;
+  password_expires_at?: string | null;
+  force_password_change: boolean;
+}
+
+// ============================================================================
+// HTTP Helper
+// ============================================================================
+
+const DEFAULT_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
+
+async function parseErrorDetail(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { detail?: string | Array<{ msg?: string }> };
+    if (typeof body.detail === 'string') return body.detail;
+    if (Array.isArray(body.detail) && body.detail[0]?.msg) {
+      return body.detail.map((d) => d.msg).filter(Boolean).join('; ');
+    }
+  } catch {
+    // ignore non-JSON body
+  }
+  return `HTTP ${res.status} ${res.statusText}`;
+}
+
+async function requestPlatformJson<T>(
+  path: string,
+  init: RequestInit,
+  ctx?: ApiClientContext
+): Promise<T> {
+  const base = ctx?.baseUrl ?? DEFAULT_BASE_URL;
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(ctx?.authToken ? { Authorization: `Bearer ${ctx.authToken}` } : {}),
+  };
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, {
+      ...init,
+      headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
+    });
+  } catch (err) {
+    throw new SymphonyApiError(
+      0,
+      err instanceof Error ? err.message : 'Backend API unreachable.',
+      'NETWORK'
+    );
+  }
+
+  if (!res.ok) {
+    const detail = await parseErrorDetail(res);
+    throw new SymphonyApiError(res.status, detail);
+  }
+
+  return (await res.json()) as T;
+}
+
+function isNetworkUnavailable(err: unknown): boolean {
+  return err instanceof SymphonyApiError && err.code === 'NETWORK';
+}
+
+// ============================================================================
+// Standalone Preview Fallback Store (strictly synthetic, zero PHI)
+// ============================================================================
+
+const WILLOW_ORG_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+const RIVERSTONE_ORG_ID = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+const WILLOW_FAC_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+const RIVERSTONE_FAC_ID = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+
+let fallbackOrgs: PlatformOrganizationRead[] = [
+  {
+    id: WILLOW_ORG_ID,
+    name: 'Willowbrook Senior Living',
+    legal_name: 'Willowbrook Senior Living, LLC',
+    is_active: true,
+    created_at: '2026-01-15T10:00:00Z',
+  },
+  {
+    id: RIVERSTONE_ORG_ID,
+    name: 'Riverstone Residential Group',
+    legal_name: 'Riverstone Residential Group, LLC',
+    is_active: true,
+    created_at: '2026-04-02T14:30:00Z',
+  },
+];
+
+let fallbackPlatformStaff: PlatformStaffRead[] = [
+  {
+    id: '77777777-7777-7777-7777-777777777777',
+    email: 'peter@symphony.io',
+    full_name: 'Peter Admin',
+    is_active: true,
+    is_platform_staff: true,
+    platform_role: 'platform_super_admin',
+    org_id: RIVERSTONE_ORG_ID,
+    scopes: [WILLOW_ORG_ID, RIVERSTONE_ORG_ID],
+  },
+  {
+    id: '77777777-7777-7777-7777-777777777702',
+    email: 'maya.impl@symphony.io',
+    full_name: 'Maya Sato (Implementation)',
+    is_active: true,
+    is_platform_staff: true,
+    platform_role: 'platform_impl',
+    org_id: WILLOW_ORG_ID,
+    scopes: [WILLOW_ORG_ID],
+  },
+  {
+    id: '77777777-7777-7777-7777-777777777703',
+    email: 'liam.support@symphony.io',
+    full_name: 'Liam O’Connor (Tier 2 Support)',
+    is_active: true,
+    is_platform_staff: true,
+    platform_role: 'platform_support',
+    org_id: RIVERSTONE_ORG_ID,
+    scopes: [RIVERSTONE_ORG_ID],
+  },
+];
+
+let fallbackSupportRequests: SupportAccessRequestRead[] = [
+  {
+    id: '99999999-1111-2222-3333-444444444401',
+    platform_user_id: '77777777-7777-7777-7777-777777777702',
+    platform_user_email: 'maya.impl@symphony.io',
+    target_org_id: WILLOW_ORG_ID,
+    target_org_name: 'Willowbrook Senior Living',
+    reason: 'Assist with HL7 ADT wing mapping verification for Maple Wing.',
+    duration_hours: 4,
+    status: 'pending',
+    reviewed_by: null,
+    reviewed_at: null,
+    expires_at: new Date(Date.now() + 4 * 3600 * 1000).toISOString(),
+    created_at: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+  },
+];
+
+const fallbackSecurityPolicies: Record<string, SecurityPolicyRead> = {
+  [WILLOW_ORG_ID]: {
+    id: 'sec-pol-willow',
+    org_id: WILLOW_ORG_ID,
+    min_password_length: 10,
+    require_uppercase: true,
+    require_lowercase: true,
+    require_number: true,
+    require_special: true,
+    password_max_age_days: 90,
+    password_history_count: 5,
+    session_idle_timeout_minutes: 15,
+    mfa_required: false,
+    created_at: '2026-01-15T10:00:00Z',
+    updated_at: '2026-12-10T16:00:00Z',
+  },
+  [RIVERSTONE_ORG_ID]: {
+    id: 'sec-pol-riverstone',
+    org_id: RIVERSTONE_ORG_ID,
+    min_password_length: 10,
+    require_uppercase: true,
+    require_lowercase: true,
+    require_number: true,
+    require_special: true,
+    password_max_age_days: 0,
+    password_history_count: 5,
+    session_idle_timeout_minutes: 15,
+    mfa_required: false,
+    created_at: '2026-04-02T14:30:00Z',
+    updated_at: '2026-12-10T16:00:00Z',
+  },
+};
+
+let fallbackOrgUsers: UserWithGeo[] = [
+  {
+    id: 'a1111111-2222-3333-4444-555555555555',
+    email: 'don@willowbrook.test',
+    full_name: 'Elena Vance, RN (DON)',
+    is_active: true,
+    is_platform_staff: false,
+    platform_role: null,
+    org_id: WILLOW_ORG_ID,
+    facility_ids: [WILLOW_FAC_ID],
+    geo_policy: {
+      geo_restriction_enabled: true,
+      geo_enforcement_mode: 'enforce',
+      geo_allowed_countries: ['US'],
+      geo_allowed_states: ['ID'],
+      geo_allowed_cidrs: ['10.24.0.0/16'],
+      geo_allow_private_lan: true,
+    },
+    password_expires_at: new Date(Date.now() + 62 * 86400 * 1000).toISOString(),
+    force_password_change: false,
+  },
+  {
+    id: 'c3333333-4444-5555-6666-777777777777',
+    email: 'rn@willowbrook.test',
+    full_name: 'Marcus Chen, RN',
+    is_active: true,
+    is_platform_staff: false,
+    platform_role: null,
+    org_id: WILLOW_ORG_ID,
+    facility_ids: [WILLOW_FAC_ID],
+    geo_policy: {
+      geo_restriction_enabled: true,
+      geo_enforcement_mode: 'audit_only',
+      geo_allowed_countries: ['US'],
+      geo_allowed_states: ['ID', 'WA'],
+      geo_allowed_cidrs: [],
+      geo_allow_private_lan: true,
+    },
+    password_expires_at: new Date(Date.now() + 45 * 86400 * 1000).toISOString(),
+    force_password_change: false,
+  },
+  {
+    id: 'b2222222-3333-4444-5555-666666666666',
+    email: 'rph@willowbrook.test',
+    full_name: 'Priya Nair, PharmD',
+    is_active: true,
+    is_platform_staff: false,
+    platform_role: null,
+    org_id: WILLOW_ORG_ID,
+    facility_ids: [WILLOW_FAC_ID],
+    geo_policy: {
+      geo_restriction_enabled: false,
+      geo_enforcement_mode: 'enforce',
+      geo_allowed_countries: ['US'],
+      geo_allowed_states: [],
+      geo_allowed_cidrs: [],
+      geo_allow_private_lan: true,
+    },
+    password_expires_at: new Date(Date.now() + 81 * 86400 * 1000).toISOString(),
+    force_password_change: false,
+  },
+  {
+    id: '66666666-6666-6666-6666-666666666666',
+    email: 'pm@riverstone.test',
+    full_name: 'Hannah Brooks (Property Mgr)',
+    is_active: true,
+    is_platform_staff: false,
+    platform_role: null,
+    org_id: RIVERSTONE_ORG_ID,
+    facility_ids: [RIVERSTONE_FAC_ID],
+    geo_policy: {
+      geo_restriction_enabled: false,
+      geo_enforcement_mode: 'enforce',
+      geo_allowed_countries: ['US'],
+      geo_allowed_states: ['ID'],
+      geo_allowed_cidrs: [],
+      geo_allow_private_lan: true,
+    },
+    password_expires_at: null,
+    force_password_change: false,
+  },
+];
+
+// ============================================================================
+// Platform Organizations & Team APIs
+// ============================================================================
+
+export async function fetchPlatformOrganizations(
+  ctx?: ApiClientContext
+): Promise<ApiResult<PlatformOrganizationRead[]>> {
+  try {
+    const data = await requestPlatformJson<PlatformOrganizationRead[]>(
+      '/api/v1/platform/organizations',
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return { data: [...fallbackOrgs], source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function createPlatformOrganization(
+  payload: PlatformOrganizationCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<PlatformOrganizationRead>> {
+  try {
+    const data = await requestPlatformJson<PlatformOrganizationRead>(
+      '/api/v1/platform/organizations',
+      { method: 'POST', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      const created: PlatformOrganizationRead = {
+        id: `org-${Date.now()}`,
+        name: payload.name,
+        legal_name: payload.legal_name ?? payload.name,
+        is_active: true,
+        created_at: new Date().toISOString(),
+      };
+      fallbackOrgs = [created, ...fallbackOrgs];
+      return { data: created, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function fetchPlatformStaff(
+  ctx?: ApiClientContext
+): Promise<ApiResult<PlatformStaffRead[]>> {
+  try {
+    const data = await requestPlatformJson<PlatformStaffRead[]>(
+      '/api/v1/platform/staff',
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return { data: [...fallbackPlatformStaff], source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function createPlatformStaff(
+  payload: PlatformStaffCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<PlatformStaffRead>> {
+  try {
+    const data = await requestPlatformJson<PlatformStaffRead>(
+      '/api/v1/platform/staff',
+      { method: 'POST', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      const created: PlatformStaffRead = {
+        id: `pstaff-${Date.now()}`,
+        email: payload.email,
+        full_name: payload.full_name,
+        is_active: true,
+        is_platform_staff: true,
+        platform_role: payload.platform_role,
+        org_id: WILLOW_ORG_ID,
+        scopes: [...payload.scope_org_ids],
+      };
+      fallbackPlatformStaff = [...fallbackPlatformStaff, created];
+      return { data: created, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function updatePlatformStaffScopes(
+  userId: string,
+  scopeOrgIds: string[],
+  ctx?: ApiClientContext
+): Promise<ApiResult<PlatformStaffRead>> {
+  try {
+    const data = await requestPlatformJson<PlatformStaffRead>(
+      `/api/v1/platform/staff/${encodeURIComponent(userId)}/scopes`,
+      { method: 'PUT', body: JSON.stringify({ scope_org_ids: scopeOrgIds }) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      let updated: PlatformStaffRead | null = null;
+      fallbackPlatformStaff = fallbackPlatformStaff.map((s) => {
+        if (s.id === userId) {
+          updated = { ...s, scopes: [...scopeOrgIds] };
+          return updated;
+        }
+        return s;
+      });
+      if (!updated) throw new SymphonyApiError(404, 'Platform staff user not found.');
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+// ============================================================================
+// SOX Support Access Requests & Enter Org
+// ============================================================================
+
+export async function fetchSupportAccessRequests(
+  ctx?: ApiClientContext
+): Promise<ApiResult<SupportAccessRequestRead[]>> {
+  try {
+    const data = await requestPlatformJson<SupportAccessRequestRead[]>(
+      '/api/v1/platform/support-requests',
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return { data: [...fallbackSupportRequests], source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function createSupportAccessRequest(
+  payload: SupportAccessRequestCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<SupportAccessRequestRead>> {
+  try {
+    const data = await requestPlatformJson<SupportAccessRequestRead>(
+      '/api/v1/platform/support-requests',
+      { method: 'POST', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      const org = fallbackOrgs.find((o) => o.id === payload.target_org_id);
+      const created: SupportAccessRequestRead = {
+        id: `sar-${Date.now()}`,
+        platform_user_id: ctx?.actorId ?? '77777777-7777-7777-7777-777777777702',
+        platform_user_email: 'support@symphony.io',
+        target_org_id: payload.target_org_id,
+        target_org_name: org?.name ?? 'Customer Organization',
+        reason: payload.reason,
+        duration_hours: payload.duration_hours,
+        status: 'pending',
+        reviewed_by: null,
+        reviewed_at: null,
+        expires_at: new Date(Date.now() + payload.duration_hours * 3600 * 1000).toISOString(),
+        created_at: new Date().toISOString(),
+      };
+      fallbackSupportRequests = [created, ...fallbackSupportRequests];
+      return { data: created, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function reviewSupportAccessRequest(
+  requestId: string,
+  review: SupportAccessRequestReview,
+  ctx?: ApiClientContext
+): Promise<ApiResult<SupportAccessRequestRead>> {
+  try {
+    const data = await requestPlatformJson<SupportAccessRequestRead>(
+      `/api/v1/platform/support-requests/${encodeURIComponent(requestId)}/review`,
+      { method: 'POST', body: JSON.stringify(review) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      let updated: SupportAccessRequestRead | null = null;
+      fallbackSupportRequests = fallbackSupportRequests.map((r) => {
+        if (r.id === requestId) {
+          updated = {
+            ...r,
+            status: review.status,
+            reviewed_by: ctx?.actorId ?? 'org-admin',
+            reviewed_at: new Date().toISOString(),
+            expires_at:
+              review.expires_at ??
+              new Date(Date.now() + r.duration_hours * 3600 * 1000).toISOString(),
+          };
+          return updated;
+        }
+        return r;
+      });
+      if (!updated) throw new SymphonyApiError(404, 'Support access request not found.');
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function enterPlatformOrganization(
+  orgId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<EnterOrgResponse>> {
+  try {
+    const data = await requestPlatformJson<EnterOrgResponse>(
+      `/api/v1/platform/enter-org/${encodeURIComponent(orgId)}`,
+      { method: 'POST' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return {
+        data: {
+          access_token: ctx?.authToken ?? 'preview-token',
+          refresh_token: 'preview-refresh',
+          token_type: 'bearer',
+          expires_in: 900,
+          org_id: orgId,
+          facility_id: orgId === RIVERSTONE_ORG_ID ? RIVERSTONE_FAC_ID : WILLOW_FAC_ID,
+          role: 'platform_super_admin',
+        },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
+// ============================================================================
+// Organization Security & Password Policy APIs
+// Supports both /api/v1/admin/security-policy and /api/v1/platform/security-policy/{org_id}
+// ============================================================================
+
+export async function fetchSecurityPolicy(
+  orgId: string | null | undefined,
+  ctx?: ApiClientContext
+): Promise<ApiResult<SecurityPolicyRead>> {
+  const effectiveOrgId = orgId || WILLOW_ORG_ID;
+  try {
+    if (orgId) {
+      try {
+        const data = await requestPlatformJson<SecurityPolicyRead>(
+          `/api/v1/platform/security-policy/${encodeURIComponent(orgId)}`,
+          { method: 'GET' },
+          ctx
+        );
+        return { data, source: 'live' };
+      } catch (err) {
+        if (err instanceof SymphonyApiError && err.status === 404) {
+          const data = await requestPlatformJson<SecurityPolicyRead>(
+            '/api/v1/admin/security-policy',
+            { method: 'GET' },
+            ctx
+          );
+          return { data, source: 'live' };
+        }
+        throw err;
+      }
+    }
+    const data = await requestPlatformJson<SecurityPolicyRead>(
+      '/api/v1/admin/security-policy',
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404)) {
+      const existing = fallbackSecurityPolicies[effectiveOrgId] ?? fallbackSecurityPolicies[WILLOW_ORG_ID];
+      return { data: { ...existing, org_id: effectiveOrgId }, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function updateSecurityPolicy(
+  orgId: string | null | undefined,
+  patch: SecurityPolicyUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<SecurityPolicyRead>> {
+  const effectiveOrgId = orgId || WILLOW_ORG_ID;
+  try {
+    if (orgId) {
+      try {
+        const data = await requestPlatformJson<SecurityPolicyRead>(
+          `/api/v1/platform/security-policy/${encodeURIComponent(orgId)}`,
+          { method: 'PUT', body: JSON.stringify(patch) },
+          ctx
+        );
+        return { data, source: 'live' };
+      } catch (err) {
+        if (err instanceof SymphonyApiError && err.status === 404) {
+          const data = await requestPlatformJson<SecurityPolicyRead>(
+            '/api/v1/admin/security-policy',
+            { method: 'PUT', body: JSON.stringify(patch) },
+            ctx
+          );
+          return { data, source: 'live' };
+        }
+        throw err;
+      }
+    }
+    const data = await requestPlatformJson<SecurityPolicyRead>(
+      '/api/v1/admin/security-policy',
+      { method: 'PUT', body: JSON.stringify(patch) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404)) {
+      const base = fallbackSecurityPolicies[effectiveOrgId] ?? fallbackSecurityPolicies[WILLOW_ORG_ID];
+      const updated: SecurityPolicyRead = {
+        ...base,
+        ...patch,
+        org_id: effectiveOrgId,
+        updated_at: new Date().toISOString(),
+      };
+      fallbackSecurityPolicies[effectiveOrgId] = updated;
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+// ============================================================================
+// Org Users with Geo-Security & Property Assignments
+// ============================================================================
+
+export async function fetchOrgUsersWithGeo(
+  orgId: string | null | undefined,
+  ctx?: ApiClientContext
+): Promise<ApiResult<UserWithGeo[]>> {
+  const effectiveOrgId = orgId || WILLOW_ORG_ID;
+  try {
+    const data = await requestPlatformJson<UserWithGeo[]>(
+      `/api/v1/platform/users/${encodeURIComponent(effectiveOrgId)}`,
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404)) {
+      const matched = fallbackOrgUsers.filter((u) => u.org_id === effectiveOrgId);
+      return {
+        data: matched.length > 0 ? matched : [...fallbackOrgUsers],
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
+export async function updateOrgUserGeoAndFacilities(
+  userId: string,
+  payload: {
+    facility_ids: string[];
+    geo_policy: UserGeoPolicy;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<UserWithGeo>> {
+  try {
+    const data = await requestPlatformJson<UserWithGeo>(
+      `/api/v1/platform/users/${encodeURIComponent(userId)}/security`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (
+      isNetworkUnavailable(err) ||
+      !ctx?.authToken ||
+      (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405))
+    ) {
+      let updated: UserWithGeo | null = null;
+      fallbackOrgUsers = fallbackOrgUsers.map((u) => {
+        if (u.id === userId) {
+          updated = {
+            ...u,
+            facility_ids: [...payload.facility_ids],
+            geo_policy: { ...payload.geo_policy },
+          };
+          return updated;
+        }
+        return u;
+      });
+      if (!updated) {
+        updated = {
+          id: userId,
+          email: 'staff@symphony.test',
+          full_name: 'Updated Staff Member',
+          is_active: true,
+          is_platform_staff: false,
+          platform_role: null,
+          org_id: WILLOW_ORG_ID,
+          facility_ids: [...payload.facility_ids],
+          geo_policy: { ...payload.geo_policy },
+          password_expires_at: null,
+          force_password_change: false,
+        };
+      }
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}

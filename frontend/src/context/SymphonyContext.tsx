@@ -3,6 +3,7 @@ import {
   adoptRegulatoryUpdate,
   appendFallbackOrderAudit,
   createControlledOverride,
+  fetchProperties,
   fetchRegulatoryUpdates,
   fetchStateRulebooks,
   runWatchdogsNow,
@@ -10,12 +11,13 @@ import {
   type ApiClientContext,
   type ControlledOverrideCreate,
   type ControlledOverrideRead,
+  type PropertyRead,
   type RegulatoryUpdateRead,
   type RulebookRead,
   type UserProfileRead,
   type WatchdogRunResponse,
 } from '../api';
-import { getLiveAccessToken } from '../features/auth/LiveAuthContext';
+import { getLiveAccessToken, useLiveAuth } from '../features/auth/LiveAuthContext';
 import {
   INITIAL_BYOAI_PROVIDERS,
   type ByoaiProviderConfig,
@@ -125,6 +127,18 @@ interface SymphonyContextValue {
   setActiveCommunityId: (id: string) => void;
   activeFloorStationId: string; // 'all' or FloorStationNode.id
   setActiveFloorStationId: (id: string) => void;
+
+  // Global Live Assigned Properties (/api/v1/census/properties) & Mode Adaptation
+  assignedProperties: PropertyRead[];
+  propertiesLoading: boolean;
+  activePropertyId: string; // 'all' or PropertyRead.id
+  activeProperty: PropertyRead | null;
+  isAllPropertiesPortfolioMode: boolean;
+  isActivePropertyClinical: boolean;
+  setActivePropertyId: (id: string) => void;
+  refreshAssignedProperties: () => Promise<PropertyRead[]>;
+  registerCreatedProperty: (prop: PropertyRead) => void;
+  unregisterArchivedProperty: (propertyId: string) => void;
   syncCorporateTemplates: () => void;
   updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
   updateCommunityModules: (
@@ -306,7 +320,35 @@ function nowTime(): string {
   return d.toTimeString().slice(0, 5);
 }
 
+const ACTIVE_PROPERTY_STORAGE_KEY = 'symphony_active_property_id_v1';
+
+function readStoredPropertyId(): string {
+  try {
+    return localStorage.getItem(ACTIVE_PROPERTY_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredPropertyId(id: string): void {
+  try {
+    if (!id) {
+      localStorage.removeItem(ACTIVE_PROPERTY_STORAGE_KEY);
+    } else {
+      localStorage.setItem(ACTIVE_PROPERTY_STORAGE_KEY, id);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    accessToken: liveAccessToken,
+    facilityId: liveFacilityId,
+    orgId: liveOrgId,
+  } = useLiveAuth();
+
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authScreenMode, setAuthScreenMode] = useState<AuthScreenMode>('signed-out');
   const [lockedByStaffId, setLockedByStaffId] = useState<string | null>(null);
@@ -329,6 +371,13 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [communities, setCommunities] = useState<CommunityConfig[]>(INITIAL_COMMUNITIES);
   const [activeCommunityId, setActiveCommunityIdState] = useState<string>(INITIAL_COMMUNITIES[0].id);
   const [activeFloorStationId, setActiveFloorStationId] = useState<string>('all');
+
+  // Real assigned properties from /api/v1/census/properties
+  const [assignedProperties, setAssignedProperties] = useState<PropertyRead[]>([]);
+  const [propertiesLoading, setPropertiesLoading] = useState<boolean>(false);
+  const [activePropertyIdState, setActivePropertyIdState] = useState<string>(() =>
+    readStoredPropertyId()
+  );
 
   // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
   const [stateRulebooks, setStateRulebooks] =
@@ -450,6 +499,104 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     roles,
     staffAccounts,
   ]);
+
+  const activeProperty = useMemo(
+    () =>
+      activePropertyIdState === 'all'
+        ? null
+        : assignedProperties.find((p) => p.id === activePropertyIdState) ??
+          assignedProperties[0] ??
+          null,
+    [assignedProperties, activePropertyIdState]
+  );
+
+  const isAllPropertiesPortfolioMode = activePropertyIdState === 'all';
+
+  const isActivePropertyClinical = useMemo(() => {
+    if (activeProperty) return Boolean(activeProperty.clinical_enabled);
+    if (isAllPropertiesPortfolioMode && assignedProperties.length > 0) {
+      return assignedProperties.some((p) => p.clinical_enabled);
+    }
+    return true;
+  }, [activeProperty, isAllPropertiesPortfolioMode, assignedProperties]);
+
+  const setActivePropertyId = useCallback(
+    (nextId: string) => {
+      setActivePropertyIdState(nextId);
+      writeStoredPropertyId(nextId);
+      if (nextId !== 'all') {
+        const target = assignedProperties.find((p) => p.id === nextId);
+        if (target && !target.clinical_enabled) {
+          setActiveWorkspace((prev) =>
+            prev === 'ehr' || prev === 'pharmacy' ? 'today' : prev
+          );
+        }
+      }
+    },
+    [assignedProperties]
+  );
+
+  const refreshAssignedProperties = useCallback(async (): Promise<PropertyRead[]> => {
+    setPropertiesLoading(true);
+    try {
+      const apiCtx = buildApiContext();
+      const res = await fetchProperties(apiCtx);
+      const list = res.data;
+      setAssignedProperties(list);
+      setActivePropertyIdState((prev) => {
+        if (prev === 'all' && list.length > 0) return 'all';
+        if (prev && list.some((p) => p.id === prev)) return prev;
+        if (liveFacilityId && list.some((p) => p.id === liveFacilityId)) {
+          writeStoredPropertyId(liveFacilityId);
+          return liveFacilityId;
+        }
+        const firstId = list[0]?.id ?? '';
+        if (firstId) writeStoredPropertyId(firstId);
+        return firstId;
+      });
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setPropertiesLoading(false);
+    }
+  }, [buildApiContext, liveFacilityId]);
+
+  const registerCreatedProperty = useCallback((prop: PropertyRead) => {
+    setAssignedProperties((prev) =>
+      prev.some((p) => p.id === prop.id) ? prev : [...prev, prop]
+    );
+    setActivePropertyIdState(prop.id);
+    writeStoredPropertyId(prop.id);
+  }, []);
+
+  const unregisterArchivedProperty = useCallback((propertyId: string) => {
+    setAssignedProperties((prev) => {
+      const next = prev.filter((p) => p.id !== propertyId);
+      setActivePropertyIdState((curr) => {
+        if (curr === propertyId) {
+          const fallbackId = next[0]?.id ?? '';
+          writeStoredPropertyId(fallbackId);
+          return fallbackId;
+        }
+        return curr;
+      });
+      return next;
+    });
+  }, []);
+
+  // Re-fetch assigned properties whenever auth session or org changes
+  useEffect(() => {
+    if (!isAuthenticated && !liveAccessToken) return;
+    void refreshAssignedProperties();
+  }, [isAuthenticated, liveAccessToken, liveOrgId, liveFacilityId, refreshAssignedProperties]);
+
+  // If the active property switches to residential-only, ensure clinical workspaces redirect cleanly
+  useEffect(() => {
+    if (!isActivePropertyClinical && (activeWorkspace === 'ehr' || activeWorkspace === 'pharmacy')) {
+      setActiveWorkspace('today');
+    }
+  }, [isActivePropertyClinical, activeWorkspace]);
 
   const refreshRegulatoryData = useCallback(async () => {
     setIsLoadingRegulatory(true);
@@ -2115,6 +2262,16 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setActiveCommunityId,
     activeFloorStationId,
     setActiveFloorStationId,
+    assignedProperties,
+    propertiesLoading,
+    activePropertyId: activePropertyIdState,
+    activeProperty,
+    isAllPropertiesPortfolioMode,
+    isActivePropertyClinical,
+    setActivePropertyId,
+    refreshAssignedProperties,
+    registerCreatedProperty,
+    unregisterArchivedProperty,
     syncCorporateTemplates,
     updateCommunityState,
     updateCommunityModules,

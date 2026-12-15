@@ -8,7 +8,8 @@ export type WorkspaceId =
   | 'property'
   | 'billing'
   | 'admin'
-  | 'audit';
+  | 'audit'
+  | 'platform';
 
 export type EhrSubTab = 'emar' | 'care-plan' | 'assessments' | 'vitals' | 'notes';
 
@@ -41,7 +42,10 @@ export type FeatureFlags = {
 };
 
 export type RolePermissions = {
-  workspaces: Record<Exclude<WorkspaceId, 'audit'>, boolean> & { audit?: boolean };
+  workspaces: Record<Exclude<WorkspaceId, 'audit' | 'platform'>, boolean> & {
+    audit?: boolean;
+    platform?: boolean;
+  };
   ehrTabs: Record<EhrSubTab, boolean>;
   lockScreenRosterScope: LockScreenRosterScope;
   canAdministerMeds: boolean;
@@ -83,6 +87,15 @@ export interface StaffAccount {
   avatarInitials: string;
   quickPreviewOrder?: number;
   createdBy: string;
+  assignedFacilityIds?: string[];
+  geoPolicy?: {
+    geo_restriction_enabled: boolean;
+    geo_enforcement_mode: 'enforce' | 'audit_only';
+    geo_allowed_countries: string[];
+    geo_allowed_states: string[];
+    geo_allowed_cidrs: string[];
+    geo_allow_private_lan: boolean;
+  };
 }
 
 export type StatusChipKind = 'allergy' | 'fall-risk' | 'vitals-hold' | 'prn-timer';

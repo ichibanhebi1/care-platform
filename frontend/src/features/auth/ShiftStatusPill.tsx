@@ -73,6 +73,16 @@ export const ShiftStatusPill: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  // Sync shift inputs whenever activeShift hydrates from /api/v1/auth/me or shift/current
+  useEffect(() => {
+    if (activeShift) {
+      setShiftLabel(activeShift.shift_label);
+      if (activeShift.station_zone) {
+        setStationZone(activeShift.station_zone);
+      }
+    }
+  }, [activeShift]);
+
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {

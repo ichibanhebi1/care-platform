@@ -6,8 +6,31 @@ export type AuthLoginRequest = components['schemas']['AuthLoginRequest'];
 export type AuthLoginResponse = components['schemas']['AuthLoginResponse'];
 export type AuthLogoutRequest = components['schemas']['AuthLogoutRequest'];
 export type AuthLogoutResponse = components['schemas']['AuthLogoutResponse'];
-export type UserProfileRead = components['schemas']['UserProfileRead'];
-export type AuthMeResponse = components['schemas']['AuthMeResponse'];
+export type UserProfileRead = components['schemas']['UserProfileRead'] & {
+  is_platform_staff?: boolean;
+  platform_role?: 'platform_super_admin' | 'platform_impl' | 'platform_support' | string | null;
+  password_expires_at?: string | null;
+  days_until_expiry?: number | null;
+  force_password_change?: boolean;
+  geo_restriction_enabled?: boolean;
+  geo_enforcement_mode?: 'enforce' | 'audit_only' | string;
+  geo_allowed_countries?: string[];
+  geo_allowed_states?: string[];
+  geo_allowed_cidrs?: string[];
+  geo_allow_private_lan?: boolean;
+};
+export type AuthMeResponse = Omit<components['schemas']['AuthMeResponse'], 'user'> & {
+  user: UserProfileRead;
+};
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+export interface ChangePasswordResponse {
+  message: string;
+  password_expires_at?: string | null;
+  days_until_expiry?: number | null;
+}
 export type ShiftCheckinRequest = components['schemas']['ShiftCheckinRequest'];
 export type ShiftCheckinResponse = components['schemas']['ShiftCheckinResponse'];
 export type ShiftCheckoutRequest = components['schemas']['ShiftCheckoutRequest'];
@@ -196,6 +219,62 @@ export async function fetchShiftRoster(
   ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
 ): Promise<ShiftRosterRead> {
   return requestJsonStrict<ShiftRosterRead>('/api/v1/auth/shift-roster', { method: 'GET' }, ctx);
+}
+
+/**
+ * Hydrate the authenticated user's currently active shift session on sign-in / reload.
+ * Tries /api/v1/auth/shift/current first, then falls back cleanly to /api/v1/auth/shift-roster.
+ */
+export async function fetchCurrentShiftForUser(
+  userId: string,
+  facilityId: string | null | undefined,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ShiftCheckinResponse | null> {
+  try {
+    const direct = await requestJsonStrict<ShiftCheckinResponse | null>(
+      '/api/v1/auth/shift/current',
+      { method: 'GET' },
+      ctx
+    );
+    if (direct && direct.session_id) return direct;
+  } catch (err) {
+    // 404 means either endpoint is not mounted or no active shift — try shift-roster below
+    if (err instanceof SymphonyApiError && err.status === 401) {
+      throw err;
+    }
+  }
+
+  try {
+    const roster = await fetchShiftRoster(ctx);
+    const mine = roster.staff.find(
+      (entry) => entry.user_id === userId && entry.is_active
+    );
+    if (!mine) return null;
+    return {
+      session_id: mine.id,
+      facility_id: facilityId || roster.facility_id,
+      user_id: mine.user_id,
+      active_role: mine.active_role,
+      staff_category: mine.staff_category,
+      shift_label: mine.shift_label,
+      station_zone: mine.station_zone ?? null,
+      checked_in_at: mine.checked_in_at,
+      expires_at: mine.last_activity_at,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function authChangePassword(
+  payload: ChangePasswordRequest,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ChangePasswordResponse> {
+  return requestJsonStrict<ChangePasswordResponse>(
+    '/api/v1/auth/change-password',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
 }
 
 export async function requestPasskeyOptions(

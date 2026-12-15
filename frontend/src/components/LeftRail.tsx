@@ -3,6 +3,7 @@ import {
   Activity,
   BedDouble,
   CreditCard,
+  Globe2,
   Pill,
   Shield,
   SlidersHorizontal,
@@ -11,6 +12,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useSymphony } from '../context/SymphonyContext';
+import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import type { FeatureFlags, WorkspaceId } from '../types';
 
 const FLAG_LIST: Array<{ key: keyof FeatureFlags; label: string }> = [
@@ -35,8 +37,10 @@ export const LeftRail: React.FC = () => {
     triageItems,
     tickets,
     billingProposals,
+    isActivePropertyClinical,
     t,
   } = useSymphony();
+  const { isPlatformStaff } = useLiveAuth();
 
   const [flagsOpen, setFlagsOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -57,21 +61,43 @@ export const LeftRail: React.FC = () => {
     subtitle: string;
     icon: React.FC<{ className?: string }>;
     flag?: keyof FeatureFlags;
+    clinicalOnly?: boolean;
+    platformOnly?: boolean;
   }> = [
-    { id: 'today', label: t.nav.today, subtitle: t.nav.todaySub, icon: Sun },
-    { id: 'census', label: t.nav.census, subtitle: t.nav.censusSub, icon: BedDouble },
-    { id: 'ehr', label: t.nav.ehr, subtitle: 'eMAR · Plans · Notes', icon: Activity, flag: 'ENABLE_EHR' },
+    {
+      id: 'today',
+      label: isActivePropertyClinical ? t.nav.today : t.platformHud.residentialHomeNav,
+      subtitle: isActivePropertyClinical ? t.nav.todaySub : t.platformHud.residentialHomeSub,
+      icon: Sun,
+    },
+    {
+      id: 'census',
+      label: isActivePropertyClinical ? t.nav.census : t.platformHud.unitsTenantsNav,
+      subtitle: isActivePropertyClinical ? t.nav.censusSub : t.platformHud.unitsTenantsSub,
+      icon: BedDouble,
+    },
+    {
+      id: 'ehr',
+      label: t.nav.ehr,
+      subtitle: 'eMAR · Plans · Notes',
+      icon: Activity,
+      flag: 'ENABLE_EHR',
+      clinicalOnly: true,
+    },
     {
       id: 'pharmacy',
       label: t.nav.pharmacy,
       subtitle: t.nav.pharmacySub,
       icon: Pill,
       flag: 'ENABLE_PHARMACY',
+      clinicalOnly: true,
     },
     {
       id: 'property',
-      label: t.nav.property,
-      subtitle: 'Maintenance · Work Orders',
+      label: isActivePropertyClinical ? t.nav.property : t.platformHud.maintenanceTurnsNav,
+      subtitle: isActivePropertyClinical
+        ? 'Maintenance · Work Orders'
+        : t.platformHud.maintenanceTurnsSub,
       icon: Wrench,
       flag: 'ENABLE_PROPERTY',
     },
@@ -81,18 +107,30 @@ export const LeftRail: React.FC = () => {
       subtitle: t.nav.billingSub,
       icon: CreditCard,
       flag: 'ENABLE_BILLING',
+      clinicalOnly: true,
+    },
+    {
+      id: 'platform',
+      label: t.platformHud.navLabel,
+      subtitle: t.platformHud.navSub,
+      icon: Globe2,
+      platformOnly: true,
     },
     { id: 'admin', label: t.nav.admin, subtitle: t.nav.adminSub, icon: Shield },
   ];
 
-  const openTriageCount = triageItems.filter((item) => !item.resolved).length;
+  const openTriageCount = isActivePropertyClinical
+    ? triageItems.filter((item) => !item.resolved).length
+    : 0;
   const openPropertyCount = tickets.filter(
     (tk) => tk.targetModule === 'property' && tk.status !== 'Resolved'
   ).length;
-  const openPharmacyCount = tickets.filter(
-    (tk) => tk.targetModule === 'pharmacy' && tk.status !== 'Resolved'
-  ).length;
-  const pendingBillingCount = billingProposals.filter((p) => p.status === 'Pending Review').length;
+  const openPharmacyCount = isActivePropertyClinical
+    ? tickets.filter((tk) => tk.targetModule === 'pharmacy' && tk.status !== 'Resolved').length
+    : 0;
+  const pendingBillingCount = isActivePropertyClinical
+    ? billingProposals.filter((p) => p.status === 'Pending Review').length
+    : 0;
 
   const badgeFor = (id: WorkspaceId): number => {
     if (id === 'today') return openTriageCount;
@@ -103,12 +141,17 @@ export const LeftRail: React.FC = () => {
   };
 
   const visibleNavItems = navItems.filter((item) => {
+    if (item.platformOnly) return isPlatformStaff;
+    if (item.clinicalOnly && !isActivePropertyClinical) return false;
     if (item.flag && !featureFlags[item.flag]) return false;
     if (item.id === 'admin') {
       // Admin & Security stays visible for ALL authenticated roles (internal sub-tabs are role-filtered)
       return true;
     }
-    return Boolean(activeRole.permissions.workspaces[item.id]);
+    if (!isActivePropertyClinical && (item.id === 'today' || item.id === 'census' || item.id === 'property')) {
+      return true;
+    }
+    return Boolean(activeRole.permissions.workspaces[item.id as Exclude<WorkspaceId, 'audit' | 'platform'>]);
   });
 
   return (

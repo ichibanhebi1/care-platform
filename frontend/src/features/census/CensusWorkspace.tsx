@@ -56,28 +56,47 @@ function resolveNormalizedRole(liveRole: string | null | undefined, shortCode: s
 }
 
 export const CensusWorkspace: React.FC = () => {
-  const { activeRole, getApiClientContext, pushToast, t } = useSymphony();
-  const { profile: liveProfile } = useLiveAuth();
+  const {
+    activeRole,
+    getApiClientContext,
+    pushToast,
+    assignedProperties,
+    activePropertyId,
+    setActivePropertyId,
+    registerCreatedProperty,
+    unregisterArchivedProperty,
+    refreshAssignedProperties,
+    t,
+  } = useSymphony();
+  const { profile: liveProfile, isPlatformSuperAdmin } = useLiveAuth();
 
   const canonicalRole = useMemo(
     () => resolveNormalizedRole(liveProfile?.active_role, activeRole.shortCode),
     [liveProfile?.active_role, activeRole.shortCode]
   );
 
-  const canAddProperty = ['director_nursing', 'facility_admin', 'org_admin', 'super_admin'].includes(
-    canonicalRole
-  );
-  const canArchiveProperty = ['facility_admin', 'org_admin', 'super_admin'].includes(canonicalRole);
+  // Strict RBAC: + Add Property restricted strictly to org_admin and platform_super_admin (hidden from director_nursing)
+  const canAddProperty =
+    ['org_admin', 'super_admin', 'platform_super_admin'].includes(canonicalRole) ||
+    isPlatformSuperAdmin;
+  const canArchiveProperty =
+    ['facility_admin', 'org_admin', 'super_admin', 'platform_super_admin'].includes(canonicalRole) ||
+    isPlatformSuperAdmin;
   const canMarkReady = [
     'maintenance',
     'director_nursing',
     'facility_admin',
     'org_admin',
     'super_admin',
+    'platform_super_admin',
   ].includes(canonicalRole);
 
-  const [properties, setProperties] = useState<PropertyRead[]>([]);
-  const [selectedPropertyId, setSelectedPropertyId] = useState<string>('');
+  const [properties, setProperties] = useState<PropertyRead[]>(assignedProperties);
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>(
+    activePropertyId && activePropertyId !== 'all'
+      ? activePropertyId
+      : (assignedProperties[0]?.id ?? '')
+  );
   const [wings, setWings] = useState<WingWithBeds[]>([]);
   const [residents, setResidents] = useState<ResidentRead[]>([]);
   const [summary, setSummary] = useState<CensusSummary | null>(null);
@@ -113,17 +132,35 @@ export const CensusWorkspace: React.FC = () => {
     }
   }, [clinicalEnabled, unitStatusFilter]);
 
+  // Keep Census selectedPropertyId synchronized with the global TopBar property switcher
+  useEffect(() => {
+    if (assignedProperties.length > 0) {
+      setProperties(assignedProperties);
+    }
+  }, [assignedProperties]);
+
+  useEffect(() => {
+    if (activePropertyId && activePropertyId !== 'all' && activePropertyId !== selectedPropertyId) {
+      setSelectedPropertyId(activePropertyId);
+      setSelectedOccupant(null);
+      setUnitStatusFilter('all');
+    }
+  }, [activePropertyId, selectedPropertyId]);
+
   const loadProperties = useCallback(async () => {
     try {
       const res = await fetchProperties(getApiClientContext());
       setProperties(res.data);
-      setSelectedPropertyId((prev) =>
-        prev && res.data.some((p) => p.id === prev) ? prev : (res.data[0]?.id ?? '')
-      );
+      setSelectedPropertyId((prev) => {
+        if (activePropertyId && activePropertyId !== 'all' && res.data.some((p) => p.id === activePropertyId)) {
+          return activePropertyId;
+        }
+        return prev && res.data.some((p) => p.id === prev) ? prev : (res.data[0]?.id ?? '');
+      });
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to load properties.'));
     }
-  }, [getApiClientContext]);
+  }, [activePropertyId, getApiClientContext]);
 
   const loadPropertyDetails = useCallback(
     async (facilityId: string) => {
@@ -319,7 +356,9 @@ export const CensusWorkspace: React.FC = () => {
             aria-label={t.censusHud.propertySwitcherLabel}
             value={selectedPropertyId}
             onChange={(e) => {
-              setSelectedPropertyId(e.target.value);
+              const nextId = e.target.value;
+              setSelectedPropertyId(nextId);
+              setActivePropertyId(nextId);
               setSelectedOccupant(null);
               setUnitStatusFilter('all');
             }}
@@ -404,56 +443,70 @@ export const CensusWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* Calm Minimal KPI Strip */}
-      <section className="grid grid-cols-2 gap-4 lg:grid-cols-4 tabular-nums">
-        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">
-            {t.censusHud.kpiOccupancy}
-          </div>
-          <div className="mt-2 font-mono text-3xl font-semibold text-slate-50">
-            {summary ? `${summary.occupancy_pct}%` : '—'}
-          </div>
-        </div>
+      {/* Calm Minimal KPI Strip — mathematically unified with Unit Status Filter Pills */}
+      {(() => {
+        const kpiTotal = allBeds.length > 0 ? allBeds.length : (summary?.total_units ?? 0);
+        const kpiOccupied =
+          allBeds.length > 0 ? unitFilterCounts.occupied : (summary?.occupied_units ?? 0);
+        const kpiAvailable =
+          allBeds.length > 0 ? unitFilterCounts.available : (summary?.available_units ?? 0);
+        const kpiMakeReady =
+          allBeds.length > 0 ? unitFilterCounts.make_ready : (summary?.maintenance_units ?? 0);
+        const kpiOccupancyPct =
+          kpiTotal > 0 ? Math.round((kpiOccupied / kpiTotal) * 100) : (summary?.occupancy_pct ?? 0);
 
-        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">
-            {clinicalEnabled ? t.censusHud.kpiOccupiedBeds : t.censusHud.kpiOccupiedUnits}
-          </div>
-          <div className="mt-2 font-mono text-3xl font-semibold text-emerald-300">
-            {summary ? `${summary.occupied_units}` : '—'}
-            <span className="ml-1.5 text-sm font-normal text-slate-500">
-              / {summary?.total_units ?? 0}
-            </span>
-          </div>
-        </div>
+        return (
+          <section className="grid grid-cols-2 gap-4 lg:grid-cols-4 tabular-nums">
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                {t.censusHud.kpiOccupancy}
+              </div>
+              <div className="mt-2 font-mono text-3xl font-semibold text-slate-50">
+                {summary || allBeds.length > 0 ? `${kpiOccupancyPct}%` : '—'}
+              </div>
+            </div>
 
-        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">
-            {t.censusHud.kpiAvailable}
-          </div>
-          <div className="mt-2 font-mono text-3xl font-semibold text-indigo-300">
-            {summary?.available_units ?? 0}
-          </div>
-        </div>
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                {clinicalEnabled ? t.censusHud.kpiOccupiedBeds : t.censusHud.kpiOccupiedUnits}
+              </div>
+              <div className="mt-2 font-mono text-3xl font-semibold text-emerald-300">
+                {summary || allBeds.length > 0 ? `${kpiOccupied}` : '—'}
+                <span className="ml-1.5 text-sm font-normal text-slate-500">
+                  / {kpiTotal}
+                </span>
+              </div>
+            </div>
 
-        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">
-            {t.censusHud.kpiMakeReadyTurns}
-          </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <span className="font-mono text-3xl font-semibold text-amber-300">
-              {summary?.maintenance_units ?? 0}
-            </span>
-            {/* Strictly omitted when clinicalEnabled === false */}
-            {clinicalEnabled && summary && (summary.fall_risk_count > 0 || summary.isolation_precaution_count > 0) && (
-              <span className="font-mono text-[10.5px] text-slate-400">
-                {summary.fall_risk_count} {t.censusHud.fallRiskShort} ·{' '}
-                {summary.isolation_precaution_count} {t.censusHud.isolationShort}
-              </span>
-            )}
-          </div>
-        </div>
-      </section>
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                {t.censusHud.kpiAvailable}
+              </div>
+              <div className="mt-2 font-mono text-3xl font-semibold text-indigo-300">
+                {kpiAvailable}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                {t.censusHud.kpiMakeReadyTurns}
+              </div>
+              <div className="mt-2 flex items-baseline justify-between gap-2">
+                <span className="font-mono text-3xl font-semibold text-amber-300">
+                  {kpiMakeReady}
+                </span>
+                {/* Strictly omitted when clinicalEnabled === false */}
+                {clinicalEnabled && summary && (summary.fall_risk_count > 0 || summary.isolation_precaution_count > 0) && (
+                  <span className="font-mono text-[10.5px] text-slate-400">
+                    {summary.fall_risk_count} {t.censusHud.fallRiskShort} ·{' '}
+                    {summary.isolation_precaution_count} {t.censusHud.isolationShort}
+                  </span>
+                )}
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* VIEW 1: Quiet Zen Unit / Bed Board */}
       {viewMode === 'board' && (
@@ -807,7 +860,9 @@ export const CensusWorkspace: React.FC = () => {
         onCreated={(prop) => {
           setProperties((prev) => [...prev, prop]);
           setSelectedPropertyId(prop.id);
+          registerCreatedProperty(prop);
           setUnitStatusFilter('all');
+          void refreshAssignedProperties();
         }}
       />
 
@@ -821,6 +876,7 @@ export const CensusWorkspace: React.FC = () => {
             setSelectedPropertyId(next[0]?.id ?? '');
             return next;
           });
+          unregisterArchivedProperty(archivedId);
           setSelectedOccupant(null);
           setUnitStatusFilter('all');
         }}

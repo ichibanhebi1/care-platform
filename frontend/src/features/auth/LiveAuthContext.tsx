@@ -5,12 +5,14 @@ import {
   authLogout,
   authMe,
   authUnlockPin,
+  fetchCurrentShiftForUser,
   requestPasskeyOptions,
   shiftCheckin,
   shiftCheckout,
   SymphonyApiError,
   type AuthLoginRequest,
   type AuthLoginResponse,
+  type EnterOrgResponse,
   type PasskeyOptionsResponse,
   type ShiftCheckinResponse,
   type UserProfileRead,
@@ -74,6 +76,10 @@ export interface LiveAuthContextValue {
   isLiveAuthenticated: boolean;
   isLocked: boolean;
   hydrating: boolean;
+  isPlatformStaff: boolean;
+  platformRole: string | null;
+  isPlatformSuperAdmin: boolean;
+  enteredOrgName: string | null;
   signInModalOpen: boolean;
   setSignInModalOpen: (open: boolean) => void;
   login: (payload: AuthLoginRequest) => Promise<{
@@ -82,6 +88,8 @@ export interface LiveAuthContextValue {
   }>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<UserProfileRead | null>;
+  applyEnteredOrgSession: (res: EnterOrgResponse, orgName: string) => Promise<void>;
+  exitEnteredOrgSession: () => Promise<void>;
   checkInShift: (shiftLabel: string, stationZone?: string) => Promise<ShiftCheckinResponse>;
   checkOutShift: () => Promise<void>;
   lockTerminal: () => Promise<void>;
@@ -105,6 +113,8 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [profile, setProfile] = useState<UserProfileRead | null>(null);
   const [hydrating, setHydrating] = useState<boolean>(Boolean(initial?.accessToken));
   const [signInModalOpen, setSignInModalOpen] = useState(false);
+  const [platformReturnAuth, setPlatformReturnAuth] = useState<PersistedLiveAuth | null>(null);
+  const [enteredOrgName, setEnteredOrgName] = useState<string | null>(null);
 
   const clearSessionState = useCallback(() => {
     writePersistedAuth(null);
@@ -115,7 +125,26 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setPermissions([]);
     setActiveShift(null);
     setProfile(null);
+    setPlatformReturnAuth(null);
+    setEnteredOrgName(null);
   }, []);
+
+  const hydrateCurrentShift = useCallback(
+    async (
+      token: string,
+      user: UserProfileRead,
+      facId: string | null
+    ): Promise<ShiftCheckinResponse | null> => {
+      try {
+        const shift = await fetchCurrentShiftForUser(user.id, facId, { authToken: token });
+        setActiveShift(shift);
+        return shift;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
 
   const refreshMe = useCallback(
     async (overrideToken?: string): Promise<UserProfileRead | null> => {
@@ -127,6 +156,15 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         const res = await authMe({ authToken: token });
         setProfile(res.user);
+        const shift = await hydrateCurrentShift(
+          token,
+          res.user,
+          facilityId ?? res.user.default_facility_id ?? res.user.facilities?.[0] ?? null
+        );
+        const currentStored = readPersistedAuth();
+        if (currentStored && currentStored.accessToken === token) {
+          writePersistedAuth({ ...currentStored, activeShift: shift });
+        }
         return res.user;
       } catch (err) {
         if (err instanceof SymphonyApiError && err.status === 401) {
@@ -135,10 +173,10 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return null;
       }
     },
-    [accessToken, clearSessionState]
+    [accessToken, clearSessionState, facilityId, hydrateCurrentShift]
   );
 
-  // Hydrate /api/v1/auth/me on mount when a stored bearer token exists
+  // Hydrate /api/v1/auth/me + active shift immediately on mount when a stored bearer token exists
   useEffect(() => {
     if (!initial?.accessToken) {
       setHydrating(false);
@@ -146,9 +184,17 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     let cancelled = false;
     void authMe({ authToken: initial.accessToken })
-      .then((res) => {
+      .then(async (res) => {
+        if (cancelled) return;
+        setProfile(res.user);
+        const shift = await fetchCurrentShiftForUser(
+          res.user.id,
+          initial.facilityId ?? res.user.default_facility_id ?? res.user.facilities?.[0] ?? null,
+          { authToken: initial.accessToken }
+        );
         if (!cancelled) {
-          setProfile(res.user);
+          setActiveShift(shift);
+          writePersistedAuth({ ...initial, activeShift: shift });
         }
       })
       .catch((err) => {
@@ -167,6 +213,11 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const login = useCallback(async (payload: AuthLoginRequest) => {
     const loginRes = await authLogin(payload);
     const meRes = await authMe({ authToken: loginRes.access_token });
+    const hydratedShift = await fetchCurrentShiftForUser(
+      meRes.user.id,
+      loginRes.facility_id,
+      { authToken: loginRes.access_token }
+    );
 
     const persisted: PersistedLiveAuth = {
       accessToken: loginRes.access_token,
@@ -176,7 +227,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       userId: loginRes.user_id,
       role: loginRes.role,
       permissions: loginRes.permissions,
-      activeShift: null,
+      activeShift: hydratedShift,
     };
     writePersistedAuth(persisted);
     setAccessToken(loginRes.access_token);
@@ -184,12 +235,79 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setFacilityId(loginRes.facility_id);
     setOrgId(loginRes.org_id);
     setPermissions(loginRes.permissions);
-    setActiveShift(null);
+    setActiveShift(hydratedShift);
     setProfile(meRes.user);
+    setPlatformReturnAuth(null);
+    setEnteredOrgName(null);
     setSignInModalOpen(false);
 
     return { login: loginRes, profile: meRes.user };
   }, []);
+
+  const applyEnteredOrgSession = useCallback(
+    async (res: EnterOrgResponse, orgName: string) => {
+      const prev = readPersistedAuth();
+      if (prev && !platformReturnAuth) {
+        setPlatformReturnAuth(prev);
+      }
+      const nextPersisted: PersistedLiveAuth = {
+        accessToken: res.access_token,
+        refreshToken: res.refresh_token,
+        facilityId: res.facility_id,
+        orgId: res.org_id,
+        userId: profile?.id ?? prev?.userId ?? '',
+        role: res.role,
+        permissions: ['*'],
+        activeShift: null,
+      };
+      writePersistedAuth(nextPersisted);
+      setAccessToken(res.access_token);
+      setRefreshToken(res.refresh_token);
+      setFacilityId(res.facility_id);
+      setOrgId(res.org_id);
+      setPermissions(['*']);
+      setEnteredOrgName(orgName);
+
+      try {
+        const meRes = await authMe({ authToken: res.access_token });
+        setProfile({
+          ...meRes.user,
+          is_platform_staff: true,
+          platform_role: meRes.user.platform_role ?? profile?.platform_role ?? res.role,
+        });
+        const shift = await fetchCurrentShiftForUser(meRes.user.id, res.facility_id, {
+          authToken: res.access_token,
+        });
+        setActiveShift(shift);
+        writePersistedAuth({ ...nextPersisted, activeShift: shift });
+      } catch {
+        // Standalone preview fallback keeps current profile with updated orgId/facilityId
+      }
+    },
+    [platformReturnAuth, profile]
+  );
+
+  const exitEnteredOrgSession = useCallback(async () => {
+    if (!platformReturnAuth) {
+      setEnteredOrgName(null);
+      return;
+    }
+    writePersistedAuth(platformReturnAuth);
+    setAccessToken(platformReturnAuth.accessToken);
+    setRefreshToken(platformReturnAuth.refreshToken);
+    setFacilityId(platformReturnAuth.facilityId);
+    setOrgId(platformReturnAuth.orgId);
+    setPermissions(platformReturnAuth.permissions);
+    setActiveShift(platformReturnAuth.activeShift);
+    setEnteredOrgName(null);
+    setPlatformReturnAuth(null);
+    try {
+      const meRes = await authMe({ authToken: platformReturnAuth.accessToken });
+      setProfile(meRes.user);
+    } catch {
+      // keep existing profile
+    }
+  }, [platformReturnAuth]);
 
   const logout = useCallback(async () => {
     const token = accessToken;
@@ -290,6 +408,30 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
   }, [accessToken, profile]);
 
+  const isPlatformStaff = useMemo(() => {
+    if (!profile) return false;
+    if (profile.is_platform_staff) return true;
+    if (profile.platform_role) return true;
+    const roleNorm = (profile.active_role ?? '').toLowerCase();
+    if (roleNorm === 'platform_super_admin' || roleNorm === 'platform_impl' || roleNorm === 'platform_support') {
+      return true;
+    }
+    return profile.email.toLowerCase().endsWith('@symphony.io');
+  }, [profile]);
+
+  const platformRole = useMemo(() => {
+    if (!profile) return null;
+    if (profile.platform_role) return profile.platform_role;
+    const roleNorm = (profile.active_role ?? '').toLowerCase();
+    if (roleNorm === 'platform_super_admin' || roleNorm === 'platform_impl' || roleNorm === 'platform_support') {
+      return roleNorm;
+    }
+    if (profile.email.toLowerCase() === 'peter@symphony.io') return 'platform_super_admin';
+    return isPlatformStaff ? 'platform_support' : null;
+  }, [isPlatformStaff, profile]);
+
+  const isPlatformSuperAdmin = platformRole === 'platform_super_admin';
+
   const value = useMemo<LiveAuthContextValue>(
     () => ({
       accessToken,
@@ -301,11 +443,17 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       isLiveAuthenticated: Boolean(accessToken && profile),
       isLocked: Boolean(profile?.is_locked),
       hydrating,
+      isPlatformStaff,
+      platformRole,
+      isPlatformSuperAdmin,
+      enteredOrgName,
       signInModalOpen,
       setSignInModalOpen,
       login,
       logout,
       refreshMe,
+      applyEnteredOrgSession,
+      exitEnteredOrgSession,
       checkInShift,
       checkOutShift,
       lockTerminal,
@@ -320,10 +468,16 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       permissions,
       activeShift,
       hydrating,
+      isPlatformStaff,
+      platformRole,
+      isPlatformSuperAdmin,
+      enteredOrgName,
       signInModalOpen,
       login,
       logout,
       refreshMe,
+      applyEnteredOrgSession,
+      exitEnteredOrgSession,
       checkInShift,
       checkOutShift,
       lockTerminal,

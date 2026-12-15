@@ -13,6 +13,7 @@ import {
 import { StatusChipBadge } from '../components/StatusChipBadge';
 import { useSymphony } from '../context/SymphonyContext';
 import { CARE_LEVEL_PRESETS } from '../data/residents';
+import { ResidentialOperationsHome } from '../features/census/ResidentialOperationsHome';
 import { formatClinicalTime, localizeMedName } from '../i18n';
 import type { Resident, TriageItem } from '../types';
 
@@ -30,10 +31,16 @@ export const TodayView: React.FC = () => {
     activeCommunity,
     activeFloorStationId,
     activeStateRulebook,
+    isActivePropertyClinical,
     locale,
     use24hClock,
     t,
   } = useSymphony();
+
+  // Strict Global Mode Adaptation: render calm Residential Operations Overview when clinical_enabled === false
+  if (!isActivePropertyClinical) {
+    return <ResidentialOperationsHome />;
+  }
 
   const [wingFilter, setWingFilter] = useState<'all' | 'preset'>('all');
   const preset = CARE_LEVEL_PRESETS[careLevel];
