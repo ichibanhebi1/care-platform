@@ -210,7 +210,8 @@ async def list_wings_with_beds(
             )
             beds = bed_result.scalars().all()
             bed_reads = [BedRead.model_validate(bed) for bed in beds]
-            wing_results.append(WingWithBeds.model_validate(wing, update={"beds": bed_reads}))
+            wing_read = WingRead.model_validate(wing)
+            wing_results.append(WingWithBeds(**wing_read.model_dump(), beds=bed_reads))
 
         return wing_results
 

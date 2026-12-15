@@ -13,7 +13,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    Numeric,
     Text,
     func,
     text,
@@ -23,10 +22,16 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base
 
+CENSUS_SCHEMA = "core_census"
+
 
 class Wing(Base):
     """Wing on a clinical campus or building/phase on a residential property."""
     __tablename__ = "wings"
+    __table_args__ = (
+        Index("ix_census_wings_facility_active", "facility_id", "is_active"),
+        {"schema": CENSUS_SCHEMA},
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid()
@@ -46,10 +51,7 @@ class Wing(Base):
     floor_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
-
-    __table_args__ = (
-        Index("ix_census_wings_facility_active", "facility_id", "is_active"),
-    )
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
 
     facility: Mapped["Facility"] = relationship(lazy="joined")
     beds: Mapped[List["Bed"]] = relationship(lazy="select", back_populates="wing")
@@ -58,6 +60,12 @@ class Wing(Base):
 class Bed(Base):
     """Unit/bed within a wing."""
     __tablename__ = "beds"
+    __table_args__ = (
+        Index("ix_census_beds_facility_status", "facility_id", "status"),
+        Index("ix_census_beds_wing", "wing_id"),
+        Index("ix_census_beds_room", "room_number", "bed_label"),
+        {"schema": CENSUS_SCHEMA},
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid()
@@ -74,7 +82,7 @@ class Bed(Base):
     )
     wing_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("wings.id", ondelete="SET NULL"),
+        ForeignKey("core_census.wings.id", ondelete="SET NULL"),
         nullable=True,
     )
     room_number: Mapped[str] = mapped_column(Text, nullable=False)
@@ -97,12 +105,6 @@ class Bed(Base):
         nullable=False, default=func.now(), onupdate=func.now()
     )
 
-    __table_args__ = (
-        Index("ix_census_beds_facility_status", "facility_id", "status"),
-        Index("ix_census_beds_wing", "wing_id"),
-        Index("ix_census_beds_room", "room_number", "bed_label"),
-    )
-
     wing: Mapped["Wing | None"] = relationship(lazy="joined", back_populates="beds")
     resident: Mapped["CensusResident | None"] = relationship(lazy="joined", back_populates="current_bed")
 
@@ -110,6 +112,12 @@ class Bed(Base):
 class CensusResident(Base):
     """Current resident / tenant within a facility."""
     __tablename__ = "residents"
+    __table_args__ = (
+        Index("ix_census_residents_facility_status", "facility_id", "status"),
+        Index("ix_census_residents_mrn", "facility_id", "mrn"),
+        Index("ix_census_residents_bed", "current_bed_id"),
+        {"schema": CENSUS_SCHEMA},
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid()
@@ -150,7 +158,7 @@ class CensusResident(Base):
     )  # active | loa | discharged
     current_bed_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("beds.id", ondelete="SET NULL"),
+        ForeignKey("core_census.beds.id", ondelete="SET NULL"),
         nullable=True,
     )
     admitted_at: Mapped[datetime | None] = mapped_column(nullable=True)
@@ -158,13 +166,6 @@ class CensusResident(Base):
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         nullable=False, default=func.now(), onupdate=func.now()
-    )
-
-    __table_args__ = (
-        Index("ix_census_residents_facility_status", "facility_id", "status"),
-        Index("ix_census_residents_mrn", "facility_id", "mrn"),
-        Index("ix_census_residents_bed", "current_bed_id"),
-        {"extend_existing": True},
     )
 
     facility: Mapped["Facility"] = relationship(lazy="joined")
@@ -177,6 +178,16 @@ class CensusResident(Base):
 class OccupancyEvent(Base):
     """Move-in / transfer / move-out / LOA / profile update event with conditional HL7 ADT trigger."""
     __tablename__ = "occupancy_events"
+    __table_args__ = (
+        Index("ix_census_occupancy_resident", "resident_id", "effective_at"),
+        Index("ix_census_occupancy_facility", "facility_id", "effective_at"),
+        Index(
+            "ix_census_occupancy_hl7",
+            "hl7_adt_trigger",
+            postgresql_where=text("hl7_adt_trigger IS NOT NULL"),
+        ),
+        {"schema": CENSUS_SCHEMA},
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid()
@@ -193,7 +204,7 @@ class OccupancyEvent(Base):
     )
     resident_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("residents.id", ondelete="RESTRICT"),
+        ForeignKey("core_census.residents.id", ondelete="RESTRICT"),
         nullable=False,
     )
     event_category: Mapped[str] = mapped_column(
@@ -202,12 +213,12 @@ class OccupancyEvent(Base):
     hl7_adt_trigger: Mapped[str | None] = mapped_column(Text, nullable=True)
     from_bed_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("beds.id", ondelete="SET NULL"),
+        ForeignKey("core_census.beds.id", ondelete="SET NULL"),
         nullable=True,
     )
     to_bed_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("beds.id", ondelete="SET NULL"),
+        ForeignKey("core_census.beds.id", ondelete="SET NULL"),
         nullable=True,
     )
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -220,16 +231,6 @@ class OccupancyEvent(Base):
     )
     effective_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
-
-    __table_args__ = (
-        Index("ix_census_occupancy_resident", "resident_id", "effective_at"),
-        Index("ix_census_occupancy_facility", "facility_id", "effective_at"),
-        Index(
-            "ix_census_occupancy_hl7",
-            "hl7_adt_trigger",
-            postgresql_where=text("hl7_adt_trigger IS NOT NULL"),
-        ),
-    )
 
     resident: Mapped["CensusResident"] = relationship(lazy="joined", back_populates="occupancy_events")
     facility: Mapped["Facility"] = relationship(lazy="joined")

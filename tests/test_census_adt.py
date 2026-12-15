@@ -3,10 +3,17 @@
 # Tests verify clinical_enabled gating of hl7_adt_trigger, RBAC, maintenance turn,
 # and audit chain integrity using FakeSession (matching existing test conventions).
 
+import os
+
+os.environ["DATABASE_URL"] = "postgresql+asyncpg://symphony:symphony_dev@localhost:5436/symphony"
+
 from datetime import datetime, timezone, date
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
+
+from backend.app.main import app
 
 from backend.app.api.v1.census import (
     list_properties,
@@ -46,11 +53,24 @@ from backend.app.schemas.census import (
 )
 from backend.app.schemas.adt import AdmitRequest, TransferRequest, DischargeRequest
 
+BASE_URL = "http://192.168.50.27:8401"
+
 ORG_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 WILLOWBROOK_FAC = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 RIVERSTONE_FAC = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
 DON_ID = UUID("a1111111-2222-3333-4444-555555555555")
 SESSION_ID = uuid4()
+
+
+def _auth_headers(email: str, password: str, facility_id: UUID) -> dict:
+    """Helper: login via real API and return Bearer auth headers."""
+    resp = httpx.post(
+        f"{BASE_URL}/api/v1/auth/login",
+        json={"email": email, "password": password, "facility_id": str(facility_id), "source_channel": "api"},
+    )
+    assert resp.status_code == 200, f"Login failed for {email}: {resp.status_code} {resp.text}"
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
 
 
 class FakeResult:
@@ -322,3 +342,83 @@ def test_census_summary_fields():
     assert s.clinical_enabled is True
     assert s.total_units == 16
     assert s.occupancy_pct == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Frontend page-load regression test
+# ---------------------------------------------------------------------------
+def test_frontend_page_load_sequence_willowbrook():
+    """Replicate frontend page-load: properties -> summary -> wings -> residents."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+
+    # 1. GET /api/v1/census/properties
+    resp = httpx.get(f"{BASE_URL}/api/v1/census/properties", headers=headers)
+    assert resp.status_code == 200, f"Properties failed: {resp.status_code} {resp.text}"
+    properties = resp.json()
+    assert len(properties) >= 1
+    willowbrook = next(p for p in properties if p["id"] == str(WILLOWBROOK_FAC))
+    assert willowbrook["clinical_enabled"] is True
+
+    # 2. GET /api/v1/census/summary?facility_id=...
+    resp = httpx.get(
+        f"{BASE_URL}/api/v1/census/summary?facility_id={WILLOWBROOK_FAC}",
+        headers=headers,
+    )
+    assert resp.status_code == 200, f"Summary failed: {resp.status_code} {resp.text}"
+    assert resp.json()["clinical_enabled"] is True
+
+    # 3. GET /api/v1/census/wings?facility_id=...
+    resp = httpx.get(
+        f"{BASE_URL}/api/v1/census/wings?facility_id={WILLOWBROOK_FAC}",
+        headers=headers,
+    )
+    assert resp.status_code == 200, f"Wings failed: {resp.status_code} {resp.text}"
+    assert len(resp.json()) >= 1
+
+    # 4. GET /api/v1/census/residents?facility_id=...
+    resp = httpx.get(
+        f"{BASE_URL}/api/v1/census/residents?facility_id={WILLOWBROOK_FAC}",
+        headers=headers,
+    )
+    assert resp.status_code == 200, f"Residents failed: {resp.status_code} {resp.text}"
+    assert len(resp.json()) >= 8
+
+
+def test_frontend_page_load_sequence_riverstone():
+    """Replicate frontend page-load for residential-only property."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+
+    # 1. GET /api/v1/census/properties - find residential-only property
+    resp = httpx.get(f"{BASE_URL}/api/v1/census/properties", headers=headers)
+    assert resp.status_code == 200
+    properties = resp.json()
+    residential = next(
+        p for p in properties if p.get("clinical_enabled") is False
+    )
+    residential_fac = UUID(residential["id"])
+    assert residential["clinical_enabled"] is False
+
+    # 2. GET /api/v1/census/summary?facility_id=...
+    resp = httpx.get(
+        f"{BASE_URL}/api/v1/census/summary?facility_id={residential_fac}",
+        headers=headers,
+    )
+    assert resp.status_code == 200, f"Summary failed: {resp.status_code} {resp.text}"
+    assert resp.json()["clinical_enabled"] is False
+    assert resp.json()["total_units"] >= 0
+
+    # 3. GET /api/v1/census/wings?facility_id=...
+    resp = httpx.get(
+        f"{BASE_URL}/api/v1/census/wings?facility_id={residential_fac}",
+        headers=headers,
+    )
+    assert resp.status_code == 200, f"Wings failed: {resp.status_code} {resp.text}"
+    assert len(resp.json()) >= 0
+
+    # 4. GET /api/v1/census/residents?facility_id=...
+    resp = httpx.get(
+        f"{BASE_URL}/api/v1/census/residents?facility_id={residential_fac}",
+        headers=headers,
+    )
+    assert resp.status_code == 200, f"Residents failed: {resp.status_code} {resp.text}"
+    assert len(resp.json()) >= 0
