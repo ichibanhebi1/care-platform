@@ -40,6 +40,7 @@ import {
 import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../data/themes';
 import { AuditLedgerConsole } from '../features/audit/AuditLedgerConsole';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
+import { RegulatoryLogPanel } from '../features/compliance/RegulatoryLogPanel';
 import type {
   EhrSubTab,
   LockScreenRosterScope,
@@ -49,7 +50,6 @@ import type {
   WorkspaceId,
 } from '../types';
 import {
-  RegulatoryLogPlaceholderTab,
   SecurityPoliciesPreviewTab,
   UserSettingsTab,
 } from './admin/AdminSubTabsPanels';
@@ -202,6 +202,9 @@ export const AdminRolesView: React.FC = () => {
     setAdminActiveTab,
     activeCommunity,
     assignedProperties,
+    activeProperty,
+    activePropertyId,
+    isActivePropertyClinical,
     getApiClientContext,
     pushToast,
     themes,
@@ -725,7 +728,16 @@ export const AdminRolesView: React.FC = () => {
       {activePrimaryTab === 'modules-integrations' && <ModulesAndPharmacyTab />}
 
       {/* SUB-TAB: Regulatory Log (director_nursing, rph, facility_admin, org_admin, super_admin) */}
-      {activePrimaryTab === 'regulatory-log' && <RegulatoryLogPlaceholderTab />}
+      {activePrimaryTab === 'regulatory-log' && (
+        <RegulatoryLogPanel
+          facilityId={
+            activePropertyId && activePropertyId !== 'all'
+              ? activePropertyId
+              : activeProperty?.id ?? null
+          }
+          clinicalEnabled={isActivePropertyClinical}
+        />
+      )}
 
       {/* SUB-TAB: Security & Access Policies (facility_admin, org_admin, super_admin) */}
       {activePrimaryTab === 'security-policies' && <SecurityPoliciesPreviewTab />}

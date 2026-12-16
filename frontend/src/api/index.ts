@@ -6,4 +6,5 @@ export * from './authAuditClient';
 export * from './census';
 export * from './platformClient';
 export * from './lyric';
+export * from './compliance';
 export { appendFallbackOrderAudit } from './inventoryNarcoticsMockStore';
