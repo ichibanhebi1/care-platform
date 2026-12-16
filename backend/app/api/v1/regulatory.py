@@ -246,7 +246,7 @@ async def adopt_regulatory_update(
     """
     user_id, org_id, facility_id = _require_ctx_fields(ctx)
     role = ctx.get("role")
-    if role not in ("org_admin", "super_admin"):
+    if role not in ("org_admin", "super_admin", "platform_super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Rulebook adoption is restricted to org_admin or super_admin",

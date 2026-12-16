@@ -98,23 +98,41 @@ def test_onboard_new_customer_corporation():
         "admin_phone": "(208) 555-0901",
         "admin_pin": "2026",
     }
-    resp = httpx.post(
-        f"{BASE_URL}/api/v1/platform/organizations",
-        headers=headers,
-        json=new_org_data,
-    )
-    assert resp.status_code == 201, f"Onboard failed: {resp.status_code} {resp.text}"
-    data = resp.json()
-    assert data["name"] == f"Test Acme Senior Living {unique_suffix}"
-    assert data["is_active"] is True
-    new_org_id = UUID(data["id"])
+    new_org_id = None
+    try:
+        resp = httpx.post(
+            f"{BASE_URL}/api/v1/platform/organizations",
+            headers=headers,
+            json=new_org_data,
+        )
+        assert resp.status_code == 201, f"Onboard failed: {resp.status_code} {resp.text}"
+        data = resp.json()
+        assert data["name"] == f"Test Acme Senior Living {unique_suffix}"
+        assert data["is_active"] is True
+        new_org_id = UUID(data["id"])
 
-    # The new org_admin should be able to log in
-    resp2 = httpx.post(
-        f"{BASE_URL}/api/v1/auth/login",
-        json={"email": f"admin{unique_suffix}@testacme.test", "password": "TestAcme2026!", "source_channel": "api"},
-    )
-    assert resp2.status_code == 200, f"New org_admin login failed: {resp2.status_code} {resp2.text}"
+        # The new org_admin should be able to log in
+        resp2 = httpx.post(
+            f"{BASE_URL}/api/v1/auth/login",
+            json={"email": f"admin{unique_suffix}@testacme.test", "password": "TestAcme2026!", "source_channel": "api"},
+        )
+        assert resp2.status_code == 200, f"New org_admin login failed: {resp2.status_code} {resp2.text}"
+    finally:
+        # Clean up test org and cascaded data
+        if new_org_id:
+            import subprocess
+            subprocess.run([
+                "docker", "exec", "-i", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+                "-c",
+                f"DELETE FROM active_shift_sessions WHERE facility_id IN (SELECT id FROM core_org.facilities WHERE org_id = '{new_org_id}'); "
+                f"DELETE FROM active_shift_sessions WHERE user_id IN (SELECT id FROM core_auth.users WHERE org_id = '{new_org_id}'); "
+                f"DELETE FROM core_census.residents WHERE org_id = '{new_org_id}'; "
+                f"DELETE FROM core_census.beds WHERE org_id = '{new_org_id}'; "
+                f"DELETE FROM core_census.wings WHERE org_id = '{new_org_id}'; "
+                f"DELETE FROM core_org.facilities WHERE org_id = '{new_org_id}'; "
+                f"DELETE FROM core_auth.users WHERE org_id = '{new_org_id}'; "
+                f"DELETE FROM core_org.organizations WHERE id = '{new_org_id}';",
+            ], capture_output=True)
 
 
 # =============================================================================

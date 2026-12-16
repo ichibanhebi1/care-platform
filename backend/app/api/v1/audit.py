@@ -24,7 +24,7 @@ from backend.app.schemas.audit import (
 router = APIRouter(prefix="/api/v1/audit", tags=["audit"])
 
 # Roles permitted to access the audit console
-AUDIT_CONSOLE_ROLES = ["director_nursing", "rph", "facility_admin", "org_admin", "super_admin"]
+AUDIT_CONSOLE_ROLES = ["director_nursing", "rph", "facility_admin", "org_admin", "super_admin", "platform_super_admin"]
 
 
 def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
@@ -229,13 +229,13 @@ async def get_audit_ledger(
         facility_id=facility_id_raw,
         source_channel=ctx.get("source_channel", "api"),
     ):
-        # For non-org_admin/super_admin, verify same-facility active role
-        if role not in ("org_admin", "super_admin"):
+        # For non-org_admin/super_admin/platform_super_admin, verify same-facility active role
+        if role not in ("org_admin", "super_admin", "platform_super_admin"):
             await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
 
         # Build query - facility-scoped via org_id tenant filter
         query = select(LedgerEntry).where(LedgerEntry.org_id == UUID(org_id_raw))
-        if role not in ("org_admin", "super_admin"):
+        if role not in ("org_admin", "super_admin", "platform_super_admin"):
             query = query.where(LedgerEntry.facility_id == facility_id)
 
         if event_type:
@@ -319,13 +319,13 @@ async def verify_audit_chain(
         facility_id=facility_id_raw,
         source_channel=ctx.get("source_channel", "api"),
     ):
-        # For non-org_admin/super_admin, verify same-facility active role
-        if role not in ("org_admin", "super_admin"):
+        # For non-org_admin/super_admin/platform_super_admin, verify same-facility active role
+        if role not in ("org_admin", "super_admin", "platform_super_admin"):
             await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
 
         # Fetch ledger entries chronologically (oldest first for chain walk)
         query = select(LedgerEntry).where(LedgerEntry.org_id == UUID(org_id_raw))
-        if role not in ("org_admin", "super_admin"):
+        if role not in ("org_admin", "super_admin", "platform_super_admin"):
             query = query.where(LedgerEntry.facility_id == facility_id)
 
         result = await db.execute(
@@ -414,12 +414,12 @@ async def get_audit_stats(
         facility_id=facility_id_raw,
         source_channel=ctx.get("source_channel", "api"),
     ):
-        # For non-org_admin/super_admin, verify same-facility active role
-        if role not in ("org_admin", "super_admin"):
+        # For non-org_admin/super_admin/platform_super_admin, verify same-facility active role
+        if role not in ("org_admin", "super_admin", "platform_super_admin"):
             await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
 
         base_filter = [LedgerEntry.org_id == UUID(org_id_raw)]
-        if role not in ("org_admin", "super_admin"):
+        if role not in ("org_admin", "super_admin", "platform_super_admin"):
             base_filter.append(LedgerEntry.facility_id == facility_id)
 
         # Total entries

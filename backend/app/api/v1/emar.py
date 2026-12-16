@@ -3,21 +3,22 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, or_, and_, text
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
-from datetime import datetime, timezone
+from datetime import datetime, timezone, date
 
 from backend.app.core.rbac import (
     require_emar_role,
     require_c2_witness_role,
     require_permission,
     require_clinical_role,
+    require_any_role,
 )
 from backend.app.core.security import verify_password
 from backend.app.db.session import get_db, apply_audit_context
-from backend.app.models import User, UserFacilityRole
-from backend.app.models.mod_org_census import Resident
+from backend.app.models import User, UserFacilityRole, Facility
+from backend.app.models.mod_org_census import Resident as CensusResident
 from backend.app.models.clinical_emar import (
     Medication,
     MedicationOrder,
@@ -26,6 +27,12 @@ from backend.app.models.clinical_emar import (
     ControlledOverride,
     FacilityInventory,
 )
+from backend.app.models.emar import (
+    PharmacyResidentLink,
+    InboundPharmacyOrder,
+    EmarMedicationOrder,
+    MedAdministration,
+)
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.emar import (
     AdministerMedication,
@@ -33,6 +40,20 @@ from backend.app.schemas.emar import (
     VitalSignsRead,
     OrderAuditEntryRead,
     AdministerMedicationRead,
+    # Step 10A schemas
+    PharmacyResidentLinkRead,
+    PharmacyResidentLinkCreate,
+    InboundPharmacyOrderRead,
+    IngestPharmacyOrder,
+    LinkAndAcceptOrder,
+    CreateMedicationOrder,
+    MedicationOrderRead,
+    CreateMedAdministration,
+    MedAdministrationRead,
+    PrnFollowup,
+    MarBoardSummary,
+    MarBoardOrder,
+    MarBoardRead,
 )
 from backend.app.schemas.regulatory import ControlledOverrideCreate, ControlledOverrideRead
 
@@ -101,11 +122,7 @@ async def _resolve_effective_schedule(
     medication: Medication,
     facility_id: UUID,
 ) -> tuple[str, ControlledOverride | None]:
-    """Resolve effective controlled schedule: medication schedule merged with any active override.
-
-    Returns (effective_schedule, active_override). An override is "active" when
-    is_active=True and (expires_at IS NULL OR expires_at > now).
-    """
+    """Resolve effective controlled schedule: medication schedule merged with any active override."""
     override_result = await db.execute(
         select(ControlledOverride).where(
             ControlledOverride.facility_id == facility_id,
@@ -134,18 +151,6 @@ async def administer_medication(
 ):
     """
     Administer a medication with full med-pass guardrails and audit trail.
-
-    - Fail-closed ctx fields (user_id -> 401, org_id/facility_id -> 403)
-    - apply_audit_context at start of every transaction
-    - Vital-sign hold validation against medication hold_parameters:
-      blocks 'administered' status with 422 when a hold threshold is breached
-      unless documented as held_vital_sign
-    - Effective controlled schedule resolution (medication.dea_schedule merged
-      with any active ControlledOverride for (facility_id, rxcui)):
-      requires independent same-facility licensed clinical witness and
-      Argon2id witness_pin verification when effective schedule is C-II or
-      an active facility override exists
-    - Atomic inventory decrement when inventory_id supplied (400 if stock < 0)
     """
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
     clinician_id = UUID(user_id_raw)
@@ -441,14 +446,6 @@ async def create_controlled_override(
 ):
     """
     Clinical override of a medication's controlled schedule for a facility.
-    Registered at POST /api/v1/emar/controlled-override.
-
-    Requires: clinical role + mandatory clinical_reason + second-person witness
-    + witness shift PIN. The PIN is cryptographically verified against the
-    witness's stored Argon2id hash in core_auth.users (the same verifier as
-    auth.py). Self-witnessing (witness_id == clinician_id) is rejected.
-
-    Writes to clinical_emar.controlled_overrides and core_audit.ledger.
     """
     user_id_raw = ctx.get("user_id")
     org_id_raw = ctx.get("org_id")
@@ -575,19 +572,13 @@ async def create_controlled_override(
 # ---------------------------------------------------------------------------
 # Order Change History Endpoint
 # ---------------------------------------------------------------------------
-
 @router.get("/orders/{order_id}/history", response_model=list[OrderAuditEntryRead])
 async def get_order_history(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
     ctx: dict = require_clinical_role(),
 ):
-    """Get chronological audit history for a medication order.
-
-    Returns core_audit.ledger entries with before_data/after_data diffs,
-    actor identity/role, source_channel (hl7_interface, ncpdp_interface, or api),
-    and witness metadata for surveyor/nurse review.
-    """
+    """Get chronological audit history for a medication order."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
     facility_id = UUID(facility_id_raw)
 
@@ -625,22 +616,938 @@ async def get_order_history(
         return [
             {
                 "id": entry.id,
-                "event_id": str(entry.event_id),
+                "event_id": entry.event_id,
                 "event_type": entry.event_type,
-                "actor_id": str(entry.actor_id) if entry.actor_id else None,
+                "actor_id": entry.actor_id,
                 "actor_role": entry.actor_role,
-                "session_id": str(entry.session_id) if entry.session_id else None,
-                "org_id": str(entry.org_id) if entry.org_id else None,
-                "facility_id": str(entry.facility_id) if entry.facility_id else None,
+                "session_id": entry.session_id,
+                "org_id": entry.org_id,
+                "facility_id": entry.facility_id,
                 "source_channel": entry.source_channel,
                 "table_name": entry.table_name,
-                "record_id": str(entry.record_id) if entry.record_id else None,
+                "record_id": entry.record_id,
                 "operation": entry.operation,
                 "before_data": entry.old_values,
                 "after_data": entry.new_values,
                 "reason_code": entry.reason_code,
-                "approver_id": str(entry.approver_id) if entry.approver_id else None,
-                "created_at": entry.created_at.isoformat() if entry.created_at else None,
+                "approver_id": entry.approver_id,
+                "created_at": entry.created_at,
             }
             for entry in entries
         ]
+
+
+# =============================================================================
+# Step 10A: eMAR Pass, Receive Meds HL7 Intake Queue, PID-3 Linking
+# =============================================================================
+
+# Roles that can access eMAR board and receive meds
+EMAR_BOARD_ROLES = ["director_nursing", "rn", "lpn", "rph", "med_aide", "org_admin", "platform_super_admin", "super_admin"]
+
+EMAR_ORDER_ROLES = ["director_nursing", "rph", "rn", "lpn", "org_admin", "platform_super_admin", "super_admin"]
+
+EMAR_ADMIN_ROLES = ["rn", "lpn", "np", "pa", "md", "do", "rph", "med_aide", "director_nursing", "org_admin", "platform_super_admin", "super_admin"]
+
+
+@router.get("/board", response_model=MarBoardRead, status_code=status.HTTP_200_OK)
+async def emar_board(
+    facility_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_BOARD_ROLES),
+):
+    """
+    Shift MAR board summary and active medication orders with latest administration status.
+    Rejects with 403 if facility is not clinical (clinical_enabled = FALSE).
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify facility is clinical
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one_or_none()
+    if not clinical_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Count active orders
+        order_result = await db.execute(
+            select(func.count(EmarMedicationOrder.id)).where(
+                EmarMedicationOrder.facility_id == facility_id,
+                EmarMedicationOrder.status == "active",
+            )
+        )
+        total_active = order_result.scalar_one() or 0
+
+        # Count controlled substances
+        controlled_result = await db.execute(
+            select(func.count(EmarMedicationOrder.id)).where(
+                EmarMedicationOrder.facility_id == facility_id,
+                EmarMedicationOrder.status == "active",
+                EmarMedicationOrder.is_controlled == True,  # noqa: E712
+            )
+        )
+        controlled_count = controlled_result.scalar_one() or 0
+
+        # Count pending receive meds
+        pending_result = await db.execute(
+            select(func.count(InboundPharmacyOrder.id)).where(
+                InboundPharmacyOrder.facility_id == facility_id,
+                InboundPharmacyOrder.status.in_(["unmatched", "pending_review"]),
+            )
+        )
+        pending_count = pending_result.scalar_one() or 0
+
+        # Get active orders with latest administration
+        orders_result = await db.execute(
+            select(EmarMedicationOrder).where(
+                EmarMedicationOrder.facility_id == facility_id,
+                EmarMedicationOrder.status == "active",
+            ).order_by(EmarMedicationOrder.created_at.asc())
+        )
+        orders = orders_result.scalars().all()
+
+        order_reads = []
+        for order in orders:
+            # Get latest administration
+            latest_admin_result = await db.execute(
+                select(MedAdministration).where(
+                    MedAdministration.order_id == order.id,
+                ).order_by(MedAdministration.administered_at.desc()).limit(1)
+            )
+            latest_admin = latest_admin_result.scalar_one_or_none()
+
+            # Get resident MRN
+            resident_result = await db.execute(
+                select(CensusResident.mrn).where(CensusResident.id == order.resident_id)
+            )
+            resident_mrn = resident_result.scalar_one_or_none()
+
+            order_reads.append(MarBoardOrder(
+                order_id=order.id,
+                resident_id=order.resident_id,
+                resident_mrn=resident_mrn,
+                medication_name=order.medication_name,
+                strength=order.strength,
+                dosage=order.dosage,
+                route=order.route,
+                frequency=order.frequency,
+                order_type=order.order_type,
+                schedules=order.schedules or [],
+                sliding_scale=order.sliding_scale,
+                vitals_hold_rule=order.vitals_hold_rule,
+                is_controlled=order.is_controlled,
+                dea_schedule=order.dea_schedule,
+                status=order.status,
+                last_administered_at=latest_admin.administered_at if latest_admin else None,
+                last_status=latest_admin.status if latest_admin else None,
+            ))
+
+        return MarBoardRead(
+            summary=MarBoardSummary(
+                facility_id=facility_id,
+                due_now=total_active,
+                holds_active=0,  # Simplified: count of held orders
+                prn_followups_due=0,  # Simplified
+                receive_meds_pending=pending_count,
+                controlled_count=controlled_count,
+            ),
+            orders=order_reads,
+        )
+
+
+@router.get("/receive-meds", response_model=list[InboundPharmacyOrderRead], status_code=status.HTTP_200_OK)
+async def receive_meds(
+    facility_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_BOARD_ROLES),
+):
+    """
+    List unmatched and pending_review inbound pharmacy orders for the facility.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify facility is clinical
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one_or_none()
+    if not clinical_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        result = await db.execute(
+            select(InboundPharmacyOrder).where(
+                InboundPharmacyOrder.facility_id == facility_id,
+                InboundPharmacyOrder.status.in_(["unmatched", "pending_review"]),
+            ).order_by(InboundPharmacyOrder.created_at.asc())
+        )
+        orders = result.scalars().all()
+
+        return [
+            InboundPharmacyOrderRead(
+                id=o.id,
+                org_id=o.org_id,
+                facility_id=o.facility_id,
+                pharmacy_source=o.pharmacy_source,
+                hl7_message_type=o.hl7_message_type,
+                external_order_id=o.external_order_id,
+                external_patient_id=o.external_patient_id,
+                patient_name_raw=o.patient_name_raw,
+                resident_id=o.resident_id,
+                medication_name=o.medication_name,
+                ndc=o.ndc,
+                strength=o.strength,
+                dosage=o.dosage,
+                route=o.route,
+                frequency=o.frequency,
+                raw_sig=o.raw_sig,
+                structured_schedules=o.structured_schedules or [],
+                sliding_scale=o.sliding_scale,
+                is_controlled=o.is_controlled,
+                dea_schedule=o.dea_schedule,
+                status=o.status,
+                raw_hl7_payload=o.raw_hl7_payload,
+                reviewed_by=o.reviewed_by,
+                reviewed_at=o.reviewed_at,
+                created_at=o.created_at,
+            )
+            for o in orders
+        ]
+
+
+@router.post("/receive-meds/ingest", response_model=InboundPharmacyOrderRead, status_code=status.HTTP_201_CREATED)
+async def ingest_pharmacy_order(
+    ingest: IngestPharmacyOrder,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_BOARD_ROLES),
+):
+    """
+    Ingest an inbound pharmacy order payload.
+    Automatically checks pharmacy_resident_links for (facility_id, pharmacy_source, external_patient_id)
+    and sets resident_id + status='pending_review' if previously linked, or status='unmatched' if first-time.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify facility is clinical
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one_or_none()
+    if not clinical_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Check for existing pharmacy-resident link
+        link_result = await db.execute(
+            select(PharmacyResidentLink).where(
+                PharmacyResidentLink.facility_id == facility_id,
+                PharmacyResidentLink.pharmacy_source == ingest.pharmacy_source,
+                PharmacyResidentLink.external_patient_id == ingest.external_patient_id,
+            )
+        )
+        link = link_result.scalar_one_or_none()
+
+        resident_id = link.resident_id if link else None
+        status = "pending_review" if link else "unmatched"
+
+        new_order = InboundPharmacyOrder(
+            id=uuid4(),
+            org_id=UUID(org_id_raw),
+            facility_id=facility_id,
+            pharmacy_source=ingest.pharmacy_source,
+            hl7_message_type=ingest.hl7_message_type,
+            external_order_id=ingest.external_order_id,
+            external_patient_id=ingest.external_patient_id,
+            patient_name_raw=ingest.patient_name_raw,
+            resident_id=resident_id,
+            medication_name=ingest.medication_name,
+            ndc=ingest.ndc,
+            strength=ingest.strength,
+            dosage=ingest.dosage,
+            route=ingest.route,
+            frequency=ingest.frequency,
+            raw_sig=ingest.raw_sig,
+            structured_schedules=ingest.structured_schedules or [],
+            sliding_scale=ingest.sliding_scale,
+            is_controlled=ingest.is_controlled,
+            dea_schedule=ingest.dea_schedule,
+            status=status,
+            raw_hl7_payload=ingest.raw_hl7_payload,
+        )
+        db.add(new_order)
+        await db.flush()
+        await db.refresh(new_order)
+
+        return InboundPharmacyOrderRead(
+            id=new_order.id,
+            org_id=new_order.org_id,
+            facility_id=new_order.facility_id,
+            pharmacy_source=new_order.pharmacy_source,
+            hl7_message_type=new_order.hl7_message_type,
+            external_order_id=new_order.external_order_id,
+            external_patient_id=new_order.external_patient_id,
+            patient_name_raw=new_order.patient_name_raw,
+            resident_id=new_order.resident_id,
+            medication_name=new_order.medication_name,
+            ndc=new_order.ndc,
+            strength=new_order.strength,
+            dosage=new_order.dosage,
+            route=new_order.route,
+            frequency=new_order.frequency,
+            raw_sig=new_order.raw_sig,
+            structured_schedules=new_order.structured_schedules or [],
+            sliding_scale=new_order.sliding_scale,
+            is_controlled=new_order.is_controlled,
+            dea_schedule=new_order.dea_schedule,
+            status=new_order.status,
+            raw_hl7_payload=new_order.raw_hl7_payload,
+            reviewed_by=new_order.reviewed_by,
+            reviewed_at=new_order.reviewed_at,
+            created_at=new_order.created_at,
+        )
+
+
+@router.post("/receive-meds/{inbound_id}/link-and-accept", response_model=MedicationOrderRead, status_code=status.HTTP_201_CREATED)
+async def link_and_accept_order(
+    inbound_id: UUID,
+    link_data: LinkAndAcceptOrder,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """
+    Links resident_id to the inbound pharmacy order (upserting pharmacy_resident_links
+    and updating core_census.residents.external_pharmacy_id), allows optional schedule/Sig edits,
+    promotes the order into core_emar.medication_orders, and logs to core_audit.ledger.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify facility is clinical
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one_or_none()
+    if not clinical_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Fetch the inbound order
+        inbound_result = await db.execute(
+            select(InboundPharmacyOrder).where(
+                InboundPharmacyOrder.id == inbound_id,
+                InboundPharmacyOrder.facility_id == facility_id,
+            )
+        )
+        inbound = inbound_result.scalar_one_or_none()
+        if not inbound:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Inbound pharmacy order not found",
+            )
+
+        # Upsert pharmacy_resident_link
+        existing_link_result = await db.execute(
+            select(PharmacyResidentLink).where(
+                PharmacyResidentLink.facility_id == facility_id,
+                PharmacyResidentLink.pharmacy_source == inbound.pharmacy_source,
+                PharmacyResidentLink.external_patient_id == inbound.external_patient_id,
+            )
+        )
+        existing_link = existing_link_result.scalar_one_or_none()
+
+        if existing_link:
+            existing_link.resident_id = link_data.resident_id
+            existing_link.linked_by = link_data.linked_by
+            existing_link.linked_at = datetime.now(timezone.utc)
+        else:
+            new_link = PharmacyResidentLink(
+                id=uuid4(),
+                org_id=UUID(org_id_raw),
+                facility_id=facility_id,
+                pharmacy_source=inbound.pharmacy_source,
+                external_patient_id=inbound.external_patient_id,
+                resident_id=link_data.resident_id,
+                linked_by=link_data.linked_by,
+            )
+            db.add(new_link)
+
+        # Update resident's external_pharmacy_id
+        await db.execute(
+            text("""
+                UPDATE core_census.residents
+                SET external_pharmacy_id = :epid
+                WHERE id = :rid
+            """),
+            {"epid": inbound.external_patient_id, "rid": link_data.resident_id},
+        )
+
+        # Promote to medication_order
+        new_order_id = uuid4()
+        start_date = link_data.start_date or date.today()
+
+        promoted_order = EmarMedicationOrder(
+            id=new_order_id,
+            org_id=UUID(org_id_raw),
+            facility_id=facility_id,
+            resident_id=link_data.resident_id,
+            inbound_order_id=inbound_id,
+            order_source="pharmacy_hl7",
+            medication_name=link_data.medication_name or inbound.medication_name,
+            ndc=inbound.ndc,
+            strength=link_data.strength or inbound.strength,
+            dosage=link_data.dosage or inbound.dosage,
+            route=link_data.route or inbound.route,
+            frequency=link_data.frequency or inbound.frequency,
+            order_type="scheduled",
+            schedules=link_data.schedules if link_data.schedules is not None else (inbound.structured_schedules or []),
+            sliding_scale=link_data.sliding_scale if link_data.sliding_scale is not None else inbound.sliding_scale,
+            vitals_hold_rule=link_data.vitals_hold_rule,
+            is_controlled=inbound.is_controlled,
+            dea_schedule=inbound.dea_schedule,
+            instructions=link_data.instructions,
+            prescriber_name=link_data.prescriber_name,
+            start_date=start_date,
+            status="active",
+            signed_off_by=None,
+            signed_off_at=None,
+            created_by=link_data.linked_by,
+        )
+        db.add(promoted_order)
+
+        # Update inbound order status to accepted
+        inbound.status = "accepted"
+        inbound.reviewed_by = link_data.linked_by
+        inbound.reviewed_at = datetime.now(timezone.utc)
+
+        # Audit ledger entry
+        ledger_entry = LedgerEntry(
+            event_id=uuid4(),
+            event_type="emar_order_accepted",
+            actor_id=link_data.linked_by,
+            actor_role=ctx.get("role", ""),
+            session_id=UUID(ctx.get("session_id", "00000000-0000-0000-0000-000000000000")),
+            org_id=UUID(org_id_raw),
+            facility_id=facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_emar.medication_orders",
+            record_id=new_order_id,
+            operation="INSERT",
+            new_values={
+                "action": "link_and_accept",
+                "inbound_order_id": str(inbound_id),
+                "resident_id": str(link_data.resident_id),
+                "external_patient_id": inbound.external_patient_id,
+                "medication_name": promoted_order.medication_name,
+            },
+        )
+        db.add(ledger_entry)
+
+        await db.commit()
+        await db.refresh(promoted_order)
+
+        return MedicationOrderRead(
+            id=promoted_order.id,
+            org_id=promoted_order.org_id,
+            facility_id=promoted_order.facility_id,
+            resident_id=promoted_order.resident_id,
+            inbound_order_id=promoted_order.inbound_order_id,
+            order_source=promoted_order.order_source,
+            medication_name=promoted_order.medication_name,
+            ndc=promoted_order.ndc,
+            strength=promoted_order.strength,
+            dosage=promoted_order.dosage,
+            route=promoted_order.route,
+            frequency=promoted_order.frequency,
+            order_type=promoted_order.order_type,
+            schedules=promoted_order.schedules or [],
+            sliding_scale=promoted_order.sliding_scale,
+            vitals_hold_rule=promoted_order.vitals_hold_rule,
+            is_controlled=promoted_order.is_controlled,
+            dea_schedule=promoted_order.dea_schedule,
+            instructions=promoted_order.instructions,
+            prescriber_name=promoted_order.prescriber_name,
+            start_date=promoted_order.start_date,
+            end_date=promoted_order.end_date,
+            status=promoted_order.status,
+            signed_off_by=promoted_order.signed_off_by,
+            signed_off_at=promoted_order.signed_off_at,
+            created_by=promoted_order.created_by,
+            created_at=promoted_order.created_at,
+            updated_at=promoted_order.updated_at,
+        )
+
+
+@router.post("/orders", response_model=MedicationOrderRead, status_code=status.HTTP_201_CREATED)
+async def create_medication_order(
+    order_data: CreateMedicationOrder,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """
+    Manual medication order entry supporting scheduled, prn, multi-part schedules,
+    sliding_scale tiers, vitals_hold_rule, ndc, and controlled-substance flags.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify facility is clinical
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one_or_none()
+    if not clinical_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        new_order_id = uuid4()
+        start_date = order_data.start_date or date.today()
+
+        new_order = EmarMedicationOrder(
+            id=new_order_id,
+            org_id=UUID(org_id_raw),
+            facility_id=facility_id,
+            resident_id=order_data.resident_id,
+            inbound_order_id=order_data.inbound_order_id,
+            order_source=order_data.order_source,
+            medication_name=order_data.medication_name,
+            ndc=order_data.ndc,
+            strength=order_data.strength,
+            dosage=order_data.dosage,
+            route=order_data.route,
+            frequency=order_data.frequency,
+            order_type=order_data.order_type,
+            schedules=order_data.schedules or [],
+            sliding_scale=order_data.sliding_scale,
+            vitals_hold_rule=order_data.vitals_hold_rule,
+            is_controlled=order_data.is_controlled,
+            dea_schedule=order_data.dea_schedule,
+            instructions=order_data.instructions,
+            prescriber_name=order_data.prescriber_name,
+            start_date=start_date,
+            end_date=order_data.end_date,
+            status="active",
+            signed_off_by=None,
+            signed_off_at=None,
+            created_by=UUID(user_id_raw),
+        )
+        db.add(new_order)
+
+        # Audit ledger entry
+        ledger_entry = LedgerEntry(
+            event_id=uuid4(),
+            event_type="emar_order_created",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role", ""),
+            session_id=UUID(ctx.get("session_id", "00000000-0000-0000-0000-000000000000")),
+            org_id=UUID(org_id_raw),
+            facility_id=facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_emar.medication_orders",
+            record_id=new_order_id,
+            operation="INSERT",
+            new_values={
+                "action": "create_medication_order",
+                "resident_id": str(order_data.resident_id),
+                "medication_name": order_data.medication_name,
+                "order_type": order_data.order_type,
+                "is_controlled": order_data.is_controlled,
+            },
+        )
+        db.add(ledger_entry)
+
+        await db.commit()
+        await db.refresh(new_order)
+
+        return MedicationOrderRead(
+            id=new_order.id,
+            org_id=new_order.org_id,
+            facility_id=new_order.facility_id,
+            resident_id=new_order.resident_id,
+            inbound_order_id=new_order.inbound_order_id,
+            order_source=new_order.order_source,
+            medication_name=new_order.medication_name,
+            ndc=new_order.ndc,
+            strength=new_order.strength,
+            dosage=new_order.dosage,
+            route=new_order.route,
+            frequency=new_order.frequency,
+            order_type=new_order.order_type,
+            schedules=new_order.schedules or [],
+            sliding_scale=new_order.sliding_scale,
+            vitals_hold_rule=new_order.vitals_hold_rule,
+            is_controlled=new_order.is_controlled,
+            dea_schedule=new_order.dea_schedule,
+            instructions=new_order.instructions,
+            prescriber_name=new_order.prescriber_name,
+            start_date=new_order.start_date,
+            end_date=new_order.end_date,
+            status=new_order.status,
+            signed_off_by=new_order.signed_off_by,
+            signed_off_at=new_order.signed_off_at,
+            created_by=new_order.created_by,
+            created_at=new_order.created_at,
+            updated_at=new_order.updated_at,
+        )
+
+
+@router.post("/administrations", response_model=MedAdministrationRead, status_code=status.HTTP_201_CREATED)
+async def record_administration(
+    admin_data: CreateMedAdministration,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ADMIN_ROLES),
+):
+    """
+    Records a 5-Rights med pass (given, held, refused, missed) with idempotency_key
+    deduplication, enforces vitals_hold_rule, requires witness_name for controlled
+    substances when status='given', and schedules prn_followup_due_at for PRN administrations.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify facility is clinical
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one_or_none()
+    if not clinical_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Fetch the order
+        order_result = await db.execute(
+            select(EmarMedicationOrder).where(
+                EmarMedicationOrder.id == admin_data.order_id,
+                EmarMedicationOrder.facility_id == facility_id,
+            )
+        )
+        order = order_result.scalar_one_or_none()
+        if not order:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Medication order not found",
+            )
+
+        # Idempotency: if idempotency_key already exists, return existing record
+        if admin_data.idempotency_key:
+            existing_result = await db.execute(
+                select(MedAdministration).where(
+                    MedAdministration.idempotency_key == admin_data.idempotency_key,
+                )
+            )
+            existing = existing_result.scalar_one_or_none()
+            if existing:
+                return MedAdministrationRead(
+                    id=existing.id,
+                    org_id=existing.org_id,
+                    facility_id=existing.facility_id,
+                    resident_id=existing.resident_id,
+                    order_id=existing.order_id,
+                    scheduled_time=existing.scheduled_time,
+                    administered_at=existing.administered_at,
+                    client_recorded_at=existing.client_recorded_at,
+                    offline_recorded=existing.offline_recorded,
+                    idempotency_key=existing.idempotency_key,
+                    status=existing.status,
+                    dose_given=existing.dose_given,
+                    vitals_snapshot=existing.vitals_snapshot,
+                    hold_override_reason=existing.hold_override_reason,
+                    witness_user_id=existing.witness_user_id,
+                    witness_name=existing.witness_name,
+                    prn_reason=existing.prn_reason,
+                    prn_followup_due_at=existing.prn_followup_due_at,
+                    prn_followup_note=existing.prn_followup_note,
+                    prn_followup_at=existing.prn_followup_at,
+                    notes=existing.notes,
+                    administered_by=existing.administered_by,
+                    administered_by_name=existing.administered_by_name,
+                    created_at=existing.created_at,
+                )
+
+        # Enforce vitals_hold_rule
+        hold_required = False
+        if order.vitals_hold_rule and admin_data.vitals_snapshot:
+            metric = order.vitals_hold_rule.get("metric")
+            operator = order.vitals_hold_rule.get("operator")
+            threshold = order.vitals_hold_rule.get("threshold")
+            actual = admin_data.vitals_snapshot.get(metric) if admin_data.vitals_snapshot else None
+
+            if actual is not None and metric and operator and threshold is not None:
+                if operator == "<" and actual < threshold:
+                    hold_required = True
+                elif operator == ">" and actual > threshold:
+                    hold_required = True
+                elif operator == "<=" and actual <= threshold:
+                    hold_required = True
+                elif operator == ">=" and actual >= threshold:
+                    hold_required = True
+                elif operator == "==" and actual == threshold:
+                    hold_required = True
+
+        effective_status = admin_data.status
+        if hold_required and admin_data.status == "given" and not admin_data.hold_override_reason:
+            effective_status = "held"
+
+        # Require witness_name for controlled substances when status='given'
+        if order.is_controlled and effective_status == "given" and not admin_data.witness_name:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="witness_name is required for controlled substance administration",
+            )
+
+        # Schedule PRN follow-up
+        prn_followup_due_at = None
+        if order.order_type == "prn" and effective_status == "given":
+            prn_followup_due_at = datetime.now(timezone.utc)
+
+        new_admin_id = uuid4()
+
+        new_admin = MedAdministration(
+            id=new_admin_id,
+            org_id=UUID(org_id_raw),
+            facility_id=facility_id,
+            resident_id=order.resident_id,
+            order_id=order.id,
+            scheduled_time=admin_data.scheduled_time,
+            administered_at=datetime.now(timezone.utc),
+            client_recorded_at=admin_data.client_recorded_at,
+            offline_recorded=admin_data.offline_recorded,
+            idempotency_key=admin_data.idempotency_key or uuid4(),
+            status=effective_status,
+            dose_given=admin_data.dose_given,
+            vitals_snapshot=admin_data.vitals_snapshot,
+            hold_override_reason=admin_data.hold_override_reason,
+            witness_user_id=admin_data.witness_user_id,
+            witness_name=admin_data.witness_name,
+            prn_reason=admin_data.prn_reason,
+            prn_followup_due_at=prn_followup_due_at,
+            prn_followup_note=admin_data.prn_followup_note,
+            notes=admin_data.notes,
+            administered_by=UUID(user_id_raw),
+            administered_by_name=admin_data.administered_by_name,
+        )
+        db.add(new_admin)
+
+        # Audit ledger entry
+        ledger_entry = LedgerEntry(
+            event_id=uuid4(),
+            event_type="emar_administration_recorded",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role", ""),
+            session_id=UUID(ctx.get("session_id", "00000000-0000-0000-0000-000000000000")),
+            org_id=UUID(org_id_raw),
+            facility_id=facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_emar.med_administrations",
+            record_id=new_admin_id,
+            operation="INSERT",
+            new_values={
+                "action": "record_administration",
+                "order_id": str(order.id),
+                "resident_id": str(order.resident_id),
+                "status": effective_status,
+                "hold_required": hold_required,
+                "is_controlled": order.is_controlled,
+            },
+        )
+        db.add(ledger_entry)
+
+        await db.commit()
+        await db.refresh(new_admin)
+
+        return MedAdministrationRead(
+            id=new_admin.id,
+            org_id=new_admin.org_id,
+            facility_id=new_admin.facility_id,
+            resident_id=new_admin.resident_id,
+            order_id=new_admin.order_id,
+            scheduled_time=new_admin.scheduled_time,
+            administered_at=new_admin.administered_at,
+            client_recorded_at=new_admin.client_recorded_at,
+            offline_recorded=new_admin.offline_recorded,
+            idempotency_key=new_admin.idempotency_key,
+            status=new_admin.status,
+            dose_given=new_admin.dose_given,
+            vitals_snapshot=new_admin.vitals_snapshot,
+            hold_override_reason=new_admin.hold_override_reason,
+            witness_user_id=new_admin.witness_user_id,
+            witness_name=new_admin.witness_name,
+            prn_reason=new_admin.prn_reason,
+            prn_followup_due_at=new_admin.prn_followup_due_at,
+            prn_followup_note=new_admin.prn_followup_note,
+            prn_followup_at=new_admin.prn_followup_at,
+            notes=new_admin.notes,
+            administered_by=new_admin.administered_by,
+            administered_by_name=new_admin.administered_by_name,
+            created_at=new_admin.created_at,
+        )
+
+
+@router.post("/administrations/{admin_id}/prn-followup", response_model=MedAdministrationRead, status_code=status.HTTP_200_OK)
+async def record_prn_followup(
+    admin_id: UUID,
+    followup: PrnFollowup,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ADMIN_ROLES),
+):
+    """
+    Records PRN effectiveness follow-up note and timestamp.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify facility is clinical
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one_or_none()
+    if not clinical_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        result = await db.execute(
+            select(MedAdministration).where(
+                MedAdministration.id == admin_id,
+                MedAdministration.facility_id == facility_id,
+            )
+        )
+        admin = result.scalar_one_or_none()
+        if not admin:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Administration record not found",
+            )
+
+        admin.prn_followup_note = followup.prn_followup_note
+        admin.prn_followup_at = followup.prn_followup_at or datetime.now(timezone.utc)
+
+        # Audit ledger entry
+        ledger_entry = LedgerEntry(
+            event_id=uuid4(),
+            event_type="emar_prn_followup_recorded",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role", ""),
+            session_id=UUID(ctx.get("session_id", "00000000-0000-0000-0000-000000000000")),
+            org_id=UUID(org_id_raw),
+            facility_id=facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_emar.med_administrations",
+            record_id=admin_id,
+            operation="UPDATE",
+            new_values={
+                "action": "record_prn_followup",
+                "prn_followup_note": followup.prn_followup_note,
+                "prn_followup_at": admin.prn_followup_at.isoformat() if admin.prn_followup_at else None,
+            },
+        )
+        db.add(ledger_entry)
+
+        await db.commit()
+        await db.refresh(admin)
+
+        return MedAdministrationRead(
+            id=admin.id,
+            org_id=admin.org_id,
+            facility_id=admin.facility_id,
+            resident_id=admin.resident_id,
+            order_id=admin.order_id,
+            scheduled_time=admin.scheduled_time,
+            administered_at=admin.administered_at,
+            client_recorded_at=admin.client_recorded_at,
+            offline_recorded=admin.offline_recorded,
+            idempotency_key=admin.idempotency_key,
+            status=admin.status,
+            dose_given=admin.dose_given,
+            vitals_snapshot=admin.vitals_snapshot,
+            hold_override_reason=admin.hold_override_reason,
+            witness_user_id=admin.witness_user_id,
+            witness_name=admin.witness_name,
+            prn_reason=admin.prn_reason,
+            prn_followup_due_at=admin.prn_followup_due_at,
+            prn_followup_note=admin.prn_followup_note,
+            prn_followup_at=admin.prn_followup_at,
+            notes=admin.notes,
+            administered_by=admin.administered_by,
+            administered_by_name=admin.administered_by_name,
+            created_at=admin.created_at,
+        )

@@ -1,9 +1,11 @@
 # backend/app/schemas/emar.py
 # Symphony (care-platform) - eMAR schemas
+# Step 10A: eMAR Pass, Receive Meds HL7 Intake Queue, Deterministic PID-3 Resident Linking,
+# and Manual/Sliding-Scale Order Entry
 
-from datetime import datetime
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional
 from uuid import UUID
-from typing import Optional, List, Dict, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -105,3 +107,242 @@ class VitalSignsRead(BaseModel):
     pain_scale: Optional[int]
     recorded_at: datetime
     notes: Optional[str]
+
+
+# =============================================================================
+# Step 10A: eMAR Pass, Receive Meds, PID-3 Linking Schemas
+# =============================================================================
+
+class PharmacyResidentLinkRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    pharmacy_source: str
+    external_patient_id: str
+    resident_id: UUID
+    linked_by: UUID
+    linked_at: datetime
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PharmacyResidentLinkCreate(BaseModel):
+    facility_id: UUID
+    pharmacy_source: str
+    external_patient_id: str
+    resident_id: UUID
+    linked_by: UUID
+
+
+class InboundPharmacyOrderRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    pharmacy_source: str
+    hl7_message_type: str
+    external_order_id: str
+    external_patient_id: str
+    patient_name_raw: str
+    resident_id: Optional[UUID] = None
+    medication_name: str
+    ndc: Optional[str] = None
+    strength: str
+    dosage: str
+    route: str
+    frequency: str
+    raw_sig: str
+    structured_schedules: list[Any] = []
+    sliding_scale: Optional[list[Any]] = None
+    is_controlled: bool = False
+    dea_schedule: Optional[str] = None
+    status: str
+    raw_hl7_payload: Optional[str] = None
+    reviewed_by: Optional[UUID] = None
+    reviewed_at: Optional[datetime] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class IngestPharmacyOrder(BaseModel):
+    pharmacy_source: str
+    hl7_message_type: str
+    external_order_id: str
+    external_patient_id: str
+    patient_name_raw: str
+    medication_name: str
+    ndc: Optional[str] = None
+    strength: str
+    dosage: str
+    route: str
+    frequency: str
+    raw_sig: str
+    structured_schedules: list[Any] = []
+    sliding_scale: Optional[list[Any]] = None
+    is_controlled: bool = False
+    dea_schedule: Optional[str] = None
+    raw_hl7_payload: Optional[str] = None
+
+
+class LinkAndAcceptOrder(BaseModel):
+    resident_id: UUID
+    linked_by: UUID
+    medication_name: Optional[str] = None
+    strength: Optional[str] = None
+    dosage: Optional[str] = None
+    route: Optional[str] = None
+    frequency: Optional[str] = None
+    schedules: Optional[list[Any]] = None
+    sliding_scale: Optional[list[Any]] = None
+    vitals_hold_rule: Optional[dict[str, Any]] = None
+    is_controlled: bool = False
+    dea_schedule: Optional[str] = None
+    instructions: Optional[str] = None
+    prescriber_name: Optional[str] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+
+
+class CreateMedicationOrder(BaseModel):
+    resident_id: UUID
+    inbound_order_id: Optional[UUID] = None
+    order_source: str = "manual_entry"
+    medication_name: str
+    ndc: Optional[str] = None
+    strength: str
+    dosage: str
+    route: str
+    frequency: str
+    order_type: str
+    schedules: list[Any] = []
+    sliding_scale: Optional[list[Any]] = None
+    vitals_hold_rule: Optional[dict[str, Any]] = None
+    is_controlled: bool = False
+    dea_schedule: Optional[str] = None
+    instructions: Optional[str] = None
+    prescriber_name: Optional[str] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+
+
+class MedicationOrderRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    resident_id: UUID
+    inbound_order_id: Optional[UUID] = None
+    order_source: str
+    medication_name: str
+    ndc: Optional[str] = None
+    strength: str
+    dosage: str
+    route: str
+    frequency: str
+    order_type: str
+    schedules: list[Any] = []
+    sliding_scale: Optional[list[Any]] = None
+    vitals_hold_rule: Optional[dict[str, Any]] = None
+    is_controlled: bool = False
+    dea_schedule: Optional[str] = None
+    instructions: Optional[str] = None
+    prescriber_name: Optional[str] = None
+    start_date: date
+    end_date: Optional[date] = None
+    status: str
+    signed_off_by: Optional[UUID] = None
+    signed_off_at: Optional[datetime] = None
+    created_by: UUID
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CreateMedAdministration(BaseModel):
+    order_id: UUID
+    scheduled_time: Optional[datetime] = None
+    idempotency_key: Optional[UUID] = None
+    status: str
+    dose_given: Optional[str] = None
+    vitals_snapshot: Optional[dict[str, Any]] = None
+    hold_override_reason: Optional[str] = None
+    witness_user_id: Optional[UUID] = None
+    witness_name: Optional[str] = None
+    prn_reason: Optional[str] = None
+    prn_followup_note: Optional[str] = None
+    notes: Optional[str] = None
+    administered_by: UUID
+    administered_by_name: str
+    client_recorded_at: Optional[datetime] = None
+    offline_recorded: bool = False
+
+
+class MedAdministrationRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    resident_id: UUID
+    order_id: UUID
+    scheduled_time: Optional[datetime] = None
+    administered_at: datetime
+    client_recorded_at: Optional[datetime] = None
+    offline_recorded: bool = False
+    idempotency_key: UUID
+    status: str
+    dose_given: Optional[str] = None
+    vitals_snapshot: Optional[dict[str, Any]] = None
+    hold_override_reason: Optional[str] = None
+    witness_user_id: Optional[UUID] = None
+    witness_name: Optional[str] = None
+    prn_reason: Optional[str] = None
+    prn_followup_due_at: Optional[datetime] = None
+    prn_followup_note: Optional[str] = None
+    prn_followup_at: Optional[datetime] = None
+    notes: Optional[str] = None
+    administered_by: UUID
+    administered_by_name: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PrnFollowup(BaseModel):
+    prn_followup_note: str
+    prn_followup_at: Optional[datetime] = None
+
+
+class MarBoardSummary(BaseModel):
+    facility_id: UUID
+    due_now: int = 0
+    holds_active: int = 0
+    prn_followups_due: int = 0
+    receive_meds_pending: int = 0
+    controlled_count: int = 0
+
+
+class MarBoardOrder(BaseModel):
+    order_id: UUID
+    resident_id: UUID
+    resident_mrn: Optional[str] = None
+    medication_name: str
+    strength: str
+    dosage: str
+    route: str
+    frequency: str
+    order_type: str
+    schedules: list[Any] = []
+    sliding_scale: Optional[list[Any]] = None
+    vitals_hold_rule: Optional[dict[str, Any]] = None
+    is_controlled: bool = False
+    dea_schedule: Optional[str] = None
+    status: str
+    last_administered_at: Optional[datetime] = None
+    last_status: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class MarBoardRead(BaseModel):
+    summary: MarBoardSummary
+    orders: list[MarBoardOrder]

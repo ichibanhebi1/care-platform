@@ -147,32 +147,44 @@ def test_create_regulation():
 
     future_date = (date.today() + timedelta(days=60)).isoformat()
     due_date = (date.today() + timedelta(days=45)).isoformat()
-
-    resp = httpx.post(
-        f"{BASE_URL}/compliance/regulations",
-        headers=headers,
-        json={
-            "jurisdiction_code": "ID",
-            "jurisdiction_name": "Idaho",
-            "agency_code": "IDAPA 16.03.22",
-            "citation_number": "16.03.22.500",
-            "title": "New Resident Rights Regulation",
-            "summary": "New regulation regarding resident rights and grievance procedures.",
-            "operational_impact": "Staff must be trained on new grievance procedure within 30 days.",
-            "domain_scope": "clinical",
-            "severity": "high",
-            "status": "upcoming",
-            "published_date": date.today().isoformat(),
-            "effective_date": future_date,
-            "attestation_due_date": due_date,
-            "source_url": "https://adminrules.idaho.gov/rules/16/0322.pdf",
-        },
-    )
-    assert resp.status_code == 201, f"Create failed: {resp.status_code} {resp.text}"
-    data = resp.json()
-    assert data["title"] == "New Resident Rights Regulation"
-    assert data["org_id"] == WILLOWBROOK_ORG
-    assert data["status"] == "upcoming"
+    reg_id = None
+    try:
+        resp = httpx.post(
+            f"{BASE_URL}/compliance/regulations",
+            headers=headers,
+            json={
+                "jurisdiction_code": "ID",
+                "jurisdiction_name": "Idaho",
+                "agency_code": "IDAPA 16.03.22",
+                "citation_number": "16.03.22.500",
+                "title": "New Resident Rights Regulation",
+                "summary": "New regulation regarding resident rights and grievance procedures.",
+                "operational_impact": "Staff must be trained on new grievance procedure within 30 days.",
+                "domain_scope": "clinical",
+                "severity": "high",
+                "status": "upcoming",
+                "published_date": date.today().isoformat(),
+                "effective_date": future_date,
+                "attestation_due_date": due_date,
+                "source_url": "https://adminrules.idaho.gov/rules/16/0322.pdf",
+            },
+        )
+        assert resp.status_code == 201, f"Create failed: {resp.status_code} {resp.text}"
+        data = resp.json()
+        assert data["title"] == "New Resident Rights Regulation"
+        assert data["org_id"] == WILLOWBROOK_ORG
+        assert data["status"] == "upcoming"
+        reg_id = data["id"]
+    finally:
+        # Clean up test regulation
+        if reg_id:
+            import subprocess
+            subprocess.run([
+                "docker", "exec", "-i", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+                "-c",
+                f"DELETE FROM core_compliance.regulatory_attestations WHERE regulatory_change_id = '{reg_id}'; "
+                f"DELETE FROM core_compliance.regulatory_changes WHERE id = '{reg_id}';",
+            ], capture_output=True)
 
 
 # =============================================================================
@@ -182,36 +194,48 @@ def test_update_regulation_status():
     """Update a regulation's status to action_required."""
     headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
 
-    # First create a regulation
-    resp = httpx.post(
-        f"{BASE_URL}/compliance/regulations",
-        headers=headers,
-        json={
-            "jurisdiction_code": "ID",
-            "jurisdiction_name": "Idaho",
-            "agency_code": "IDAPA 16.03.22",
-            "citation_number": "16.03.22.600",
-            "title": "Test Update Regulation",
-            "summary": "Test regulation for update testing.",
-            "operational_impact": "Minor operational impact.",
-            "domain_scope": "residential",
-            "severity": "standard",
-            "status": "upcoming",
-            "published_date": date.today().isoformat(),
-            "effective_date": (date.today() + timedelta(days=90)).isoformat(),
-        },
-    )
-    assert resp.status_code == 201
-    reg_id = resp.json()["id"]
+    reg_id = None
+    try:
+        # First create a regulation
+        resp = httpx.post(
+            f"{BASE_URL}/compliance/regulations",
+            headers=headers,
+            json={
+                "jurisdiction_code": "ID",
+                "jurisdiction_name": "Idaho",
+                "agency_code": "IDAPA 16.03.22",
+                "citation_number": "16.03.22.600",
+                "title": "Test Update Regulation",
+                "summary": "Test regulation for update testing.",
+                "operational_impact": "Minor operational impact.",
+                "domain_scope": "residential",
+                "severity": "standard",
+                "status": "upcoming",
+                "published_date": date.today().isoformat(),
+                "effective_date": (date.today() + timedelta(days=90)).isoformat(),
+            },
+        )
+        assert resp.status_code == 201
+        reg_id = resp.json()["id"]
 
-    # Update status
-    resp2 = httpx.patch(
-        f"{BASE_URL}/compliance/regulations/{reg_id}",
-        headers=headers,
-        json={"status": "action_required"},
-    )
-    assert resp2.status_code == 200, f"Update failed: {resp2.status_code} {resp2.text}"
-    assert resp2.json()["status"] == "action_required"
+        # Update status
+        resp2 = httpx.patch(
+            f"{BASE_URL}/compliance/regulations/{reg_id}",
+            headers=headers,
+            json={"status": "action_required"},
+        )
+        assert resp2.status_code == 200, f"Update failed: {resp2.status_code} {resp2.text}"
+        assert resp2.json()["status"] == "action_required"
+    finally:
+        # Clean up test regulation
+        if reg_id:
+            import subprocess
+            subprocess.run([
+                "docker", "exec", "-i", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+                "-c",
+                f"DELETE FROM core_compliance.regulatory_attestations WHERE regulatory_change_id = '{reg_id}'; "
+                f"DELETE FROM core_compliance.regulatory_changes WHERE id = '{reg_id}';",
+            ], capture_output=True)
 
 
 # =============================================================================
@@ -221,57 +245,69 @@ def test_attest_regulation():
     """Sign off an attestation for a regulatory change."""
     headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
 
-    # Create a regulation to attest
-    resp = httpx.post(
-        f"{BASE_URL}/compliance/regulations",
-        headers=headers,
-        json={
-            "jurisdiction_code": "ID",
-            "jurisdiction_name": "Idaho",
-            "agency_code": "IDAPA 16.03.22",
-            "citation_number": "16.03.22.700",
-            "title": "Test Attest Regulation",
-            "summary": "Test regulation for attestation.",
-            "operational_impact": "Minor operational impact.",
-            "domain_scope": "clinical",
-            "severity": "standard",
-            "status": "upcoming",
-            "published_date": date.today().isoformat(),
-            "effective_date": (date.today() + timedelta(days=90)).isoformat(),
-        },
-    )
-    assert resp.status_code == 201
-    reg_id = resp.json()["id"]
+    reg_id = None
+    try:
+        # Create a regulation to attest
+        resp = httpx.post(
+            f"{BASE_URL}/compliance/regulations",
+            headers=headers,
+            json={
+                "jurisdiction_code": "ID",
+                "jurisdiction_name": "Idaho",
+                "agency_code": "IDAPA 16.03.22",
+                "citation_number": "16.03.22.700",
+                "title": "Test Attest Regulation",
+                "summary": "Test regulation for attestation.",
+                "operational_impact": "Minor operational impact.",
+                "domain_scope": "clinical",
+                "severity": "standard",
+                "status": "upcoming",
+                "published_date": date.today().isoformat(),
+                "effective_date": (date.today() + timedelta(days=90)).isoformat(),
+            },
+        )
+        assert resp.status_code == 201
+        reg_id = resp.json()["id"]
 
-    # Attest it
-    resp2 = httpx.post(
-        f"{BASE_URL}/compliance/regulations/{reg_id}/attest",
-        headers=headers,
-        json={
-            "regulatory_change_id": reg_id,
-            "facility_id": WILLOWBROOK_FAC,
-            "attested_by_name": "Don Willowbrook",
-            "attested_by_role": "director_nursing",
-            "policy_reference": "POL-2026-002",
-            "notes": "Attestation completed after staff training.",
-        },
-    )
-    assert resp2.status_code == 201, f"Attest failed: {resp2.status_code} {resp2.text}"
-    data = resp2.json()
-    assert data["attested_by_name"] == "Don Willowbrook"
-    assert data["attested_by_role"] == "director_nursing"
+        # Attest it
+        resp2 = httpx.post(
+            f"{BASE_URL}/compliance/regulations/{reg_id}/attest",
+            headers=headers,
+            json={
+                "regulatory_change_id": reg_id,
+                "facility_id": WILLOWBROOK_FAC,
+                "attested_by_name": "Don Willowbrook",
+                "attested_by_role": "director_nursing",
+                "policy_reference": "POL-2026-002",
+                "notes": "Attestation completed after staff training.",
+            },
+        )
+        assert resp2.status_code == 201, f"Attest failed: {resp2.status_code} {resp2.text}"
+        data = resp2.json()
+        assert data["attested_by_name"] == "Don Willowbrook"
+        assert data["attested_by_role"] == "director_nursing"
 
-    # Verify regulation status transitioned to attested
-    resp3 = httpx.get(f"{BASE_URL}/compliance/regulations", headers=headers)
-    assert resp3.status_code == 200
-    regs = resp3.json()
-    attested_reg = next(r for r in regs if r["id"] == reg_id)
-    assert attested_reg["status"] == "attested"
+        # Verify regulation status transitioned to attested
+        resp3 = httpx.get(f"{BASE_URL}/compliance/regulations", headers=headers)
+        assert resp3.status_code == 200
+        regs = resp3.json()
+        attested_reg = next(r for r in regs if r["id"] == reg_id)
+        assert attested_reg["status"] == "attested"
 
-    # Verify audit chain is still valid
-    audit_resp = httpx.post(f"{BASE_URL}/audit/verify-chain", headers=headers)
-    assert audit_resp.status_code == 200
-    assert audit_resp.json()["is_valid"] is True
+        # Verify audit chain is still valid
+        audit_resp = httpx.post(f"{BASE_URL}/audit/verify-chain", headers=headers)
+        assert audit_resp.status_code == 200
+        assert audit_resp.json()["is_valid"] is True
+    finally:
+        # Clean up test regulation
+        if reg_id:
+            import subprocess
+            subprocess.run([
+                "docker", "exec", "-i", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+                "-c",
+                f"DELETE FROM core_compliance.regulatory_attestations WHERE regulatory_change_id = '{reg_id}'; "
+                f"DELETE FROM core_compliance.regulatory_changes WHERE id = '{reg_id}';",
+            ], capture_output=True)
 
 
 # =============================================================================

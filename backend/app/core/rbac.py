@@ -290,7 +290,7 @@ def require_clinical_role() -> Callable:
 
 def require_admin_role() -> Callable:
     """Decorator to require any admin role."""
-    admin_roles = ["super_admin", "org_admin", "facility_admin", "director_nursing"]
+    admin_roles = ["super_admin", "org_admin", "facility_admin", "director_nursing", "platform_super_admin"]
     return require_any_role(admin_roles)
 
 

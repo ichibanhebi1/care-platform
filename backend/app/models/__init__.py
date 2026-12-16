@@ -22,6 +22,7 @@ from .clinical_emar import (
 from .core_org import Organization, Facility, Building, StateRulebook, SecurityPolicy
 from .compliance import RegulatoryChange, RegulatoryAttestation
 from .census import Wing, Bed, OccupancyEvent
+from .emar import PharmacyResidentLink, InboundPharmacyOrder, EmarMedicationOrder, MedAdministration
 # Resident is imported directly from backend.app.models.census to avoid
 # name collision with mod_org_census.Resident
 
@@ -64,4 +65,9 @@ __all__ = [
     "Wing",
     "Bed",
     "OccupancyEvent",
+    # core_emar
+    "PharmacyResidentLink",
+    "InboundPharmacyOrder",
+    "EmarMedicationOrder",
+    "MedAdministration",
 ]
