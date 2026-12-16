@@ -22,6 +22,7 @@ from backend.app.api.v1.analytics import router as analytics_router
 from backend.app.api.v1.census import router as census_router
 from backend.app.api.v1.adt import router as adt_router
 from backend.app.api.v1.platform import router as platform_router
+from backend.app.api.v1.compliance import router as compliance_router
 from backend.app.api.v1.lyric import router as lyric_router
 
 
@@ -54,6 +55,7 @@ app.include_router(analytics_router)
 app.include_router(census_router)
 app.include_router(adt_router)
 app.include_router(platform_router)
+app.include_router(compliance_router)
 app.include_router(lyric_router)
 
 

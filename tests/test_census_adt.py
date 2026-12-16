@@ -443,6 +443,18 @@ def test_transfer_unassigned_resident_no_500():
         "WHERE facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' AND current_bed_id IS NOT NULL);",
     ], capture_output=True)
 
+    subprocess.run([
+        "docker", "exec", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+        "-c",
+        "SET app.tenant_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; "
+        "SET app.actor_role = 'director_nursing'; "
+        "SET app.facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; "
+        "UPDATE core_census.beds SET status = 'available', turn_status = 'ready' "
+        "WHERE facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' "
+        "AND status = 'occupied' "
+        "AND NOT EXISTS (SELECT 1 FROM core_census.residents r WHERE r.current_bed_id = core_census.beds.id);",
+    ], capture_output=True)
+
     # Get an unassigned Willowbrook resident
     residents_resp = httpx.get(
         f"{BASE_URL}/api/v1/census/residents?facility_id={WILLOWBROOK_FAC}",

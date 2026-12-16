@@ -76,7 +76,7 @@ async def _get_accessible_facility_ids(
 ) -> set[UUID]:
     """Return the set of facility IDs the user can access."""
     # Org-wide roles can see all facilities in their org
-    if role in ("super_admin", "org_admin"):
+    if role in ("super_admin", "org_admin", "platform_super_admin"):
         result = await db.execute(
             select(Facility.id).where(Facility.org_id == org_id, Facility.is_active == True)  # noqa: E712
         )

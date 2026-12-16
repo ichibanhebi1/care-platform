@@ -99,4 +99,9 @@ async def apply_audit_context(
     finally:
         # Reset GUCs to empty (is_local=true auto-resets at transaction end, but
         # explicit reset mirrors the original behavior and keeps call count stable).
-        await session.execute(text(_set_config_sql([(k, "") for k, _ in gucs])))
+        # Wrap in try/except so a reset failure in an aborted transaction doesn't
+        # mask the original exception that caused the abort.
+        try:
+            await session.execute(text(_set_config_sql([(k, "") for k, _ in gucs])))
+        except Exception:
+            pass

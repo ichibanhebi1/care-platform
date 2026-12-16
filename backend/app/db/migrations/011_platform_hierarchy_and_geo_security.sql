@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS core_platform.support_access_requests (
     platform_user_id UUID NOT NULL REFERENCES core_auth.users(id) ON DELETE CASCADE,
     target_org_id   UUID NOT NULL REFERENCES core_org.organizations(id) ON DELETE CASCADE,
     reason          TEXT NOT NULL,
-    duration_hours  INTEGER NOT NULL DEFAULT 8 CHECK (duration_hours > 0 AND duration_hours <= 168),
+    duration_hours  INTEGER NOT NULL DEFAULT 8 CHECK (duration_hours > 0 AND duration_hours <= 4320),
     status          VARCHAR(16) NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'revoked')),
     reviewed_by     UUID REFERENCES core_auth.users(id) ON DELETE SET NULL,

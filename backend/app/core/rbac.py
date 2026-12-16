@@ -3,7 +3,7 @@
 
 from functools import wraps
 from typing import Annotated, Callable, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select, text
@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.config import settings
 from backend.app.core.security import decode_token, TokenPayload
 from backend.app.db.session import get_db
-from backend.app.models import User, UserFacilityRole
+from backend.app.models import User, UserFacilityRole, Facility
 
 
 class AuthContext:
@@ -132,10 +132,50 @@ async def get_current_context(
     )
     ufr = ufr_result.scalar_one_or_none()
     if not ufr:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No active role at this facility",
+        # Platform super_admin and org_admin get org-wide facility access
+        # without requiring a per-facility UserFacilityRole row.
+        target_facility_id = UUID(token.facility_id)
+
+        # Verify the target facility belongs to the user's org
+        fac_result = await db.execute(
+            select(Facility.id).where(
+                Facility.id == target_facility_id,
+                Facility.org_id == user.org_id,
+            )
         )
+        if not fac_result.first():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Facility not in your organization",
+            )
+
+        # Allowed roles: platform_super_admin, org_admin
+        is_platform_super = user.is_platform_staff and user.platform_role == "platform_super_admin"
+        is_org_admin = token.role == "org_admin"
+
+        if is_platform_super or is_org_admin:
+            # Find any active role for this user to use as ufr template
+            ufr_result2 = await db.execute(
+                select(UserFacilityRole).where(
+                    UserFacilityRole.user_id == user.id,
+                    UserFacilityRole.is_active == True,  # noqa: E712
+                ).limit(1)
+            )
+            ufr = ufr_result2.scalar_one_or_none()
+            if ufr is None:
+                # No role row exists at all - create a synthetic ufr
+                ufr = UserFacilityRole(
+                    id=uuid4(),
+                    user_id=user.id,
+                    facility_id=target_facility_id,
+                    role=token.role,
+                    is_active=True,
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No active role at this facility",
+            )
     
     # Check session validity
     # (In production, also check core_auth.sessions table for revocation)

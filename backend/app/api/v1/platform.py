@@ -216,6 +216,10 @@ async def create_platform_organization(
         id=new_org.id,
         name=new_org.name,
         legal_name=new_org.legal_name,
+        org_type=new_org.org_type,
+        account_number=new_org.account_number,
+        sox_access_gate_enabled=new_org.sox_access_gate_enabled,
+        sox_max_grant_days=new_org.sox_max_grant_days,
         is_active=new_org.is_active,
         created_at=new_org.created_at,
     )

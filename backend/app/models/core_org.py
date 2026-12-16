@@ -4,7 +4,7 @@
 from datetime import datetime, date
 from uuid import UUID
 
-from sqlalchemy import CHAR, ForeignKey, Index, Text, func, Boolean, Integer, DateTime
+from sqlalchemy import CHAR, ForeignKey, Index, Text, func, Boolean, Integer, DateTime, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -31,12 +31,17 @@ class Organization(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     # Organization type & account number (Step 8F-A)
     org_type: Mapped[str] = mapped_column(Text, nullable=False, default="senior_living")
-    account_number: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    account_number: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        unique=True,
+        server_default=text("'SYM-' || nextval('core_org.org_account_number_seq')"),
+    )
     # Opt-in SOX access gate
     sox_access_gate_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sox_max_grant_days: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
 
 
 class Facility(Base):

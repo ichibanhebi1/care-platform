@@ -20,6 +20,7 @@ from .clinical_emar import (
     DiversionAlert,
 )
 from .core_org import Organization, Facility, Building, StateRulebook, SecurityPolicy
+from .compliance import RegulatoryChange, RegulatoryAttestation
 from .census import Wing, Bed, OccupancyEvent
 # Resident is imported directly from backend.app.models.census to avoid
 # name collision with mod_org_census.Resident
@@ -56,6 +57,9 @@ __all__ = [
     "Building",
     "StateRulebook",
     "SecurityPolicy",
+    # core_compliance
+    "RegulatoryChange",
+    "RegulatoryAttestation",
     # core_census
     "Wing",
     "Bed",
