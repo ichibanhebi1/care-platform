@@ -43,12 +43,12 @@ from backend.app.schemas.census import (
 router = APIRouter(prefix="/api/v1/census", tags=["census"])
 
 # Roles permitted to manage census (properties, wings, beds, residents)
-CENSUS_ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin", "director_nursing"]
+CENSUS_ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin", "director_nursing", "platform_super_admin"]
 # Roles permitted to read census (all clinical + maintenance + admin)
 CENSUS_READ_ROLES = CENSUS_ADMIN_ROLES + ["rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]
 
 # Roles that can manage/archive properties
-PROPERTY_CREATE_ROLES = ["super_admin", "org_admin"]
+PROPERTY_CREATE_ROLES = ["super_admin", "org_admin", "platform_super_admin"]
 PROPERTY_ARCHIVE_ROLES = ["super_admin", "org_admin", "facility_admin"]
 
 # Roles that are facility-scoped (not org-wide)

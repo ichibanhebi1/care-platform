@@ -112,7 +112,7 @@ def test_onboard_new_customer_corporation():
     # The new org_admin should be able to log in
     resp2 = httpx.post(
         f"{BASE_URL}/api/v1/auth/login",
-        json={"email": "admin@testacme.test", "password": "TestAcme2026!", "source_channel": "api"},
+        json={"email": f"admin{unique_suffix}@testacme.test", "password": "TestAcme2026!", "source_channel": "api"},
     )
     assert resp2.status_code == 200, f"New org_admin login failed: {resp2.status_code} {resp2.text}"
 

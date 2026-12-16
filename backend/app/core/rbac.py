@@ -140,7 +140,7 @@ async def get_current_context(
         fac_result = await db.execute(
             select(Facility.id).where(
                 Facility.id == target_facility_id,
-                Facility.org_id == user.org_id,
+                Facility.org_id == token.org_id,
             )
         )
         if not fac_result.first():

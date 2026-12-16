@@ -205,6 +205,16 @@ async def create_platform_organization(
         db.add(new_admin)
         await db.flush()
 
+        # Seed user_facility_roles so the new org_admin can log in
+        await db.execute(
+            text("""
+                INSERT INTO core_auth.user_facility_roles (id, user_id, facility_id, role, granted_by, granted_at, is_active, created_at, updated_at)
+                VALUES (:id, :uid, :fid, 'org_admin'::role_key, :gby, now(), TRUE, now(), now())
+            """),
+            {"id": uuid4(), "uid": new_admin_id, "fid": new_fac_id, "gby": ctx.user_id},
+        )
+        await db.flush()
+
         # Seed default security policy for new org
         sec_policy = SecurityPolicy(org_id=new_org_id)
         db.add(sec_policy)
