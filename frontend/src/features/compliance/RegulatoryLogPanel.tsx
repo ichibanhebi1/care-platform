@@ -155,6 +155,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
   const [attestNotes, setAttestNotes] = useState<string>('');
   const [attesting, setAttesting] = useState<boolean>(false);
   const [drawerError, setDrawerError] = useState<string | null>(null);
+  const [showAdditionalAttestForm, setShowAdditionalAttestForm] = useState<boolean>(false);
 
   // Create modal state
   const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
@@ -350,6 +351,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
     setPolicyRef('');
     setAttestNotes('');
     setDrawerError(null);
+    setShowAdditionalAttestForm(false);
   };
 
   const handleStatusChange = async (newStatus: RegulatoryStatus) => {
@@ -395,6 +397,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
       );
       setPolicyRef('');
       setAttestNotes('');
+      setShowAdditionalAttestForm(false);
       pushToast({
         title: cl.attestedToastTitle,
         detail: cl.attestedToastDetail,
@@ -940,64 +943,123 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                   </div>
                 )}
 
-                {/* Attestation Sign-Off Form */}
-                {canManageRegulations && (
-                  <form
-                    onSubmit={(e) => void handleAttestSubmit(e)}
-                    className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.05] p-4 space-y-3.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-xs font-semibold text-emerald-200 flex items-center gap-1.5">
-                        <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                        {cl.attestSectionTitle}
-                      </h4>
-                      <span className="font-mono text-[10px] text-emerald-300/80">
-                        {actorDisplayName}
-                      </span>
+                {/* Attestation Confirmation Banner or Sign-Off Form */}
+                {canManageRegulations && (() => {
+                  const isAttested = selectedRegulation.status === 'attested';
+                  const latestAtt = selectedRegulation.attestations[0] ?? null;
+                  const showForm = !isAttested || showAdditionalAttestForm;
+
+                  return (
+                    <div className="space-y-3">
+                      {isAttested && (
+                        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.07] p-4 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                              <h4 className="text-xs font-semibold text-emerald-200">
+                                {cl.signedOffBannerTitle}
+                              </h4>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowAdditionalAttestForm((v) => !v)}
+                              className="text-[11px] font-medium text-emerald-300 hover:text-emerald-200 underline underline-offset-4 cursor-pointer"
+                            >
+                              {showAdditionalAttestForm
+                                ? cl.hideAdditionalAttestationBtn
+                                : cl.recordAdditionalAttestationBtn}
+                            </button>
+                          </div>
+
+                          {latestAtt ? (
+                            <div className="text-xs text-emerald-100/85 space-y-1">
+                              <p>
+                                <span className="text-emerald-300/80">{cl.signedOffBannerLatest}:</span>{' '}
+                                <span className="font-medium text-white">
+                                  {latestAtt.attested_by_name}
+                                </span>{' '}
+                                <span className="font-mono text-[10.5px] text-emerald-300/90">
+                                  ({latestAtt.attested_by_role})
+                                </span>{' '}
+                                ·{' '}
+                                <span className="tabular-nums text-[11px] text-emerald-200/80">
+                                  {formatTimestamp(latestAtt.attested_at)}
+                                </span>
+                              </p>
+                              {latestAtt.policy_reference && (
+                                <p className="font-mono text-[11px] text-emerald-300">
+                                  {cl.policyRefPrefix}: {latestAtt.policy_reference}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-emerald-200/80">
+                              {cl.auditLedgerChainNotice}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {showForm && (
+                        <form
+                          onSubmit={(e) => void handleAttestSubmit(e)}
+                          className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.05] p-4 space-y-3.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-xs font-semibold text-emerald-200 flex items-center gap-1.5">
+                              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                              {cl.attestSectionTitle}
+                            </h4>
+                            <span className="font-mono text-[10px] text-emerald-300/80">
+                              {actorDisplayName}
+                            </span>
+                          </div>
+
+                          <div className="space-y-2.5">
+                            <div>
+                              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                                {cl.policyReferenceLabel}
+                              </label>
+                              <input
+                                type="text"
+                                value={policyRef}
+                                onChange={(e) => setPolicyRef(e.target.value)}
+                                placeholder={cl.policyReferencePlaceholder}
+                                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-emerald-400 focus:outline-none"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                                {cl.attestNotesLabel}
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={attestNotes}
+                                onChange={(e) => setAttestNotes(e.target.value)}
+                                placeholder={cl.attestNotesPlaceholder}
+                                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-emerald-400 focus:outline-none resize-none"
+                              />
+                            </div>
+                          </div>
+
+                          <p className="text-[10.5px] leading-relaxed text-emerald-200/75">
+                            {cl.auditLedgerChainNotice}
+                          </p>
+
+                          <button
+                            type="submit"
+                            disabled={attesting}
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <FileCheck2 className="h-3.5 w-3.5" />
+                            {attesting ? cl.attestingBtn : cl.attestSignOffBtn}
+                          </button>
+                        </form>
+                      )}
                     </div>
-
-                    <div className="space-y-2.5">
-                      <div>
-                        <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                          {cl.policyReferenceLabel}
-                        </label>
-                        <input
-                          type="text"
-                          value={policyRef}
-                          onChange={(e) => setPolicyRef(e.target.value)}
-                          placeholder={cl.policyReferencePlaceholder}
-                          className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-emerald-400 focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                          {cl.attestNotesLabel}
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={attestNotes}
-                          onChange={(e) => setAttestNotes(e.target.value)}
-                          placeholder={cl.attestNotesPlaceholder}
-                          className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-emerald-400 focus:outline-none resize-none"
-                        />
-                      </div>
-                    </div>
-
-                    <p className="text-[10.5px] leading-relaxed text-emerald-200/75">
-                      {cl.auditLedgerChainNotice}
-                    </p>
-
-                    <button
-                      type="submit"
-                      disabled={attesting}
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition cursor-pointer disabled:opacity-50"
-                    >
-                      <FileCheck2 className="h-3.5 w-3.5" />
-                      {attesting ? cl.attestingBtn : cl.attestSignOffBtn}
-                    </button>
-                  </form>
-                )}
+                  );
+                })()}
 
                 {/* Chronological Attestation History */}
                 <section className="space-y-2.5">

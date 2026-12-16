@@ -835,14 +835,20 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Ensure active workspace remains allowed when switching roles, communities, or module licenses
   useEffect(() => {
     const allowedByFlag = (ws: WorkspaceId): boolean => {
-      if (ws === 'ehr') return featureFlags.ENABLE_EHR;
-      if (ws === 'pharmacy') return featureFlags.ENABLE_PHARMACY;
+      if (ws === 'ehr') return featureFlags.ENABLE_EHR && isActivePropertyClinical;
+      if (ws === 'emar') return featureFlags.ENABLE_EMAR && isActivePropertyClinical;
+      if (ws === 'pharmacy') return featureFlags.ENABLE_PHARMACY && isActivePropertyClinical;
       if (ws === 'property') return featureFlags.ENABLE_PROPERTY;
-      if (ws === 'billing') return featureFlags.ENABLE_BILLING;
+      if (ws === 'billing') return featureFlags.ENABLE_BILLING && isActivePropertyClinical;
       return true;
     };
     const allowedByRole = (ws: WorkspaceId): boolean => {
-      if (ws === 'audit' || ws === 'admin') return true;
+      if (ws === 'audit' || ws === 'admin' || ws === 'platform') return true;
+      if (ws === 'emar') {
+        return Boolean(
+          activeRole.permissions.workspaces.emar ?? activeRole.permissions.workspaces.ehr
+        );
+      }
       return Boolean(activeRole.permissions.workspaces[ws]);
     };
     if (!allowedByFlag(activeWorkspace) || !allowedByRole(activeWorkspace)) {
@@ -850,6 +856,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'today',
         'property',
         'ehr',
+        'emar',
         'census',
         'pharmacy',
         'billing',
@@ -859,7 +866,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const fallback = order.find((ws) => allowedByFlag(ws) && allowedByRole(ws)) ?? 'today';
       setActiveWorkspace(fallback);
     }
-  }, [activeRole, activeWorkspace, featureFlags]);
+  }, [activeRole, activeWorkspace, featureFlags, isActivePropertyClinical]);
 
   useEffect(() => {
     const canSeeTab = (tab: EhrSubTab) => {

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BedDouble,
+  ClipboardCheck,
   CreditCard,
   Globe2,
   Pill,
@@ -85,6 +86,14 @@ export const LeftRail: React.FC = () => {
       clinicalOnly: true,
     },
     {
+      id: 'emar',
+      label: t.emarHub.navLabel,
+      subtitle: t.emarHub.navSub,
+      icon: ClipboardCheck,
+      flag: 'ENABLE_EMAR',
+      clinicalOnly: true,
+    },
+    {
       id: 'pharmacy',
       label: t.nav.pharmacy,
       subtitle: t.nav.pharmacySub,
@@ -151,7 +160,16 @@ export const LeftRail: React.FC = () => {
     if (!isActivePropertyClinical && (item.id === 'today' || item.id === 'census' || item.id === 'property')) {
       return true;
     }
-    return Boolean(activeRole.permissions.workspaces[item.id as Exclude<WorkspaceId, 'audit' | 'platform'>]);
+    if (item.id === 'emar') {
+      return Boolean(
+        activeRole.permissions.workspaces.emar ?? activeRole.permissions.workspaces.ehr
+      );
+    }
+    return Boolean(
+      activeRole.permissions.workspaces[
+        item.id as Exclude<WorkspaceId, 'audit' | 'platform' | 'emar'>
+      ]
+    );
   });
 
   return (

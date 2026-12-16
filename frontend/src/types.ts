@@ -4,6 +4,7 @@ export type WorkspaceId =
   | 'today'
   | 'census'
   | 'ehr'
+  | 'emar'
   | 'pharmacy'
   | 'property'
   | 'billing'
@@ -42,9 +43,10 @@ export type FeatureFlags = {
 };
 
 export type RolePermissions = {
-  workspaces: Record<Exclude<WorkspaceId, 'audit' | 'platform'>, boolean> & {
+  workspaces: Record<Exclude<WorkspaceId, 'audit' | 'platform' | 'emar'>, boolean> & {
     audit?: boolean;
     platform?: boolean;
+    emar?: boolean;
   };
   ehrTabs: Record<EhrSubTab, boolean>;
   lockScreenRosterScope: LockScreenRosterScope;
