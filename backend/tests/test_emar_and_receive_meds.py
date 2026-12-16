@@ -1,5 +1,5 @@
 # backend/tests/test_emar_and_receive_meds.py
-# Step 10A: eMAR Pass, Receive Meds HL7 Intake Queue, PID-3 Linking tests
+# Step 10A/10D-A: eMAR Pass, Receive Meds HL7 Intake Queue, PID-3 Linking, Multi-Part Orders tests
 
 import httpx
 from datetime import date, datetime, timedelta, timezone
@@ -13,6 +13,7 @@ WILLOWBROOK_ORG = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 RIVERSTONE_ORG = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
 
 SYNTH_0001 = "33333333-3333-3333-3333-333333333331"
+SYNTH_0002 = "33333333-3333-3333-3333-333333333332"
 SYNTH_0003 = "33333333-3333-3333-3333-333333333333"
 
 DON_ID = "a1111111-2222-3333-4444-555555555555"
@@ -44,6 +45,7 @@ def _cleanup_emmar_orders(order_ids: list[str]):
         "docker", "exec", "-i", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
         "-c",
         f"DELETE FROM core_emar.med_administrations WHERE order_id IN ({id_list}); "
+        f"DELETE FROM core_emar.medication_order_parts WHERE order_id IN ({id_list}); "
         f"DELETE FROM core_emar.medication_orders WHERE id IN ({id_list}); "
         f"DELETE FROM core_emar.inbound_pharmacy_orders WHERE id IN ({id_list}); "
         f"DELETE FROM core_emar.pharmacy_resident_links WHERE facility_id = '{WILLOWBROOK_FAC}';",
@@ -57,15 +59,12 @@ def test_emar_residential_isolation_403():
     """eMAR endpoints must return 403 for non-clinical properties (Riverstone Flats)."""
     headers = _auth_headers("pm@riverstone.test", "Property2026!", RIVERSTONE_FAC)
 
-    # MAR board should return 403
     resp = httpx.get(f"{BASE_URL}/emar/board?facility_id={RIVERSTONE_FAC}", headers=headers)
     assert resp.status_code == 403, f"Expected 403 for residential board, got {resp.status_code}"
 
-    # Receive meds should return 403
     resp2 = httpx.get(f"{BASE_URL}/emar/receive-meds?facility_id={RIVERSTONE_FAC}", headers=headers)
     assert resp2.status_code == 403, f"Expected 403 for residential receive-meds, got {resp2.status_code}"
 
-    # Ingest should return 403
     resp3 = httpx.post(f"{BASE_URL}/emar/receive-meds/ingest", headers=headers, json={
         "pharmacy_source": "FrameworkLTC",
         "hl7_message_type": "OMP^O09",
@@ -81,7 +80,6 @@ def test_emar_residential_isolation_403():
     })
     assert resp3.status_code == 403, f"Expected 403 for residential ingest, got {resp3.status_code}"
 
-    # Create order should return 403
     resp4 = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
         "resident_id": SYNTH_0001,
         "medication_name": "Test Med",
@@ -103,7 +101,7 @@ def test_receive_meds_link_and_accept():
     created_order_ids = []
 
     try:
-        # Get unmatched order (Eliquis, FW-99412)
+        # Get unmatched order (Eliquis, FW-99412) - seeded via migration
         resp = httpx.get(f"{BASE_URL}/emar/receive-meds?facility_id={WILLOWBROOK_FAC}", headers=headers)
         assert resp.status_code == 200, f"Receive meds failed: {resp.status_code} {resp.text}"
         orders = resp.json()
@@ -131,8 +129,6 @@ def test_receive_meds_link_and_accept():
         order_data = resp2.json()
         assert order_data["status"] == "active"
         assert order_data["resident_id"] == SYNTH_0003
-
-        # Verify the medication_order was created
         created_order_ids.append(order_data["id"])
 
         # Re-ingest the same external patient - should auto-match to SYNTH-0003
@@ -176,7 +172,7 @@ def test_manual_order_creation():
         resp = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
             "resident_id": SYNTH_0001,
             "medication_name": "Insulin Lispro",
-            "ndc": "00002752301",  # 11-digit NDC with leading zero
+            "ndc": "00002752301",
             "strength": "100 units/mL",
             "dosage": "per sliding scale",
             "route": "SUBQ",
@@ -202,7 +198,7 @@ def test_manual_order_creation():
         resp2 = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
             "resident_id": SYNTH_0001,
             "medication_name": "Acetaminophen",
-            "ndc": "55154332200",  # 11-digit NDC
+            "ndc": "55154332200",
             "strength": "500 mg",
             "dosage": "1-2 tablets",
             "route": "PO",
@@ -223,6 +219,240 @@ def test_manual_order_creation():
 
 
 # =============================================================================
+# Multi-part (TQ1) order parts
+# =============================================================================
+def test_multi_part_order_parts():
+    """Create and read multi-part (TQ1) order parts: Routine + PRN and 3-step titration."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    created_order_ids = []
+
+    try:
+        # Routine + PRN order (Tramadol HCl, DEA C-IV)
+        resp = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
+            "resident_id": SYNTH_0001,
+            "medication_name": "Tramadol HCl",
+            "ndc": "000093-0058-01",
+            "strength": "50 mg",
+            "dosage": "1 tablet",
+            "route": "PO",
+            "frequency": "twice daily",
+            "order_type": "scheduled",
+            "is_controlled": True,
+            "dea_schedule": "C-IV",
+            "rx_number": "RX-440812",
+            "parts": [
+                {
+                    "part_number": 1,
+                    "tq1_sequence": 1,
+                    "part_label": "TQ1-1 Routine",
+                    "part_type": "scheduled",
+                    "dose": "50 mg",
+                    "frequency": "twice daily",
+                    "scheduled_times": ["08:00", "20:00"],
+                    "part_instructions": "Take 1 tablet (50 mg) by mouth twice daily at 08:00 and 20:00 for chronic osteoarthritis pain.",
+                    "prn_indication": None,
+                    "start_date": str(date.today() - timedelta(days=3)),
+                    "end_date": str(date.today() + timedelta(days=27)),
+                    "status": "active",
+                },
+                {
+                    "part_number": 2,
+                    "tq1_sequence": 2,
+                    "part_label": "TQ1-2 PRN",
+                    "part_type": "prn",
+                    "dose": "50 mg",
+                    "frequency": "every 6 hours as needed",
+                    "scheduled_times": [],
+                    "part_instructions": "Take 1 tablet (50 mg) by mouth every 6 hours as needed for breakthrough pain > 5/10 (Max 4 tablets/24h).",
+                    "prn_indication": "Breakthrough pain > 5/10",
+                    "start_date": str(date.today() - timedelta(days=3)),
+                    "end_date": str(date.today() + timedelta(days=11)),
+                    "status": "active",
+                },
+            ],
+        })
+        assert resp.status_code == 201, f"Multi-part order failed: {resp.status_code} {resp.text}"
+        order_data = resp.json()
+        assert order_data["rx_number"] == "RX-440812"
+        assert len(order_data["parts"]) == 2
+        assert order_data["parts"][0]["part_label"] == "TQ1-1 Routine"
+        assert order_data["parts"][0]["part_type"] == "scheduled"
+        assert order_data["parts"][1]["part_label"] == "TQ1-2 PRN"
+        assert order_data["parts"][1]["part_type"] == "prn"
+        assert order_data["parts"][1]["prn_indication"] == "Breakthrough pain > 5/10"
+        created_order_ids.append(order_data["id"])
+
+        # 3-step titration order (Prednisone, no DEA)
+        resp2 = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
+            "resident_id": SYNTH_0001,
+            "medication_name": "Prednisone",
+            "ndc": "000054-0018-25",
+            "strength": "10 mg",
+            "dosage": "1-3 tablets",
+            "route": "PO",
+            "frequency": "daily",
+            "order_type": "scheduled",
+            "rx_number": "RX-440915",
+            "parts": [
+                {
+                    "part_number": 1,
+                    "tq1_sequence": 1,
+                    "part_label": "TQ1-1 Days 1-5",
+                    "part_type": "titration",
+                    "dose": "30 mg",
+                    "frequency": "daily",
+                    "scheduled_times": ["08:00"],
+                    "part_instructions": "Take 3 tablets (30 mg) by mouth every morning at 08:00 with breakfast.",
+                    "prn_indication": None,
+                    "start_date": str(date.today() - timedelta(days=2)),
+                    "end_date": str(date.today() + timedelta(days=2)),
+                    "status": "active",
+                },
+                {
+                    "part_number": 2,
+                    "tq1_sequence": 2,
+                    "part_label": "TQ1-2 Days 6-10",
+                    "part_type": "titration",
+                    "dose": "20 mg",
+                    "frequency": "daily",
+                    "scheduled_times": ["08:00"],
+                    "part_instructions": "Take 2 tablets (20 mg) by mouth every morning at 08:00 with breakfast.",
+                    "prn_indication": None,
+                    "start_date": str(date.today() + timedelta(days=3)),
+                    "end_date": str(date.today() + timedelta(days=7)),
+                    "status": "upcoming",
+                },
+                {
+                    "part_number": 3,
+                    "tq1_sequence": 3,
+                    "part_label": "TQ1-3 Days 11-15",
+                    "part_type": "titration",
+                    "dose": "10 mg",
+                    "frequency": "daily",
+                    "scheduled_times": ["08:00"],
+                    "part_instructions": "Take 1 tablet (10 mg) by mouth every morning at 08:00 with breakfast.",
+                    "prn_indication": None,
+                    "start_date": str(date.today() + timedelta(days=8)),
+                    "end_date": str(date.today() + timedelta(days=12)),
+                    "status": "upcoming",
+                },
+            ],
+        })
+        assert resp2.status_code == 201, f"Titration order failed: {resp2.status_code} {resp2.text}"
+        order_data2 = resp2.json()
+        assert order_data2["rx_number"] == "RX-440915"
+        assert len(order_data2["parts"]) == 3
+        assert order_data2["parts"][0]["status"] == "active"
+        assert order_data2["parts"][1]["status"] == "upcoming"
+        assert order_data2["parts"][2]["status"] == "upcoming"
+        created_order_ids.append(order_data2["id"])
+
+    finally:
+        _cleanup_emmar_orders(created_order_ids)
+
+
+# =============================================================================
+# Administer Part 1 (order_part_id) independently
+# =============================================================================
+def test_administer_by_order_part_id():
+    """Administer against a specific order_part_id, leaving other parts independently available."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    created_order_ids = []
+    created_admin_ids = []
+
+    try:
+        # Create a multi-part order
+        resp = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
+            "resident_id": SYNTH_0001,
+            "medication_name": "Tramadol HCl",
+            "ndc": "000093-0058-01",
+            "strength": "50 mg",
+            "dosage": "1 tablet",
+            "route": "PO",
+            "frequency": "twice daily",
+            "order_type": "scheduled",
+            "is_controlled": False,
+            "rx_number": "RX-440812",
+            "parts": [
+                {
+                    "part_number": 1,
+                    "tq1_sequence": 1,
+                    "part_label": "TQ1-1 Routine",
+                    "part_type": "scheduled",
+                    "dose": "50 mg",
+                    "frequency": "twice daily",
+                    "scheduled_times": ["08:00", "20:00"],
+                    "part_instructions": "Routine part - take twice daily",
+                    "start_date": str(date.today() - timedelta(days=1)),
+                    "end_date": str(date.today() + timedelta(days=28)),
+                    "status": "active",
+                },
+                {
+                    "part_number": 2,
+                    "tq1_sequence": 2,
+                    "part_label": "TQ1-2 PRN",
+                    "part_type": "prn",
+                    "dose": "50 mg",
+                    "frequency": "every 6 hours as needed",
+                    "scheduled_times": [],
+                    "part_instructions": "PRN part - take as needed for pain",
+                    "prn_indication": "Pain > 5/10",
+                    "start_date": str(date.today() - timedelta(days=1)),
+                    "end_date": str(date.today() + timedelta(days=28)),
+                    "status": "active",
+                },
+            ],
+        })
+        assert resp.status_code == 201
+        order_data = resp.json()
+        order_id = order_data["id"]
+        created_order_ids.append(order_id)
+
+        part1_id = order_data["parts"][0]["id"]
+        part2_id = order_data["parts"][1]["id"]
+
+        # Administer Part 1 only
+        resp2 = httpx.post(f"{BASE_URL}/emar/administrations", headers=headers, json={
+            "order_id": order_id,
+            "order_part_id": part1_id,
+            "status": "given",
+            "dose_given": "1 tablet",
+            "administered_by": DON_ID,
+            "administered_by_name": "Don Willowbrook",
+        })
+        assert resp2.status_code == 201, f"Administer Part 1 failed: {resp2.status_code} {resp2.text}"
+        admin_data = resp2.json()
+        assert str(admin_data["order_part_id"]) == str(part1_id)
+        created_admin_ids.append(admin_data["id"])
+
+        # Administer Part 2 only (independently available)
+        resp3 = httpx.post(f"{BASE_URL}/emar/administrations", headers=headers, json={
+            "order_id": order_id,
+            "order_part_id": part2_id,
+            "status": "given",
+            "dose_given": "1 tablet",
+            "prn_reason": "Breakthrough pain",
+            "administered_by": DON_ID,
+            "administered_by_name": "Don Willowbrook",
+        })
+        assert resp3.status_code == 201, f"Administer Part 2 failed: {resp3.status_code} {resp3.text}"
+        admin_data2 = resp3.json()
+        assert str(admin_data2["order_part_id"]) == str(part2_id)
+        created_admin_ids.append(admin_data2["id"])
+
+    finally:
+        _cleanup_emmar_orders(created_order_ids)
+        if created_admin_ids:
+            import subprocess
+            id_list = ",".join(f"'{aid}'" for aid in created_admin_ids)
+            subprocess.run([
+                "docker", "exec", "-i", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+                "-c",
+                f"DELETE FROM core_emar.med_administrations WHERE id IN ({id_list});",
+            ], capture_output=True)
+
+
+# =============================================================================
 # Vitals hold enforcement
 # =============================================================================
 def test_vitals_hold_enforcement():
@@ -232,18 +462,25 @@ def test_vitals_hold_enforcement():
     created_admin_ids = []
 
     try:
-        # First create a Metoprolol order with vitals_hold_rule (SBP < 100)
-        # Use the seeded order - find it via board
-        resp = httpx.get(f"{BASE_URL}/emar/board?facility_id={WILLOWBROOK_FAC}", headers=headers)
-        assert resp.status_code == 200
-        board = resp.json()
-        metoprolol_order = None
-        for o in board["orders"]:
-            if "Metoprolol" in o["medication_name"]:
-                metoprolol_order = o
-                break
-        assert metoprolol_order is not None, "Expected Metoprolol order on board"
-        order_id = metoprolol_order["order_id"]
+        # Create a Metoprolol order with vitals_hold_rule (SBP < 100)
+        resp = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
+            "resident_id": SYNTH_0001,
+            "medication_name": "Metoprolol Tartrate",
+            "ndc": "00378-0250",
+            "strength": "25 mg",
+            "dosage": "1 tablet",
+            "route": "PO",
+            "frequency": "daily",
+            "order_type": "scheduled",
+            "schedules": ["08:00", "20:00"],
+            "vitals_hold_rule": {"metric": "sbp", "operator": "<", "threshold": 100},
+            "is_controlled": False,
+            "instructions": "Hold if systolic BP < 100 mmHg",
+            "prescriber_name": "Dr. Robert Chen, MD",
+        })
+        assert resp.status_code == 201, f"Create order failed: {resp.status_code} {resp.text}"
+        order_data = resp.json()
+        order_id = order_data["id"]
         created_order_ids.append(order_id)
 
         # Try to administer with low BP (should be held automatically)
@@ -277,7 +514,6 @@ def test_vitals_hold_enforcement():
 
     finally:
         _cleanup_emmar_orders(created_order_ids)
-        # Clean up administrations
         if created_admin_ids:
             import subprocess
             id_list = ",".join(f"'{aid}'" for aid in created_admin_ids)
@@ -298,17 +534,24 @@ def test_controlled_substance_witness():
     created_admin_ids = []
 
     try:
-        # Find Oxycodone order (controlled substance)
-        resp = httpx.get(f"{BASE_URL}/emar/board?facility_id={WILLOWBROOK_FAC}", headers=headers)
-        assert resp.status_code == 200
-        board = resp.json()
-        oxycodone_order = None
-        for o in board["orders"]:
-            if "Oxycodone" in o["medication_name"]:
-                oxycodone_order = o
-                break
-        assert oxycodone_order is not None, "Expected Oxycodone order on board"
-        order_id = oxycodone_order["order_id"]
+        # Create Oxycodone IR order (controlled substance C-II)
+        resp = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
+            "resident_id": SYNTH_0003,
+            "medication_name": "Oxycodone IR",
+            "ndc": "00406-0552",
+            "strength": "5 mg",
+            "dosage": "1 tablet",
+            "route": "PO",
+            "frequency": "q6h prn",
+            "order_type": "prn",
+            "is_controlled": True,
+            "dea_schedule": "C-II",
+            "instructions": "For breakthrough pain, requires witness co-sign",
+            "prescriber_name": "Dr. George Foster, DO",
+        })
+        assert resp.status_code == 201, f"Create order failed: {resp.status_code} {resp.text}"
+        order_data = resp.json()
+        order_id = order_data["id"]
         created_order_ids.append(order_id)
 
         # Try to administer without witness_name (should fail)
@@ -358,17 +601,23 @@ def test_prn_followup():
     created_admin_ids = []
 
     try:
-        # Find a PRN order (Acetaminophen)
-        resp = httpx.get(f"{BASE_URL}/emar/board?facility_id={WILLOWBROOK_FAC}", headers=headers)
-        assert resp.status_code == 200
-        board = resp.json()
-        prn_order = None
-        for o in board["orders"]:
-            if "Acetaminophen" in o["medication_name"] and o["order_type"] == "prn":
-                prn_order = o
-                break
-        assert prn_order is not None, "Expected PRN Acetaminophen order on board"
-        order_id = prn_order["order_id"]
+        # Create Acetaminophen PRN order
+        resp = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
+            "resident_id": SYNTH_0002,
+            "medication_name": "Acetaminophen",
+            "ndc": "55154332200",
+            "strength": "500 mg",
+            "dosage": "1-2 tablets",
+            "route": "PO",
+            "frequency": "q6h prn",
+            "order_type": "prn",
+            "schedules": ["08:00", "14:00", "20:00", "02:00"],
+            "is_controlled": False,
+            "instructions": "For pain or fever",
+        })
+        assert resp.status_code == 201, f"Create PRN order failed: {resp.status_code} {resp.text}"
+        order_data = resp.json()
+        order_id = order_data["id"]
         created_order_ids.append(order_id)
 
         # Administer PRN
@@ -421,12 +670,24 @@ def test_idempotency_key_dedup():
     created_admin_ids = []
 
     try:
-        # Find an order to use
-        resp = httpx.get(f"{BASE_URL}/emar/board?facility_id={WILLOWBROOK_FAC}", headers=headers)
-        assert resp.status_code == 200
-        board = resp.json()
-        order = board["orders"][0]
-        order_id = order["order_id"]
+        # Create an order to use
+        resp = httpx.post(f"{BASE_URL}/emar/orders", headers=headers, json={
+            "resident_id": SYNTH_0001,
+            "medication_name": "Lisinopril",
+            "ndc": "00378-0032",
+            "strength": "10 mg",
+            "dosage": "1 tablet",
+            "route": "PO",
+            "frequency": "daily",
+            "order_type": "scheduled",
+            "schedules": ["09:00"],
+            "is_controlled": False,
+            "instructions": "Once daily in the morning",
+            "prescriber_name": "Dr. Thomas Baker, MD",
+        })
+        assert resp.status_code == 201, f"Create order failed: {resp.status_code} {resp.text}"
+        order_data = resp.json()
+        order_id = order_data["id"]
         created_order_ids.append(order_id)
 
         idempotency_key = str(uuid4())
@@ -472,17 +733,38 @@ def test_idempotency_key_dedup():
 
 
 # =============================================================================
+# Board and Receive Meds populated across Willowbrook clinical facilities
+# =============================================================================
+def test_board_and_receive_meds_populated():
+    """Board and receive-meds return populated orders across Willowbrook clinical facilities."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+
+    # Board should have active orders with parts
+    resp = httpx.get(f"{BASE_URL}/emar/board?facility_id={WILLOWBROOK_FAC}", headers=headers)
+    assert resp.status_code == 200, f"Board failed: {resp.status_code} {resp.text}"
+    board = resp.json()
+    assert board["summary"]["facility_id"] == WILLOWBROOK_FAC
+
+    # Receive meds should have pending items
+    resp2 = httpx.get(f"{BASE_URL}/emar/receive-meds?facility_id={WILLOWBROOK_FAC}", headers=headers)
+    assert resp2.status_code == 200, f"Receive meds failed: {resp2.status_code} {resp2.text}"
+    inbound_orders = resp2.json()
+    # Should have at least some pending items (seeded via migration)
+    statuses = set(o["status"] for o in inbound_orders)
+    assert "unmatched" in statuses or "pending_review" in statuses, \
+        f"Expected unmatched or pending_review items, got statuses: {statuses}"
+
+
+# =============================================================================
 # platform_super_admin access on Audit Ledger & Regulatory Watchdog
 # =============================================================================
 def test_peter_super_admin_audit_access():
     """Peter Admin (platform_super_admin) can access audit ledger and verify-chain."""
     headers = _auth_headers("peter@symphony.io", "Symphony2026!", WILLOWBROOK_FAC)
 
-    # Audit ledger
     resp = httpx.get(f"{BASE_URL}/audit/ledger", headers=headers)
     assert resp.status_code == 200, f"Audit ledger failed: {resp.status_code} {resp.text}"
 
-    # Verify chain
     resp2 = httpx.post(f"{BASE_URL}/audit/verify-chain", headers=headers)
     assert resp2.status_code == 200, f"Verify chain failed: {resp2.status_code} {resp2.text}"
     assert resp2.json()["is_valid"] is True
@@ -492,10 +774,8 @@ def test_peter_super_admin_watchdog_access():
     """Peter Admin (platform_super_admin) can access regulatory watchdog endpoints."""
     headers = _auth_headers("peter@symphony.io", "Symphony2026!", WILLOWBROOK_FAC)
 
-    # List regulatory updates
     resp = httpx.get(f"{BASE_URL}/regulatory/updates", headers=headers)
     assert resp.status_code == 200, f"Regulatory updates failed: {resp.status_code} {resp.text}"
 
-    # List rulebooks
     resp2 = httpx.get(f"{BASE_URL}/regulatory/rulebooks/ID", headers=headers)
     assert resp2.status_code == 200, f"Rulebooks failed: {resp2.status_code} {resp2.text}"

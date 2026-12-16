@@ -67,6 +67,7 @@ class ParsedOrder(BaseModel):
     frequency: Optional[str] = None
     schedules: list[str] = []
     sliding_scale: Optional[list[dict]] = None
+    parts: Optional[list[dict]] = None
     requires_clinician_signoff: bool = False
 
 
@@ -147,6 +148,84 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
     frequency: Optional[str] = None
     schedules: list[str] = []
     sliding_scale: Optional[list[dict]] = None
+    parts: Optional[list[dict]] = None
+
+    # Check for multi-part Sig (e.g., "Take 1 tab PO daily and 1 tab Q6H PRN pain")
+    # Split on " and " to detect multiple parts
+    part_markers = [" and ", " AND ", " And "]
+    has_multiple_parts = any(marker in t for marker in part_markers)
+
+    if has_multiple_parts:
+        # Parse each part separately
+        part_list = []
+        # Split on " and " but be careful not to split inside parentheses
+        raw_parts = re.split(r"\s+and\s+", t, flags=re.IGNORECASE)
+        for i, part_text in enumerate(raw_parts):
+            part_text = part_text.strip()
+            if not part_text:
+                continue
+            part_parsed = _parse_single_medication_sig(part_text)
+            if part_parsed:
+                part_list.append({
+                    "part_number": i + 1,
+                    "part_label": f"TQ1-{i + 1}",
+                    "part_type": part_parsed.get("part_type", "scheduled"),
+                    "medication": part_parsed.get("medication"),
+                    "strength": part_parsed.get("strength"),
+                    "dosage": part_parsed.get("dosage"),
+                    "route": part_parsed.get("route"),
+                    "frequency": part_parsed.get("frequency"),
+                    "schedules": part_parsed.get("schedules", []),
+                    "sliding_scale": part_parsed.get("sliding_scale"),
+                    "part_instructions": part_text,
+                    "start_date": None,
+                    "end_date": None,
+                })
+
+        if part_list:
+            parts = part_list
+            # Use the first part's data as the primary
+            primary = part_list[0]
+            med = primary.get("medication")
+            strength = primary.get("strength")
+            dosage = primary.get("dosage")
+            route = primary.get("route")
+            frequency = primary.get("frequency")
+            schedules = primary.get("schedules", [])
+            sliding_scale = primary.get("sliding_scale")
+    else:
+        # Single part - parse normally
+        parsed = _parse_single_medication_sig(t)
+        if parsed:
+            med = parsed.get("medication")
+            strength = parsed.get("strength")
+            dosage = parsed.get("dosage")
+            route = parsed.get("route")
+            frequency = parsed.get("frequency")
+            schedules = parsed.get("schedules", [])
+            sliding_scale = parsed.get("sliding_scale")
+
+    requires_signoff = bool(med or strength or sliding_scale or parts)
+
+    return ParsedOrder(
+        medication=med,
+        strength=strength,
+        dosage=dosage,
+        route=route,
+        frequency=frequency,
+        schedules=schedules,
+        sliding_scale=sliding_scale,
+        parts=parts,
+        requires_clinician_signoff=requires_signoff,
+    )
+
+
+def _parse_single_medication_sig(text: str) -> Optional[dict]:
+    """Parse a single medication Sig instruction part."""
+    if not text:
+        return None
+
+    t = text.strip()
 
     # Try to extract medication name + strength (e.g., "Lisinopril 10mg")
     m = re.search(r"([A-Za-z][A-Za-z0-9\-]+)\s+(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml|units?)\b", t, re.IGNORECASE)
@@ -165,6 +244,7 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
             remainder = t
 
     # Extract route (PO, IM, IV, SUBQ, SL, PR, TOP, INH)
+    route = None
     route_match = re.search(r"\b(PO|IM|IV|SUBQ|SL|PR|TOP|INH|orally|by mouth)\b", remainder, re.IGNORECASE)
     if route_match:
         route = route_match.group(1).upper()
@@ -173,6 +253,7 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
         remainder = remainder.replace(route_match.group(0), "", 1).strip()
 
     # Extract frequency
+    frequency = None
     freq_patterns = [
         (r"\b(daily|qd|every day)\b", "daily"),
         (r"\b(bid|twice daily|every 12 hours|q12h)\b", "twice daily"),
@@ -189,7 +270,13 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
             frequency = freq_name
             break
 
+    # Determine part_type based on frequency
+    part_type = "scheduled"
+    if frequency and ("prn" in frequency.lower() or "as needed" in frequency.lower()):
+        part_type = "prn"
+
     # Build schedules from frequency
+    schedules = []
     if frequency:
         freq_lower = frequency.lower()
         if "daily" in freq_lower or "qd" in freq_lower or "every day" in freq_lower:
@@ -209,14 +296,14 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
         elif "as needed" in freq_lower or "prn" in freq_lower:
             schedules = ["PRN"]
 
-    # Sliding scale detection (e.g., "sliding scale: 100-150 -> 2 units, 151-200 -> 4 units")
+    # Sliding scale detection
+    sliding_scale = None
     ss_match = re.search(
-        r"sliding\s*scale[:\s]+(.+)", remainder, re.IGNORECASE
+        r"sliding\s*scale[:\\s]+(.+)", remainder, re.IGNORECASE
     )
     if ss_match:
         ss_text = ss_match.group(1)
         tiers = []
-        # Parse "BG 100-150: 2 units; 151-200: 4 units" style
         tier_parts = re.split(r"[;,]", ss_text)
         for part in tier_parts:
             part = part.strip()
@@ -234,18 +321,16 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
         if tiers:
             sliding_scale = tiers
 
-    requires_signoff = bool(med or strength or sliding_scale)
-
-    return ParsedOrder(
-        medication=med,
-        strength=strength,
-        dosage=dosage,
-        route=route,
-        frequency=frequency,
-        schedules=schedules,
-        sliding_scale=sliding_scale,
-        requires_clinician_signoff=requires_signoff,
-    )
+    return {
+        "medication": med,
+        "strength": strength,
+        "dosage": dosage,
+        "route": route,
+        "frequency": frequency,
+        "part_type": part_type,
+        "schedules": schedules,
+        "sliding_scale": sliding_scale,
+    }
 
 
 def _build_lyric_reply(

@@ -158,6 +158,7 @@ class InboundPharmacyOrderRead(BaseModel):
     dea_schedule: Optional[str] = None
     status: str
     raw_hl7_payload: Optional[str] = None
+    rx_number: Optional[str] = None
     reviewed_by: Optional[UUID] = None
     reviewed_at: Optional[datetime] = None
     created_at: datetime
@@ -202,6 +203,8 @@ class LinkAndAcceptOrder(BaseModel):
     prescriber_name: Optional[str] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
+    parts: Optional[list["MedicationOrderPartCreate"]] = None
+    rx_number: Optional[str] = None
 
 
 class CreateMedicationOrder(BaseModel):
@@ -224,6 +227,8 @@ class CreateMedicationOrder(BaseModel):
     prescriber_name: Optional[str] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
+    parts: Optional[list["MedicationOrderPartCreate"]] = None
+    rx_number: Optional[str] = None
 
 
 class MedicationOrderRead(BaseModel):
@@ -250,6 +255,8 @@ class MedicationOrderRead(BaseModel):
     start_date: date
     end_date: Optional[date] = None
     status: str
+    rx_number: Optional[str] = None
+    parts: list["MedicationOrderPartRead"] = []
     signed_off_by: Optional[UUID] = None
     signed_off_at: Optional[datetime] = None
     created_by: UUID
@@ -261,6 +268,7 @@ class MedicationOrderRead(BaseModel):
 
 class CreateMedAdministration(BaseModel):
     order_id: UUID
+    order_part_id: Optional[UUID] = None
     scheduled_time: Optional[datetime] = None
     idempotency_key: Optional[UUID] = None
     status: str
@@ -284,6 +292,7 @@ class MedAdministrationRead(BaseModel):
     facility_id: UUID
     resident_id: UUID
     order_id: UUID
+    order_part_id: Optional[UUID] = None
     scheduled_time: Optional[datetime] = None
     administered_at: datetime
     client_recorded_at: Optional[datetime] = None
@@ -312,6 +321,40 @@ class PrnFollowup(BaseModel):
     prn_followup_at: Optional[datetime] = None
 
 
+# =============================================================================
+# Step 10D-A: Multi-Part / Multi-TQ1 Order Part Schemas
+# =============================================================================
+
+class MedicationOrderPartBase(BaseModel):
+    part_number: int = Field(1, description="Part sequence number within the order")
+    tq1_sequence: int = Field(1, description="TQ1 segment sequence number")
+    part_label: str = Field(..., description="Human-readable part label (e.g., 'TQ1-1 Routine')")
+    part_type: str = Field('scheduled', description="'scheduled', 'prn', 'titration', or 'sliding_scale'")
+    dose: str = Field(..., description="Dose for this part")
+    frequency: str = Field(..., description="Frequency for this part")
+    scheduled_times: list[str] = Field([], description="Scheduled administration times")
+    part_instructions: str = Field(..., description="Instructions specific to this part")
+    prn_indication: Optional[str] = Field(None, description="PRN indication if part_type is prn")
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    status: str = Field('active', description="'active', 'upcoming', 'completed', 'held', 'discontinued'")
+
+
+class MedicationOrderPartCreate(MedicationOrderPartBase):
+    pass
+
+
+class MedicationOrderPartRead(MedicationOrderPartBase):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    order_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class MarBoardSummary(BaseModel):
     facility_id: UUID
     due_now: int = 0
@@ -337,6 +380,8 @@ class MarBoardOrder(BaseModel):
     is_controlled: bool = False
     dea_schedule: Optional[str] = None
     status: str
+    rx_number: Optional[str] = None
+    parts: list["MedicationOrderPartRead"] = []
     last_administered_at: Optional[datetime] = None
     last_status: Optional[str] = None
 

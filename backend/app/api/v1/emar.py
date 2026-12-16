@@ -7,6 +7,7 @@ from sqlalchemy import select, func, or_, and_, text
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
 from datetime import datetime, timezone, date
+from typing import Optional
 
 from backend.app.core.rbac import (
     require_emar_role,
@@ -32,6 +33,7 @@ from backend.app.models.emar import (
     InboundPharmacyOrder,
     EmarMedicationOrder,
     MedAdministration,
+    MedicationOrderPart,
 )
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.emar import (
@@ -54,6 +56,8 @@ from backend.app.schemas.emar import (
     MarBoardSummary,
     MarBoardOrder,
     MarBoardRead,
+    # Step 10D-A schemas
+    MedicationOrderPartRead,
 )
 from backend.app.schemas.regulatory import ControlledOverrideCreate, ControlledOverrideRead
 
@@ -651,20 +655,24 @@ EMAR_ADMIN_ROLES = ["rn", "lpn", "np", "pa", "md", "do", "rph", "med_aide", "dir
 
 @router.get("/board", response_model=MarBoardRead, status_code=status.HTTP_200_OK)
 async def emar_board(
-    facility_id: UUID,
+    facility_id: Optional[UUID] = None,
     db: AsyncSession = Depends(get_db),
     ctx: dict = require_any_role(EMAR_BOARD_ROLES),
 ):
     """
     Shift MAR board summary and active medication orders with latest administration status.
     Rejects with 403 if facility is not clinical (clinical_enabled = FALSE).
+    If facility_id is omitted, defaults to the user's active clinical facility.
     """
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
-    facility_id = UUID(facility_id_raw)
+    org_id = UUID(org_id_raw)
+
+    # Determine target facility
+    target_facility_id = facility_id or UUID(facility_id_raw)
 
     # Verify facility is clinical
     fac_result = await db.execute(
-        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+        select(Facility.clinical_enabled).where(Facility.id == target_facility_id)
     )
     clinical_enabled = fac_result.scalar_one_or_none()
     if not clinical_enabled:
@@ -679,13 +687,13 @@ async def emar_board(
         actor_role=ctx.get("role"),
         session_id=ctx.get("session_id"),
         org_id=org_id_raw,
-        facility_id=str(facility_id),
+        facility_id=str(target_facility_id),
         source_channel=ctx.get("source_channel", "api"),
     ):
         # Count active orders
         order_result = await db.execute(
             select(func.count(EmarMedicationOrder.id)).where(
-                EmarMedicationOrder.facility_id == facility_id,
+                EmarMedicationOrder.facility_id == target_facility_id,
                 EmarMedicationOrder.status == "active",
             )
         )
@@ -694,7 +702,7 @@ async def emar_board(
         # Count controlled substances
         controlled_result = await db.execute(
             select(func.count(EmarMedicationOrder.id)).where(
-                EmarMedicationOrder.facility_id == facility_id,
+                EmarMedicationOrder.facility_id == target_facility_id,
                 EmarMedicationOrder.status == "active",
                 EmarMedicationOrder.is_controlled == True,  # noqa: E712
             )
@@ -704,16 +712,16 @@ async def emar_board(
         # Count pending receive meds
         pending_result = await db.execute(
             select(func.count(InboundPharmacyOrder.id)).where(
-                InboundPharmacyOrder.facility_id == facility_id,
+                InboundPharmacyOrder.facility_id == target_facility_id,
                 InboundPharmacyOrder.status.in_(["unmatched", "pending_review"]),
             )
         )
         pending_count = pending_result.scalar_one() or 0
 
-        # Get active orders with latest administration
+        # Get active orders with latest administration and parts
         orders_result = await db.execute(
             select(EmarMedicationOrder).where(
-                EmarMedicationOrder.facility_id == facility_id,
+                EmarMedicationOrder.facility_id == target_facility_id,
                 EmarMedicationOrder.status == "active",
             ).order_by(EmarMedicationOrder.created_at.asc())
         )
@@ -721,6 +729,14 @@ async def emar_board(
 
         order_reads = []
         for order in orders:
+            # Get parts for this order
+            parts_result = await db.execute(
+                select(MedicationOrderPart).where(
+                    MedicationOrderPart.order_id == order.id,
+                ).order_by(MedicationOrderPart.part_number.asc())
+            )
+            parts = parts_result.scalars().all()
+
             # Get latest administration
             latest_admin_result = await db.execute(
                 select(MedAdministration).where(
@@ -751,13 +767,37 @@ async def emar_board(
                 is_controlled=order.is_controlled,
                 dea_schedule=order.dea_schedule,
                 status=order.status,
+                rx_number=order.rx_number,
+                parts=[
+                    MedicationOrderPartRead(
+                        id=p.id,
+                        org_id=p.org_id,
+                        facility_id=p.facility_id,
+                        order_id=p.order_id,
+                        part_number=p.part_number,
+                        tq1_sequence=p.tq1_sequence,
+                        part_label=p.part_label,
+                        part_type=p.part_type,
+                        dose=p.dose,
+                        frequency=p.frequency,
+                        scheduled_times=p.scheduled_times or [],
+                        part_instructions=p.part_instructions,
+                        prn_indication=p.prn_indication,
+                        start_date=p.start_date,
+                        end_date=p.end_date,
+                        status=p.status,
+                        created_at=p.created_at,
+                        updated_at=p.updated_at,
+                    )
+                    for p in parts
+                ],
                 last_administered_at=latest_admin.administered_at if latest_admin else None,
                 last_status=latest_admin.status if latest_admin else None,
             ))
 
         return MarBoardRead(
             summary=MarBoardSummary(
-                facility_id=facility_id,
+                facility_id=target_facility_id,
                 due_now=total_active,
                 holds_active=0,  # Simplified: count of held orders
                 prn_followups_due=0,  # Simplified
@@ -832,6 +872,7 @@ async def receive_meds(
                 dea_schedule=o.dea_schedule,
                 status=o.status,
                 raw_hl7_payload=o.raw_hl7_payload,
+                rx_number=o.rx_number,
                 reviewed_by=o.reviewed_by,
                 reviewed_at=o.reviewed_at,
                 created_at=o.created_at,
@@ -1056,11 +1097,57 @@ async def link_and_accept_order(
             prescriber_name=link_data.prescriber_name,
             start_date=start_date,
             status="active",
+            rx_number=link_data.rx_number or inbound.rx_number,
             signed_off_by=None,
             signed_off_at=None,
             created_by=link_data.linked_by,
         )
         db.add(promoted_order)
+        await db.flush()  # Flush to get new_order.id for parts
+
+        # Create order parts if provided, otherwise auto-create Part 1 from inbound order
+        if link_data.parts:
+            for part_data in link_data.parts:
+                part = MedicationOrderPart(
+                    id=uuid4(),
+                    org_id=UUID(org_id_raw),
+                    facility_id=facility_id,
+                    order_id=new_order_id,
+                    part_number=part_data.part_number,
+                    tq1_sequence=part_data.tq1_sequence,
+                    part_label=part_data.part_label,
+                    part_type=part_data.part_type,
+                    dose=part_data.dose,
+                    frequency=part_data.frequency,
+                    scheduled_times=part_data.scheduled_times or [],
+                    part_instructions=part_data.part_instructions,
+                    prn_indication=part_data.prn_indication,
+                    start_date=part_data.start_date or start_date,
+                    end_date=part_data.end_date,
+                    status=part_data.status,
+                )
+                db.add(part)
+        else:
+            # Auto-create Part 1 from promoted order fields
+            part = MedicationOrderPart(
+                id=uuid4(),
+                org_id=UUID(org_id_raw),
+                facility_id=facility_id,
+                order_id=new_order_id,
+                part_number=1,
+                tq1_sequence=1,
+                part_label="Part 1",
+                part_type="scheduled",
+                dose=f"{promoted_order.strength} {promoted_order.dosage}",
+                frequency=promoted_order.frequency,
+                scheduled_times=promoted_order.schedules or [],
+                part_instructions=promoted_order.instructions or "Administer as prescribed.",
+                prn_indication=None,
+                start_date=start_date,
+                end_date=promoted_order.end_date,
+                status="active",
+            )
+            db.add(part)
 
         # Update inbound order status to accepted
         inbound.status = "accepted"
@@ -1086,12 +1173,22 @@ async def link_and_accept_order(
                 "resident_id": str(link_data.resident_id),
                 "external_patient_id": inbound.external_patient_id,
                 "medication_name": promoted_order.medication_name,
+                "rx_number": link_data.rx_number or inbound.rx_number,
+                "part_count": len(link_data.parts) if link_data.parts else 1,
             },
         )
         db.add(ledger_entry)
 
         await db.commit()
         await db.refresh(promoted_order)
+
+        # Fetch parts for response
+        parts_result = await db.execute(
+            select(MedicationOrderPart).where(
+                MedicationOrderPart.order_id == new_order_id,
+            ).order_by(MedicationOrderPart.part_number.asc())
+        )
+        parts = parts_result.scalars().all()
 
         return MedicationOrderRead(
             id=promoted_order.id,
@@ -1117,6 +1214,30 @@ async def link_and_accept_order(
             start_date=promoted_order.start_date,
             end_date=promoted_order.end_date,
             status=promoted_order.status,
+            rx_number=promoted_order.rx_number,
+            parts=[
+                MedicationOrderPartRead(
+                    id=p.id,
+                    org_id=p.org_id,
+                    facility_id=p.facility_id,
+                    order_id=p.order_id,
+                    part_number=p.part_number,
+                    tq1_sequence=p.tq1_sequence,
+                    part_label=p.part_label,
+                    part_type=p.part_type,
+                    dose=p.dose,
+                    frequency=p.frequency,
+                    scheduled_times=p.scheduled_times or [],
+                    part_instructions=p.part_instructions,
+                    prn_indication=p.prn_indication,
+                    start_date=p.start_date,
+                    end_date=p.end_date,
+                    status=p.status,
+                    created_at=p.created_at,
+                    updated_at=p.updated_at,
+                )
+                for p in parts
+            ],
             signed_off_by=promoted_order.signed_off_by,
             signed_off_at=promoted_order.signed_off_at,
             created_by=promoted_order.created_by,
@@ -1185,11 +1306,57 @@ async def create_medication_order(
             start_date=start_date,
             end_date=order_data.end_date,
             status="active",
+            rx_number=order_data.rx_number,
             signed_off_by=None,
             signed_off_at=None,
             created_by=UUID(user_id_raw),
         )
         db.add(new_order)
+        await db.flush()  # Flush to get new_order.id for parts
+
+        # Create order parts if provided, otherwise auto-create Part 1
+        if order_data.parts:
+            for part_data in order_data.parts:
+                part = MedicationOrderPart(
+                    id=uuid4(),
+                    org_id=UUID(org_id_raw),
+                    facility_id=facility_id,
+                    order_id=new_order_id,
+                    part_number=part_data.part_number,
+                    tq1_sequence=part_data.tq1_sequence,
+                    part_label=part_data.part_label,
+                    part_type=part_data.part_type,
+                    dose=part_data.dose,
+                    frequency=part_data.frequency,
+                    scheduled_times=part_data.scheduled_times or [],
+                    part_instructions=part_data.part_instructions,
+                    prn_indication=part_data.prn_indication,
+                    start_date=part_data.start_date or start_date,
+                    end_date=part_data.end_date,
+                    status=part_data.status,
+                )
+                db.add(part)
+        else:
+            # Auto-create Part 1 from parent order fields
+            part = MedicationOrderPart(
+                id=uuid4(),
+                org_id=UUID(org_id_raw),
+                facility_id=facility_id,
+                order_id=new_order_id,
+                part_number=1,
+                tq1_sequence=1,
+                part_label="Part 1",
+                part_type=order_data.order_type,
+                dose=f"{order_data.strength} {order_data.dosage}",
+                frequency=order_data.frequency,
+                scheduled_times=order_data.schedules or [],
+                part_instructions=order_data.instructions or "Administer as prescribed.",
+                prn_indication=None,
+                start_date=start_date,
+                end_date=order_data.end_date,
+                status="active",
+            )
+            db.add(part)
 
         # Audit ledger entry
         ledger_entry = LedgerEntry(
@@ -1210,12 +1377,22 @@ async def create_medication_order(
                 "medication_name": order_data.medication_name,
                 "order_type": order_data.order_type,
                 "is_controlled": order_data.is_controlled,
+                "rx_number": order_data.rx_number,
+                "part_count": len(order_data.parts) if order_data.parts else 1,
             },
         )
         db.add(ledger_entry)
 
         await db.commit()
         await db.refresh(new_order)
+
+        # Fetch parts for response
+        parts_result = await db.execute(
+            select(MedicationOrderPart).where(
+                MedicationOrderPart.order_id == new_order_id,
+            ).order_by(MedicationOrderPart.part_number.asc())
+        )
+        parts = parts_result.scalars().all()
 
         return MedicationOrderRead(
             id=new_order.id,
@@ -1241,6 +1418,30 @@ async def create_medication_order(
             start_date=new_order.start_date,
             end_date=new_order.end_date,
             status=new_order.status,
+            rx_number=new_order.rx_number,
+            parts=[
+                MedicationOrderPartRead(
+                    id=p.id,
+                    org_id=p.org_id,
+                    facility_id=p.facility_id,
+                    order_id=p.order_id,
+                    part_number=p.part_number,
+                    tq1_sequence=p.tq1_sequence,
+                    part_label=p.part_label,
+                    part_type=p.part_type,
+                    dose=p.dose,
+                    frequency=p.frequency,
+                    scheduled_times=p.scheduled_times or [],
+                    part_instructions=p.part_instructions,
+                    prn_indication=p.prn_indication,
+                    start_date=p.start_date,
+                    end_date=p.end_date,
+                    status=p.status,
+                    created_at=p.created_at,
+                    updated_at=p.updated_at,
+                )
+                for p in parts
+            ],
             signed_off_by=new_order.signed_off_by,
             signed_off_at=new_order.signed_off_at,
             created_by=new_order.created_by,
@@ -1377,6 +1578,7 @@ async def record_administration(
             facility_id=facility_id,
             resident_id=order.resident_id,
             order_id=order.id,
+            order_part_id=admin_data.order_part_id,
             scheduled_time=admin_data.scheduled_time,
             administered_at=datetime.now(timezone.utc),
             client_recorded_at=admin_data.client_recorded_at,
@@ -1413,6 +1615,7 @@ async def record_administration(
             new_values={
                 "action": "record_administration",
                 "order_id": str(order.id),
+                "order_part_id": str(admin_data.order_part_id) if admin_data.order_part_id else None,
                 "resident_id": str(order.resident_id),
                 "status": effective_status,
                 "hold_required": hold_required,
@@ -1430,6 +1633,7 @@ async def record_administration(
             facility_id=new_admin.facility_id,
             resident_id=new_admin.resident_id,
             order_id=new_admin.order_id,
+            order_part_id=new_admin.order_part_id,
             scheduled_time=new_admin.scheduled_time,
             administered_at=new_admin.administered_at,
             client_recorded_at=new_admin.client_recorded_at,

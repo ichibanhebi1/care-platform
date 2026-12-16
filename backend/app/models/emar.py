@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 from sqlalchemy import (
     CheckConstraint, DateTime, ForeignKey, Index, Text, func, Boolean,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base
 
@@ -60,6 +60,7 @@ class InboundPharmacyOrder(Base):
     resident_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     medication_name: Mapped[str] = mapped_column(Text, nullable=False)
     ndc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rx_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     strength: Mapped[str] = mapped_column(Text, nullable=False)
     dosage: Mapped[str] = mapped_column(Text, nullable=False)
     route: Mapped[str] = mapped_column(Text, nullable=False)
@@ -93,9 +94,11 @@ class EmarMedicationOrder(Base):
     facility_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     resident_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     inbound_order_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    rx_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     order_source: Mapped[str] = mapped_column(Text, nullable=False)
     medication_name: Mapped[str] = mapped_column(Text, nullable=False)
     ndc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rx_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     strength: Mapped[str] = mapped_column(Text, nullable=False)
     dosage: Mapped[str] = mapped_column(Text, nullable=False)
     route: Mapped[str] = mapped_column(Text, nullable=False)
@@ -118,6 +121,11 @@ class EmarMedicationOrder(Base):
     created_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
+    parts: Mapped[list["MedicationOrderPart"]] = relationship(
+        lazy="select",
+        primaryjoin="foreign(MedicationOrderPart.order_id) == EmarMedicationOrder.id",
+        cascade="all, delete-orphan",
+    )
 
 
 class MedAdministration(Base):
@@ -136,6 +144,7 @@ class MedAdministration(Base):
     facility_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     resident_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     order_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    order_part_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     scheduled_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     administered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     client_recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -155,3 +164,41 @@ class MedAdministration(Base):
     administered_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     administered_by_name: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    order_part: Mapped["MedicationOrderPart | None"] = relationship(lazy="joined", primaryjoin="foreign(MedAdministration.order_part_id) == MedicationOrderPart.id")
+
+
+class MedicationOrderPart(Base):
+    """Multi-part (TQ1) medication order part with per-part instructions and dates."""
+    __tablename__ = "medication_order_parts"
+    __table_args__ = (
+        Index("ix_medication_order_parts_order", "order_id"),
+        Index("ix_medication_order_parts_facility", "facility_id"),
+        Index("ix_medication_order_parts_part_type", "part_type"),
+        {"schema": EMAR_SCHEMA},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    org_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    facility_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    order_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    part_number: Mapped[int] = mapped_column(nullable=False, default=1)
+    tq1_sequence: Mapped[int] = mapped_column(nullable=False, default=1)
+    part_label: Mapped[str] = mapped_column(Text, nullable=False)
+    part_type: Mapped[str] = mapped_column(Text, nullable=False, default='scheduled')
+    dose: Mapped[str] = mapped_column(Text, nullable=False)
+    frequency: Mapped[str] = mapped_column(Text, nullable=False)
+    scheduled_times: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    part_instructions: Mapped[str] = mapped_column(Text, nullable=False)
+    prn_indication: Mapped[str | None] = mapped_column(Text, nullable=True)
+    start_date: Mapped[date] = mapped_column(nullable=False, default=func.current_date())
+    end_date: Mapped[date | None] = mapped_column(nullable=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default='active')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
+
+    order: Mapped["EmarMedicationOrder"] = relationship(
+        lazy="joined",
+        primaryjoin="foreign(MedicationOrderPart.order_id) == EmarMedicationOrder.id",
+        overlaps="parts",
+        viewonly=True,
+    )
