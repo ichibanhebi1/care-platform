@@ -1075,5 +1075,24 @@ export interface TranslationDict {
     savingOrderBtn: string;
     saveOrderBtn: string;
     manualOrderCreatedToast: string;
+    kpiOnTimePass: string;
+    kpiOnTimePassSub: string;
+    hudFilterActiveHint: string;
+    hudFilterClickHint: string;
+    sortByLabel: string;
+    sortDueTime: string;
+    sortRoomWing: string;
+    sortResidentName: string;
+    resetFilterBtn: string;
+    hotkeysHint: string;
+    ndcTooltipTitle: string;
+    ndcLabeler: string;
+    ndcProduct: string;
+    ndcPackage: string;
+    orderSourceLabel: string;
+    sourcePharmacyHl7: string;
+    sourceManualEntry: string;
+    deaTooltipTitle: string;
+    deaTooltipWitnessNote: string;
   };
 }

@@ -215,6 +215,8 @@ export interface MarBoardOrder {
   resident_id: string;
   resident_mrn?: string | null;
   medication_name: string;
+  ndc?: string | null;
+  order_source?: string | null;
   strength: string;
   dosage: string;
   route: string;
@@ -341,6 +343,81 @@ export function formatVitalsHoldRule(rule: VitalsHoldRule | null | undefined): s
   return `Hold if ${metricLabel} ${rule.operator} ${rule.threshold}${unit ? ` ${unit}` : ''}`;
 }
 
+export interface NdcBreakdown {
+  formatted: string;
+  labeler: string;
+  product: string;
+  packageCode: string;
+}
+
+const KNOWN_SEED_NDCS: Record<string, string> = {
+  'metoprolol tartrate': '00378-3250-01',
+  acetaminophen: '55154-3322-01',
+  'insulin lispro': '00002-7523-01',
+  'oxycodone ir': '00406-0552-01',
+  lisinopril: '00378-0032-01',
+  eliquis: '50458-0331-01',
+  'atorvastatin calcium': '00071-0156-23',
+  furosemide: '00591-5534-01',
+};
+
+export function resolveOrderNdc(ndc?: string | null, medicationName?: string): string | null {
+  if (ndc && ndc.trim()) return ndc.trim();
+  if (medicationName) {
+    const match = KNOWN_SEED_NDCS[medicationName.trim().toLowerCase()];
+    if (match) return match;
+  }
+  return null;
+}
+
+export function formatNdcBreakdown(rawNdc?: string | null): NdcBreakdown | null {
+  if (!rawNdc) return null;
+  const trimmed = rawNdc.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split('-').filter(Boolean);
+  if (parts.length === 3) {
+    const labeler = parts[0].padStart(5, '0');
+    const product = parts[1].padStart(4, '0');
+    const packageCode = parts[2].padStart(2, '0');
+    return {
+      formatted: `${labeler}-${product}-${packageCode}`,
+      labeler,
+      product,
+      packageCode,
+    };
+  }
+  if (parts.length === 2) {
+    const labeler = parts[0].padStart(5, '0');
+    const product = parts[1].padStart(4, '0');
+    const packageCode = '01';
+    return {
+      formatted: `${labeler}-${product}-${packageCode}`,
+      labeler,
+      product,
+      packageCode,
+    };
+  }
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length >= 9) {
+    const padded = digits.padStart(11, '0').slice(-11);
+    const labeler = padded.slice(0, 5);
+    const product = padded.slice(5, 9);
+    const packageCode = padded.slice(9, 11);
+    return {
+      formatted: `${labeler}-${product}-${packageCode}`,
+      labeler,
+      product,
+      packageCode,
+    };
+  }
+  return {
+    formatted: trimmed,
+    labeler: trimmed,
+    product: '—',
+    packageCode: '—',
+  };
+}
+
 // ============================================================================
 // Standalone Zero-PHI Offline Preview Store (mirrors Migration 014 seeds)
 // ============================================================================
@@ -367,6 +444,8 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     resident_id: '33333333-3333-3333-3333-333333333331',
     resident_mrn: 'SYNTH-0001',
     medication_name: 'Metoprolol Tartrate',
+    ndc: '00378-3250-01',
+    order_source: 'manual_entry',
     strength: '25 mg',
     dosage: '1 tablet',
     route: 'PO',
@@ -386,6 +465,8 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     resident_id: '33333333-3333-3333-3333-333333333332',
     resident_mrn: 'SYNTH-0002',
     medication_name: 'Acetaminophen',
+    ndc: '55154-3322-01',
+    order_source: 'manual_entry',
     strength: '500 mg',
     dosage: '1-2 tablets',
     route: 'PO',
@@ -405,6 +486,8 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     resident_id: '33333333-3333-3333-3333-333333333333',
     resident_mrn: 'SYNTH-0003',
     medication_name: 'Insulin Lispro',
+    ndc: '00002-7523-01',
+    order_source: 'manual_entry',
     strength: '100 units/mL',
     dosage: 'per sliding scale',
     route: 'SUBQ',
@@ -430,6 +513,8 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     resident_id: '33333333-3333-3333-3333-333333333334',
     resident_mrn: 'SYNTH-0004',
     medication_name: 'Oxycodone IR',
+    ndc: '00406-0552-01',
+    order_source: 'manual_entry',
     strength: '5 mg',
     dosage: '1 tablet',
     route: 'PO',
@@ -449,6 +534,8 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     resident_id: '33333333-3333-3333-3333-333333333335',
     resident_mrn: 'SYNTH-0005',
     medication_name: 'Lisinopril',
+    ndc: '00378-0032-01',
+    order_source: 'pharmacy_hl7',
     strength: '10 mg',
     dosage: '1 tablet',
     route: 'PO',
@@ -719,6 +806,8 @@ export async function linkAndAcceptInboundOrder(
           resident_id: created.resident_id,
           resident_mrn: FALLBACK_RESIDENT_MRNS[created.resident_id] ?? 'SYNTH-0001',
           medication_name: created.medication_name,
+          ndc: created.ndc,
+          order_source: created.order_source,
           strength: created.strength,
           dosage: created.dosage,
           route: created.route,
@@ -796,6 +885,8 @@ export async function createEmarOrder(
           resident_id: created.resident_id,
           resident_mrn: FALLBACK_RESIDENT_MRNS[created.resident_id] ?? 'SYNTH-0001',
           medication_name: created.medication_name,
+          ndc: created.ndc,
+          order_source: created.order_source,
           strength: created.strength,
           dosage: created.dosage,
           route: created.route,

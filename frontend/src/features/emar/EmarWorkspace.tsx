@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowUpDown,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -19,6 +20,7 @@ import {
   fetchCensusResidents,
   fetchEmarBoard,
   fetchReceiveMedsQueue,
+  fetchWings,
   formatFriendlyApiError,
   formatVitalsHoldRule,
   ingestReceiveMedOrder,
@@ -28,12 +30,43 @@ import {
   type MarBoardRead,
   type MedAdministrationRead,
   type ResidentRead,
+  type WingWithBeds,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
-import { AdministerMedModal, LinkAndAcceptDrawer, ManualOrderModal } from './EmarModals';
+import {
+  AdministerMedModal,
+  LinkAndAcceptDrawer,
+  ManualOrderModal,
+  MedNdcDeaMicroBadges,
+} from './EmarModals';
 
 const FALLBACK_FACILITY_UUID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+
+type EmarOrderFilter =
+  | 'ALL'
+  | 'due_now'
+  | 'scheduled'
+  | 'prn'
+  | 'sliding_scale'
+  | 'controlled'
+  | 'held'
+  | 'prn_followup';
+
+type EmarSortMode = 'due_time' | 'room_wing' | 'resident_name';
+
+const VALID_ORDER_FILTERS = new Set<EmarOrderFilter>([
+  'ALL',
+  'due_now',
+  'scheduled',
+  'prn',
+  'sliding_scale',
+  'controlled',
+  'held',
+  'prn_followup',
+]);
+
+const VALID_SORT_MODES = new Set<EmarSortMode>(['due_time', 'room_wing', 'resident_name']);
 
 const SIMULATED_HL7_TEMPLATES = [
   {
@@ -77,6 +110,47 @@ function formatShortTime(iso?: string | null): string {
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
+function getEarliestScheduleKey(order: MarBoardOrder): string {
+  if (order.schedules && order.schedules.length > 0) {
+    const sorted = [...order.schedules].sort();
+    return `0-${sorted[0]}`;
+  }
+  if (order.order_type === 'sliding_scale') return '1-sliding';
+  if (order.order_type === 'prn') return '2-prn';
+  return '3-other';
+}
+
+function readSavedEmarPrefs(userScopeId: string): {
+  sortBy: EmarSortMode;
+  orderFilter: EmarOrderFilter;
+} {
+  try {
+    const raw = window.localStorage.getItem(`symphony:emar:prefs:${userScopeId}`);
+    if (!raw) return { sortBy: 'due_time', orderFilter: 'ALL' };
+    const parsed = JSON.parse(raw) as { sortBy?: string; orderFilter?: string };
+    const sortBy = VALID_SORT_MODES.has(parsed.sortBy as EmarSortMode)
+      ? (parsed.sortBy as EmarSortMode)
+      : 'due_time';
+    const orderFilter = VALID_ORDER_FILTERS.has(parsed.orderFilter as EmarOrderFilter)
+      ? (parsed.orderFilter as EmarOrderFilter)
+      : 'ALL';
+    return { sortBy, orderFilter };
+  } catch {
+    return { sortBy: 'due_time', orderFilter: 'ALL' };
+  }
+}
+
+function writeSavedEmarPrefs(
+  userScopeId: string,
+  prefs: { sortBy: EmarSortMode; orderFilter: EmarOrderFilter }
+): void {
+  try {
+    window.localStorage.setItem(`symphony:emar:prefs:${userScopeId}`, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota / private mode failures
+  }
+}
+
 export const EmarWorkspace: React.FC = () => {
   const {
     activeProperty,
@@ -98,22 +172,39 @@ export const EmarWorkspace: React.FC = () => {
   }, [activeProperty?.id, activePropertyId, liveFacilityId]);
 
   const actorId = liveProfile?.id ?? null;
+  const userScopeId = liveProfile?.id || activeStaff.id || 'default';
   const actorName = liveProfile?.full_name || activeStaff.name || 'Clinical Staff';
 
   const [activeTab, setActiveTab] = useState<'mar-pass' | 'receive-meds'>('mar-pass');
   const [board, setBoard] = useState<MarBoardRead | null>(null);
   const [inboundQueue, setInboundQueue] = useState<InboundPharmacyOrderRead[]>([]);
   const [residents, setResidents] = useState<ResidentRead[]>([]);
+  const [wings, setWings] = useState<WingWithBeds[]>([]);
   const [dataSource, setDataSource] = useState<'live' | 'fallback'>('live');
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Filters on MAR Pass Board
+  // Filters & nurse view preferences persisted per user.id
   const [selectedResidentFilter, setSelectedResidentFilter] = useState<string>('ALL');
-  const [orderFilter, setOrderFilter] = useState<
-    'ALL' | 'scheduled' | 'prn' | 'sliding_scale' | 'controlled' | 'held'
-  >('ALL');
+  const [orderFilter, setOrderFilter] = useState<EmarOrderFilter>(
+    () => readSavedEmarPrefs(userScopeId).orderFilter
+  );
+  const [sortBy, setSortBy] = useState<EmarSortMode>(
+    () => readSavedEmarPrefs(userScopeId).sortBy
+  );
   const [searchTerm, setSearchTerm] = useState<string>('');
+
+  // Re-hydrate saved preferences if active user changes
+  useEffect(() => {
+    const saved = readSavedEmarPrefs(userScopeId);
+    setSortBy(saved.sortBy);
+    setOrderFilter(saved.orderFilter);
+  }, [userScopeId]);
+
+  // Persist nurse preferences whenever sort or filter changes
+  useEffect(() => {
+    writeSavedEmarPrefs(userScopeId, { sortBy, orderFilter });
+  }, [userScopeId, sortBy, orderFilter]);
 
   // Active modals & drawers
   const [administeringOrder, setAdministeringOrder] = useState<MarBoardOrder | null>(null);
@@ -123,7 +214,9 @@ export const EmarWorkspace: React.FC = () => {
   const [simCounter, setSimCounter] = useState<number>(0);
 
   // Session-tracked PRN administrations awaiting effectiveness follow-up
-  const [pendingPrnAdmins, setPendingPrnAdmins] = useState<Record<string, MedAdministrationRead>>({});
+  const [pendingPrnAdmins, setPendingPrnAdmins] = useState<Record<string, MedAdministrationRead>>(
+    {}
+  );
   const [prnFollowupNotes, setPrnFollowupNotes] = useState<Record<string, string>>({});
   const [savingFollowupId, setSavingFollowupId] = useState<string | null>(null);
 
@@ -136,14 +229,16 @@ export const EmarWorkspace: React.FC = () => {
     setErrorMsg(null);
     const ctx = getApiClientContext();
     try {
-      const [boardRes, inboundRes, residentsRes] = await Promise.all([
+      const [boardRes, inboundRes, residentsRes, wingsRes] = await Promise.all([
         fetchEmarBoard(resolvedFacilityId, ctx),
         fetchReceiveMedsQueue(resolvedFacilityId, ctx),
         fetchCensusResidents({ facility_id: resolvedFacilityId }, ctx),
+        fetchWings(resolvedFacilityId, ctx),
       ]);
       setBoard(boardRes.data);
       setInboundQueue(inboundRes.data);
       setResidents(residentsRes.data);
+      setWings(wingsRes.data);
       setDataSource(boardRes.source);
     } catch (err) {
       setErrorMsg(formatFriendlyApiError(err));
@@ -162,25 +257,69 @@ export const EmarWorkspace: React.FC = () => {
     return map;
   }, [residents]);
 
-  const resolveResidentDisplayName = useCallback(
-    (residentId: string, mrn?: string | null): string => {
+  // Map bed_id -> { wingName, roomLabel } for Room/Wing display & sorting
+  const bedLocationMap = useMemo(() => {
+    const map = new Map<string, { wingName: string; roomLabel: string; sortKey: string }>();
+    wings.forEach((wing) => {
+      wing.beds.forEach((bed) => {
+        const roomLabel = bed.bed_label ? `${bed.room_number}-${bed.bed_label}` : bed.room_number;
+        map.set(bed.id, {
+          wingName: wing.name,
+          roomLabel,
+          sortKey: `${wing.name.toLowerCase()}::${roomLabel.toLowerCase()}`,
+        });
+      });
+    });
+    return map;
+  }, [wings]);
+
+  const resolveResidentIdentity = useCallback(
+    (residentId: string, mrn?: string | null) => {
       const found = residentMap.get(residentId);
-      if (found) return `${found.first_name} ${found.last_name}`;
-      return mrn ? `${mrn}` : 'Resident';
+      const resolvedMrn = mrn ?? found?.mrn ?? 'SYNTH';
+      const legalName = found ? `${found.first_name} ${found.last_name}`.trim() : resolvedMrn;
+      const preferred =
+        found?.preferred_name &&
+        found.preferred_name.trim() &&
+        found.preferred_name.trim().toLowerCase() !== found.first_name.trim().toLowerCase()
+          ? found.preferred_name.trim()
+          : null;
+      const formattedName = preferred ? `"${preferred}" ${legalName}` : legalName;
+      const loc = found?.current_bed_id ? bedLocationMap.get(found.current_bed_id) ?? null : null;
+      return {
+        mrn: resolvedMrn,
+        legalName,
+        preferredName: preferred,
+        formattedName,
+        wingName: loc?.wingName ?? null,
+        roomLabel: loc?.roomLabel ?? null,
+        roomSortKey: loc?.sortKey ?? `zzz::${resolvedMrn.toLowerCase()}`,
+        nameSortKey: (preferred ?? found?.last_name ?? legalName).toLowerCase(),
+      };
     },
-    [residentMap]
+    [bedLocationMap, residentMap]
   );
 
-  // Derived telemetry combining backend summary + live session updates
+  // Derived telemetry combining backend summary + live session updates + On-Time Pass %
   const telemetry = useMemo(() => {
     const orders = board?.orders ?? [];
+    const dueNowCount = orders.filter((o) => o.last_status !== 'given').length;
     const heldOrdersCount = orders.filter((o) => o.last_status === 'held').length;
     const prnPendingCount = Object.values(pendingPrnAdmins).filter(
       (a) => a.prn_followup_due_at && !a.prn_followup_at
     ).length;
 
+    const givenOrders = orders.filter((o) => o.last_status === 'given').length;
+    const attemptedOrders = orders.filter((o) => Boolean(o.last_status)).length;
+    const onTimePct =
+      attemptedOrders > 0 ? Math.round((givenOrders / attemptedOrders) * 100) : 100;
+
     return {
-      dueNow: board?.summary.due_now ?? orders.length,
+      onTimePct,
+      givenCount: givenOrders,
+      attemptedCount: attemptedOrders,
+      totalOrders: orders.length,
+      dueNow: orders.length > 0 ? dueNowCount : (board?.summary.due_now ?? 0),
       holdsActive: Math.max(board?.summary.holds_active ?? 0, heldOrdersCount),
       prnFollowupsDue: Math.max(board?.summary.prn_followups_due ?? 0, prnPendingCount),
       receiveMedsPending: inboundQueue.length,
@@ -189,65 +328,132 @@ export const EmarWorkspace: React.FC = () => {
     };
   }, [board, inboundQueue.length, pendingPrnAdmins]);
 
+  const toggleHudFilter = (target: EmarOrderFilter) => {
+    setActiveTab('mar-pass');
+    setOrderFilter((prev) => (prev === target ? 'ALL' : target));
+  };
+
   // Distinct residents appearing on the MAR board for quick filter pills
   const boardResidents = useMemo(() => {
-    const seen = new Map<string, { id: string; mrn: string; name: string; count: number }>();
+    const seen = new Map<
+      string,
+      { id: string; mrn: string; preferredName: string | null; legalName: string; formattedName: string; count: number }
+    >();
     (board?.orders ?? []).forEach((o) => {
       const existing = seen.get(o.resident_id);
       if (existing) {
         existing.count += 1;
       } else {
-        const res = residentMap.get(o.resident_id);
+        const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
         seen.set(o.resident_id, {
           id: o.resident_id,
-          mrn: o.resident_mrn ?? res?.mrn ?? 'SYNTH',
-          name: res ? `${res.first_name} ${res.last_name}` : o.resident_mrn ?? 'Resident',
+          mrn: idInfo.mrn,
+          preferredName: idInfo.preferredName,
+          legalName: idInfo.legalName,
+          formattedName: idInfo.formattedName,
           count: 1,
         });
       }
     });
     return Array.from(seen.values()).sort((a, b) => a.mrn.localeCompare(b.mrn));
-  }, [board?.orders, residentMap]);
+  }, [board?.orders, resolveResidentIdentity]);
 
   const filteredOrders = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return (board?.orders ?? []).filter((o) => {
       if (selectedResidentFilter !== 'ALL' && o.resident_id !== selectedResidentFilter) return false;
+      if (orderFilter === 'due_now' && o.last_status === 'given') return false;
       if (orderFilter === 'scheduled' && o.order_type !== 'scheduled') return false;
       if (orderFilter === 'prn' && o.order_type !== 'prn') return false;
       if (orderFilter === 'sliding_scale' && o.order_type !== 'sliding_scale') return false;
       if (orderFilter === 'controlled' && !o.is_controlled) return false;
       if (orderFilter === 'held' && o.last_status !== 'held') return false;
+      if (orderFilter === 'prn_followup') {
+        const prnAdmin = pendingPrnAdmins[o.order_id];
+        if (!prnAdmin || !prnAdmin.prn_followup_due_at || prnAdmin.prn_followup_at) {
+          return false;
+        }
+      }
       if (q) {
-        const resName = resolveResidentDisplayName(o.resident_id, o.resident_mrn).toLowerCase();
-        const hay = `${o.medication_name} ${o.strength} ${o.resident_mrn ?? ''} ${resName} ${o.frequency}`.toLowerCase();
+        const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
+        const hay = `${o.medication_name} ${o.strength} ${o.ndc ?? ''} ${idInfo.mrn} ${idInfo.formattedName} ${idInfo.roomLabel ?? ''} ${o.frequency}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [board?.orders, orderFilter, resolveResidentDisplayName, searchTerm, selectedResidentFilter]);
+  }, [
+    board?.orders,
+    orderFilter,
+    pendingPrnAdmins,
+    resolveResidentIdentity,
+    searchTerm,
+    selectedResidentFilter,
+  ]);
 
   const groupedByResident = useMemo(() => {
     const groups = new Map<
       string,
-      { residentId: string; mrn: string; name: string; orders: MarBoardOrder[] }
+      {
+        residentId: string;
+        mrn: string;
+        preferredName: string | null;
+        legalName: string;
+        formattedName: string;
+        wingName: string | null;
+        roomLabel: string | null;
+        roomSortKey: string;
+        nameSortKey: string;
+        orders: MarBoardOrder[];
+      }
     >();
+
     filteredOrders.forEach((o) => {
       const existing = groups.get(o.resident_id);
       if (existing) {
         existing.orders.push(o);
       } else {
-        const res = residentMap.get(o.resident_id);
+        const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
         groups.set(o.resident_id, {
           residentId: o.resident_id,
-          mrn: o.resident_mrn ?? res?.mrn ?? 'SYNTH',
-          name: resolveResidentDisplayName(o.resident_id, o.resident_mrn),
+          mrn: idInfo.mrn,
+          preferredName: idInfo.preferredName,
+          legalName: idInfo.legalName,
+          formattedName: idInfo.formattedName,
+          wingName: idInfo.wingName,
+          roomLabel: idInfo.roomLabel,
+          roomSortKey: idInfo.roomSortKey,
+          nameSortKey: idInfo.nameSortKey,
           orders: [o],
         });
       }
     });
-    return Array.from(groups.values()).sort((a, b) => a.mrn.localeCompare(b.mrn));
-  }, [filteredOrders, residentMap, resolveResidentDisplayName]);
+
+    const list = Array.from(groups.values());
+    list.forEach((g) => {
+      g.orders.sort((a, b) => {
+        if (sortBy === 'due_time') {
+          return getEarliestScheduleKey(a).localeCompare(getEarliestScheduleKey(b));
+        }
+        return a.medication_name.localeCompare(b.medication_name);
+      });
+    });
+
+    list.sort((a, b) => {
+      if (sortBy === 'room_wing') {
+        return a.roomSortKey.localeCompare(b.roomSortKey);
+      }
+      if (sortBy === 'resident_name') {
+        return a.nameSortKey.localeCompare(b.nameSortKey);
+      }
+      // due_time: sort groups by earliest due medication
+      const aKey = a.orders[0] ? getEarliestScheduleKey(a.orders[0]) : '9';
+      const bKey = b.orders[0] ? getEarliestScheduleKey(b.orders[0]) : '9';
+      const cmp = aKey.localeCompare(bKey);
+      return cmp !== 0 ? cmp : a.mrn.localeCompare(b.mrn);
+    });
+
+    return list;
+  }, [filteredOrders, resolveResidentIdentity, sortBy]);
 
   const handleSimulateHl7 = async () => {
     setSimulatingHl7(true);
@@ -360,6 +566,13 @@ export const EmarWorkspace: React.FC = () => {
     );
   }
 
+  // Circular gauge math for On-Time Pass %
+  const gaugeRadius = 15;
+  const gaugeCircumference = 2 * Math.PI * gaugeRadius;
+  const gaugeOffset = gaugeCircumference * (1 - telemetry.onTimePct / 100);
+  const gaugeStrokeColor =
+    telemetry.onTimePct >= 90 ? '#10B981' : telemetry.onTimePct >= 75 ? '#F59E0B' : '#F43F5E';
+
   return (
     <div className="mx-auto max-w-7xl px-5 py-6 sm:px-8 space-y-6">
       {/* Header */}
@@ -407,9 +620,68 @@ export const EmarWorkspace: React.FC = () => {
         </div>
       </div>
 
-      {/* Calm 5-Card Telemetry Strip */}
-      <div className="grid grid-cols-2 gap-3.5 md:grid-cols-5">
-        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4">
+      {/* Interactive 6-Card HUD Telemetry Strip + On-Time Pass % Gauge */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        {/* On-Time Pass % Gauge */}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('mar-pass');
+            setOrderFilter('ALL');
+          }}
+          className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+            activeTab === 'mar-pass' && orderFilter === 'ALL'
+              ? 'border-emerald-400/45 bg-emerald-500/[0.06] ring-1 ring-emerald-400/40'
+              : 'border-white/10 bg-[var(--bg-card)] hover:border-white/20'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-[var(--text-muted)] truncate">
+                {eh.kpiOnTimePass}
+              </div>
+              <div className="mt-1 text-xl font-semibold tabular-nums text-emerald-300">
+                {telemetry.onTimePct}%
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)] truncate">
+                {eh.kpiOnTimePassSub}
+              </div>
+            </div>
+            <svg className="h-10 w-10 shrink-0 -rotate-90" viewBox="0 0 38 38" aria-hidden="true">
+              <circle
+                cx="19"
+                cy="19"
+                r={gaugeRadius}
+                fill="none"
+                stroke="rgba(255,255,255,0.08)"
+                strokeWidth="3.5"
+              />
+              <circle
+                cx="19"
+                cy="19"
+                r={gaugeRadius}
+                fill="none"
+                stroke={gaugeStrokeColor}
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeDasharray={gaugeCircumference}
+                strokeDashoffset={gaugeOffset}
+              />
+            </svg>
+          </div>
+        </button>
+
+        {/* Due Now (Interactive Filter) */}
+        <button
+          type="button"
+          onClick={() => toggleHudFilter('due_now')}
+          aria-pressed={activeTab === 'mar-pass' && orderFilter === 'due_now'}
+          className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+            activeTab === 'mar-pass' && orderFilter === 'due_now'
+              ? 'border-indigo-400/60 bg-indigo-500/[0.12] ring-2 ring-indigo-400/40'
+              : 'border-white/10 bg-[var(--bg-card)] hover:border-indigo-400/40'
+          }`}
+        >
           <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiDueNow}</span>
             <Clock className="h-3.5 w-3.5 text-indigo-400" />
@@ -417,9 +689,24 @@ export const EmarWorkspace: React.FC = () => {
           <div className="mt-2 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
             {telemetry.dueNow}
           </div>
-        </div>
+          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+            {activeTab === 'mar-pass' && orderFilter === 'due_now'
+              ? eh.hudFilterActiveHint
+              : eh.hudFilterClickHint}
+          </div>
+        </button>
 
-        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4">
+        {/* Active Holds (Interactive Filter) */}
+        <button
+          type="button"
+          onClick={() => toggleHudFilter('held')}
+          aria-pressed={activeTab === 'mar-pass' && orderFilter === 'held'}
+          className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+            activeTab === 'mar-pass' && orderFilter === 'held'
+              ? 'border-amber-400/60 bg-amber-500/[0.12] ring-2 ring-amber-400/40'
+              : 'border-white/10 bg-[var(--bg-card)] hover:border-amber-400/40'
+          }`}
+        >
           <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiActiveHolds}</span>
             <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
@@ -427,9 +714,24 @@ export const EmarWorkspace: React.FC = () => {
           <div className="mt-2 text-2xl font-semibold tabular-nums text-amber-300">
             {telemetry.holdsActive}
           </div>
-        </div>
+          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+            {activeTab === 'mar-pass' && orderFilter === 'held'
+              ? eh.hudFilterActiveHint
+              : eh.hudFilterClickHint}
+          </div>
+        </button>
 
-        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4">
+        {/* PRN Follow-Ups Due (Interactive Filter) */}
+        <button
+          type="button"
+          onClick={() => toggleHudFilter('prn_followup')}
+          aria-pressed={activeTab === 'mar-pass' && orderFilter === 'prn_followup'}
+          className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+            activeTab === 'mar-pass' && orderFilter === 'prn_followup'
+              ? 'border-sky-400/60 bg-sky-500/[0.12] ring-2 ring-sky-400/40'
+              : 'border-white/10 bg-[var(--bg-card)] hover:border-sky-400/40'
+          }`}
+        >
           <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiPrnFollowups}</span>
             <Activity className="h-3.5 w-3.5 text-sky-400" />
@@ -437,12 +739,23 @@ export const EmarWorkspace: React.FC = () => {
           <div className="mt-2 text-2xl font-semibold tabular-nums text-sky-300">
             {telemetry.prnFollowupsDue}
           </div>
-        </div>
+          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+            {activeTab === 'mar-pass' && orderFilter === 'prn_followup'
+              ? eh.hudFilterActiveHint
+              : eh.hudFilterClickHint}
+          </div>
+        </button>
 
+        {/* Receive Meds Pending (Tab Switcher) */}
         <button
           type="button"
           onClick={() => setActiveTab('receive-meds')}
-          className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 text-left hover:border-indigo-400/40 transition cursor-pointer"
+          aria-pressed={activeTab === 'receive-meds'}
+          className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+            activeTab === 'receive-meds'
+              ? 'border-emerald-400/60 bg-emerald-500/[0.12] ring-2 ring-emerald-400/40'
+              : 'border-white/10 bg-[var(--bg-card)] hover:border-emerald-400/40'
+          }`}
         >
           <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiReceiveMeds}</span>
@@ -451,9 +764,20 @@ export const EmarWorkspace: React.FC = () => {
           <div className="mt-2 text-2xl font-semibold tabular-nums text-emerald-300">
             {telemetry.receiveMedsPending}
           </div>
+          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">{eh.tabReceiveMeds}</div>
         </button>
 
-        <div className="col-span-2 md:col-span-1 rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4">
+        {/* Controlled (C-II–V) (Interactive Filter) */}
+        <button
+          type="button"
+          onClick={() => toggleHudFilter('controlled')}
+          aria-pressed={activeTab === 'mar-pass' && orderFilter === 'controlled'}
+          className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+            activeTab === 'mar-pass' && orderFilter === 'controlled'
+              ? 'border-rose-400/60 bg-rose-500/[0.12] ring-2 ring-rose-400/40'
+              : 'border-white/10 bg-[var(--bg-card)] hover:border-rose-400/40'
+          }`}
+        >
           <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiControlled}</span>
             <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
@@ -461,10 +785,15 @@ export const EmarWorkspace: React.FC = () => {
           <div className="mt-2 text-2xl font-semibold tabular-nums text-rose-300">
             {telemetry.controlledCount}
           </div>
-        </div>
+          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+            {activeTab === 'mar-pass' && orderFilter === 'controlled'
+              ? eh.hudFilterActiveHint
+              : eh.hudFilterClickHint}
+          </div>
+        </button>
       </div>
 
-      {/* Primary 2-Tab Switcher */}
+      {/* Primary 2-Tab Switcher + Sort Selector */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[var(--bg-card)] p-1">
           <button
@@ -511,6 +840,32 @@ export const EmarWorkspace: React.FC = () => {
             )}
           </button>
         </div>
+
+        {/* Saved Nurse View Sort Selector */}
+        {activeTab === 'mar-pass' && (
+          <div className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[var(--bg-card)] px-3 py-1.5 text-xs">
+            <ArrowUpDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <label htmlFor="emar-sort-select" className="text-[11px] text-[var(--text-muted)]">
+              {eh.sortByLabel}
+            </label>
+            <select
+              id="emar-sort-select"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as EmarSortMode)}
+              className="bg-transparent text-xs font-medium text-white focus:outline-none cursor-pointer"
+            >
+              <option value="due_time" className="bg-[#0B0F17]">
+                {eh.sortDueTime}
+              </option>
+              <option value="room_wing" className="bg-[#0B0F17]">
+                {eh.sortRoomWing}
+              </option>
+              <option value="resident_name" className="bg-[#0B0F17]">
+                {eh.sortResidentName}
+              </option>
+            </select>
+          </div>
+        )}
       </div>
 
       {/* Calm Error Banner */}
@@ -556,8 +911,17 @@ export const EmarWorkspace: React.FC = () => {
                         : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
                     }`}
                   >
-                    <span className="font-mono mr-1.5">{res.mrn}</span>
-                    {res.name !== res.mrn ? res.name : ''}
+                    {res.preferredName ? (
+                      <>
+                        <span className="text-amber-200 font-semibold mr-1">
+                          &ldquo;{res.preferredName}&rdquo;
+                        </span>
+                        <span className="mr-1.5">{res.legalName}</span>
+                      </>
+                    ) : (
+                      res.legalName !== res.mrn && <span className="mr-1.5">{res.legalName}</span>
+                    )}
+                    <span className="font-mono text-[10px] opacity-80">{res.mrn}</span>
                   </button>
                 ))}
               </div>
@@ -574,30 +938,44 @@ export const EmarWorkspace: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-3">
-              {(
-                [
-                  { id: 'ALL', label: eh.filterAllOrders },
-                  { id: 'scheduled', label: eh.typeScheduled },
-                  { id: 'prn', label: eh.typePrn },
-                  { id: 'sliding_scale', label: eh.typeSlidingScale },
-                  { id: 'controlled', label: eh.filterControlled },
-                  { id: 'held', label: eh.filterHeld },
-                ] as const
-              ).map((pill) => (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'ALL', label: eh.filterAllOrders },
+                    { id: 'due_now', label: eh.kpiDueNow },
+                    { id: 'scheduled', label: eh.typeScheduled },
+                    { id: 'prn', label: eh.typePrn },
+                    { id: 'sliding_scale', label: eh.typeSlidingScale },
+                    { id: 'controlled', label: eh.filterControlled },
+                    { id: 'held', label: eh.filterHeld },
+                    { id: 'prn_followup', label: eh.kpiPrnFollowups },
+                  ] as const
+                ).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setOrderFilter(pill.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                      orderFilter === pill.id
+                        ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                        : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+
+              {orderFilter !== 'ALL' && (
                 <button
-                  key={pill.id}
                   type="button"
-                  onClick={() => setOrderFilter(pill.id)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                    orderFilter === pill.id
-                      ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                  }`}
+                  onClick={() => setOrderFilter('ALL')}
+                  className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
                 >
-                  {pill.label}
+                  {eh.resetFilterBtn}
                 </button>
-              ))}
+              )}
             </div>
           </div>
 
@@ -607,24 +985,51 @@ export const EmarWorkspace: React.FC = () => {
               {eh.loadingBoard}
             </div>
           ) : groupedByResident.length === 0 ? (
-            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-10 text-center space-y-2">
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-10 text-center space-y-2.5">
               <Pill className="mx-auto h-6 w-6 text-[var(--text-muted)] opacity-60" />
               <p className="text-sm font-medium text-white">{eh.emptyOrdersTitle}</p>
               <p className="text-xs text-[var(--text-secondary)]">{eh.emptyOrdersSubtitle}</p>
+              {orderFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setOrderFilter('ALL')}
+                  className="mt-1 inline-flex items-center rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
+                >
+                  {eh.resetFilterBtn}
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-4">
               {groupedByResident.map((group) => (
                 <section
                   key={group.residentId}
-                  className="rounded-2xl border border-white/10 bg-[var(--bg-card)] overflow-hidden"
+                  className="rounded-2xl border border-white/10 bg-[var(--bg-card)] overflow-visible"
                 >
-                  <div className="flex items-center justify-between border-b border-white/[0.07] bg-white/[0.02] px-5 py-3">
-                    <div className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-2xl border-b border-white/[0.07] bg-white/[0.02] px-5 py-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="text-sm font-semibold text-white flex items-center gap-1.5">
+                        {group.preferredName ? (
+                          <>
+                            <span className="text-amber-200">
+                              &ldquo;{group.preferredName}&rdquo;
+                            </span>
+                            <span>{group.legalName}</span>
+                          </>
+                        ) : (
+                          <span>{group.legalName}</span>
+                        )}
+                      </h2>
+                      <span className="text-[var(--text-muted)]">·</span>
                       <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-200">
                         {group.mrn}
                       </span>
-                      <h2 className="text-sm font-semibold text-white">{group.name}</h2>
+                      {group.roomLabel && (
+                        <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                          {group.wingName ? `${group.wingName} · ` : ''}
+                          {group.roomLabel}
+                        </span>
+                      )}
                     </div>
                     <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
                       {group.orders.length} {eh.ordersCountSuffix}
@@ -657,12 +1062,14 @@ export const EmarWorkspace: React.FC = () => {
                                       ? eh.typeSlidingScale
                                       : eh.typeScheduled}
                                 </span>
-                                {order.is_controlled && (
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
-                                    <ShieldAlert className="h-3 w-3" />
-                                    DEA {order.dea_schedule ?? 'C-II'}
-                                  </span>
-                                )}
+                                <MedNdcDeaMicroBadges
+                                  medicationName={order.medication_name}
+                                  ndc={order.ndc}
+                                  route={order.route}
+                                  orderSource={order.order_source}
+                                  isControlled={order.is_controlled}
+                                  deaSchedule={order.dea_schedule}
+                                />
                                 {order.vitals_hold_rule && (
                                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
                                     <AlertTriangle className="h-3 w-3" />
@@ -672,6 +1079,14 @@ export const EmarWorkspace: React.FC = () => {
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+                                <span className="text-[11px] text-[var(--text-muted)]">
+                                  {group.preferredName
+                                    ? `"${group.preferredName}" ${group.legalName}`
+                                    : group.legalName}
+                                  {' · '}
+                                  <span className="font-mono">{group.mrn}</span>
+                                </span>
+                                <span className="text-white/20">|</span>
                                 <span>
                                   {order.dosage} · {order.route} · {order.frequency}
                                 </span>
@@ -749,7 +1164,9 @@ export const EmarWorkspace: React.FC = () => {
                                     savingFollowupId === prnAdmin.id ||
                                     !(prnFollowupNotes[prnAdmin.id] ?? '').trim()
                                   }
-                                  onClick={() => void handlePrnFollowupSubmit(order.order_id, prnAdmin)}
+                                  onClick={() =>
+                                    void handlePrnFollowupSubmit(order.order_id, prnAdmin)
+                                  }
                                   className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 transition cursor-pointer disabled:opacity-50"
                                 >
                                   <Send className="h-3.5 w-3.5" />
@@ -821,11 +1238,14 @@ export const EmarWorkspace: React.FC = () => {
               {inboundQueue.map((item) => {
                 const isUnmatched = item.status === 'unmatched';
                 const matchedResident = item.resident_id ? residentMap.get(item.resident_id) : null;
+                const matchedIdInfo = matchedResident
+                  ? resolveResidentIdentity(matchedResident.id, matchedResident.mrn)
+                  : null;
 
                 return (
                   <div
                     key={item.id}
-                    className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 sm:p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+                    className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 sm:p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between overflow-visible"
                   >
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
@@ -847,20 +1267,29 @@ export const EmarWorkspace: React.FC = () => {
                         <span className="text-xs text-[var(--text-secondary)]">
                           {item.patient_name_raw}
                         </span>
-                        {matchedResident && (
+                        {matchedIdInfo && (
                           <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10.5px] text-emerald-200">
-                            → {matchedResident.mrn} ({matchedResident.first_name}{' '}
-                            {matchedResident.last_name})
+                            → {matchedIdInfo.mrn} ({matchedIdInfo.formattedName})
                           </span>
                         )}
                       </div>
 
-                      <h3 className="text-sm font-semibold text-white">
-                        {item.medication_name}{' '}
-                        <span className="font-normal text-[var(--text-secondary)]">
-                          {item.strength} · {item.dosage} · {item.route} · {item.frequency}
-                        </span>
-                      </h3>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-semibold text-white">
+                          {item.medication_name}{' '}
+                          <span className="font-normal text-[var(--text-secondary)]">
+                            {item.strength} · {item.dosage} · {item.route} · {item.frequency}
+                          </span>
+                        </h3>
+                        <MedNdcDeaMicroBadges
+                          medicationName={item.medication_name}
+                          ndc={item.ndc}
+                          route={item.route}
+                          orderSource={item.pharmacy_source}
+                          isControlled={item.is_controlled}
+                          deaSchedule={item.dea_schedule}
+                        />
+                      </div>
 
                       <p className="text-xs text-[var(--text-secondary)] font-mono">
                         Sig: {item.raw_sig}
@@ -890,10 +1319,10 @@ export const EmarWorkspace: React.FC = () => {
       {administeringOrder && (
         <AdministerMedModal
           order={administeringOrder}
-          residentName={resolveResidentDisplayName(
-            administeringOrder.resident_id,
-            administeringOrder.resident_mrn
-          )}
+          residentName={
+            resolveResidentIdentity(administeringOrder.resident_id, administeringOrder.resident_mrn)
+              .formattedName
+          }
           actorId={actorId}
           actorName={actorName}
           onClose={() => setAdministeringOrder(null)}

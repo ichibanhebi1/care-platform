@@ -16,9 +16,11 @@ import {
   createEmarOrder,
   evaluateVitalsHoldRule,
   formatFriendlyApiError,
+  formatNdcBreakdown,
   formatVitalsHoldRule,
   linkAndAcceptInboundOrder,
   recordEmarAdministration,
+  resolveOrderNdc,
   sendLyricChat,
   type EmarAdminStatus,
   type EmarOrderType,
@@ -54,6 +56,129 @@ function parseScheduleList(raw: string): string[] {
     .map((s) => s.trim())
     .filter(Boolean);
 }
+
+// ============================================================================
+// Reusable Hoverable / Focusable NDC & DEA Micro-Tooltip Badges
+// ============================================================================
+
+export interface MedNdcDeaMicroBadgesProps {
+  medicationName: string;
+  ndc?: string | null;
+  route: string;
+  orderSource?: string | null;
+  isControlled: boolean;
+  deaSchedule?: string | null;
+}
+
+function formatOrderSourceLabel(
+  source: string | null | undefined,
+  labels: { pharmacyHl7: string; manualEntry: string }
+): string {
+  if (!source) return labels.manualEntry;
+  const lower = source.toLowerCase();
+  if (lower.includes('hl7') || lower.includes('pharmacy') || lower.includes('ncpdp')) {
+    return labels.pharmacyHl7;
+  }
+  if (lower.includes('manual')) return labels.manualEntry;
+  return source;
+}
+
+export const MedNdcDeaMicroBadges: React.FC<MedNdcDeaMicroBadgesProps> = ({
+  medicationName,
+  ndc,
+  route,
+  orderSource,
+  isControlled,
+  deaSchedule,
+}) => {
+  const { t } = useSymphony();
+  const eh = t.emarHub;
+
+  const resolvedNdc = resolveOrderNdc(ndc, medicationName);
+  const ndcInfo = formatNdcBreakdown(resolvedNdc);
+  const sourceLabel = formatOrderSourceLabel(orderSource, {
+    pharmacyHl7: eh.sourcePharmacyHl7,
+    manualEntry: eh.sourceManualEntry,
+  });
+
+  return (
+    <>
+      {ndcInfo && (
+        <span
+          tabIndex={0}
+          className="group/tip relative inline-flex items-center rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)] hover:border-indigo-400/40 hover:text-indigo-200 focus:border-indigo-400/50 focus:outline-none transition cursor-help"
+        >
+          NDC {ndcInfo.formatted}
+          <span
+            role="tooltip"
+            className="pointer-events-none invisible opacity-0 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 transition-opacity duration-150 absolute left-0 top-full z-40 mt-1.5 w-60 rounded-xl border border-white/15 bg-[#0F1523] p-3 text-left shadow-2xl"
+          >
+            <span className="block text-[10px] font-semibold uppercase tracking-wider text-indigo-300 mb-1.5">
+              {eh.ndcTooltipTitle}
+            </span>
+            <span className="grid grid-cols-3 gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] p-1.5 text-center font-mono text-[10px]">
+              <span>
+                <span className="block text-[9px] text-[var(--text-muted)]">{eh.ndcLabeler}</span>
+                <span className="text-white">{ndcInfo.labeler}</span>
+              </span>
+              <span>
+                <span className="block text-[9px] text-[var(--text-muted)]">{eh.ndcProduct}</span>
+                <span className="text-white">{ndcInfo.product}</span>
+              </span>
+              <span>
+                <span className="block text-[9px] text-[var(--text-muted)]">{eh.ndcPackage}</span>
+                <span className="text-white">{ndcInfo.packageCode}</span>
+              </span>
+            </span>
+            <span className="mt-2 flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
+              <span>{eh.fieldRoute}</span>
+              <span className="font-mono text-white">{route}</span>
+            </span>
+            <span className="mt-1 flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
+              <span>{eh.orderSourceLabel}</span>
+              <span className="text-white">{sourceLabel}</span>
+            </span>
+          </span>
+        </span>
+      )}
+
+      {isControlled && (
+        <span
+          tabIndex={0}
+          className="group/tip relative inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200 hover:border-rose-400/60 focus:border-rose-400/70 focus:outline-none transition cursor-help"
+        >
+          <ShieldAlert className="h-3 w-3" />
+          DEA {deaSchedule ?? 'C-II'}
+          <span
+            role="tooltip"
+            className="pointer-events-none invisible opacity-0 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 transition-opacity duration-150 absolute left-0 top-full z-40 mt-1.5 w-60 rounded-xl border border-rose-500/30 bg-[#0F1523] p-3 text-left font-sans font-normal shadow-2xl"
+          >
+            <span className="block text-[10px] font-semibold uppercase tracking-wider text-rose-300 mb-1">
+              {eh.deaTooltipTitle} · {deaSchedule ?? 'C-II'}
+            </span>
+            <span className="block text-[10.5px] leading-snug text-rose-100/85 mb-2">
+              {eh.deaTooltipWitnessNote}
+            </span>
+            {ndcInfo && (
+              <span className="flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
+                <span>NDC</span>
+                <span className="font-mono text-white">{ndcInfo.formatted}</span>
+              </span>
+            )}
+            <span className="mt-1 flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
+              <span>{eh.fieldRoute}</span>
+              <span className="font-mono text-white">{route}</span>
+            </span>
+            <span className="mt-1 flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
+              <span>{eh.orderSourceLabel}</span>
+              <span className="text-white">{sourceLabel}</span>
+            </span>
+          </span>
+        </span>
+      )}
+    </>
+  );
+};
 
 // ============================================================================
 // 1. Portaled 5-Rights Administration Modal
@@ -97,7 +222,34 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.key === '1') {
+        e.preventDefault();
+        setStatus('given');
+      } else if (e.key === '2') {
+        e.preventDefault();
+        setStatus('held');
+      } else if (e.key === '3') {
+        e.preventDefault();
+        setStatus('refused');
+      } else if (e.key === '4') {
+        e.preventDefault();
+        setStatus('missed');
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -202,12 +354,14 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                 {order.resident_mrn ?? 'RESIDENT'}
               </span>
               <span className="text-xs font-medium text-white">{residentName}</span>
-              {order.is_controlled && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
-                  <ShieldAlert className="h-3 w-3" />
-                  DEA {order.dea_schedule ?? 'C-II'}
-                </span>
-              )}
+              <MedNdcDeaMicroBadges
+                medicationName={order.medication_name}
+                ndc={order.ndc}
+                route={order.route}
+                orderSource={order.order_source}
+                isControlled={order.is_controlled}
+                deaSchedule={order.dea_schedule}
+              />
             </div>
             <h3 className="text-base font-semibold text-white">
               {order.medication_name} {order.strength}
@@ -234,31 +388,39 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-          {/* Action Status Selector */}
+          {/* Action Status Selector (Hotkeys 1-4) */}
           <div>
-            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
-              {eh.adminStatusLabel}
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                {eh.adminStatusLabel}
+              </label>
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                {eh.hotkeysHint}
+              </span>
+            </div>
             <div className="grid grid-cols-4 gap-2">
               {(
                 [
-                  { id: 'given', label: eh.statusGiven, active: 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' },
-                  { id: 'held', label: eh.statusHold, active: 'border-amber-400/60 bg-amber-500/20 text-amber-200' },
-                  { id: 'refused', label: eh.statusRefused, active: 'border-rose-400/60 bg-rose-500/20 text-rose-200' },
-                  { id: 'missed', label: eh.statusMissed, active: 'border-slate-400/60 bg-slate-500/20 text-slate-200' },
+                  { id: 'given', keycap: '1', label: eh.statusGiven, active: 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' },
+                  { id: 'held', keycap: '2', label: eh.statusHold, active: 'border-amber-400/60 bg-amber-500/20 text-amber-200' },
+                  { id: 'refused', keycap: '3', label: eh.statusRefused, active: 'border-rose-400/60 bg-rose-500/20 text-rose-200' },
+                  { id: 'missed', keycap: '4', label: eh.statusMissed, active: 'border-slate-400/60 bg-slate-500/20 text-slate-200' },
                 ] as const
               ).map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => setStatus(opt.id)}
-                  className={`rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
                     status === opt.id
                       ? opt.active
                       : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
                   }`}
                 >
-                  {opt.label}
+                  <kbd className="rounded border border-white/15 bg-black/30 px-1 py-0.5 font-mono text-[9.5px] leading-none text-white/75">
+                    {opt.keycap}
+                  </kbd>
+                  <span>{opt.label}</span>
                 </button>
               ))}
             </div>
