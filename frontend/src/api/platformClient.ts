@@ -5,18 +5,27 @@ import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regul
 // & Per-User Geo-Security Types (mirrors backend/app/schemas/platform.py)
 // ============================================================================
 
+export type OrgType = 'senior_living' | 'property_management' | 'ltc_pharmacy';
+
 export interface PlatformOrganizationRead {
   id: string;
   name: string;
   legal_name?: string | null;
+  org_type: OrgType | string;
+  account_number?: string | null;
+  sox_access_gate_enabled: boolean;
+  sox_max_grant_days: number;
   is_active: boolean;
   created_at: string;
+  has_active_support_access: boolean;
+  active_grant_expires_at?: string | null;
 }
 
 export interface PlatformOrganizationCreate {
   name: string;
   legal_name?: string | null;
   ein?: string | null;
+  org_type?: OrgType | string;
   address_line1?: string | null;
   city?: string | null;
   state?: string | null;
@@ -34,6 +43,17 @@ export interface PlatformOrganizationCreate {
   admin_full_name: string;
   admin_phone?: string | null;
   admin_pin?: string;
+}
+
+export interface SoxGateUpdate {
+  sox_access_gate_enabled: boolean;
+  sox_max_grant_days?: number | null;
+}
+
+export interface SoxGateResponse {
+  org_id: string;
+  sox_access_gate_enabled: boolean;
+  sox_max_grant_days: number;
 }
 
 export type PlatformRoleType = 'platform_super_admin' | 'platform_impl' | 'platform_support';
@@ -73,10 +93,14 @@ export interface SupportAccessRequestRead {
   created_at: string;
 }
 
+export type SupportDurationUnit = 'hours' | 'days' | 'weeks' | 'months';
+
 export interface SupportAccessRequestCreate {
   target_org_id: string;
   reason: string;
   duration_hours: number;
+  duration_unit?: SupportDurationUnit;
+  duration_value?: number | null;
 }
 
 export interface SupportAccessRequestReview {
@@ -211,20 +235,34 @@ const RIVERSTONE_ORG_ID = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
 const WILLOW_FAC_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const RIVERSTONE_FAC_ID = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 
+let fallbackAccountSeq = 10003;
+
 let fallbackOrgs: PlatformOrganizationRead[] = [
   {
     id: WILLOW_ORG_ID,
-    name: 'Willowbrook Senior Living',
+    name: 'Willowbrook Senior Living Corp',
     legal_name: 'Willowbrook Senior Living, LLC',
+    org_type: 'senior_living',
+    account_number: 'SYM-10001',
+    sox_access_gate_enabled: false,
+    sox_max_grant_days: 180,
     is_active: true,
     created_at: '2026-01-15T10:00:00Z',
+    has_active_support_access: false,
+    active_grant_expires_at: null,
   },
   {
     id: RIVERSTONE_ORG_ID,
     name: 'Riverstone Residential Group',
     legal_name: 'Riverstone Residential Group, LLC',
+    org_type: 'property_management',
+    account_number: 'SYM-10002',
+    sox_access_gate_enabled: false,
+    sox_max_grant_days: 90,
     is_active: true,
     created_at: '2026-04-02T14:30:00Z',
+    has_active_support_access: false,
+    active_grant_expires_at: null,
   },
 ];
 
@@ -433,8 +471,14 @@ export async function createPlatformOrganization(
         id: `org-${Date.now()}`,
         name: payload.name,
         legal_name: payload.legal_name ?? payload.name,
+        org_type: payload.org_type ?? (payload.clinical_enabled ? 'senior_living' : 'property_management'),
+        account_number: `SYM-${fallbackAccountSeq++}`,
+        sox_access_gate_enabled: false,
+        sox_max_grant_days: 180,
         is_active: true,
         created_at: new Date().toISOString(),
+        has_active_support_access: false,
+        active_grant_expires_at: null,
       };
       fallbackOrgs = [created, ...fallbackOrgs];
       return { data: created, source: 'fallback' };
@@ -609,6 +653,45 @@ export async function reviewSupportAccessRequest(
       });
       if (!updated) throw new SymphonyApiError(404, 'Support access request not found.');
       return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function patchOrganizationSoxGate(
+  orgId: string,
+  payload: SoxGateUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<SoxGateResponse>> {
+  try {
+    const data = await requestPlatformJson<SoxGateResponse>(
+      `/api/v1/platform/organizations/${encodeURIComponent(orgId)}/sox-gate`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      let maxDays = payload.sox_max_grant_days ?? 180;
+      fallbackOrgs = fallbackOrgs.map((o) => {
+        if (o.id === orgId) {
+          maxDays = payload.sox_max_grant_days ?? o.sox_max_grant_days ?? 180;
+          return {
+            ...o,
+            sox_access_gate_enabled: payload.sox_access_gate_enabled,
+            sox_max_grant_days: maxDays,
+          };
+        }
+        return o;
+      });
+      return {
+        data: {
+          org_id: orgId,
+          sox_access_gate_enabled: payload.sox_access_gate_enabled,
+          sox_max_grant_days: maxDays,
+        },
+        source: 'fallback',
+      };
     }
     throw err;
   }

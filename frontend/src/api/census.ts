@@ -104,6 +104,7 @@ export interface BedRead {
   turn_status: string;
   precautions: string[];
   external_pharmacy_id?: string | null;
+  account_number?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -141,6 +142,7 @@ export interface ResidentRead {
   org_id: string;
   facility_id: string;
   mrn: string;
+  account_number?: string | null;
   external_pharmacy_id?: string | null;
   first_name: string;
   last_name: string;
@@ -183,6 +185,7 @@ export interface ResidentUpdate {
   primary_physician?: string | null;
   pharmacy_name?: string | null;
   external_pharmacy_id?: string | null;
+  account_number?: string | null;
   allergies?: Record<string, unknown> | null;
   diagnoses?: Record<string, unknown> | null;
   diet_consistency?: string | null;
@@ -232,6 +235,8 @@ export interface AdmitRequest {
   notes?: string | null;
   performed_by?: string | null;
   effective_at?: string | null;
+  mrn?: string | null;
+  account_number?: string | null;
 }
 
 export interface TransferRequest {
@@ -243,6 +248,8 @@ export interface TransferRequest {
   notes?: string | null;
   performed_by?: string | null;
   effective_at?: string | null;
+  mrn?: string | null;
+  account_number?: string | null;
 }
 
 export interface DischargeRequest {
@@ -254,6 +261,8 @@ export interface DischargeRequest {
   notes?: string | null;
   performed_by?: string | null;
   effective_at?: string | null;
+  mrn?: string | null;
+  account_number?: string | null;
 }
 
 export interface AdtEventRead {
@@ -521,6 +530,7 @@ const fallbackCensusStore: {
       org_id: WILLOW_ORG,
       facility_id: WILLOW_FAC,
       mrn: 'SYNTH-0001',
+      account_number: 'ACCT-100001',
       external_pharmacy_id: 'RX-FW-88401',
       first_name: 'Arthur',
       last_name: 'Mercer',

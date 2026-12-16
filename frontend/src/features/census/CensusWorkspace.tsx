@@ -115,12 +115,12 @@ export const CensusWorkspace: React.FC = () => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [addPropertyOpen, setAddPropertyOpen] = useState(false);
 
-  const handleCopyId = (value: string, e: React.MouseEvent) => {
+  const handleCopyId = (value: string, e: React.MouseEvent, customLabel?: string) => {
     e.stopPropagation();
     void navigator.clipboard?.writeText(value).catch(() => {});
     setCopiedId(value);
     pushToast({
-      title: `${clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel}: ${value}`,
+      title: `${customLabel ?? (clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel)}: ${value}`,
       detail: t.censusHud.idCopiedToast,
       tone: 'indigo',
     });
@@ -877,6 +877,24 @@ export const CensusWorkspace: React.FC = () => {
                           <Copy className="h-3 w-3 text-slate-500" />
                         )}
                       </button>
+                      {r.account_number && (
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            handleCopyId(r.account_number!, e, t.censusHud.accountNumberLabel)
+                          }
+                          title={`${t.censusHud.accountNumberLabel} · ${t.common.copy}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10.5px] text-slate-300 transition hover:border-indigo-400/50 cursor-pointer"
+                        >
+                          <span className="text-slate-500">{t.censusHud.accountNumberShort}</span>
+                          <span>{r.account_number}</span>
+                          {copiedId === r.account_number ? (
+                            <Check className="h-3 w-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3 w-3 text-slate-500" />
+                          )}
+                        </button>
+                      )}
                       <span>·</span>
                       <span>{unitLabel}</span>
                     </div>

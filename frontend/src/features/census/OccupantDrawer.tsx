@@ -212,6 +212,25 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
                 )}
               </button>
 
+              {occupant.account_number && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyBadgeValue(t.censusHud.accountNumberLabel, occupant.account_number!)
+                  }
+                  title={t.common.copy}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-[10.5px] text-slate-200 transition hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
+                >
+                  <span className="text-slate-400">{t.censusHud.accountNumberShort}</span>
+                  <span className="font-semibold">{occupant.account_number}</span>
+                  {copiedToken === occupant.account_number ? (
+                    <Check className="h-3 w-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3 text-slate-400" />
+                  )}
+                </button>
+              )}
+
               <span>·</span>
               <span className="text-slate-200">{unitLabel}</span>
               <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">

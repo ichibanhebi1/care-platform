@@ -7,12 +7,13 @@ import {
   Globe2,
   KeyRound,
   Loader2,
+  Lock,
   LogIn,
   MapPin,
   Plus,
   RefreshCw,
   ShieldAlert,
-  ShieldCheck,
+  Unlock,
   UserPlus,
   Users,
   X,
@@ -20,15 +21,16 @@ import {
 import {
   createPlatformOrganization,
   createPlatformStaff,
-  createSupportAccessRequest,
   enterPlatformOrganization,
   fetchAddressAutocomplete,
   fetchPlatformOrganizations,
   fetchPlatformStaff,
   fetchSupportAccessRequests,
   formatFriendlyApiError,
+  patchOrganizationSoxGate,
   updatePlatformStaffScopes,
   type AddressSuggestion,
+  type OrgType,
   type PlatformOrganizationRead,
   type PlatformRoleType,
   type PlatformStaffRead,
@@ -37,6 +39,16 @@ import {
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
+import { RequestSoxAccessModal } from './RequestSoxAccessModal';
+
+function formatRemainingWindow(expiresIso: string | null | undefined): string {
+  if (!expiresIso) return '';
+  const diffMs = new Date(expiresIso).getTime() - Date.now();
+  if (diffMs <= 0) return '';
+  const totalHours = Math.ceil(diffMs / 3600000);
+  if (totalHours >= 48) return `${Math.ceil(totalHours / 24)}d left`;
+  return `${totalHours}h left`;
+}
 
 const PROPERTY_TYPE_OPTIONS: Array<{ value: PropertyType; label: string; clinicalDefault: boolean }> =
   [
@@ -98,11 +110,19 @@ export const PlatformConsoleView: React.FC = () => {
   const [scopeDrafts, setScopeDrafts] = useState<Record<string, string[]>>({});
   const [savingScopeUserId, setSavingScopeUserId] = useState<string | null>(null);
   const [enteringOrgId, setEnteringOrgId] = useState<string | null>(null);
+  const [savingGateOrgId, setSavingGateOrgId] = useState<string | null>(null);
+  const [maxDaysDrafts, setMaxDaysDrafts] = useState<Record<string, number>>({});
 
   // Modals
   const [onboardOpen, setOnboardOpen] = useState(false);
   const [addEmployeeOpen, setAddEmployeeOpen] = useState(false);
   const [soxModalOrg, setSoxModalOrg] = useState<PlatformOrganizationRead | null>(null);
+
+  const orgTypeLabel = (orgType: string | undefined): string => {
+    if (orgType === 'property_management') return t.platformHud.orgTypePropertyMgmt;
+    if (orgType === 'ltc_pharmacy') return t.platformHud.orgTypeLtcPharmacy;
+    return t.platformHud.orgTypeSeniorLiving;
+  };
 
   const loadAll = useCallback(async () => {
     if (!isPlatformStaff) return;
@@ -115,6 +135,11 @@ export const PlatformConsoleView: React.FC = () => {
         fetchSupportAccessRequests(ctx),
       ]);
       setOrgs(orgsRes.data);
+      const dayDrafts: Record<string, number> = {};
+      for (const o of orgsRes.data) {
+        dayDrafts[o.id] = o.sox_max_grant_days ?? 180;
+      }
+      setMaxDaysDrafts(dayDrafts);
       setSupportRequests(reqRes.data);
       if (isPlatformSuperAdmin) {
         const staffRes = await fetchPlatformStaff(ctx);
@@ -151,6 +176,10 @@ export const PlatformConsoleView: React.FC = () => {
   }
 
   const handleEnterOrg = async (org: PlatformOrganizationRead) => {
+    if (org.sox_access_gate_enabled && !org.has_active_support_access) {
+      setSoxModalOrg(org);
+      return;
+    }
     setEnteringOrgId(org.id);
     setError(null);
     try {
@@ -167,6 +196,49 @@ export const PlatformConsoleView: React.FC = () => {
       setError(formatFriendlyApiError(err, 'Unable to enter organization context.'));
     } finally {
       setEnteringOrgId(null);
+    }
+  };
+
+  const handleUpdateOrgSoxGate = async (
+    org: PlatformOrganizationRead,
+    enabled: boolean,
+    maxDays: number
+  ) => {
+    const clampedDays = Math.min(180, Math.max(1, Math.round(maxDays) || 180));
+    setSavingGateOrgId(org.id);
+    setError(null);
+    try {
+      const res = await patchOrganizationSoxGate(
+        org.id,
+        { sox_access_gate_enabled: enabled, sox_max_grant_days: clampedDays },
+        getApiClientContext()
+      );
+      setOrgs((prev) =>
+        prev.map((o) =>
+          o.id === org.id
+            ? {
+                ...o,
+                sox_access_gate_enabled: res.data.sox_access_gate_enabled,
+                sox_max_grant_days: res.data.sox_max_grant_days,
+              }
+            : o
+        )
+      );
+      setMaxDaysDrafts((prev) => ({ ...prev, [org.id]: res.data.sox_max_grant_days }));
+      void refreshPlatformOrganizations();
+      pushToast({
+        title: t.platformHud.soxGateUpdatedToast,
+        detail: `${org.name} · ${
+          res.data.sox_access_gate_enabled
+            ? `${t.platformHud.soxGateOnShort} (${res.data.sox_max_grant_days}d)`
+            : t.platformHud.soxGateOffShort
+        }`,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to update SOX Support Access Gate.'));
+    } finally {
+      setSavingGateOrgId(null);
     }
   };
 
@@ -286,27 +358,27 @@ export const PlatformConsoleView: React.FC = () => {
       {activeTab === 'orgs' && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {orgs.map((org) => {
-            const activeApprovedReq = supportRequests.find(
-              (r) =>
-                r.target_org_id === org.id &&
-                r.status === 'approved' &&
-                new Date(r.expires_at).getTime() > Date.now() &&
-                (!profile?.id || r.platform_user_id === profile.id)
-            );
+            const isGated = Boolean(org.sox_access_gate_enabled);
+            const isUnlocked = isGated && Boolean(org.has_active_support_access);
+            const isLocked = isGated && !org.has_active_support_access;
+            const remainingStr = isUnlocked
+              ? formatRemainingWindow(org.active_grant_expires_at)
+              : '';
             const pendingReq = supportRequests.find(
               (r) =>
                 r.target_org_id === org.id &&
                 r.status === 'pending' &&
                 (!profile?.id || r.platform_user_id === profile.id)
             );
-            const canDirectEnter = isPlatformSuperAdmin || Boolean(activeApprovedReq);
+            const canDirectEnter = !isLocked;
+            const draftMaxDays = maxDaysDrafts[org.id] ?? org.sox_max_grant_days ?? 180;
 
             return (
               <div
                 key={org.id}
                 className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-4"
               >
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h2 className="font-serif text-xl text-slate-50 truncate">{org.name}</h2>
@@ -325,27 +397,101 @@ export const PlatformConsoleView: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="font-mono text-[10.5px] text-slate-500">
-                    {org.id.slice(0, 8)}… · {new Date(org.created_at).toLocaleDateString()}
+                  {/* Account Number (SYM-1000x) & Org Type Badges */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {org.account_number && (
+                      <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-slate-200">
+                        {org.account_number}
+                      </span>
+                    )}
+                    <span className="rounded-md border border-indigo-400/20 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-200">
+                      {orgTypeLabel(org.org_type)}
+                    </span>
                   </div>
 
-                  {activeApprovedReq && (
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 text-[10.5px] text-emerald-300">
-                      <ShieldCheck className="h-3 w-3" />
-                      {t.platformHud.soxGrantActiveBadge}
+                  {/* SOX Lock / Unlock Status Badge (ONLY when sox_access_gate_enabled === true) */}
+                  {isLocked && (
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/12 px-2.5 py-0.5 text-[10.5px] font-semibold text-amber-300">
+                      <Lock className="h-3 w-3" />
+                      {t.platformHud.soxLockedBadge}
                     </div>
                   )}
 
-                  {!activeApprovedReq && pendingReq && (
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/25 bg-amber-500/10 px-2.5 py-0.5 text-[10.5px] text-amber-300">
+                  {isUnlocked && (
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-300">
+                      <Unlock className="h-3 w-3" />
+                      {t.platformHud.soxUnlockedBadge}
+                      {remainingStr ? ` · ${remainingStr}` : ''}
+                    </div>
+                  )}
+
+                  {isLocked && pendingReq && (
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/25 bg-indigo-500/10 px-2.5 py-0.5 text-[10.5px] text-indigo-200 ml-1.5">
                       <Clock className="h-3 w-3" />
                       {t.platformHud.soxPendingBadge}
+                    </div>
+                  )}
+
+                  {/* Opt-In SOX Support Access Gate Controls (Peter Admin / platform_super_admin) */}
+                  {isPlatformSuperAdmin && (
+                    <div className="rounded-xl border border-white/10 bg-[#0B0F17]/65 p-3 space-y-2">
+                      <label className="flex items-center justify-between gap-2 text-[11px] cursor-pointer">
+                        <span className="font-medium text-slate-200">
+                          {t.platformHud.soxGateTitle}
+                        </span>
+                        <input
+                          type="checkbox"
+                          disabled={savingGateOrgId === org.id}
+                          checked={isGated}
+                          onChange={(e) =>
+                            void handleUpdateOrgSoxGate(org, e.target.checked, draftMaxDays)
+                          }
+                          className="h-3.5 w-3.5 accent-amber-500"
+                        />
+                      </label>
+                      <div className="text-[10px] text-slate-400">
+                        {isGated ? t.platformHud.soxGateOnDesc : t.platformHud.soxGateOffDesc}
+                      </div>
+                      {isGated && (
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-[10.5px] text-slate-400">
+                            {t.platformHud.soxMaxGrantDaysLabel}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={1}
+                              max={180}
+                              value={draftMaxDays}
+                              onChange={(e) =>
+                                setMaxDaysDrafts((prev) => ({
+                                  ...prev,
+                                  [org.id]: Math.min(180, Math.max(1, Number(e.target.value) || 1)),
+                                }))
+                              }
+                              className="w-16 rounded-lg border border-white/10 bg-[#0F1522] px-2 py-1 font-mono text-[11px] text-slate-100 tabular-nums"
+                            />
+                            {draftMaxDays !== org.sox_max_grant_days && (
+                              <button
+                                type="button"
+                                disabled={savingGateOrgId === org.id}
+                                onClick={() =>
+                                  void handleUpdateOrgSoxGate(org, isGated, draftMaxDays)
+                                }
+                                className="rounded-lg bg-indigo-500 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-400 cursor-pointer"
+                              >
+                                {t.common.save}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                  {canDirectEnter && (
+                  {canDirectEnter ? (
                     <button
                       type="button"
                       disabled={enteringOrgId === org.id}
@@ -355,18 +501,16 @@ export const PlatformConsoleView: React.FC = () => {
                       <LogIn className="h-3.5 w-3.5" />
                       {enteringOrgId === org.id ? t.common.loading : t.platformHud.enterOrgBtn}
                     </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSoxModalOrg(org)}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 cursor-pointer"
+                    >
+                      <KeyRound className="h-3.5 w-3.5 text-amber-300" />
+                      {t.platformHud.requestSoxAccessBtn}
+                    </button>
                   )}
-
-                  <button
-                    type="button"
-                    onClick={() => setSoxModalOrg(org)}
-                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs font-medium text-amber-200 transition hover:border-amber-400/50 cursor-pointer ${
-                      canDirectEnter ? '' : 'flex-1'
-                    }`}
-                  >
-                    <KeyRound className="h-3.5 w-3.5 text-amber-300" />
-                    {t.platformHud.requestSoxAccessBtn}
-                  </button>
                 </div>
               </div>
             );
@@ -471,12 +615,13 @@ export const PlatformConsoleView: React.FC = () => {
         }}
       />
 
-      {/* Modal 3: Request SOX Support Access */}
+      {/* Modal 3: Portaled Request SOX Support Access */}
       <RequestSoxAccessModal
         org={soxModalOrg}
         onClose={() => setSoxModalOrg(null)}
         onSubmitted={(req) => {
           setSupportRequests((prev) => [req, ...prev]);
+          void refreshPlatformOrganizations();
         }}
       />
     </div>
@@ -496,6 +641,7 @@ const OnboardCorporationModal: React.FC<{
 
   const [orgName, setOrgName] = useState('');
   const [legalName, setLegalName] = useState('');
+  const [orgType, setOrgType] = useState<OrgType>('senior_living');
   const [propertyName, setPropertyName] = useState('');
   const [propertyType, setPropertyType] = useState<PropertyType>('assisted_living');
   const [clinicalEnabled, setClinicalEnabled] = useState(true);
@@ -575,6 +721,7 @@ const OnboardCorporationModal: React.FC<{
         {
           name: orgName.trim(),
           legal_name: legalName.trim() || orgName.trim(),
+          org_type: orgType,
           property_name: propertyName.trim(),
           property_type: propertyType,
           clinical_enabled: clinicalEnabled,
@@ -649,7 +796,7 @@ const OnboardCorporationModal: React.FC<{
           <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
             1. {t.platformHud.corpDetailsSection}
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs text-slate-300">
                 {t.platformHud.orgNameLabel}
@@ -674,6 +821,30 @@ const OnboardCorporationModal: React.FC<{
                 placeholder="Cascade Senior Living, LLC"
                 className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
               />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-slate-300">
+                {t.platformHud.orgTypeLabel}
+              </label>
+              <select
+                value={orgType}
+                onChange={(e) => {
+                  const next = e.target.value as OrgType;
+                  setOrgType(next);
+                  if (next === 'property_management') {
+                    setClinicalEnabled(false);
+                    setPropertyType('multifamily');
+                  } else {
+                    setClinicalEnabled(true);
+                    setPropertyType('assisted_living');
+                  }
+                }}
+                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+              >
+                <option value="senior_living">{t.platformHud.orgTypeSeniorLiving}</option>
+                <option value="property_management">{t.platformHud.orgTypePropertyMgmt}</option>
+                <option value="ltc_pharmacy">{t.platformHud.orgTypeLtcPharmacy}</option>
+              </select>
             </div>
           </div>
         </div>
@@ -1068,138 +1239,6 @@ const AddPlatformEmployeeModal: React.FC<{
             className="rounded-xl bg-indigo-500 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-50 cursor-pointer"
           >
             {submitting ? t.common.loading : t.platformHud.addEmployeeBtn}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-};
-
-// ============================================================================
-// Request SOX Support Access Modal
-// ============================================================================
-
-const RequestSoxAccessModal: React.FC<{
-  org: PlatformOrganizationRead | null;
-  onClose: () => void;
-  onSubmitted: (req: SupportAccessRequestRead) => void;
-}> = ({ org, onClose, onSubmitted }) => {
-  const { getApiClientContext, pushToast, t } = useSymphony();
-  const [reason, setReason] = useState('');
-  const [durationHours, setDurationHours] = useState(4);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  if (!org) return null;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!reason.trim()) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const res = await createSupportAccessRequest(
-        {
-          target_org_id: org.id,
-          reason: reason.trim(),
-          duration_hours: durationHours,
-        },
-        getApiClientContext()
-      );
-      pushToast({
-        title: t.platformHud.soxRequestSentToast,
-        detail: `${org.name} · ${durationHours}h`,
-        tone: 'amber',
-      });
-      onSubmitted(res.data);
-      setReason('');
-      onClose();
-    } catch (err) {
-      setError(formatFriendlyApiError(err, 'Unable to submit support access request.'));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <form
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-4"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="font-serif text-xl text-slate-50">
-              {t.platformHud.requestSoxAccessTitle}
-            </h2>
-            <p className="text-xs text-slate-400">{org.name}</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs text-slate-300">
-              {t.platformHud.soxReasonLabel}
-            </label>
-            <textarea
-              required
-              rows={3}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder={t.platformHud.soxReasonPlaceholder}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs text-slate-300">
-              {t.platformHud.soxDurationLabel}
-            </label>
-            <select
-              value={durationHours}
-              onChange={(e) => setDurationHours(Number(e.target.value))}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
-            >
-              <option value={2}>2 hours</option>
-              <option value={4}>4 hours</option>
-              <option value={8}>8 hours</option>
-              <option value={24}>24 hours</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 cursor-pointer"
-          >
-            {t.common.cancel}
-          </button>
-          <button
-            type="submit"
-            disabled={submitting || !reason.trim()}
-            className="rounded-xl bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
-          >
-            {submitting ? t.common.loading : t.platformHud.requestSoxAccessBtn}
           </button>
         </div>
       </form>

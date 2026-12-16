@@ -25,6 +25,7 @@ import {
   fetchSecurityPolicy,
   fetchSupportAccessRequests,
   formatFriendlyApiError,
+  patchOrganizationSoxGate,
   reviewSupportAccessRequest,
   SymphonyApiError,
   updateSecurityPolicy,
@@ -666,16 +667,74 @@ export const RegulatoryLogPlaceholderTab: React.FC = () => {
 };
 
 export const SecurityPoliciesPreviewTab: React.FC = () => {
-  const { activeProperty, activeCommunity, getApiClientContext, pushToast, t } = useSymphony();
+  const {
+    activeProperty,
+    activeCommunity,
+    platformOrganizations,
+    refreshPlatformOrganizations,
+    getApiClientContext,
+    pushToast,
+    t,
+  } = useSymphony();
   const { orgId, profile } = useLiveAuth();
 
   const targetOrgId = orgId ?? profile?.org_id ?? null;
+  const matchedOrg = platformOrganizations.find((o) => o.id === targetOrgId) ?? null;
 
   const [policy, setPolicy] = useState<SecurityPolicyRead | null>(null);
   const [policySource, setPolicySource] = useState<'live' | 'fallback'>('fallback');
   const [loadingPolicy, setLoadingPolicy] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
+
+  // Opt-In SOX Support Access Gate state
+  const [soxGateEnabled, setSoxGateEnabled] = useState<boolean>(
+    Boolean(matchedOrg?.sox_access_gate_enabled)
+  );
+  const [soxMaxGrantDays, setSoxMaxGrantDays] = useState<number>(
+    matchedOrg?.sox_max_grant_days ?? 180
+  );
+  const [savingSoxGate, setSavingSoxGate] = useState(false);
+  const [soxGateError, setSoxGateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (matchedOrg) {
+      setSoxGateEnabled(Boolean(matchedOrg.sox_access_gate_enabled));
+      setSoxMaxGrantDays(matchedOrg.sox_max_grant_days ?? 180);
+    }
+  }, [matchedOrg]);
+
+  const handleSaveSoxGate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const oid = targetOrgId ?? 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const clampedDays = Math.min(180, Math.max(1, Math.round(soxMaxGrantDays) || 180));
+    setSavingSoxGate(true);
+    setSoxGateError(null);
+    try {
+      const res = await patchOrganizationSoxGate(
+        oid,
+        {
+          sox_access_gate_enabled: soxGateEnabled,
+          sox_max_grant_days: clampedDays,
+        },
+        getApiClientContext()
+      );
+      setSoxGateEnabled(res.data.sox_access_gate_enabled);
+      setSoxMaxGrantDays(res.data.sox_max_grant_days);
+      void refreshPlatformOrganizations();
+      pushToast({
+        title: t.platformHud.soxGateUpdatedToast,
+        detail: res.data.sox_access_gate_enabled
+          ? `${t.platformHud.soxGateOnShort} · ${res.data.sox_max_grant_days}d max`
+          : t.platformHud.soxGateOffShort,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      setSoxGateError(formatFriendlyApiError(err, 'Unable to update SOX Support Access Gate.'));
+    } finally {
+      setSavingSoxGate(false);
+    }
+  };
 
   // Incoming SOX Support Access Requests
   const [soxRequests, setSoxRequests] = useState<SupportAccessRequestRead[]>([]);
@@ -960,7 +1019,78 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
         )}
       </form>
 
-      {/* Section 2: Incoming SOX Support Access Requests */}
+      {/* Section 2: Opt-In SOX Support Access Gate */}
+      <form
+        onSubmit={(e) => void handleSaveSoxGate(e)}
+        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+          <div className="flex items-center gap-2">
+            <Lock className="h-4 w-4 text-[var(--accent-warm)]" />
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                {t.platformHud.soxGateTitle}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {t.platformHud.soxGateSubtitle}
+              </p>
+            </div>
+          </div>
+          <button
+            type="submit"
+            disabled={savingSoxGate}
+            style={{ backgroundColor: 'var(--accent-primary)' }}
+            className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingSoxGate ? t.common.loading : t.platformHud.saveSoxGateBtn}
+          </button>
+        </div>
+
+        {soxGateError && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{soxGateError}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+          <label className="md:col-span-8 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-4 py-3.5 cursor-pointer">
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                {soxGateEnabled ? t.platformHud.soxGateOnShort : t.platformHud.soxGateOffShort}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                {soxGateEnabled ? t.platformHud.soxGateOnDesc : t.platformHud.soxGateOffDesc}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={soxGateEnabled}
+              onChange={(e) => setSoxGateEnabled(e.target.checked)}
+              className="h-4 w-4 accent-amber-500 shrink-0"
+            />
+          </label>
+
+          <div className="md:col-span-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-4 py-3">
+            <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+              {t.platformHud.soxMaxGrantDaysLabel} (1–180)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={180}
+              value={soxMaxGrantDays}
+              onChange={(e) =>
+                setSoxMaxGrantDays(Math.min(180, Math.max(1, Number(e.target.value) || 1)))
+              }
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 font-mono text-xs text-[var(--text-primary)] tabular-nums"
+            />
+          </div>
+        </div>
+      </form>
+
+      {/* Section 3: Incoming SOX Support Access Requests */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
           <div className="flex items-center gap-2">
