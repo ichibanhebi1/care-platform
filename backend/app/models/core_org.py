@@ -29,6 +29,12 @@ class Organization(Base):
     email: Mapped[str | None] = mapped_column(Text, nullable=True)
     timezone: Mapped[str] = mapped_column(Text, nullable=False, default="America/Denver")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Organization type & account number (Step 8F-A)
+    org_type: Mapped[str] = mapped_column(Text, nullable=False, default="senior_living")
+    account_number: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    # Opt-in SOX access gate
+    sox_access_gate_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    sox_max_grant_days: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now(), onupdate=func.now())
 

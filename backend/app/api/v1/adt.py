@@ -97,6 +97,27 @@ async def adt_admit(
         )
         clinical_enabled = fac_result.scalar_one() or False
 
+        # Auto-generate mrn if missing (Step 8F-A)
+        if admit.mrn:
+            resident.mrn = admit.mrn
+        elif not resident.mrn:
+            prefix = "RES-" if clinical_enabled else "TEN-"
+            mrn_result = await db.execute(
+                text(f"SELECT nextval('core_census.resident_mrn_seq')")
+            )
+            mrn_seq = mrn_result.scalar_one()
+            resident.mrn = f"{prefix}{mrn_seq}"
+
+        # Auto-generate account_number if missing (Step 8F-A)
+        if admit.account_number:
+            resident.account_number = admit.account_number
+        elif not resident.account_number:
+            acct_result = await db.execute(
+                text(f"SELECT nextval('core_census.resident_account_seq')")
+            )
+            acct_seq = acct_result.scalar_one()
+            resident.account_number = f"ACCT-{acct_seq}"
+
         hl7_trigger = "A01" if clinical_enabled else None
 
         # Update resident

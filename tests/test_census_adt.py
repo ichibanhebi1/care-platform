@@ -608,3 +608,176 @@ def test_archive_empty_property():
     assert resp.status_code == 409, f"Expected 409, got {resp.status_code} {resp.text}"
     data = resp.json()
     assert "active/LOA residents" in resp.text
+
+
+# =============================================================================
+# Step 8F-A: Auto-Generated MRN & Account Number on Admit
+# =============================================================================
+def test_admit_auto_generates_mrn_and_account_number():
+    """Admitting a resident without mrn/account_number auto-generates RES-/TEN- and ACCT- IDs."""
+    import subprocess
+
+    # Create a test resident without mrn/account_number via direct DB insert
+    subprocess.run(
+        [
+            "docker", "exec", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+            "-c",
+            "SET app.tenant_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; "
+            "SET app.actor_id = 'a1111111-2222-3333-4444-555555555555'; "
+            "SET app.actor_role = 'director_nursing'; "
+            "SET app.facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; "
+            "INSERT INTO core_census.residents (id, org_id, facility_id, mrn, first_name, last_name, date_of_birth, status) "
+            "VALUES ('99999999-9999-9999-9999-999999999999', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', "
+            "'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', NULL, 'Test', 'AutoGen', '1980-01-01', 'active') "
+            "ON CONFLICT (id) DO UPDATE SET mrn = NULL, account_number = NULL;",
+        ],
+        capture_output=True,
+    )
+    # Also clear any existing account_number
+    subprocess.run(
+        [
+            "docker", "exec", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+            "-c",
+            "SET app.tenant_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; "
+            "SET app.actor_id = 'a1111111-2222-3333-4444-555555555555'; "
+            "SET app.actor_role = 'director_nursing'; "
+            "SET app.facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; "
+            "UPDATE core_census.residents SET account_number = NULL WHERE id = '99999999-9999-9999-9999-999999999999';",
+        ],
+        capture_output=True,
+    )
+
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+
+    # Admit the resident without providing mrn or account_number
+    resp = httpx.post(
+        f"{BASE_URL}/api/v1/adt/admit",
+        headers=headers,
+        json={
+            "resident_id": "99999999-9999-9999-9999-999999999999",
+            "facility_id": str(WILLOWBROOK_FAC),
+            "reason": "Auto-ID admit test",
+        },
+    )
+    assert resp.status_code == 201, f"Admit failed: {resp.status_code} {resp.text}"
+
+    # Verify resident now has auto-generated mrn (RES- prefix for clinical) and account_number (ACCT- prefix)
+    resp2 = httpx.get(
+        f"{BASE_URL}/api/v1/census/residents?facility_id={WILLOWBROOK_FAC}",
+        headers=headers,
+    )
+    assert resp2.status_code == 200
+    residents = resp2.json()
+    autogen = next(r for r in residents if r["id"] == "99999999-9999-9999-9999-999999999999")
+    assert autogen["mrn"] is not None, "MRN should be auto-generated"
+    assert autogen["mrn"].startswith("RES-"), f"Expected RES- prefix, got {autogen['mrn']}"
+    assert autogen["account_number"] is not None, "Account number should be auto-generated"
+    assert autogen["account_number"].startswith("ACCT-"), f"Expected ACCT- prefix, got {autogen['account_number']}"
+
+
+def test_admit_respects_provided_mrn_and_account_number():
+    """Admitting with provided mrn/account_number uses those values."""
+    import subprocess
+
+    # Create a test resident
+    subprocess.run(
+        [
+            "docker", "exec", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+            "-c",
+            "SET app.tenant_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; "
+            "SET app.actor_id = 'a1111111-2222-3333-4444-555555555555'; "
+            "SET app.actor_role = 'director_nursing'; "
+            "SET app.facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; "
+            "INSERT INTO core_census.residents (id, org_id, facility_id, mrn, first_name, last_name, date_of_birth, status, account_number) "
+            "VALUES ('99999999-9999-9999-9999-999999999998', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', "
+            "'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'CUSTOM-MRN', 'Test', 'Custom', '1980-01-01', 'active', 'CUSTOM-ACCT-1') "
+            "ON CONFLICT (id) DO UPDATE SET mrn = 'CUSTOM-MRN', account_number = 'CUSTOM-ACCT-1';",
+        ],
+        capture_output=True,
+    )
+
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+
+    resp = httpx.post(
+        f"{BASE_URL}/api/v1/adt/admit",
+        headers=headers,
+        json={
+            "resident_id": "99999999-9999-9999-9999-999999999998",
+            "facility_id": str(WILLOWBROOK_FAC),
+            "reason": "Custom ID admit test",
+            "mrn": "CUSTOM-MRN",
+            "account_number": "CUSTOM-ACCT-1",
+        },
+    )
+    assert resp.status_code == 201, f"Admit failed: {resp.status_code} {resp.text}"
+
+    # Verify values are preserved
+    resp2 = httpx.get(
+        f"{BASE_URL}/api/v1/census/residents?facility_id={WILLOWBROOK_FAC}",
+        headers=headers,
+    )
+    assert resp2.status_code == 200
+    residents = resp2.json()
+    custom = next(r for r in residents if r["id"] == "99999999-9999-9999-9999-999999999998")
+    assert custom["mrn"] == "CUSTOM-MRN"
+    assert custom["account_number"] == "CUSTOM-ACCT-1"
+
+
+def test_admit_residential_generates_ten_prefix():
+    """Admitting at a residential facility auto-generates TEN- prefix MRN."""
+    import subprocess
+
+    # Create a test resident at Riverstone (residential, clinical_enabled=FALSE)
+    subprocess.run(
+        [
+            "docker", "exec", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+            "-c",
+            "SET app.tenant_id = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'; "
+            "SET app.actor_id = '66666666-6666-6666-6666-666666666666'; "
+            "SET app.actor_role = 'facility_admin'; "
+            "SET app.facility_id = 'cccccccc-cccc-cccc-cccc-cccccccccccc'; "
+            "INSERT INTO core_census.residents (id, org_id, facility_id, mrn, first_name, last_name, date_of_birth, status) "
+            "VALUES ('99999999-9999-9999-9999-999999999997', 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', "
+            "'cccccccc-cccc-cccc-cccc-cccccccccccc', NULL, 'Test', 'Residential', '1980-01-01', 'active') "
+            "ON CONFLICT (id) DO UPDATE SET mrn = NULL, account_number = NULL;",
+        ],
+        capture_output=True,
+    )
+    subprocess.run(
+        [
+            "docker", "exec", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+            "-c",
+            "SET app.tenant_id = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'; "
+            "SET app.actor_id = '66666666-6666-6666-6666-666666666666'; "
+            "SET app.actor_role = 'facility_admin'; "
+            "SET app.facility_id = 'cccccccc-cccc-cccc-cccc-cccccccccccc'; "
+            "UPDATE core_census.residents SET account_number = NULL WHERE id = '99999999-9999-9999-9999-999999999997';",
+        ],
+        capture_output=True,
+    )
+
+    headers = _auth_headers("pm@riverstone.test", "Property2026!", RIVERSTONE_FAC)
+
+    resp = httpx.post(
+        f"{BASE_URL}/api/v1/adt/admit",
+        headers=headers,
+        json={
+            "resident_id": "99999999-9999-9999-9999-999999999997",
+            "facility_id": str(RIVERSTONE_FAC),
+            "reason": "Residential admit test",
+        },
+    )
+    assert resp.status_code == 201, f"Admit failed: {resp.status_code} {resp.text}"
+
+    # Verify TEN- prefix for residential
+    resp2 = httpx.get(
+        f"{BASE_URL}/api/v1/census/residents?facility_id={RIVERSTONE_FAC}",
+        headers=headers,
+    )
+    assert resp2.status_code == 200
+    residents = resp2.json()
+    residential = next(r for r in residents if r["id"] == "99999999-9999-9999-9999-999999999997")
+    assert residential["mrn"] is not None, "MRN should be auto-generated"
+    assert residential["mrn"].startswith("TEN-"), f"Expected TEN- prefix, got {residential['mrn']}"
+    assert residential["account_number"] is not None
+    assert residential["account_number"].startswith("ACCT-")

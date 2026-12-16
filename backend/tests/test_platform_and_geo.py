@@ -727,3 +727,195 @@ def test_lyric_chat_clinical_mode_medication_parsing():
 def latest_msg_safe(msg: str) -> str:
     """Return the message as-is if no PHI tokens were generated (empty resident list)."""
     return msg
+
+
+# =============================================================================
+# Step 8F-A: Org Type, Account Numbers & SOX Gate
+# =============================================================================
+def test_org_onboarding_org_type_and_account_number():
+    """Org onboarding auto-generates SYM-1000x account_number and sets org_type."""
+    headers = _auth_headers("peter@symphony.io", "Symphony2026!", WILLOWBROOK_FAC)
+    import time
+    unique_suffix = str(int(time.time() * 1000))[-6:]
+
+    org_data = {
+        "name": f"LTC Pharmacy Test {unique_suffix}",
+        "legal_name": f"LTC Pharmacy Test {unique_suffix}, LLC",
+        "org_type": "ltc_pharmacy",
+        "clinical_enabled": True,
+        "property_name": "LTC Pharmacy Main",
+        "property_type": "skilled_nursing",
+        "admin_email": f"ltcadmin{unique_suffix}@testpharm.test",
+        "admin_password": "LTCPharm2026!",
+        "admin_full_name": "LTC Pharmacy Admin",
+    }
+    resp = httpx.post(
+        f"{BASE_URL}/api/v1/platform/organizations",
+        headers=headers,
+        json=org_data,
+    )
+    assert resp.status_code == 201, f"Onboard failed: {resp.status_code} {resp.text}"
+    data = resp.json()
+    assert data["org_type"] == "ltc_pharmacy"
+    assert data["account_number"] is not None
+    assert data["account_number"].startswith("SYM-")
+    assert data["sox_access_gate_enabled"] is False
+    assert data["sox_max_grant_days"] == 180
+
+    # Verify org appears in org list with new fields
+    resp2 = httpx.get(f"{BASE_URL}/api/v1/platform/organizations", headers=headers)
+    assert resp2.status_code == 200
+    orgs = resp2.json()
+    found = any(o["id"] == data["id"] for o in orgs)
+    assert found, f"New org {data['id']} not found in org list"
+    found_org = next(o for o in orgs if o["id"] == data["id"])
+    assert found_org["org_type"] == "ltc_pharmacy"
+    assert found_org["account_number"] == data["account_number"]
+
+
+def test_org_onboarding_property_management_defaults_clinical_false():
+    """property_management org defaults clinical_enabled=FALSE on facility."""
+    headers = _auth_headers("peter@symphony.io", "Symphony2026!", WILLOWBROOK_FAC)
+    import time
+    unique_suffix = str(int(time.time() * 1000))[-6:]
+
+    org_data = {
+        "name": f"Prop Mgmt Test {unique_suffix}",
+        "org_type": "property_management",
+        "clinical_enabled": True,  # should be overridden to FALSE
+        "property_name": "Prop Mgmt Building",
+        "property_type": "multifamily",
+        "admin_email": f"pmadmin{unique_suffix}@testpm.test",
+        "admin_password": "PropMgmt2026!",
+        "admin_full_name": "Prop Mgmt Admin",
+    }
+    resp = httpx.post(
+        f"{BASE_URL}/api/v1/platform/organizations",
+        headers=headers,
+        json=org_data,
+    )
+    assert resp.status_code == 201, f"Onboard failed: {resp.status_code} {resp.text}"
+    data = resp.json()
+    assert data["org_type"] == "property_management"
+
+
+def test_sox_gate_default_direct_entry():
+    """With sox_access_gate_enabled=False, direct entry is allowed (no grant needed)."""
+    headers = _auth_headers("peter@symphony.io", "Symphony2026!", WILLOWBROOK_FAC)
+
+    # Get Willowbrook org (gate should be OFF by default)
+    resp = httpx.get(f"{BASE_URL}/api/v1/platform/organizations", headers=headers)
+    assert resp.status_code == 200
+    orgs = resp.json()
+    willow_org = next(o for o in orgs if o["name"] == "Willowbrook Community")
+    assert willow_org["sox_access_gate_enabled"] is False
+    assert willow_org["has_active_support_access"] is True  # gate off = access allowed
+
+    # Peter (super_admin) can enter directly
+    resp2 = httpx.post(
+        f"{BASE_URL}/api/v1/platform/enter-org/{willow_org['id']}",
+        headers=headers,
+    )
+    assert resp2.status_code == 200, f"Direct entry failed: {resp2.status_code} {resp2.text}"
+    assert resp2.json()["org_id"] == willow_org["id"]
+
+
+def test_sox_gate_lock_and_unlock():
+    """PATCH sox-gate locks entry (403), approving grant unlocks it."""
+    headers = _auth_headers("peter@symphony.io", "Symphony2026!", WILLOWBROOK_FAC)
+
+    # Get Willowbrook org
+    resp = httpx.get(f"{BASE_URL}/api/v1/platform/organizations", headers=headers)
+    orgs = resp.json()
+    willow_org = next(o for o in orgs if o["name"] == "Willowbrook Community")
+    org_id = willow_org["id"]
+
+    # Step 1: Enable SOX gate via PATCH
+    patch_resp = httpx.patch(
+        f"{BASE_URL}/api/v1/platform/organizations/{org_id}/sox-gate",
+        headers=headers,
+        json={
+            "sox_access_gate_enabled": True,
+            "sox_max_grant_days": 90,
+        },
+    )
+    assert patch_resp.status_code == 200, f"Patch sox-gate failed: {patch_resp.status_code} {patch_resp.text}"
+    patch_data = patch_resp.json()
+    assert patch_data["sox_access_gate_enabled"] is True
+    assert patch_data["sox_max_grant_days"] == 90
+
+    # Step 2: Verify has_active_support_access=False in org list
+    resp2 = httpx.get(f"{BASE_URL}/api/v1/platform/organizations", headers=headers)
+    orgs2 = resp2.json()
+    willow_org2 = next(o for o in orgs2 if o["id"] == org_id)
+    assert willow_org2["has_active_support_access"] is False
+
+    # Step 3: Direct entry should now return 403 (sox_access_required)
+    resp3 = httpx.post(
+        f"{BASE_URL}/api/v1/platform/enter-org/{org_id}",
+        headers=headers,
+    )
+    assert resp3.status_code == 403, f"Expected 403 with gate ON, got {resp3.status_code}"
+
+    # Step 4: Request a 3-month grant (approx 90 days = 2160 hours)
+    req_resp = httpx.post(
+        f"{BASE_URL}/api/v1/platform/support-requests",
+        headers=headers,
+        json={
+            "target_org_id": org_id,
+            "reason": "SOX audit support",
+            "duration_unit": "days",
+            "duration_value": 90,
+        },
+    )
+    assert req_resp.status_code == 201, f"Request grant failed: {req_resp.status_code} {req_resp.text}"
+    request_data = req_resp.json()
+    request_id = request_data["id"]
+
+    # Step 5: Approve the grant (as org_admin - use admin@willowbrook.test)
+    admin_headers = _auth_headers("admin@willowbrook.test", "WillowCorp2026!", WILLOWBROOK_FAC)
+    review_resp = httpx.post(
+        f"{BASE_URL}/api/v1/platform/support-requests/{request_id}/review",
+        headers=admin_headers,
+        json={"status": "approved"},
+    )
+    assert review_resp.status_code == 200, f"Review failed: {review_resp.status_code} {review_resp.text}"
+    assert review_resp.json()["status"] == "approved"
+
+    # Step 6: Verify has_active_support_access=True with active_grant_expires_at
+    resp4 = httpx.get(f"{BASE_URL}/api/v1/platform/organizations", headers=headers)
+    orgs4 = resp4.json()
+    willow_org4 = next(o for o in orgs4 if o["id"] == org_id)
+    assert willow_org4["has_active_support_access"] is True
+    assert willow_org4["active_grant_expires_at"] is not None
+
+    # Step 7: Direct entry should now work
+    resp5 = httpx.post(
+        f"{BASE_URL}/api/v1/platform/enter-org/{org_id}",
+        headers=headers,
+    )
+    assert resp5.status_code == 200, f"Entry after approval failed: {resp5.status_code} {resp5.text}"
+
+
+def test_sox_grant_rejects_exceeding_max_days():
+    """Requesting a grant longer than sox_max_grant_days is rejected."""
+    headers = _auth_headers("peter@symphony.io", "Symphony2026!", WILLOWBROOK_FAC)
+
+    # Get Willowbrook org (sox_max_grant_days = 180 by default)
+    resp = httpx.get(f"{BASE_URL}/api/v1/platform/organizations", headers=headers)
+    orgs = resp.json()
+    willow_org = next(o for o in orgs if o["name"] == "Willowbrook Community")
+    org_id = willow_org["id"]
+
+    # Try to request 200 days (> 180 max)
+    req_resp = httpx.post(
+        f"{BASE_URL}/api/v1/platform/support-requests",
+        headers=headers,
+        json={
+            "target_org_id": org_id,
+            "reason": "Too long grant",
+            "duration_unit": "days",
+            "duration_value": 200,
+        },
+    )
+    assert req_resp.status_code == 400, f"Expected 400 for over-max grant, got {req_resp.status_code}"

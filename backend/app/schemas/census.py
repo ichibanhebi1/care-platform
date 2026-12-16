@@ -190,6 +190,7 @@ class ResidentRead(ResidentBase):
     facility_id: UUID
     current_bed_id: Optional[UUID] = None
     external_pharmacy_id: Optional[str] = None
+    account_number: Optional[str] = None
     admitted_at: Optional[datetime] = None
     discharged_at: Optional[datetime] = None
     created_at: datetime
@@ -203,6 +204,7 @@ class ResidentSummary(BaseModel):
     id: UUID
     mrn: str
     external_pharmacy_id: Optional[str] = None
+    account_number: Optional[str] = None
     first_name: str
     last_name: str
     preferred_name: Optional[str] = None

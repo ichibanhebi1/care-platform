@@ -15,8 +15,14 @@ class PlatformOrganizationRead(BaseModel):
     id: UUID
     name: str
     legal_name: Optional[str] = None
+    org_type: str = "senior_living"
+    account_number: Optional[str] = None
+    sox_access_gate_enabled: bool = False
+    sox_max_grant_days: int = 180
     is_active: bool
     created_at: datetime
+    has_active_support_access: bool = False
+    active_grant_expires_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -44,6 +50,9 @@ class PlatformOrganizationCreate(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     timezone: str = "America/Denver"
+
+    # Organization type (Step 8F-A)
+    org_type: str = "senior_living"
 
     # Initial org_admin user
     admin_email: str
@@ -106,6 +115,9 @@ class SupportAccessRequestCreate(BaseModel):
     target_org_id: UUID
     reason: str
     duration_hours: int = 8
+    # Flexible window (Step 8F-A): duration_unit + duration_value
+    duration_unit: str = "hours"  # hours | days | weeks | months
+    duration_value: Optional[int] = None
 
 
 class SupportAccessRequestReview(BaseModel):

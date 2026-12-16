@@ -6,6 +6,7 @@ from typing import List, Optional
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,7 +81,48 @@ async def list_platform_organizations(
         source_channel=ctx.source_channel,
     ):
         result = await db.execute(select(Organization).order_by(Organization.name))
-        return result.scalars().all()
+        orgs = result.scalars().all()
+
+        # Build response with support access info for each org
+        org_reads = []
+        for org in orgs:
+            # Determine if current platform user has active support access
+            has_active = False
+            grant_expires = None
+            if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
+                # Super admin always has access when gate is off; check grants when on
+                if not org.sox_access_gate_enabled:
+                    has_active = True
+                else:
+                    grant_result = await db.execute(
+                        text("""
+                            SELECT expires_at FROM core_platform.support_access_requests
+                            WHERE platform_user_id = :uid
+                              AND target_org_id = :oid
+                              AND status = 'approved'
+                              AND expires_at > now()
+                            ORDER BY expires_at DESC LIMIT 1
+                        """),
+                        {"uid": ctx.user_id, "oid": org.id},
+                    )
+                    grant_row = grant_result.first()
+                    if grant_row:
+                        has_active = True
+                        grant_expires = grant_row[0]
+            org_reads.append(PlatformOrganizationRead(
+                id=org.id,
+                name=org.name,
+                legal_name=org.legal_name,
+                org_type=org.org_type,
+                account_number=org.account_number,
+                sox_access_gate_enabled=org.sox_access_gate_enabled,
+                sox_max_grant_days=org.sox_max_grant_days,
+                is_active=org.is_active,
+                created_at=org.created_at,
+                has_active_support_access=has_active,
+                active_grant_expires_at=grant_expires,
+            ))
+        return org_reads
 
 
 @router.post("/organizations", response_model=PlatformOrganizationRead, status_code=status.HTTP_201_CREATED)
@@ -119,17 +161,22 @@ async def create_platform_organization(
             email=org_data.email,
             timezone=org_data.timezone,
             is_active=True,
+            org_type=org_data.org_type,
         )
         db.add(new_org)
         await db.flush()
 
         # Create initial property/facility
+        # Default clinical_enabled=FALSE for property_management orgs
+        clinical_enabled = org_data.clinical_enabled
+        if org_data.org_type == "property_management":
+            clinical_enabled = False
         new_fac = Facility(
             id=new_fac_id,
             org_id=new_org_id,
             name=org_data.property_name,
             property_type=org_data.property_type,
-            clinical_enabled=org_data.clinical_enabled,
+            clinical_enabled=clinical_enabled,
             address_line1=org_data.address_line1,
             city=org_data.city,
             state=org_data.state,
@@ -360,7 +407,15 @@ async def create_support_access_request(
     _require_platform_staff(ctx)
 
     new_id = uuid4()
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=req.duration_hours)
+
+    # Compute duration in hours from flexible window (Step 8F-A)
+    duration_hours = req.duration_hours
+    if req.duration_value is not None:
+        multipliers = {"hours": 1, "days": 24, "weeks": 168, "months": 720}
+        mult = multipliers.get(req.duration_unit, 1)
+        duration_hours = req.duration_value * mult
+
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=duration_hours)
 
     async with apply_audit_context(
         db,
@@ -385,13 +440,22 @@ async def create_support_access_request(
                 detail="Not scoped to support this organization",
             )
 
-        # Get target org name
+        # Get target org (and its sox_max_grant_days for validation)
         org_result = await db.execute(select(Organization).where(Organization.id == req.target_org_id))
         target_org = org_result.scalar_one_or_none()
         if not target_org:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Target organization not found",
+            )
+
+        # Enforce <= org.sox_max_grant_days (up to 6 months / 180 days)
+        max_days = target_org.sox_max_grant_days or 180
+        max_hours = max_days * 24
+        if duration_hours > max_hours:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Duration {duration_hours}h exceeds org max grant of {max_hours}h ({max_days} days)",
             )
 
         new_req = text("""
@@ -405,7 +469,7 @@ async def create_support_access_request(
             "uid": ctx.user_id,
             "oid": req.target_org_id,
             "reason": req.reason,
-            "hours": req.duration_hours,
+            "hours": duration_hours,
             "expires": expires_at,
         })
         row = result.first()
@@ -613,38 +677,7 @@ async def enter_org(
         facility_id=str(ctx.facility_id),
         source_channel=ctx.source_channel,
     ):
-        # Verify access to target org
-        if ctx.user.platform_role == "platform_super_admin":
-            # Platform super admin can enter any org they're scoped to
-            scope_result = await db.execute(
-                text("""
-                    SELECT 1 FROM core_platform.platform_staff_scopes
-                    WHERE platform_user_id = :uid AND target_org_id = :oid
-                """),
-                {"uid": ctx.user_id, "oid": org_id},
-            )
-            if not scope_result.first():
-                # Super admin can enter any org anyway
-                pass
-        else:
-            # Non-super-admin staff needs an active approved support request
-            req_result = await db.execute(
-                text("""
-                    SELECT id FROM core_platform.support_access_requests
-                    WHERE platform_user_id = :uid
-                      AND target_org_id = :oid
-                      AND status = 'approved'
-                      AND expires_at > now()
-                """),
-                {"uid": ctx.user_id, "oid": org_id},
-            )
-            if not req_result.first():
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="No active approved support request for this organization",
-                )
-
-        # Get target org and a facility
+        # Get target org (needed for SOX gate check)
         org_result = await db.execute(select(Organization).where(Organization.id == org_id))
         target_org = org_result.scalar_one_or_none()
         if not target_org:
@@ -653,6 +686,45 @@ async def enter_org(
                 detail="Organization not found",
             )
 
+        # SOX gate logic (Step 8F-A)
+        if target_org.sox_access_gate_enabled:
+            # Gate is ON: require active approved grant (unless platform_super_admin)
+            if not (ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"):
+                req_result = await db.execute(
+                    text("""
+                        SELECT id FROM core_platform.support_access_requests
+                        WHERE platform_user_id = :uid
+                          AND target_org_id = :oid
+                          AND status = 'approved'
+                          AND expires_at > now()
+                    """),
+                    {"uid": ctx.user_id, "oid": org_id},
+                )
+                if not req_result.first():
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="sox_access_required",
+                    )
+        else:
+            # Gate is OFF: allow platform_super_admin and scoped staff directly
+            if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
+                pass  # Super admin can always enter
+            else:
+                # Scoped staff must have a scope entry
+                scope_result = await db.execute(
+                    text("""
+                        SELECT 1 FROM core_platform.platform_staff_scopes
+                        WHERE platform_user_id = :uid AND target_org_id = :oid
+                    """),
+                    {"uid": ctx.user_id, "oid": org_id},
+                )
+                if not scope_result.first():
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Not scoped to enter this organization",
+                    )
+
+        # Get a facility in the target org
         fac_result = await db.execute(
             select(Facility).where(Facility.org_id == org_id, Facility.is_active == True).limit(1)
         )
@@ -784,6 +856,114 @@ async def update_security_policy(
         await db.refresh(policy)
 
     return policy
+
+
+# ---------------------------------------------------------------------------
+# SOX Gate toggle (Step 8F-A)
+# ---------------------------------------------------------------------------
+class SoXGateUpdate(BaseModel):
+    sox_access_gate_enabled: bool
+    sox_max_grant_days: Optional[int] = None
+
+
+@router.patch("/organizations/{org_id}/sox-gate", response_model=dict)
+async def patch_sox_gate(
+    org_id: UUID,
+    gate_data: SoXGateUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Toggle SOX access gate and/or update max grant days for an org.
+
+    Accessible to platform_super_admin and that org's org_admin.
+    Logs to core_audit.ledger.
+    """
+    # Authorization: platform_super_admin (any org) or org_admin of this org
+    if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
+        pass  # can toggle any org
+    else:
+        # Must be org_admin of the target org
+        if str(ctx.org_id) != str(org_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to modify this org's SOX gate",
+            )
+        # Verify the user has org_admin role at this org
+        ufr_result = await db.execute(
+            text("""
+                SELECT 1 FROM core_auth.user_facility_roles ufr
+                JOIN core_auth.users u ON ufr.user_id = u.id
+                WHERE ufr.role = 'org_admin'
+                  AND ufr.is_active = TRUE
+                  AND u.id = :uid
+                  AND u.org_id = :oid
+            """),
+            {"uid": ctx.user_id, "oid": org_id},
+        )
+        if not ufr_result.first():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="org_admin role required at target organization",
+            )
+
+    if gate_data.sox_max_grant_days is not None:
+        if gate_data.sox_max_grant_days < 1 or gate_data.sox_max_grant_days > 180:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="sox_max_grant_days must be between 1 and 180",
+            )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        result = await db.execute(select(Organization).where(Organization.id == org_id))
+        org = result.scalar_one_or_none()
+        if not org:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Organization not found",
+            )
+
+        org.sox_access_gate_enabled = gate_data.sox_access_gate_enabled
+        if gate_data.sox_max_grant_days is not None:
+            org.sox_max_grant_days = gate_data.sox_max_grant_days
+        org.updated_at = datetime.now(timezone.utc)
+
+        await db.commit()
+        await db.refresh(org)
+
+        # Log to audit ledger
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=ctx.user_id,
+            actor_role=ctx.role,
+            session_id=str(ctx.session_id),
+            org_id=org_id,
+            facility_id=ctx.facility_id,
+            source_channel=ctx.source_channel,
+            table_name="core_org.organizations",
+            record_id=org_id,
+            operation="UPDATE",
+            new_values={
+                "action": "patch_sox_gate",
+                "sox_access_gate_enabled": org.sox_access_gate_enabled,
+                "sox_max_grant_days": org.sox_max_grant_days,
+            },
+        )
+        db.add(ledger_entry)
+        await db.commit()
+
+    return {
+        "org_id": org_id,
+        "sox_access_gate_enabled": org.sox_access_gate_enabled,
+        "sox_max_grant_days": org.sox_max_grant_days,
+    }
 
 
 # ---------------------------------------------------------------------------

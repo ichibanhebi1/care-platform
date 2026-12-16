@@ -17,6 +17,9 @@ class AdmitRequest(BaseModel):
     notes: Optional[str] = None
     performed_by: Optional[UUID] = None
     effective_at: Optional[datetime] = None
+    # Auto-generated IDs (Step 8F-A): mrn and account_number are optional
+    mrn: Optional[str] = None
+    account_number: Optional[str] = None
 
 
 class TransferRequest(BaseModel):
