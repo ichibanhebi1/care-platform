@@ -80,6 +80,26 @@ export interface ParsedOrderSlidingTier {
   dose_units: number;
 }
 
+export interface ParsedOrderPart {
+  part_number?: number;
+  tq1_sequence?: number;
+  part_label?: string | null;
+  part_type?: string | null;
+  medication?: string | null;
+  strength?: string | null;
+  dosage?: string | null;
+  dose?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  schedules?: string[];
+  scheduled_times?: string[];
+  sliding_scale?: ParsedOrderSlidingTier[] | null;
+  part_instructions?: string | null;
+  prn_indication?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+}
+
 export interface ParsedOrder {
   medication?: string | null;
   strength?: string | null;
@@ -88,6 +108,7 @@ export interface ParsedOrder {
   frequency?: string | null;
   schedules: string[];
   sliding_scale?: ParsedOrderSlidingTier[] | null;
+  parts?: ParsedOrderPart[] | null;
   requires_clinician_signoff: boolean;
 }
 
@@ -173,9 +194,88 @@ function parseFallbackSig(text: string): ParsedOrder | null {
     !lower.includes('insulin') &&
     !lower.includes('mg') &&
     !lower.includes('units') &&
-    !lower.includes('medication')
+    !lower.includes('medication') &&
+    !lower.includes('titration') &&
+    !lower.includes('days')
   ) {
     return null;
+  }
+
+  // Multi-step titration pattern (e.g. "30 mg daily days 1-5, 20 mg daily days 6-10, 10 mg daily days 11-15")
+  const titrationMatches = Array.from(
+    text.matchAll(/(\d+(?:\.\d+)?\s*(?:mg|mcg|tablet|tablets))\s*(?:daily|bid|po)?\s*days?\s*(\d+)\s*[-–to]+\s*(\d+)/gi)
+  );
+  if (titrationMatches.length >= 2) {
+    const medMatchTit = text.match(/\b(Prednisone|Methylprednisolone|Gabapentin|[A-Z][a-z]{3,})\b/);
+    const today = Date.now();
+    const parts: ParsedOrderPart[] = titrationMatches.map((m, idx) => {
+      const startDay = Math.max(1, Number(m[2]) || idx * 5 + 1);
+      const endDay = Math.max(startDay, Number(m[3]) || startDay + 4);
+      const startDate = new Date(today + (startDay - 1) * 86_400_000).toISOString().slice(0, 10);
+      const endDate = new Date(today + (endDay - 1) * 86_400_000).toISOString().slice(0, 10);
+      return {
+        part_number: idx + 1,
+        tq1_sequence: idx + 1,
+        part_label: `Step ${idx + 1} · Days ${startDay}-${endDay}`,
+        part_type: 'titration',
+        dose: m[1].trim(),
+        frequency: 'daily',
+        schedules: ['08:00'],
+        part_instructions: `Take ${m[1].trim()} by mouth daily (Days ${startDay}–${endDay}).`,
+        start_date: startDate,
+        end_date: endDate,
+      };
+    });
+    return {
+      medication: medMatchTit ? medMatchTit[1] : 'Prednisone',
+      strength: '10 mg',
+      dosage: parts[0].dose ?? '1 tablet',
+      route: 'PO',
+      frequency: 'daily',
+      schedules: ['08:00'],
+      parts,
+      requires_clinician_signoff: true,
+    };
+  }
+
+  // Multi-part routine + PRN pattern (split on " and " or ". ")
+  if ((lower.includes(' and ') || lower.includes('prn')) && (lower.includes('daily') || lower.includes('twice') || lower.includes('bid')) && lower.includes('prn')) {
+    const medMatchMulti = text.match(/([A-Za-z][A-Za-z0-9-]+)\s+(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml)\b/i);
+    const medName = medMatchMulti ? medMatchMulti[1] : 'Tramadol HCl';
+    const strengthStr = medMatchMulti ? `${medMatchMulti[2]} ${medMatchMulti[3]}` : '50 mg';
+    const isBid = lower.includes('twice') || lower.includes('bid');
+    return {
+      medication: medName,
+      strength: strengthStr,
+      dosage: '1 tablet',
+      route: 'PO',
+      frequency: isBid ? 'twice daily' : 'daily',
+      schedules: isBid ? ['08:00', '20:00'] : ['08:00'],
+      parts: [
+        {
+          part_number: 1,
+          tq1_sequence: 1,
+          part_label: 'TQ1-1 Routine',
+          part_type: 'scheduled',
+          dose: strengthStr,
+          frequency: isBid ? 'twice daily' : 'daily',
+          schedules: isBid ? ['08:00', '20:00'] : ['08:00'],
+          part_instructions: `Take 1 tablet (${strengthStr}) by mouth ${isBid ? 'twice daily at 08:00 and 20:00' : 'once daily at 08:00'}.`,
+        },
+        {
+          part_number: 2,
+          tq1_sequence: 2,
+          part_label: 'TQ1-2 PRN',
+          part_type: 'prn',
+          dose: strengthStr,
+          frequency: 'every 6 hours as needed',
+          schedules: [],
+          prn_indication: 'Breakthrough pain',
+          part_instructions: `Take 1 tablet (${strengthStr}) by mouth every 6 hours as needed for breakthrough pain.`,
+        },
+      ],
+      requires_clinician_signoff: true,
+    };
   }
 
   const isSliding = lower.includes('sliding') || lower.includes('insulin');

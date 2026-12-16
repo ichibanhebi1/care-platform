@@ -7,8 +7,36 @@ import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regul
 // ============================================================================
 
 export type EmarOrderType = 'scheduled' | 'prn' | 'sliding_scale';
+export type EmarPartType = 'scheduled' | 'prn' | 'titration' | 'sliding_scale';
+export type EmarPartStatus = 'active' | 'upcoming' | 'completed' | 'held' | 'discontinued';
 export type EmarAdminStatus = 'given' | 'held' | 'refused' | 'missed';
 export type InboundOrderStatus = 'unmatched' | 'pending_review' | 'accepted' | 'rejected';
+
+export interface MedicationOrderPartCreate {
+  part_number: number;
+  tq1_sequence: number;
+  part_label: string;
+  part_type: EmarPartType | string;
+  dose: string;
+  frequency: string;
+  scheduled_times: string[];
+  part_instructions: string;
+  prn_indication?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  status?: EmarPartStatus | string;
+}
+
+export interface MedicationOrderPartRead extends MedicationOrderPartCreate {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  order_id: string;
+  status: EmarPartStatus | string;
+  created_at: string;
+  updated_at: string;
+  last_administration?: MedAdministrationRead | null;
+}
 
 export interface VitalsHoldRule {
   metric: 'sbp' | 'dbp' | 'hr' | 'bg' | string;
@@ -53,6 +81,7 @@ export interface InboundPharmacyOrderRead {
   dea_schedule?: string | null;
   status: InboundOrderStatus | string;
   raw_hl7_payload?: string | null;
+  rx_number?: string | null;
   reviewed_by?: string | null;
   reviewed_at?: string | null;
   created_at: string;
@@ -95,6 +124,8 @@ export interface LinkAndAcceptOrder {
   prescriber_name?: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  parts?: MedicationOrderPartCreate[] | null;
+  rx_number?: string | null;
 }
 
 export interface CreateMedicationOrder {
@@ -117,6 +148,8 @@ export interface CreateMedicationOrder {
   prescriber_name?: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  parts?: MedicationOrderPartCreate[] | null;
+  rx_number?: string | null;
 }
 
 export interface MedicationOrderRead {
@@ -143,6 +176,8 @@ export interface MedicationOrderRead {
   start_date: string;
   end_date?: string | null;
   status: string;
+  rx_number?: string | null;
+  parts: MedicationOrderPartRead[];
   signed_off_by?: string | null;
   signed_off_at?: string | null;
   created_by: string;
@@ -152,6 +187,7 @@ export interface MedicationOrderRead {
 
 export interface CreateMedAdministration {
   order_id: string;
+  order_part_id?: string | null;
   scheduled_time?: string | null;
   idempotency_key?: string | null;
   status: EmarAdminStatus | string;
@@ -175,6 +211,7 @@ export interface MedAdministrationRead {
   facility_id: string;
   resident_id: string;
   order_id: string;
+  order_part_id?: string | null;
   scheduled_time?: string | null;
   administered_at: string;
   client_recorded_at?: string | null;
@@ -228,6 +265,10 @@ export interface MarBoardOrder {
   is_controlled: boolean;
   dea_schedule?: string | null;
   status: string;
+  rx_number?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  parts: MedicationOrderPartRead[];
   last_administered_at?: string | null;
   last_status?: string | null;
 }
@@ -359,6 +400,8 @@ const KNOWN_SEED_NDCS: Record<string, string> = {
   eliquis: '50458-0331-01',
   'atorvastatin calcium': '00071-0156-23',
   furosemide: '00591-5534-01',
+  'tramadol hcl': '00093-0058-01',
+  prednisone: '00054-0018-25',
 };
 
 export function resolveOrderNdc(ndc?: string | null, medicationName?: string): string | null {
@@ -438,11 +481,240 @@ const FALLBACK_PID3_LINKS = new Map<string, string>([
   ['FrameworkLTC::SYNTH-0001', '33333333-3333-3333-3333-333333333331'],
 ]);
 
+function isoDayOffset(days: number): string {
+  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+const FALLBACK_NOW_ISO = new Date().toISOString();
+
+function makeFallbackParts(
+  orderId: string,
+  parts: MedicationOrderPartCreate[] | null | undefined,
+  fallbackDefaults: {
+    dose: string;
+    frequency: string;
+    partType: string;
+    schedules: string[];
+    instructions: string;
+    startDate?: string | null;
+    endDate?: string | null;
+  }
+): MedicationOrderPartRead[] {
+  const sourceParts: MedicationOrderPartCreate[] =
+    parts && parts.length > 0
+      ? parts
+      : [
+          {
+            part_number: 1,
+            tq1_sequence: 1,
+            part_label:
+              fallbackDefaults.partType === 'prn'
+                ? 'TQ1-1 PRN'
+                : fallbackDefaults.partType === 'sliding_scale'
+                  ? 'TQ1-1 Sliding Scale'
+                  : 'TQ1-1 Routine',
+            part_type: fallbackDefaults.partType,
+            dose: fallbackDefaults.dose,
+            frequency: fallbackDefaults.frequency,
+            scheduled_times: fallbackDefaults.schedules,
+            part_instructions: fallbackDefaults.instructions,
+            start_date: fallbackDefaults.startDate ?? isoDayOffset(0),
+            end_date: fallbackDefaults.endDate ?? null,
+            status: 'active',
+          },
+        ];
+
+  return sourceParts.map((p, idx) => ({
+    id: crypto.randomUUID(),
+    org_id: FALLBACK_ORG_ID,
+    facility_id: FALLBACK_FACILITY_ID,
+    order_id: orderId,
+    part_number: p.part_number || idx + 1,
+    tq1_sequence: p.tq1_sequence || idx + 1,
+    part_label: p.part_label || `TQ1-${idx + 1}`,
+    part_type: p.part_type || 'scheduled',
+    dose: p.dose,
+    frequency: p.frequency,
+    scheduled_times: p.scheduled_times ?? [],
+    part_instructions: p.part_instructions,
+    prn_indication: p.prn_indication ?? null,
+    start_date: p.start_date ?? null,
+    end_date: p.end_date ?? null,
+    status: p.status ?? 'active',
+    created_at: FALLBACK_NOW_ISO,
+    updated_at: FALLBACK_NOW_ISO,
+    last_administration: null,
+  }));
+}
+
 let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
+  {
+    order_id: '10000000-0000-0000-0000-000000000011',
+    resident_id: '33333333-3333-3333-3333-333333333331',
+    resident_mrn: 'SYNTH-0001',
+    rx_number: 'RX-440812',
+    medication_name: 'Tramadol HCl',
+    ndc: '00093-0058-01',
+    order_source: 'pharmacy_hl7',
+    strength: '50 mg',
+    dosage: '1 tablet',
+    route: 'PO',
+    frequency: 'twice daily',
+    order_type: 'scheduled',
+    schedules: ['08:00', '20:00'],
+    sliding_scale: null,
+    vitals_hold_rule: { metric: 'sbp', operator: '<', threshold: 90 },
+    is_controlled: true,
+    dea_schedule: 'C-IV',
+    status: 'active',
+    start_date: isoDayOffset(-3),
+    end_date: isoDayOffset(27),
+    parts: [
+      {
+        id: '11000000-0000-0000-0000-000000000001',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000011',
+        part_number: 1,
+        tq1_sequence: 1,
+        part_label: 'TQ1-1 Routine',
+        part_type: 'scheduled',
+        dose: '50 mg (1 tablet)',
+        frequency: 'twice daily',
+        scheduled_times: ['08:00', '20:00'],
+        part_instructions:
+          'Take 1 tablet (50 mg) by mouth twice daily at 08:00 and 20:00 for chronic osteoarthritis pain.',
+        prn_indication: null,
+        start_date: isoDayOffset(-3),
+        end_date: isoDayOffset(27),
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+      {
+        id: '11000000-0000-0000-0000-000000000002',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000011',
+        part_number: 2,
+        tq1_sequence: 2,
+        part_label: 'TQ1-2 PRN',
+        part_type: 'prn',
+        dose: '50 mg (1 tablet)',
+        frequency: 'every 6 hours as needed',
+        scheduled_times: [],
+        part_instructions:
+          'Take 1 tablet (50 mg) by mouth every 6 hours as needed for breakthrough pain > 5/10 (Max 4 tablets/24h).',
+        prn_indication: 'Breakthrough pain > 5/10',
+        start_date: isoDayOffset(-3),
+        end_date: isoDayOffset(11),
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+    ],
+    last_administered_at: null,
+    last_status: null,
+  },
+  {
+    order_id: '10000000-0000-0000-0000-000000000012',
+    resident_id: '33333333-3333-3333-3333-333333333331',
+    resident_mrn: 'SYNTH-0001',
+    rx_number: 'RX-440915',
+    medication_name: 'Prednisone',
+    ndc: '00054-0018-25',
+    order_source: 'pharmacy_hl7',
+    strength: '10 mg',
+    dosage: '1-3 tablets',
+    route: 'PO',
+    frequency: 'daily',
+    order_type: 'scheduled',
+    schedules: ['08:00'],
+    sliding_scale: null,
+    vitals_hold_rule: null,
+    is_controlled: false,
+    dea_schedule: null,
+    status: 'active',
+    start_date: isoDayOffset(-2),
+    end_date: isoDayOffset(12),
+    parts: [
+      {
+        id: '11000000-0000-0000-0000-000000000003',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000012',
+        part_number: 1,
+        tq1_sequence: 1,
+        part_label: 'Step 1 · Days 1-5',
+        part_type: 'titration',
+        dose: '30 mg (3 tablets)',
+        frequency: 'daily',
+        scheduled_times: ['08:00'],
+        part_instructions:
+          'Take 3 tablets (30 mg) by mouth every morning at 08:00 with breakfast.',
+        prn_indication: null,
+        start_date: isoDayOffset(-2),
+        end_date: isoDayOffset(2),
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+      {
+        id: '11000000-0000-0000-0000-000000000004',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000012',
+        part_number: 2,
+        tq1_sequence: 2,
+        part_label: 'Step 2 · Days 6-10',
+        part_type: 'titration',
+        dose: '20 mg (2 tablets)',
+        frequency: 'daily',
+        scheduled_times: ['08:00'],
+        part_instructions:
+          'Take 2 tablets (20 mg) by mouth every morning at 08:00 with breakfast.',
+        prn_indication: null,
+        start_date: isoDayOffset(3),
+        end_date: isoDayOffset(7),
+        status: 'upcoming',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+      {
+        id: '11000000-0000-0000-0000-000000000005',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000012',
+        part_number: 3,
+        tq1_sequence: 3,
+        part_label: 'Step 3 · Days 11-15',
+        part_type: 'titration',
+        dose: '10 mg (1 tablet)',
+        frequency: 'daily',
+        scheduled_times: ['08:00'],
+        part_instructions:
+          'Take 1 tablet (10 mg) by mouth every morning at 08:00 with breakfast.',
+        prn_indication: null,
+        start_date: isoDayOffset(8),
+        end_date: isoDayOffset(12),
+        status: 'upcoming',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+    ],
+    last_administered_at: null,
+    last_status: null,
+  },
   {
     order_id: '10000000-0000-0000-0000-000000000001',
     resident_id: '33333333-3333-3333-3333-333333333331',
     resident_mrn: 'SYNTH-0001',
+    rx_number: 'RX-440101',
     medication_name: 'Metoprolol Tartrate',
     ndc: '00378-3250-01',
     order_source: 'manual_entry',
@@ -457,6 +729,31 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     is_controlled: false,
     dea_schedule: null,
     status: 'active',
+    start_date: isoDayOffset(-14),
+    end_date: null,
+    parts: [
+      {
+        id: '11000000-0000-0000-0000-000000000011',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000001',
+        part_number: 1,
+        tq1_sequence: 1,
+        part_label: 'TQ1-1 Routine',
+        part_type: 'scheduled',
+        dose: '1 tablet',
+        frequency: 'twice daily',
+        scheduled_times: ['08:00', '20:00'],
+        part_instructions: 'Hold if systolic BP < 100 mmHg.',
+        prn_indication: null,
+        start_date: isoDayOffset(-14),
+        end_date: null,
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+    ],
     last_administered_at: null,
     last_status: null,
   },
@@ -464,6 +761,7 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_id: '10000000-0000-0000-0000-000000000002',
     resident_id: '33333333-3333-3333-3333-333333333332',
     resident_mrn: 'SYNTH-0002',
+    rx_number: 'RX-440202',
     medication_name: 'Acetaminophen',
     ndc: '55154-3322-01',
     order_source: 'manual_entry',
@@ -478,6 +776,31 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     is_controlled: false,
     dea_schedule: null,
     status: 'active',
+    start_date: isoDayOffset(-10),
+    end_date: null,
+    parts: [
+      {
+        id: '11000000-0000-0000-0000-000000000012',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000002',
+        part_number: 1,
+        tq1_sequence: 1,
+        part_label: 'TQ1-1 PRN',
+        part_type: 'prn',
+        dose: '1-2 tablets',
+        frequency: 'q6h prn',
+        scheduled_times: [],
+        part_instructions: 'For mild pain or fever; max 4 doses in 24 hours.',
+        prn_indication: 'Mild pain or fever',
+        start_date: isoDayOffset(-10),
+        end_date: null,
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+    ],
     last_administered_at: null,
     last_status: null,
   },
@@ -485,6 +808,7 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_id: '10000000-0000-0000-0000-000000000003',
     resident_id: '33333333-3333-3333-3333-333333333333',
     resident_mrn: 'SYNTH-0003',
+    rx_number: 'RX-440303',
     medication_name: 'Insulin Lispro',
     ndc: '00002-7523-01',
     order_source: 'manual_entry',
@@ -505,6 +829,31 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     is_controlled: false,
     dea_schedule: null,
     status: 'active',
+    start_date: isoDayOffset(-7),
+    end_date: null,
+    parts: [
+      {
+        id: '11000000-0000-0000-0000-000000000013',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000003',
+        part_number: 1,
+        tq1_sequence: 1,
+        part_label: 'TQ1-1 Sliding Scale',
+        part_type: 'sliding_scale',
+        dose: 'per sliding scale',
+        frequency: 'qac and hs',
+        scheduled_times: ['07:30', '11:30', '17:00', '21:00'],
+        part_instructions: 'Check BG and administer per sliding scale before meals and at bedtime.',
+        prn_indication: null,
+        start_date: isoDayOffset(-7),
+        end_date: null,
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+    ],
     last_administered_at: null,
     last_status: null,
   },
@@ -512,6 +861,7 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_id: '10000000-0000-0000-0000-000000000004',
     resident_id: '33333333-3333-3333-3333-333333333334',
     resident_mrn: 'SYNTH-0004',
+    rx_number: 'RX-440404',
     medication_name: 'Oxycodone IR',
     ndc: '00406-0552-01',
     order_source: 'manual_entry',
@@ -526,6 +876,31 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     is_controlled: true,
     dea_schedule: 'C-II',
     status: 'active',
+    start_date: isoDayOffset(-5),
+    end_date: isoDayOffset(25),
+    parts: [
+      {
+        id: '11000000-0000-0000-0000-000000000014',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000004',
+        part_number: 1,
+        tq1_sequence: 1,
+        part_label: 'TQ1-1 PRN',
+        part_type: 'prn',
+        dose: '1 tablet',
+        frequency: 'q6h prn',
+        scheduled_times: [],
+        part_instructions: 'For breakthrough pain; requires witness co-sign on administration.',
+        prn_indication: 'Breakthrough pain',
+        start_date: isoDayOffset(-5),
+        end_date: isoDayOffset(25),
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+    ],
     last_administered_at: null,
     last_status: null,
   },
@@ -533,6 +908,7 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_id: '10000000-0000-0000-0000-000000000005',
     resident_id: '33333333-3333-3333-3333-333333333335',
     resident_mrn: 'SYNTH-0005',
+    rx_number: 'RX-440505',
     medication_name: 'Lisinopril',
     ndc: '00378-0032-01',
     order_source: 'pharmacy_hl7',
@@ -547,6 +923,31 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     is_controlled: false,
     dea_schedule: null,
     status: 'active',
+    start_date: isoDayOffset(-20),
+    end_date: null,
+    parts: [
+      {
+        id: '11000000-0000-0000-0000-000000000015',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000005',
+        part_number: 1,
+        tq1_sequence: 1,
+        part_label: 'TQ1-1 Routine',
+        part_type: 'scheduled',
+        dose: '1 tablet',
+        frequency: 'daily',
+        scheduled_times: ['09:00'],
+        part_instructions: 'Once daily in the morning.',
+        prn_indication: null,
+        start_date: isoDayOffset(-20),
+        end_date: null,
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+    ],
     last_administered_at: null,
     last_status: null,
   },
@@ -770,6 +1171,16 @@ export async function linkAndAcceptInboundOrder(
           : o
       );
       const orderId = crypto.randomUUID();
+      const createdParts = makeFallbackParts(orderId, payload.parts, {
+        dose: payload.dosage || inbound.dosage,
+        frequency: payload.frequency || inbound.frequency,
+        partType:
+          payload.sliding_scale && payload.sliding_scale.length > 0 ? 'sliding_scale' : 'scheduled',
+        schedules: payload.schedules ?? inbound.structured_schedules ?? [],
+        instructions: payload.instructions ?? inbound.raw_sig,
+        startDate: payload.start_date ?? nowIso.slice(0, 10),
+        endDate: payload.end_date ?? null,
+      });
       const created: MedicationOrderRead = {
         id: orderId,
         org_id: FALLBACK_ORG_ID,
@@ -794,6 +1205,8 @@ export async function linkAndAcceptInboundOrder(
         start_date: payload.start_date ?? nowIso.slice(0, 10),
         end_date: payload.end_date ?? null,
         status: 'active',
+        rx_number: payload.rx_number ?? inbound.rx_number ?? null,
+        parts: createdParts,
         signed_off_by: null,
         signed_off_at: null,
         created_by: payload.linked_by,
@@ -805,6 +1218,7 @@ export async function linkAndAcceptInboundOrder(
           order_id: created.id,
           resident_id: created.resident_id,
           resident_mrn: FALLBACK_RESIDENT_MRNS[created.resident_id] ?? 'SYNTH-0001',
+          rx_number: created.rx_number,
           medication_name: created.medication_name,
           ndc: created.ndc,
           order_source: created.order_source,
@@ -819,6 +1233,9 @@ export async function linkAndAcceptInboundOrder(
           is_controlled: created.is_controlled,
           dea_schedule: created.dea_schedule,
           status: created.status,
+          start_date: created.start_date,
+          end_date: created.end_date,
+          parts: createdParts,
           last_administered_at: null,
           last_status: null,
         },
@@ -849,6 +1266,15 @@ export async function createEmarOrder(
     if (isOfflineFallback(err, ctx)) {
       const nowIso = new Date().toISOString();
       const orderId = crypto.randomUUID();
+      const createdParts = makeFallbackParts(orderId, payload.parts, {
+        dose: payload.dosage,
+        frequency: payload.frequency,
+        partType: payload.order_type,
+        schedules: payload.schedules ?? [],
+        instructions: payload.instructions ?? `${payload.dosage} ${payload.route} ${payload.frequency}`,
+        startDate: payload.start_date ?? nowIso.slice(0, 10),
+        endDate: payload.end_date ?? null,
+      });
       const created: MedicationOrderRead = {
         id: orderId,
         org_id: FALLBACK_ORG_ID,
@@ -873,6 +1299,8 @@ export async function createEmarOrder(
         start_date: payload.start_date ?? nowIso.slice(0, 10),
         end_date: payload.end_date ?? null,
         status: 'active',
+        rx_number: payload.rx_number ?? null,
+        parts: createdParts,
         signed_off_by: null,
         signed_off_at: null,
         created_by: 'a1111111-2222-3333-4444-555555555555',
@@ -884,6 +1312,7 @@ export async function createEmarOrder(
           order_id: created.id,
           resident_id: created.resident_id,
           resident_mrn: FALLBACK_RESIDENT_MRNS[created.resident_id] ?? 'SYNTH-0001',
+          rx_number: created.rx_number,
           medication_name: created.medication_name,
           ndc: created.ndc,
           order_source: created.order_source,
@@ -898,6 +1327,9 @@ export async function createEmarOrder(
           is_controlled: created.is_controlled,
           dea_schedule: created.dea_schedule,
           status: created.status,
+          start_date: created.start_date,
+          end_date: created.end_date,
+          parts: createdParts,
           last_administered_at: null,
           last_status: null,
         },
@@ -945,6 +1377,10 @@ export async function recordEmarAdministration(
           'Witness name is required for controlled substance administration.'
         );
       }
+      const matchedPart = payload.order_part_id
+        ? order.parts.find((p) => p.id === payload.order_part_id)
+        : null;
+      const isPrnPart = (matchedPart?.part_type ?? order.order_type) === 'prn';
       const nowIso = new Date().toISOString();
       const rec: MedAdministrationRead = {
         id: crypto.randomUUID(),
@@ -952,20 +1388,20 @@ export async function recordEmarAdministration(
         facility_id: FALLBACK_FACILITY_ID,
         resident_id: order.resident_id,
         order_id: order.order_id,
+        order_part_id: payload.order_part_id ?? null,
         scheduled_time: payload.scheduled_time ?? null,
         administered_at: nowIso,
         client_recorded_at: payload.client_recorded_at ?? null,
         offline_recorded: Boolean(payload.offline_recorded),
         idempotency_key: payload.idempotency_key ?? crypto.randomUUID(),
         status: effectiveStatus,
-        dose_given: payload.dose_given ?? order.dosage,
+        dose_given: payload.dose_given ?? matchedPart?.dose ?? order.dosage,
         vitals_snapshot: payload.vitals_snapshot ?? null,
         hold_override_reason: payload.hold_override_reason ?? null,
         witness_user_id: payload.witness_user_id ?? null,
         witness_name: payload.witness_name ?? null,
         prn_reason: payload.prn_reason ?? null,
-        prn_followup_due_at:
-          order.order_type === 'prn' && effectiveStatus === 'given' ? nowIso : null,
+        prn_followup_due_at: isPrnPart && effectiveStatus === 'given' ? nowIso : null,
         prn_followup_note: payload.prn_followup_note ?? null,
         prn_followup_at: null,
         notes: payload.notes ?? null,
@@ -976,7 +1412,16 @@ export async function recordEmarAdministration(
       FALLBACK_ADMINS.unshift(rec);
       FALLBACK_BOARD_ORDERS = FALLBACK_BOARD_ORDERS.map((o) =>
         o.order_id === order.order_id
-          ? { ...o, last_administered_at: nowIso, last_status: effectiveStatus }
+          ? {
+              ...o,
+              last_administered_at: nowIso,
+              last_status: effectiveStatus,
+              parts: o.parts.map((p) =>
+                payload.order_part_id && p.id === payload.order_part_id
+                  ? { ...p, last_administration: rec }
+                  : p
+              ),
+            }
           : o
       );
       return { data: rec, source: 'fallback' };
