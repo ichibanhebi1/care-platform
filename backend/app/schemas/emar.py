@@ -145,6 +145,10 @@ class InboundPharmacyOrderRead(BaseModel):
     external_patient_id: str
     patient_name_raw: str
     resident_id: Optional[UUID] = None
+    matched_resident_name: Optional[str] = None
+    matched_resident_preferred_name: Optional[str] = None
+    matched_resident_mrn: Optional[str] = None
+    matched_room_label: Optional[str] = None
     medication_name: str
     ndc: Optional[str] = None
     strength: str
@@ -205,6 +209,10 @@ class LinkAndAcceptOrder(BaseModel):
     end_date: Optional[date] = None
     parts: Optional[list["MedicationOrderPartCreate"]] = None
     rx_number: Optional[str] = None
+
+
+class RejectInboundOrder(BaseModel):
+    reason: Optional[str] = None
 
 
 class CreateMedicationOrder(BaseModel):

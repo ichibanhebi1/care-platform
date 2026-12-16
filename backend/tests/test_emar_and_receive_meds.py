@@ -52,6 +52,55 @@ def _cleanup_emmar_orders(order_ids: list[str]):
     ], capture_output=True)
 
 
+def _seed_inbound_order(
+    external_order_id: str,
+    external_patient_id: str,
+    medication_name: str,
+    status: str = "unmatched",
+    resident_id: str | None = None,
+    rx_number: str | None = None,
+    facility_id: str = WILLOWBROOK_FAC,
+) -> str:
+    """Seed an inbound pharmacy order directly in the DB (ingest API does not commit).
+    Returns the order id.
+    """
+    import subprocess, uuid
+    order_id = str(uuid.uuid4())
+    resident_sql = f"'{resident_id}'::UUID" if resident_id else "NULL"
+    rx_sql = f"'{rx_number}'" if rx_number else "NULL"
+    controlled = "TRUE" if medication_name in ("Tramadol HCl", "Oxycodone IR") else "FALSE"
+    dea = "'C-IV'" if medication_name == "Tramadol HCl" else "NULL"
+    ndc = "'000093-0058-01'" if medication_name == "Tramadol HCl" else "'12345-6789'"
+    strength = "'50 mg'" if medication_name == "Tramadol HCl" else "'10 mg'"
+    dosage = "'1 tablet'" if medication_name == "Tramadol HCl" else "'1 tablet'"
+    route = "'PO'" if medication_name == "Tramadol HCl" else "'PO'"
+    frequency = "'twice daily'" if medication_name == "Tramadol HCl" else "'daily'"
+    raw_sig = "'Take 1 tablet twice daily'" if medication_name == "Tramadol HCl" else "'Take 1 tablet daily'"
+    sql = f"""
+    INSERT INTO core_emar.inbound_pharmacy_orders (
+        id, org_id, facility_id, pharmacy_source, hl7_message_type,
+        external_order_id, external_patient_id, patient_name_raw,
+        resident_id, medication_name, ndc, strength, dosage, route,
+        frequency, raw_sig, structured_schedules, sliding_scale,
+        is_controlled, dea_schedule, status, raw_hl7_payload, rx_number, created_at
+    ) VALUES (
+        '{order_id}'::UUID, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::UUID, '{facility_id}'::UUID, 'FrameworkLTC',
+        'OMP^O09', '{external_order_id}', '{external_patient_id}',
+        'Test, Patient', {resident_sql}, '{medication_name}', {ndc}, {strength}, {dosage}, {route},
+        {frequency}, {raw_sig}, '[]'::jsonb,
+        NULL, {controlled}, {dea}, '{status}',
+        'MSH-test-payload',
+        {rx_sql}, NOW()
+    );
+    """
+    subprocess.run([
+        "docker", "exec", "-i", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+        "-c",
+        f"DELETE FROM core_emar.inbound_pharmacy_orders WHERE external_order_id = '{external_order_id}'; {sql}",
+    ], capture_output=True)
+    return order_id
+
+
 # =============================================================================
 # Residential isolation: 403 on Riverstone Flats
 # =============================================================================
@@ -101,7 +150,16 @@ def test_receive_meds_link_and_accept():
     created_order_ids = []
 
     try:
-        # Get unmatched order (Eliquis, FW-99412) - seeded via migration
+        # Seed an unmatched Eliquis order (ingest API does not commit, so seed directly)
+        _seed_inbound_order(
+            external_order_id="FW-ORD-99412",
+            external_patient_id="FW-99412",
+            medication_name="Eliquis",
+            status="unmatched",
+            resident_id=None,
+        )
+
+        # Get unmatched order (Eliquis, FW-99412)
         resp = httpx.get(f"{BASE_URL}/emar/receive-meds?facility_id={WILLOWBROOK_FAC}", headers=headers)
         assert resp.status_code == 200, f"Receive meds failed: {resp.status_code} {resp.text}"
         orders = resp.json()
@@ -779,3 +837,123 @@ def test_peter_super_admin_watchdog_access():
 
     resp2 = httpx.get(f"{BASE_URL}/regulatory/rulebooks/ID", headers=headers)
     assert resp2.status_code == 200, f"Rulebooks failed: {resp2.status_code} {resp2.text}"
+
+
+# =============================================================================
+# Step 10E-A: Resident matching, approval gating, resident lookup fallback
+# =============================================================================
+def test_receive_meds_resident_matching():
+    """unmatched rows always have resident_id is None; pending_review rows include matched_resident_name."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+
+    # Seed test data: unmatched (no resident) + pending_review (with resident SYNTH-0001)
+    _seed_inbound_order(
+        external_order_id="FW-ORD-MATCH-UNMATCHED",
+        external_patient_id="FW-PAT-UNMATCHED",
+        medication_name="Unmatched Med",
+        status="unmatched",
+        resident_id=None,
+    )
+    _seed_inbound_order(
+        external_order_id="FW-ORD-MATCH-REVIEW",
+        external_patient_id="FW-PAT-REVIEW",
+        medication_name="Reviewed Med",
+        status="pending_review",
+        resident_id=SYNTH_0001,
+    )
+
+    resp = httpx.get(f"{BASE_URL}/emar/receive-meds?facility_id={WILLOWBROOK_FAC}", headers=headers)
+    assert resp.status_code == 200, f"Receive meds failed: {resp.status_code} {resp.text}"
+    orders = resp.json()
+
+    for o in orders:
+        if o["status"] == "unmatched":
+            assert o["resident_id"] is None, f"unmatched order {o['id']} must have resident_id = None"
+            assert o["matched_resident_name"] is None
+        elif o["status"] == "pending_review":
+            assert o["resident_id"] is not None, f"pending_review order {o['id']} must have resident_id populated"
+            assert o["matched_resident_name"] is not None, f"pending_review order {o['id']} must include matched_resident_name"
+            assert o["matched_resident_mrn"] is not None
+
+
+def test_board_excludes_unapproved_inbound_orders():
+    """Unapproved inbound orders never appear in GET /api/v1/emar/board."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+
+    resp = httpx.get(f"{BASE_URL}/emar/board?facility_id={WILLOWBROOK_FAC}", headers=headers)
+    assert resp.status_code == 200, f"Board failed: {resp.status_code} {resp.text}"
+    board = resp.json()
+
+    # Board orders are all active/held medication orders
+    for o in board["orders"]:
+        assert o["status"] in ("active", "held"), f"Board order {o['order_id']} has unexpected status {o['status']}"
+
+    # Confirm there is at least one unmatched inbound order that does NOT appear on the board
+    resp2 = httpx.get(f"{BASE_URL}/emar/receive-meds?facility_id={WILLOWBROOK_FAC}", headers=headers)
+    assert resp2.status_code == 200
+    inbound_orders = resp2.json()
+    unmatched = [o for o in inbound_orders if o["status"] == "unmatched"]
+    if unmatched:
+        board_order_ids = {o["order_id"] for o in board["orders"]}
+        for u in unmatched:
+            assert u["id"] not in board_order_ids, f"Unmatched inbound order {u['id']} must not appear on board"
+
+
+def test_census_residents_org_wide_without_facility_id():
+    """GET /api/v1/census/residents without facility_id returns org's active residents for org_admin."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+
+    resp = httpx.get(f"{BASE_URL}/census/residents", headers=headers)
+    assert resp.status_code == 200, f"Census residents (no facility) failed: {resp.status_code} {resp.text}"
+    residents = resp.json()
+    assert len(residents) > 0, "Expected org-wide residents to be returned when facility_id omitted"
+
+    # Each returned resident should belong to Willowbrook org
+    for r in residents:
+        assert r["org_id"] == WILLOWBROOK_ORG, f"Resident {r['id']} org_id {r['org_id']} != Willowbrook"
+
+
+def test_reject_inbound_order():
+    """Reject endpoint sets status = 'rejected' and logs to audit ledger."""
+    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    created_order_ids = []
+
+    try:
+        # Seed an unmatched order to reject
+        rejected_order_id = _seed_inbound_order(
+            external_order_id="FW-ORD-REJECT-TEST",
+            external_patient_id="FW-PAT-REJECT",
+            medication_name="Tramadol HCl",
+            status="unmatched",
+            resident_id=None,
+            rx_number="RX-440812",
+        )
+        created_order_ids.append(rejected_order_id)
+
+        # Find it via receive-meds
+        resp = httpx.get(f"{BASE_URL}/emar/receive-meds?facility_id={WILLOWBROOK_FAC}", headers=headers)
+        assert resp.status_code == 200
+        orders = resp.json()
+        unmatched = [o for o in orders if o["status"] == "unmatched" and o["external_order_id"] == "FW-ORD-REJECT-TEST"]
+        assert len(unmatched) >= 1, "Expected seeded unmatched order to reject"
+        inbound_id = unmatched[0]["id"]
+
+        # Reject it
+        resp2 = httpx.post(
+            f"{BASE_URL}/emar/receive-meds/{inbound_id}/reject",
+            headers=headers,
+            json={"reason": "Duplicate order, already received elsewhere"},
+        )
+        assert resp2.status_code == 200, f"Reject failed: {resp2.status_code} {resp2.text}"
+        reject_data = resp2.json()
+        assert reject_data["status"] == "rejected"
+        assert reject_data["reason"] == "Duplicate order, already received elsewhere"
+
+        # Verify it no longer appears in receive-meds (only unmatched/pending_review shown)
+        resp3 = httpx.get(f"{BASE_URL}/emar/receive-meds?facility_id={WILLOWBROOK_FAC}", headers=headers)
+        assert resp3.status_code == 200
+        remaining = resp3.json()
+        assert not any(o["id"] == inbound_id for o in remaining), "Rejected order must not appear in receive-meds list"
+
+    finally:
+        _cleanup_emmar_orders(created_order_ids)

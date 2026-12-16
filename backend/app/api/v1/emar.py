@@ -19,7 +19,8 @@ from backend.app.core.rbac import (
 from backend.app.core.security import verify_password
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import User, UserFacilityRole, Facility
-from backend.app.models.mod_org_census import Resident as CensusResident
+from backend.app.models.mod_org_census import Resident as ModOrgResident
+from backend.app.models.census import CensusResident
 from backend.app.models.clinical_emar import (
     Medication,
     MedicationOrder,
@@ -58,6 +59,8 @@ from backend.app.schemas.emar import (
     MarBoardRead,
     # Step 10D-A schemas
     MedicationOrderPartRead,
+    # Step 10E-A schemas
+    RejectInboundOrder,
 )
 from backend.app.schemas.regulatory import ControlledOverrideCreate, ControlledOverrideRead
 
@@ -662,24 +665,41 @@ async def emar_board(
     """
     Shift MAR board summary and active medication orders with latest administration status.
     Rejects with 403 if facility is not clinical (clinical_enabled = FALSE).
-    If facility_id is omitted, defaults to the user's active clinical facility.
+    Only returns medication_orders with status IN ('active', 'held') — never unapproved
+    inbound_pharmacy_orders.
+    If facility_id is omitted or not a clinical facility in the user's org, falls back
+    cleanly to the user's active organization's clinical facilities.
     """
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
     org_id = UUID(org_id_raw)
 
-    # Determine target facility
+    # Determine target facility with fallback to org's clinical facilities
     target_facility_id = facility_id or UUID(facility_id_raw)
 
-    # Verify facility is clinical
+    # Verify facility is clinical; if not, fall back to org's clinical facilities
     fac_result = await db.execute(
         select(Facility.clinical_enabled).where(Facility.id == target_facility_id)
     )
     clinical_enabled = fac_result.scalar_one_or_none()
     if not clinical_enabled:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="eMAR endpoints are not available for non-clinical properties",
+        # Fall back to the org's clinical facilities
+        fallback_result = await db.execute(
+            select(Facility.id)
+            .where(
+                Facility.org_id == org_id,
+                Facility.clinical_enabled == True,  # noqa: E712
+                Facility.is_active == True,  # noqa: E712
+            )
+            .order_by(Facility.created_at.asc())
+            .limit(1)
         )
+        fallback_facility_id = fallback_result.scalar_one_or_none()
+        if not fallback_facility_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No clinical facilities found in your organization",
+            )
+        target_facility_id = fallback_facility_id
 
     async with apply_audit_context(
         db,
@@ -694,16 +714,16 @@ async def emar_board(
         order_result = await db.execute(
             select(func.count(EmarMedicationOrder.id)).where(
                 EmarMedicationOrder.facility_id == target_facility_id,
-                EmarMedicationOrder.status == "active",
+                EmarMedicationOrder.status.in_(["active", "held"]),
             )
         )
         total_active = order_result.scalar_one() or 0
 
-        # Count controlled substances
+        # Count controlled substances (active/held)
         controlled_result = await db.execute(
             select(func.count(EmarMedicationOrder.id)).where(
                 EmarMedicationOrder.facility_id == target_facility_id,
-                EmarMedicationOrder.status == "active",
+                EmarMedicationOrder.status.in_(["active", "held"]),
                 EmarMedicationOrder.is_controlled == True,  # noqa: E712
             )
         )
@@ -718,11 +738,11 @@ async def emar_board(
         )
         pending_count = pending_result.scalar_one() or 0
 
-        # Get active orders with latest administration and parts
+        # Get active/held orders with latest administration and parts
         orders_result = await db.execute(
             select(EmarMedicationOrder).where(
                 EmarMedicationOrder.facility_id == target_facility_id,
-                EmarMedicationOrder.status == "active",
+                EmarMedicationOrder.status.in_(["active", "held"]),
             ).order_by(EmarMedicationOrder.created_at.asc())
         )
         orders = orders_result.scalars().all()
@@ -810,26 +830,44 @@ async def emar_board(
 
 @router.get("/receive-meds", response_model=list[InboundPharmacyOrderRead], status_code=status.HTTP_200_OK)
 async def receive_meds(
-    facility_id: UUID,
+    facility_id: Optional[UUID] = None,
     db: AsyncSession = Depends(get_db),
     ctx: dict = require_any_role(EMAR_BOARD_ROLES),
 ):
     """
     List unmatched and pending_review inbound pharmacy orders for the facility.
+    Joins core_census.residents so every pending_review row returns matched resident
+    fields. Enforces that any inbound order with resident_id IS NULL always has
+    status = 'unmatched' (never 'pending_review').
     """
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
-    facility_id = UUID(facility_id_raw)
+    org_id = UUID(org_id_raw)
 
-    # Verify facility is clinical
+    # Determine target facility with fallback to org's clinical facilities
+    target_facility_id = facility_id or UUID(facility_id_raw)
+
     fac_result = await db.execute(
-        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+        select(Facility.clinical_enabled).where(Facility.id == target_facility_id)
     )
     clinical_enabled = fac_result.scalar_one_or_none()
     if not clinical_enabled:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="eMAR endpoints are not available for non-clinical properties",
+        fallback_result = await db.execute(
+            select(Facility.id)
+            .where(
+                Facility.org_id == org_id,
+                Facility.clinical_enabled == True,  # noqa: E712
+                Facility.is_active == True,  # noqa: E712
+            )
+            .order_by(Facility.created_at.asc())
+            .limit(1)
         )
+        fallback_facility_id = fallback_result.scalar_one_or_none()
+        if not fallback_facility_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No clinical facilities found in your organization",
+            )
+        target_facility_id = fallback_facility_id
 
     async with apply_audit_context(
         db,
@@ -837,16 +875,39 @@ async def receive_meds(
         actor_role=ctx.get("role"),
         session_id=ctx.get("session_id"),
         org_id=org_id_raw,
-        facility_id=str(facility_id),
+        facility_id=str(target_facility_id),
         source_channel=ctx.get("source_channel", "api"),
     ):
-        result = await db.execute(
-            select(InboundPharmacyOrder).where(
-                InboundPharmacyOrder.facility_id == facility_id,
-                InboundPharmacyOrder.status.in_(["unmatched", "pending_review"]),
-            ).order_by(InboundPharmacyOrder.created_at.asc())
+        # Data integrity: any inbound order with resident_id IS NULL must never be
+        # 'pending_review' — reset only those back to 'unmatched'. Leave 'accepted'
+        # and 'rejected' orders untouched.
+        await db.execute(
+            text(
+                """
+                UPDATE core_emar.inbound_pharmacy_orders
+                SET status = 'unmatched'
+                WHERE resident_id IS NULL
+                  AND facility_id = :facility_id
+                  AND status = 'pending_review'
+                """
+            ),
+            {"facility_id": target_facility_id},
         )
-        orders = result.scalars().all()
+
+        # Join residents so pending_review rows return matched resident fields
+        result = await db.execute(
+            select(InboundPharmacyOrder, CensusResident)
+            .outerjoin(
+                CensusResident,
+                CensusResident.id == InboundPharmacyOrder.resident_id,
+            )
+            .where(
+                InboundPharmacyOrder.facility_id == target_facility_id,
+                InboundPharmacyOrder.status.in_(["unmatched", "pending_review"]),
+            )
+            .order_by(InboundPharmacyOrder.created_at.asc())
+        )
+        rows = result.all()
 
         return [
             InboundPharmacyOrderRead(
@@ -859,6 +920,10 @@ async def receive_meds(
                 external_patient_id=o.external_patient_id,
                 patient_name_raw=o.patient_name_raw,
                 resident_id=o.resident_id,
+                matched_resident_name=(f"{r.first_name} {r.last_name}" if r else None),
+                matched_resident_preferred_name=(r.preferred_name if r else None),
+                matched_resident_mrn=(r.mrn if r else None),
+                matched_room_label=None,
                 medication_name=o.medication_name,
                 ndc=o.ndc,
                 strength=o.strength,
@@ -877,7 +942,7 @@ async def receive_meds(
                 reviewed_at=o.reviewed_at,
                 created_at=o.created_at,
             )
-            for o in orders
+            for o, r in rows
         ]
 
 
@@ -1244,6 +1309,105 @@ async def link_and_accept_order(
             created_at=promoted_order.created_at,
             updated_at=promoted_order.updated_at,
         )
+
+
+@router.post(
+    "/receive-meds/{inbound_id}/reject", status_code=status.HTTP_200_OK
+)
+async def reject_inbound_order(
+    inbound_id: UUID,
+    reject_data: RejectInboundOrder,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_BOARD_ROLES),
+):
+    """
+    Reject a duplicate or cancelled inbound pharmacy order, setting
+    status = 'rejected' and logging to core_audit.ledger.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    org_id = UUID(org_id_raw)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify facility is clinical
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one_or_none()
+    if not clinical_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        # Fetch the inbound order
+        result = await db.execute(
+            select(InboundPharmacyOrder).where(
+                InboundPharmacyOrder.id == inbound_id,
+                InboundPharmacyOrder.facility_id == facility_id,
+            )
+        )
+        inbound = result.scalar_one_or_none()
+        if not inbound:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Inbound pharmacy order not found",
+            )
+
+        # Only unmatched / pending_review can be rejected
+        if inbound.status not in ("unmatched", "pending_review"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot reject order with status '{inbound.status}'",
+            )
+
+        previous_status = inbound.status
+        inbound.status = "rejected"
+        inbound.reviewed_by = UUID(user_id_raw)
+        inbound.reviewed_at = datetime.now(timezone.utc)
+
+        # Audit ledger entry
+        ledger_entry = LedgerEntry(
+            event_id=uuid4(),
+            event_type="emar_inbound_order_rejected",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role", ""),
+            session_id=UUID(ctx.get("session_id", "00000000-0000-0000-0000-000000000000")),
+            org_id=org_id,
+            facility_id=facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_emar.inbound_pharmacy_orders",
+            record_id=inbound_id,
+            operation="UPDATE",
+            new_values={
+                "action": "reject_inbound_order",
+                "inbound_order_id": str(inbound_id),
+                "external_order_id": inbound.external_order_id,
+                "external_patient_id": inbound.external_patient_id,
+                "reason": reject_data.reason,
+                "previous_status": previous_status,
+            },
+        )
+        db.add(ledger_entry)
+
+        await db.commit()
+        await db.refresh(inbound)
+
+        return {
+            "id": str(inbound.id),
+            "status": inbound.status,
+            "reason": reject_data.reason,
+            "rejected_by": str(UUID(user_id_raw)),
+            "rejected_at": inbound.reviewed_at.isoformat() if inbound.reviewed_at else None,
+        }
 
 
 @router.post("/orders", response_model=MedicationOrderRead, status_code=status.HTTP_201_CREATED)

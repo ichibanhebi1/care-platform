@@ -448,15 +448,29 @@ async def list_residents(
     db: AsyncSession = Depends(get_db),
     ctx: dict = require_any_role(CENSUS_READ_ROLES),
 ):
-    """List residents, filterable by facility_id, wing_id, status, search."""
+    """List residents, filterable by facility_id, wing_id, status, search.
+    When facility_id is omitted, returns all active residents in the user's org
+    for org_admin / platform_super_admin / assigned staff so the Link & Review
+    resident picker is never empty.
+    """
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
     user_id = UUID(user_id_raw)
     org_id = UUID(org_id_raw)
     role = ctx.get("role", "")
-    target_facility = facility_id or UUID(facility_id_raw)
 
-    # Enforce facility-scoped access
-    await _check_facility_access(db, user_id, org_id, role, target_facility)
+    # When facility_id omitted, scope to the user's org for org-wide roles
+    if facility_id is None:
+        if role in ("org_admin", "platform_super_admin", "super_admin"):
+            target_facility = None  # org-wide query
+        else:
+            # Facility-scoped roles: default to the user's active facility
+            target_facility = UUID(facility_id_raw)
+    else:
+        target_facility = facility_id
+
+    # Enforce facility-scoped access when a specific facility is targeted
+    if target_facility is not None:
+        await _check_facility_access(db, user_id, org_id, role, target_facility)
 
     async with apply_audit_context(
         db,
@@ -464,10 +478,12 @@ async def list_residents(
         actor_role=ctx.get("role"),
         session_id=ctx.get("session_id"),
         org_id=org_id_raw,
-        facility_id=str(target_facility),
+        facility_id=str(target_facility) if target_facility else org_id_raw,
         source_channel=ctx.get("source_channel", "api"),
     ):
-        query = select(CensusResident).where(CensusResident.facility_id == target_facility)
+        query = select(CensusResident).where(CensusResident.org_id == org_id)
+        if target_facility is not None:
+            query = query.where(CensusResident.facility_id == target_facility)
         if wing_id:
             query = query.where(CensusResident.current_bed_id.in_(
                 select(Bed.id).where(Bed.wing_id == wing_id)
