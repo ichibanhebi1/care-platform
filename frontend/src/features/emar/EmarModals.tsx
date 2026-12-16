@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   Layers,
   Link2,
   Pill,
@@ -12,6 +13,7 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
@@ -74,7 +76,10 @@ function formatShortDate(iso?: string | null): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function derivePartStatus(startDate?: string | null, endDate?: string | null): 'active' | 'upcoming' | 'completed' {
+function derivePartStatus(
+  startDate?: string | null,
+  endDate?: string | null
+): 'active' | 'upcoming' | 'completed' {
   const today = todayIsoDate();
   if (startDate && startDate > today) return 'upcoming';
   if (endDate && endDate < today) return 'completed';
@@ -82,7 +87,58 @@ function derivePartStatus(startDate?: string | null, endDate?: string | null): '
 }
 
 // ============================================================================
-// Multi-Part (TQ1) Draft Helpers & Reusable Builder
+// Plain Clinical Part Label Helpers (Zero Raw HL7 TQ1 Jargon on Nurse Cards)
+// ============================================================================
+
+export function formatClinicalPartBadge(
+  partType: string,
+  seq: number,
+  totalParts: number,
+  labels: {
+    schedulePrefix: string;
+    stepOfTemplate: string;
+    routineShort: string;
+    prnShort: string;
+    slidingScaleShort: string;
+  }
+): string {
+  if (partType === 'titration') {
+    return labels.stepOfTemplate
+      .replace('{n}', String(seq))
+      .replace('{total}', String(Math.max(seq, totalParts)));
+  }
+  const typeWord =
+    partType === 'prn'
+      ? labels.prnShort
+      : partType === 'sliding_scale'
+        ? labels.slidingScaleShort
+        : labels.routineShort;
+  return `${labels.schedulePrefix} ${seq} · ${typeWord}`;
+}
+
+export function cleanPartSublabel(rawLabel?: string | null): string | null {
+  if (!rawLabel) return null;
+  const stripped = rawLabel
+    .replace(/^TQ1-\d+\s*[·:-]?\s*/i, '')
+    .replace(/^Step\s+\d+\s*[·:-]?\s*/i, '')
+    .replace(/^Schedule\s+\d+\s*[·:-]?\s*/i, '')
+    .trim();
+  if (!stripped) return null;
+  const generic = stripped.toLowerCase();
+  if (
+    generic === 'routine' ||
+    generic === 'prn' ||
+    generic === 'scheduled' ||
+    generic === 'sliding scale' ||
+    generic === 'titration'
+  ) {
+    return null;
+  }
+  return stripped;
+}
+
+// ============================================================================
+// Multi-Part Schedule & Titration Draft Helpers + Reusable Builder
 // ============================================================================
 
 export interface OrderPartDraft {
@@ -102,7 +158,7 @@ function createEmptyPartDraft(index: number, defaults?: Partial<OrderPartDraft>)
   const partNum = index + 1;
   return {
     localKey: `part-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    part_label: defaults?.part_label ?? `TQ1-${partNum} Routine`,
+    part_label: defaults?.part_label ?? `Schedule ${partNum} · Routine`,
     part_type: defaults?.part_type ?? 'scheduled',
     dose: defaults?.dose ?? '',
     frequency: defaults?.frequency ?? 'daily',
@@ -126,14 +182,15 @@ function mapLyricPartsToDrafts(parts: ParsedOrderPart[], fallbackDose: string): 
   return parts.map((p, idx) => {
     const pType = normalizePartType(p.part_type);
     const times = p.scheduled_times ?? p.schedules ?? [];
+    const cleaned = cleanPartSublabel(p.part_label);
+    const defaultLabel =
+      pType === 'prn'
+        ? `Schedule ${idx + 1} · PRN`
+        : pType === 'titration'
+          ? `Step ${idx + 1} of ${parts.length}${cleaned ? ` · ${cleaned}` : ''}`
+          : `Schedule ${idx + 1} · Routine`;
     return createEmptyPartDraft(idx, {
-      part_label:
-        p.part_label?.trim() ||
-        (pType === 'prn'
-          ? `TQ1-${idx + 1} PRN`
-          : pType === 'titration'
-            ? `Step ${idx + 1} · Titration`
-            : `TQ1-${idx + 1} Routine`),
+      part_label: defaultLabel,
       part_type: pType,
       dose: (p.dose ?? p.dosage ?? p.strength ?? fallbackDose).trim() || '1 tablet',
       frequency: (p.frequency ?? (pType === 'prn' ? 'q6h prn' : 'daily')).trim(),
@@ -146,7 +203,11 @@ function mapLyricPartsToDrafts(parts: ParsedOrderPart[], fallbackDose: string): 
   });
 }
 
-function draftsToApiParts(drafts: OrderPartDraft[], fallbackDose: string, fallbackInstructions: string): MedicationOrderPartCreate[] {
+function draftsToApiParts(
+  drafts: OrderPartDraft[],
+  fallbackDose: string,
+  fallbackInstructions: string
+): MedicationOrderPartCreate[] {
   return drafts.map((d, idx) => {
     const seq = idx + 1;
     const startDate = d.start_date.trim() || null;
@@ -156,7 +217,7 @@ function draftsToApiParts(drafts: OrderPartDraft[], fallbackDose: string, fallba
     return {
       part_number: seq,
       tq1_sequence: seq,
-      part_label: d.part_label.trim() || `TQ1-${seq}`,
+      part_label: d.part_label.trim() || `Schedule ${seq}`,
       part_type: d.part_type,
       dose,
       frequency: freq,
@@ -223,164 +284,171 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
       </div>
 
       <div className="space-y-3">
-        {parts.map((part, idx) => (
-          <div
-            key={part.localKey}
-            className="rounded-xl border border-white/10 bg-[#0B0F17]/80 p-3.5 space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="rounded-md border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-200">
-                  TQ1-{idx + 1}
+        {parts.map((part, idx) => {
+          const clinicalBadge = formatClinicalPartBadge(part.part_type, idx + 1, parts.length, {
+            schedulePrefix: eh.schedulePrefix,
+            stepOfTemplate: eh.stepOfTemplate,
+            routineShort: eh.partTypeRoutineShort,
+            prnShort: eh.typePrn,
+            slidingScaleShort: eh.typeSlidingScale,
+          });
+          return (
+            <div
+              key={part.localKey}
+              className="rounded-xl border border-white/10 bg-[#0B0F17]/80 p-3.5 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-md border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-200">
+                  {clinicalBadge}
                 </span>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  {eh.partLabelHeading} #{idx + 1}
-                </span>
-              </div>
-              {parts.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => removePart(part.localKey)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:border-rose-500/40 hover:text-rose-300 cursor-pointer"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  {eh.removePartBtn}
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <div>
-                <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
-                  {eh.fieldPartLabel}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={part.part_label}
-                  onChange={(e) => updatePart(part.localKey, { part_label: e.target.value })}
-                  placeholder={`TQ1-${idx + 1} Routine`}
-                  className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
-                  {eh.fieldPartType}
-                </label>
-                <select
-                  value={part.part_type}
-                  onChange={(e) => {
-                    const nextType = e.target.value as EmarPartType;
-                    updatePart(part.localKey, {
-                      part_type: nextType,
-                      scheduled_times_text: nextType === 'prn' ? '' : part.scheduled_times_text || '08:00',
-                    });
-                  }}
-                  className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
-                >
-                  <option value="scheduled">{eh.partTypeRoutine}</option>
-                  <option value="prn">{eh.typePrn}</option>
-                  <option value="titration">{eh.partTypeTitration}</option>
-                  <option value="sliding_scale">{eh.typeSlidingScale}</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
-                  {eh.fieldPartDose}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={part.dose}
-                  onChange={(e) => updatePart(part.localKey, { dose: e.target.value })}
-                  placeholder="30 mg (3 tablets)"
-                  className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-              <div>
-                <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
-                  {eh.fieldFrequency}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={part.frequency}
-                  onChange={(e) => updatePart(part.localKey, { frequency: e.target.value })}
-                  placeholder={part.part_type === 'prn' ? 'q6h prn' : 'twice daily'}
-                  className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
-                  {part.part_type === 'prn' ? eh.fieldPrnIndication : eh.fieldPartTimes}
-                </label>
-                {part.part_type === 'prn' ? (
-                  <input
-                    type="text"
-                    value={part.prn_indication}
-                    onChange={(e) => updatePart(part.localKey, { prn_indication: e.target.value })}
-                    placeholder={eh.prnIndicationPlaceholder}
-                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
-                  />
-                ) : (
-                  <input
-                    type="text"
-                    value={part.scheduled_times_text}
-                    onChange={(e) =>
-                      updatePart(part.localKey, { scheduled_times_text: e.target.value })
-                    }
-                    placeholder="08:00, 20:00"
-                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
-                  />
+                {parts.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => removePart(part.localKey)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:border-rose-500/40 hover:text-rose-300 cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {eh.removePartBtn}
+                  </button>
                 )}
               </div>
 
-              <div>
-                <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
-                  {eh.fieldPartStartDate}
-                </label>
-                <input
-                  type="date"
-                  value={part.start_date}
-                  onChange={(e) => updatePart(part.localKey, { start_date: e.target.value })}
-                  className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
-                />
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                    {eh.fieldPartLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={part.part_label}
+                    onChange={(e) => updatePart(part.localKey, { part_label: e.target.value })}
+                    placeholder={clinicalBadge}
+                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                    {eh.fieldPartType}
+                  </label>
+                  <select
+                    value={part.part_type}
+                    onChange={(e) => {
+                      const nextType = e.target.value as EmarPartType;
+                      updatePart(part.localKey, {
+                        part_type: nextType,
+                        scheduled_times_text:
+                          nextType === 'prn' ? '' : part.scheduled_times_text || '08:00',
+                      });
+                    }}
+                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  >
+                    <option value="scheduled">{eh.partTypeRoutine}</option>
+                    <option value="prn">{eh.typePrn}</option>
+                    <option value="titration">{eh.partTypeTitration}</option>
+                    <option value="sliding_scale">{eh.typeSlidingScale}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                    {eh.fieldPartDose}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={part.dose}
+                    onChange={(e) => updatePart(part.localKey, { dose: e.target.value })}
+                    placeholder="30 mg (3 tablets)"
+                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                <div>
+                  <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                    {eh.fieldFrequency}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={part.frequency}
+                    onChange={(e) => updatePart(part.localKey, { frequency: e.target.value })}
+                    placeholder={part.part_type === 'prn' ? 'q6h prn' : 'twice daily'}
+                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                    {part.part_type === 'prn' ? eh.fieldPrnIndication : eh.fieldPartTimes}
+                  </label>
+                  {part.part_type === 'prn' ? (
+                    <input
+                      type="text"
+                      value={part.prn_indication}
+                      onChange={(e) =>
+                        updatePart(part.localKey, { prn_indication: e.target.value })
+                      }
+                      placeholder={eh.prnIndicationPlaceholder}
+                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={part.scheduled_times_text}
+                      onChange={(e) =>
+                        updatePart(part.localKey, { scheduled_times_text: e.target.value })
+                      }
+                      placeholder="08:00, 20:00"
+                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                    {eh.fieldPartStartDate}
+                  </label>
+                  <input
+                    type="date"
+                    value={part.start_date}
+                    onChange={(e) => updatePart(part.localKey, { start_date: e.target.value })}
+                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                    {eh.fieldPartEndDate}
+                  </label>
+                  <input
+                    type="date"
+                    value={part.end_date}
+                    onChange={(e) => updatePart(part.localKey, { end_date: e.target.value })}
+                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div>
                 <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
-                  {eh.fieldPartEndDate}
+                  {eh.fieldPartInstructions}
                 </label>
                 <input
-                  type="date"
-                  value={part.end_date}
-                  onChange={(e) => updatePart(part.localKey, { end_date: e.target.value })}
-                  className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                  type="text"
+                  required
+                  value={part.part_instructions}
+                  onChange={(e) => updatePart(part.localKey, { part_instructions: e.target.value })}
+                  placeholder={eh.partInstructionsPlaceholder}
+                  className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                 />
               </div>
             </div>
-
-            <div>
-              <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
-                {eh.fieldPartInstructions}
-              </label>
-              <input
-                type="text"
-                required
-                value={part.part_instructions}
-                onChange={(e) => updatePart(part.localKey, { part_instructions: e.target.value })}
-                placeholder={eh.partInstructionsPlaceholder}
-                className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
-              />
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -510,12 +578,13 @@ export const MedNdcDeaMicroBadges: React.FC<MedNdcDeaMicroBadgesProps> = ({
 };
 
 // ============================================================================
-// 1. Portaled 5-Rights Administration Modal (Scoped to Parent Order + TQ1 Part)
+// 1. Portaled 5-Rights Administration Modal (Scoped to Parent Order + Schedule)
 // ============================================================================
 
 export interface AdministerMedModalProps {
   order: MarBoardOrder;
   part?: MedicationOrderPartRead | null;
+  totalParts?: number;
   residentName: string;
   actorId?: string | null;
   actorName: string;
@@ -526,6 +595,7 @@ export interface AdministerMedModalProps {
 export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   order,
   part,
+  totalParts = 1,
   residentName,
   actorId,
   actorName,
@@ -608,7 +678,6 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
     [order.vitals_hold_rule, vitalsSnapshot]
   );
 
-  // Sliding-scale helper: match BG against sliding_scale tiers and auto-fill dose_given
   const matchedTier = useMemo<SlidingScaleTier | null>(() => {
     if (!isSlidingPass || !order.sliding_scale?.length) return null;
     const bgVal = parseOptionalNumber(bg);
@@ -674,6 +743,17 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
 
   if (typeof document === 'undefined') return null;
 
+  const partClinicalBadge = part
+    ? formatClinicalPartBadge(part.part_type, part.tq1_sequence || part.part_number, totalParts, {
+        schedulePrefix: eh.schedulePrefix,
+        stepOfTemplate: eh.stepOfTemplate,
+        routineShort: eh.partTypeRoutineShort,
+        prnShort: eh.typePrn,
+        slidingScaleShort: eh.typeSlidingScale,
+      })
+    : null;
+  const partCleanSub = cleanPartSublabel(part?.part_label);
+
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
@@ -725,15 +805,17 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
           </button>
         </div>
 
-        {/* Prominent Active TQ1 Part Instructions Banner */}
+        {/* Plain Clinical Schedule / Step Instructions Banner */}
         {part && (
           <div className="rounded-xl border border-indigo-400/30 bg-indigo-500/[0.08] p-3.5 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="rounded-md border border-indigo-400/40 bg-indigo-500/20 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-100">
-                  TQ1-{part.tq1_sequence}
+                <span className="rounded-md border border-indigo-400/40 bg-indigo-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-100">
+                  {partClinicalBadge}
                 </span>
-                <span className="text-xs font-semibold text-white">{part.part_label}</span>
+                {partCleanSub && (
+                  <span className="text-xs font-medium text-white">{partCleanSub}</span>
+                )}
               </div>
               {(part.start_date || part.end_date) && (
                 <span className="inline-flex items-center gap-1 text-[10.5px] tabular-nums text-indigo-200/85">
@@ -792,7 +874,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
             </div>
           </div>
 
-          {/* Vitals Hold Rule Banner + Vitals Inputs */}
+          {/* Vitals Hold Rule Banner */}
           {order.vitals_hold_rule && (
             <div
               className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
@@ -997,30 +1079,40 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
             />
           </div>
 
-          {/* Footer */}
-          <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-4">
-            <span className="font-mono text-[10px] text-[var(--text-muted)]">
-              IDEMP: {idempotencyKey.slice(0, 8)}
-              {part ? ` · TQ1-${part.tq1_sequence}` : ''}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-white cursor-pointer"
-              >
-                {eh.cancelBtn}
-              </button>
-              <button
-                type="submit"
-                disabled={submitting}
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-                className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer disabled:opacity-50"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {submitting ? eh.recordingBtn : eh.confirmSignPassBtn}
-              </button>
+          {/* Collapsed Technical / HL7 Details */}
+          <details className="rounded-xl border border-white/[0.07] bg-white/[0.015] px-3 py-2 text-[11px] text-[var(--text-muted)]">
+            <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-white">
+              {eh.technicalDetailsToggle}
+            </summary>
+            <div className="mt-2 space-y-1 font-mono text-[10.5px]">
+              <div>Order ID: {order.order_id}</div>
+              {part && (
+                <div>
+                  TQ1-{part.tq1_sequence} · Part ID: {part.id}
+                </div>
+              )}
+              <div>Idempotency Key: {idempotencyKey}</div>
             </div>
+          </details>
+
+          {/* Footer */}
+          <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-white cursor-pointer"
+            >
+              {eh.cancelBtn}
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {submitting ? eh.recordingBtn : eh.confirmSignPassBtn}
+            </button>
           </div>
         </form>
       </div>
@@ -1030,30 +1122,36 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
 };
 
 // ============================================================================
-// 2. Portaled Link & Accept Receive Meds Slide-Over Drawer (with Multi-TQ1)
+// 2. Portaled Link & Review / Review & Approve Slide-Over Drawer
 // ============================================================================
 
 export interface LinkAndAcceptDrawerProps {
   inbound: InboundPharmacyOrderRead;
   residents: ResidentRead[];
+  residentRoomLookup: Map<string, string>;
   facilityId: string;
   actorId?: string | null;
   onClose: () => void;
+  onAdmitResident: () => void;
   onAccepted: (order: MedicationOrderRead) => void;
 }
 
 export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
   inbound,
   residents,
+  residentRoomLookup,
   facilityId,
   actorId,
   onClose,
+  onAdmitResident,
   onAccepted,
 }) => {
   const { getApiClientContext, pushToast, t } = useSymphony();
   const eh = t.emarHub;
 
-  const [residentId, setResidentId] = useState<string>(inbound.resident_id ?? residents[0]?.id ?? '');
+  const isUnmatched = inbound.status === 'unmatched' || !inbound.resident_id;
+
+  const [residentId, setResidentId] = useState<string>(inbound.resident_id ?? '');
   const [rxNumber, setRxNumber] = useState<string>(inbound.rx_number ?? '');
   const [medicationName, setMedicationName] = useState<string>(inbound.medication_name);
   const [strength, setStrength] = useState<string>(inbound.strength);
@@ -1070,7 +1168,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
   const [instructions, setInstructions] = useState<string>(inbound.raw_sig);
   const [orderParts, setOrderParts] = useState<OrderPartDraft[]>(() => [
     createEmptyPartDraft(0, {
-      part_label: 'TQ1-1 Routine',
+      part_label: 'Schedule 1 · Routine',
       part_type: inbound.sliding_scale?.length ? 'sliding_scale' : 'scheduled',
       dose: inbound.dosage,
       frequency: inbound.frequency,
@@ -1190,6 +1288,17 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
     }
   };
 
+  const formatResidentOptionLabel = (r: ResidentRead): string => {
+    const preferred =
+      r.preferred_name &&
+      r.preferred_name.trim() &&
+      r.preferred_name.trim().toLowerCase() !== r.first_name.trim().toLowerCase()
+        ? `"${r.preferred_name.trim()}" `
+        : '';
+    const room = residentRoomLookup.get(r.id);
+    return `${preferred}${r.first_name} ${r.last_name} · ${r.mrn}${room ? ` · ${room}` : ''}`;
+  };
+
   if (typeof document === 'undefined') return null;
 
   return createPortal(
@@ -1203,17 +1312,18 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
         <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-200">
+              <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-200">
                 {inbound.pharmacy_source}
               </span>
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                {inbound.hl7_message_type} · {inbound.external_order_id}
+              <span className="text-xs text-[var(--text-secondary)]">
+                {inbound.patient_name_raw}
               </span>
             </div>
-            <h3 className="text-base font-semibold text-white">{eh.linkDrawerTitle}</h3>
+            <h3 className="text-base font-semibold text-white">
+              {isUnmatched ? eh.linkReviewDrawerTitle : eh.reviewApproveDrawerTitle}
+            </h3>
             <p className="text-xs text-[var(--text-secondary)]">
-              PID-3: <span className="font-mono text-white">{inbound.external_patient_id}</span> ·{' '}
-              {inbound.patient_name_raw}
+              {inbound.medication_name} {inbound.strength} · {inbound.dosage} · {inbound.route}
             </p>
           </div>
           <button
@@ -1226,19 +1336,32 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex-1 overflow-y-auto px-6 py-5 space-y-5"
+        >
           {errorMsg && (
             <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
               {errorMsg}
             </div>
           )}
 
-          {/* Resident Linking Section */}
+          {/* Resident Selection + Quick Admit Resident Link */}
           <div className="rounded-2xl border border-indigo-400/25 bg-indigo-500/[0.06] p-4 space-y-2.5">
-            <label className="block text-xs font-semibold text-indigo-200 flex items-center gap-1.5">
-              <Link2 className="h-3.5 w-3.5" />
-              {eh.selectResidentLabel}
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-indigo-200 flex items-center gap-1.5">
+                <Link2 className="h-3.5 w-3.5" />
+                {eh.selectResidentLabel}
+              </label>
+              <button
+                type="button"
+                onClick={onAdmitResident}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-white underline underline-offset-4 cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                {eh.admitResidentQuickLink}
+              </button>
+            </div>
             <select
               required
               value={residentId}
@@ -1248,20 +1371,16 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
               <option value="">{eh.chooseResidentOption}</option>
               {residents.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.mrn} — {r.last_name}, {r.first_name}
-                  {r.preferred_name ? ` ("${r.preferred_name}")` : ''}
-                  {r.external_pharmacy_id ? ` · PID-3: ${r.external_pharmacy_id}` : ''}
+                  {formatResidentOptionLabel(r)}
                 </option>
               ))}
             </select>
             <p className="text-[11px] leading-relaxed text-indigo-200/80">
-              {eh.pid3PermanentLinkNote
-                .replace('{pid3}', inbound.external_patient_id)
-                .replace('{source}', inbound.pharmacy_source)}
+              {eh.pid3PermanentLinkNote.replace('{source}', inbound.pharmacy_source)}
             </p>
           </div>
 
-          {/* Raw Sig + Populate with Lyric */}
+          {/* Pharmacy Directions + Populate with Lyric */}
           <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -1277,7 +1396,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 {parsingLyric ? eh.lyricParsingBtn : eh.populateWithLyricBtn}
               </button>
             </div>
-            <p className="text-xs text-white font-mono leading-relaxed">{inbound.raw_sig}</p>
+            <p className="text-xs text-white leading-relaxed">{inbound.raw_sig}</p>
             {inbound.ndc && (
               <div className="text-[10.5px] font-mono text-[var(--text-muted)]">
                 NDC: {inbound.ndc}
@@ -1349,7 +1468,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
             </div>
           </div>
 
-          {/* Unlimited Multi-Part (TQ1) Schedule / Titration Builder */}
+          {/* Unlimited Multi-Part Schedule / Titration Builder */}
           <MultiPartTq1Builder parts={orderParts} onChange={setOrderParts} />
 
           <div>
@@ -1363,6 +1482,23 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
               className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none resize-none"
             />
           </div>
+
+          {/* Collapsed Technical / HL7 Details */}
+          <details className="rounded-xl border border-white/[0.07] bg-white/[0.015] px-3.5 py-2.5 text-[11px] text-[var(--text-muted)]">
+            <summary className="flex items-center gap-1.5 cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-white">
+              <ChevronDown className="h-3.5 w-3.5" />
+              {eh.technicalDetailsToggle}
+            </summary>
+            <div className="mt-2 space-y-1 font-mono text-[10.5px] break-all">
+              <div>Pharmacy Source: {inbound.pharmacy_source}</div>
+              <div>HL7 Message Type: {inbound.hl7_message_type}</div>
+              <div>PID-3 (External Patient ID): {inbound.external_patient_id}</div>
+              <div>External Order ID: {inbound.external_order_id}</div>
+              {inbound.raw_hl7_payload && (
+                <div className="pt-1 text-[10px] opacity-80">{inbound.raw_hl7_payload}</div>
+              )}
+            </div>
+          </details>
 
           <div className="flex items-center justify-end gap-2.5 border-t border-white/10 pt-4">
             <button
@@ -1378,7 +1514,11 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition cursor-pointer disabled:opacity-50"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              {submitting ? eh.acceptingBtn : eh.linkAndPromoteBtn}
+              {submitting
+                ? eh.acceptingBtn
+                : isUnmatched
+                  ? eh.linkAndPromoteBtn
+                  : eh.approveToMarBtn}
             </button>
           </div>
         </form>
@@ -1389,11 +1529,12 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
 };
 
 // ============================================================================
-// 3. Portaled + Manual / Lyric Multi-Part (TQ1) Order Entry Modal
+// 3. Portaled + Manual / Lyric Order Entry Modal
 // ============================================================================
 
 export interface ManualOrderModalProps {
   residents: ResidentRead[];
+  residentRoomLookup: Map<string, string>;
   facilityId: string;
   onClose: () => void;
   onCreated: (order: MedicationOrderRead) => void;
@@ -1401,6 +1542,7 @@ export interface ManualOrderModalProps {
 
 export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
   residents,
+  residentRoomLookup,
   facilityId,
   onClose,
   onCreated,
@@ -1423,10 +1565,9 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
   const [prescriberName, setPrescriberName] = useState<string>('');
   const [instructions, setInstructions] = useState<string>('');
 
-  // Multi-Part TQ1 builder state
   const [orderParts, setOrderParts] = useState<OrderPartDraft[]>(() => [
     createEmptyPartDraft(0, {
-      part_label: 'TQ1-1 Routine',
+      part_label: 'Schedule 1 · Routine',
       part_type: 'scheduled',
       dose: '1 tablet',
       frequency: 'daily',
@@ -1436,17 +1577,14 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
     }),
   ]);
 
-  // Vitals hold rule
   const [enableHoldRule, setEnableHoldRule] = useState<boolean>(false);
   const [holdMetric, setHoldMetric] = useState<'sbp' | 'dbp' | 'hr' | 'bg'>('sbp');
   const [holdOperator, setHoldOperator] = useState<'<' | '>' | '<=' | '>='>('<');
   const [holdThreshold, setHoldThreshold] = useState<string>('100');
 
-  // Controlled substance
   const [isControlled, setIsControlled] = useState<boolean>(false);
   const [deaSchedule, setDeaSchedule] = useState<string>('C-II');
 
-  // Sliding scale tiers
   const [slidingTiers, setSlidingTiers] = useState<SlidingScaleTier[]>([
     { bg_low: 150, bg_high: 200, dose_units: 2 },
     { bg_low: 201, bg_high: 250, dose_units: 4 },
@@ -1508,10 +1646,10 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
             createEmptyPartDraft(0, {
               part_label:
                 parsed.sliding_scale?.length
-                  ? 'TQ1-1 Sliding Scale'
+                  ? 'Schedule 1 · Sliding Scale'
                   : raw.toLowerCase().includes('prn')
-                    ? 'TQ1-1 PRN'
-                    : 'TQ1-1 Routine',
+                    ? 'Schedule 1 · PRN'
+                    : 'Schedule 1 · Routine',
               part_type: parsed.sliding_scale?.length
                 ? 'sliding_scale'
                 : raw.toLowerCase().includes('prn')
@@ -1576,7 +1714,6 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
     const apiParts = draftsToApiParts(orderParts, firstPartDose, instructions.trim());
     const primaryPart = apiParts[0];
 
-    // Compute overall start_date / end_date across parts
     const startDates = apiParts.map((p) => p.start_date).filter(Boolean) as string[];
     const endDates = apiParts.map((p) => p.end_date).filter(Boolean) as string[];
     const earliestStart = startDates.length > 0 ? [...startDates].sort()[0] : todayIsoDate();
@@ -1661,7 +1798,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
           </div>
         )}
 
-        {/* Lyric Free-Text Multi-Part Order Extraction Bar */}
+        {/* Lyric Free-Text Order Extraction Bar */}
         <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-amber-200 flex items-center gap-1.5">
@@ -1700,12 +1837,22 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
               >
                 <option value="">{eh.chooseResidentOption}</option>
-                {residents.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.mrn} — {r.last_name}, {r.first_name}
-                    {r.preferred_name ? ` ("${r.preferred_name}")` : ''}
-                  </option>
-                ))}
+                {residents.map((r) => {
+                  const preferred =
+                    r.preferred_name &&
+                    r.preferred_name.trim() &&
+                    r.preferred_name.trim().toLowerCase() !== r.first_name.trim().toLowerCase()
+                      ? `"${r.preferred_name.trim()}" `
+                      : '';
+                  const room = residentRoomLookup.get(r.id);
+                  return (
+                    <option key={r.id} value={r.id}>
+                      {preferred}
+                      {r.first_name} {r.last_name} · {r.mrn}
+                      {room ? ` · ${room}` : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -1807,7 +1954,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
             </div>
           </div>
 
-          {/* Unlimited Multi-Part (TQ1) Schedule / Titration Builder */}
+          {/* Unlimited Multi-Part Schedule / Titration Builder */}
           <MultiPartTq1Builder parts={orderParts} onChange={setOrderParts} />
 
           {/* Sliding Scale Tiers Builder */}

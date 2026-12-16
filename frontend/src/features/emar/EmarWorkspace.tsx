@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   Clock,
   Inbox,
+  Info,
   Link2,
   Pill,
   Plus,
@@ -16,6 +17,7 @@ import {
   Send,
   ShieldAlert,
   Sparkles,
+  Wrench,
 } from 'lucide-react';
 import {
   fetchCensusResidents,
@@ -38,6 +40,8 @@ import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
 import {
   AdministerMedModal,
+  cleanPartSublabel,
+  formatClinicalPartBadge,
   LinkAndAcceptDrawer,
   ManualOrderModal,
   MedNdcDeaMicroBadges,
@@ -98,7 +102,8 @@ const SIMULATED_HL7_TEMPLATES = [
     dosage: '1-3 tablets',
     route: 'PO',
     frequency: 'daily',
-    raw_sig: 'Titration schedule: 30 mg daily days 1-5, 20 mg daily days 6-10, 10 mg daily days 11-15',
+    raw_sig:
+      'Titration schedule: 30 mg daily days 1-5, 20 mg daily days 6-10, 10 mg daily days 11-15',
     structured_schedules: ['08:00'],
     is_controlled: false,
     dea_schedule: null,
@@ -195,6 +200,7 @@ export const EmarWorkspace: React.FC = () => {
     activePropertyId,
     isActivePropertyClinical,
     activeStaff,
+    setActiveWorkspace,
     getApiClientContext,
     pushToast,
     t,
@@ -232,29 +238,28 @@ export const EmarWorkspace: React.FC = () => {
   );
   const [searchTerm, setSearchTerm] = useState<string>('');
 
-  // Re-hydrate saved preferences if active user changes
   useEffect(() => {
     const saved = readSavedEmarPrefs(userScopeId);
     setSortBy(saved.sortBy);
     setOrderFilter(saved.orderFilter);
   }, [userScopeId]);
 
-  // Persist nurse preferences whenever sort or filter changes
   useEffect(() => {
     writeSavedEmarPrefs(userScopeId, { sortBy, orderFilter });
   }, [userScopeId, sortBy, orderFilter]);
 
-  // Active modals & drawers (scoped to order + exact TQ1 part)
+  // Active modals & drawers
   const [adminTarget, setAdminTarget] = useState<{
     order: MarBoardOrder;
     part?: MedicationOrderPartRead | null;
+    totalParts: number;
   } | null>(null);
   const [linkingInbound, setLinkingInbound] = useState<InboundPharmacyOrderRead | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState<boolean>(false);
   const [simulatingHl7, setSimulatingHl7] = useState<boolean>(false);
   const [simCounter, setSimCounter] = useState<number>(0);
 
-  // Session-tracked latest administration per partId (or orderId for single-part legacy orders)
+  // Session-tracked latest administration per partId (or orderId)
   const [sessionPartAdmins, setSessionPartAdmins] = useState<
     Record<string, MedAdministrationRead>
   >({});
@@ -270,15 +275,19 @@ export const EmarWorkspace: React.FC = () => {
     setErrorMsg(null);
     const ctx = getApiClientContext();
     try {
-      const [boardRes, inboundRes, residentsRes, wingsRes] = await Promise.all([
+      // Omit narrow single-building filter on residents so Link & Review always sees all active residents across the facility/org
+      const [boardRes, inboundRes, orgResidentsRes, wingsRes] = await Promise.all([
         fetchEmarBoard(resolvedFacilityId, ctx),
         fetchReceiveMedsQueue(resolvedFacilityId, ctx),
-        fetchCensusResidents({ facility_id: resolvedFacilityId }, ctx),
+        fetchCensusResidents({}, ctx),
         fetchWings(resolvedFacilityId, ctx),
       ]);
+      const activeResidents = orgResidentsRes.data.filter(
+        (r) => r.status !== 'discharged' && r.status !== 'archived'
+      );
       setBoard(boardRes.data);
       setInboundQueue(inboundRes.data);
-      setResidents(residentsRes.data);
+      setResidents(activeResidents.length > 0 ? activeResidents : orgResidentsRes.data);
       setWings(wingsRes.data);
       setDataSource(boardRes.source);
     } catch (err) {
@@ -298,7 +307,6 @@ export const EmarWorkspace: React.FC = () => {
     return map;
   }, [residents]);
 
-  // Map bed_id -> { wingName, roomLabel } for Room/Wing display & sorting
   const bedLocationMap = useMemo(() => {
     const map = new Map<string, { wingName: string; roomLabel: string; sortKey: string }>();
     wings.forEach((wing) => {
@@ -313,6 +321,19 @@ export const EmarWorkspace: React.FC = () => {
     });
     return map;
   }, [wings]);
+
+  // Fast residentId -> "Wing · Room" lookup for resident pickers in modals
+  const residentRoomLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    residents.forEach((r) => {
+      if (!r.current_bed_id) return;
+      const loc = bedLocationMap.get(r.current_bed_id);
+      if (loc) {
+        map.set(r.id, loc.roomLabel);
+      }
+    });
+    return map;
+  }, [bedLocationMap, residents]);
 
   const resolveResidentIdentity = useCallback(
     (residentId: string, mrn?: string | null) => {
@@ -341,7 +362,7 @@ export const EmarWorkspace: React.FC = () => {
     [bedLocationMap, residentMap]
   );
 
-  // Derived telemetry combining backend summary + live session updates + On-Time Pass %
+  // Derived telemetry
   const telemetry = useMemo(() => {
     const orders = board?.orders ?? [];
     const dueNowCount = orders.filter((o) => o.last_status !== 'given').length;
@@ -357,9 +378,6 @@ export const EmarWorkspace: React.FC = () => {
 
     return {
       onTimePct,
-      givenCount: givenOrders,
-      attemptedCount: attemptedOrders,
-      totalOrders: orders.length,
       dueNow: orders.length > 0 ? dueNowCount : (board?.summary.due_now ?? 0),
       holdsActive: Math.max(board?.summary.holds_active ?? 0, heldOrdersCount),
       prnFollowupsDue: Math.max(board?.summary.prn_followups_due ?? 0, prnPendingCount),
@@ -374,7 +392,6 @@ export const EmarWorkspace: React.FC = () => {
     setOrderFilter((prev) => (prev === target ? 'ALL' : target));
   };
 
-  // Distinct residents appearing on the MAR board for quick filter pills
   const boardResidents = useMemo(() => {
     const seen = new Map<
       string,
@@ -515,12 +532,8 @@ export const EmarWorkspace: React.FC = () => {
     });
 
     list.sort((a, b) => {
-      if (sortBy === 'room_wing') {
-        return a.roomSortKey.localeCompare(b.roomSortKey);
-      }
-      if (sortBy === 'resident_name') {
-        return a.nameSortKey.localeCompare(b.nameSortKey);
-      }
+      if (sortBy === 'room_wing') return a.roomSortKey.localeCompare(b.roomSortKey);
+      if (sortBy === 'resident_name') return a.nameSortKey.localeCompare(b.nameSortKey);
       const aKey = a.orders[0] ? getEarliestScheduleKey(a.orders[0]) : '9';
       const bKey = b.orders[0] ? getEarliestScheduleKey(b.orders[0]) : '9';
       const cmp = aKey.localeCompare(bKey);
@@ -549,8 +562,8 @@ export const EmarWorkspace: React.FC = () => {
         title: eh.simulatedHl7ToastTitle,
         detail:
           res.data.status === 'pending_review'
-            ? eh.simulatedAutoMatchedDetail.replace('{pid3}', res.data.external_patient_id)
-            : eh.simulatedUnmatchedDetail.replace('{pid3}', res.data.external_patient_id),
+            ? eh.simulatedAutoMatchedDetail
+            : eh.simulatedUnmatchedDetail,
         tone: res.data.status === 'pending_review' ? 'matcha' : 'amber',
       });
       await loadWorkspaceData();
@@ -624,28 +637,16 @@ export const EmarWorkspace: React.FC = () => {
     }
   };
 
-  const partTypeBadge = (partType: string) => {
+  const partBadgeStyle = (partType: string): string => {
     switch (partType) {
       case 'prn':
-        return {
-          label: eh.typePrn,
-          cls: 'border-sky-400/35 bg-sky-500/15 text-sky-200',
-        };
+        return 'border-sky-400/35 bg-sky-500/15 text-sky-200';
       case 'titration':
-        return {
-          label: eh.partTypeTitrationShort,
-          cls: 'border-violet-400/35 bg-violet-500/15 text-violet-200',
-        };
+        return 'border-violet-400/35 bg-violet-500/15 text-violet-200';
       case 'sliding_scale':
-        return {
-          label: eh.typeSlidingScale,
-          cls: 'border-amber-400/35 bg-amber-500/15 text-amber-200',
-        };
+        return 'border-amber-400/35 bg-amber-500/15 text-amber-200';
       default:
-        return {
-          label: eh.partTypeRoutineShort,
-          cls: 'border-indigo-400/35 bg-indigo-500/15 text-indigo-200',
-        };
+        return 'border-indigo-400/35 bg-indigo-500/15 text-indigo-200';
     }
   };
 
@@ -666,7 +667,6 @@ export const EmarWorkspace: React.FC = () => {
     );
   }
 
-  // Circular gauge math for On-Time Pass %
   const gaugeRadius = 15;
   const gaugeCircumference = 2 * Math.PI * gaugeRadius;
   const gaugeOffset = gaugeCircumference * (1 - telemetry.onTimePct / 100);
@@ -771,7 +771,7 @@ export const EmarWorkspace: React.FC = () => {
           </div>
         </button>
 
-        {/* Due Now (Interactive Filter) */}
+        {/* Due Now */}
         <button
           type="button"
           onClick={() => toggleHudFilter('due_now')}
@@ -796,7 +796,7 @@ export const EmarWorkspace: React.FC = () => {
           </div>
         </button>
 
-        {/* Active Holds (Interactive Filter) */}
+        {/* Active Holds */}
         <button
           type="button"
           onClick={() => toggleHudFilter('held')}
@@ -821,7 +821,7 @@ export const EmarWorkspace: React.FC = () => {
           </div>
         </button>
 
-        {/* PRN Follow-Ups Due (Interactive Filter) */}
+        {/* PRN Follow-Ups Due */}
         <button
           type="button"
           onClick={() => toggleHudFilter('prn_followup')}
@@ -846,7 +846,7 @@ export const EmarWorkspace: React.FC = () => {
           </div>
         </button>
 
-        {/* Receive Meds Pending (Tab Switcher) */}
+        {/* Receive Meds Pending */}
         <button
           type="button"
           onClick={() => setActiveTab('receive-meds')}
@@ -867,7 +867,7 @@ export const EmarWorkspace: React.FC = () => {
           <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">{eh.tabReceiveMeds}</div>
         </button>
 
-        {/* Controlled (C-II–V) (Interactive Filter) */}
+        {/* Controlled (C-II–V) */}
         <button
           type="button"
           onClick={() => toggleHudFilter('controlled')}
@@ -1079,7 +1079,7 @@ export const EmarWorkspace: React.FC = () => {
             </div>
           </div>
 
-          {/* Resident-Grouped Parent Prescriptions + Per-Part TQ1 Rows */}
+          {/* Resident-Grouped Parent Prescriptions + Plain Clinical Schedule Rows */}
           {loading ? (
             <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
               {eh.loadingBoard}
@@ -1146,7 +1146,7 @@ export const EmarWorkspace: React.FC = () => {
                         part: MedicationOrderPartRead | null;
                         key: string;
                         tq1Sequence: number;
-                        label: string;
+                        rawLabel: string;
                         partType: string;
                         dose: string;
                         frequency: string;
@@ -1164,7 +1164,7 @@ export const EmarWorkspace: React.FC = () => {
                               part: p,
                               key: p.id,
                               tq1Sequence: p.tq1_sequence || p.part_number,
-                              label: p.part_label,
+                              rawLabel: p.part_label,
                               partType: p.part_type,
                               dose: p.dose,
                               frequency: p.frequency,
@@ -1181,12 +1181,7 @@ export const EmarWorkspace: React.FC = () => {
                               part: null,
                               key: order.order_id,
                               tq1Sequence: 1,
-                              label:
-                                order.order_type === 'prn'
-                                  ? 'TQ1-1 PRN'
-                                  : order.order_type === 'sliding_scale'
-                                    ? 'TQ1-1 Sliding Scale'
-                                    : 'TQ1-1 Routine',
+                              rawLabel: '',
                               partType: order.order_type,
                               dose: order.dosage,
                               frequency: order.frequency,
@@ -1242,10 +1237,22 @@ export const EmarWorkspace: React.FC = () => {
                             )}
                           </div>
 
-                          {/* Independent TQ1 Part Rows */}
+                          {/* Independent Plain-Clinical Schedule / Step Rows */}
                           <div className="space-y-2 pl-0 sm:pl-3 border-l-0 sm:border-l sm:border-white/10">
                             {displayParts.map((row) => {
-                              const typeMeta = partTypeBadge(row.partType);
+                              const clinicalBadge = formatClinicalPartBadge(
+                                row.partType,
+                                row.tq1Sequence,
+                                displayParts.length,
+                                {
+                                  schedulePrefix: eh.schedulePrefix,
+                                  stepOfTemplate: eh.stepOfTemplate,
+                                  routineShort: eh.partTypeRoutineShort,
+                                  prnShort: eh.typePrn,
+                                  slidingScaleShort: eh.typeSlidingScale,
+                                }
+                              );
+                              const subLabel = cleanPartSublabel(row.rawLabel);
                               const isFuture = row.lifecycle === 'upcoming';
                               const isCompleted = row.lifecycle === 'completed';
                               const effectiveLastStatus =
@@ -1277,17 +1284,18 @@ export const EmarWorkspace: React.FC = () => {
                                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                                     <div className="min-w-0 space-y-1.5">
                                       <div className="flex flex-wrap items-center gap-2">
-                                        <span className="rounded-md border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-200">
-                                          TQ1-{row.tq1Sequence}
-                                        </span>
-                                        <span className="text-xs font-semibold text-white">
-                                          {row.label}
-                                        </span>
                                         <span
-                                          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${typeMeta.cls}`}
+                                          className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${partBadgeStyle(
+                                            row.partType
+                                          )}`}
                                         >
-                                          {typeMeta.label}
+                                          {clinicalBadge}
                                         </span>
+                                        {subLabel && (
+                                          <span className="text-xs font-semibold text-white">
+                                            {subLabel}
+                                          </span>
+                                        )}
                                         <span className="text-xs text-[var(--text-secondary)]">
                                           {row.dose} · {row.frequency}
                                         </span>
@@ -1370,7 +1378,11 @@ export const EmarWorkspace: React.FC = () => {
                                         <button
                                           type="button"
                                           onClick={() =>
-                                            setAdminTarget({ order, part: row.part })
+                                            setAdminTarget({
+                                              order,
+                                              part: row.part,
+                                              totalParts: displayParts.length,
+                                            })
                                           }
                                           style={{ backgroundColor: 'var(--accent-primary)' }}
                                           className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
@@ -1382,7 +1394,7 @@ export const EmarWorkspace: React.FC = () => {
                                     </div>
                                   </div>
 
-                                  {/* Inline PRN Effectiveness Follow-Up for this Part */}
+                                  {/* Inline PRN Effectiveness Follow-Up */}
                                   {needsPrnFollowup && row.lastAdmin && (
                                     <div className="rounded-xl border border-sky-500/30 bg-sky-500/[0.07] p-3 space-y-2">
                                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1440,6 +1452,24 @@ export const EmarWorkspace: React.FC = () => {
                               );
                             })}
                           </div>
+
+                          {/* Collapsed Technical / HL7 Details for Pharmacy / IT */}
+                          <details className="text-[10.5px] text-[var(--text-muted)]">
+                            <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)] w-fit">
+                              {eh.technicalDetailsToggle}
+                            </summary>
+                            <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[10px] space-y-0.5">
+                              <div>
+                                Order ID: {order.order_id} · Source: {order.order_source ?? 'manual_entry'}
+                              </div>
+                              <div>
+                                Segments:{' '}
+                                {displayParts
+                                  .map((p) => `TQ1-${p.tq1Sequence} (${p.partType})`)
+                                  .join(', ')}
+                              </div>
+                            </div>
+                          </details>
                         </div>
                       );
                     })}
@@ -1451,29 +1481,16 @@ export const EmarWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: RECEIVE MEDS HL7 QUEUE */}
+      {/* TAB 2: RECEIVE MEDS STAGING QUEUE */}
       {activeTab === 'receive-meds' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4">
+          {/* Plain-Language Staging Guardrail Banner */}
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] px-4 py-3.5 text-xs text-amber-100">
+            <Info className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
-              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Link2 className="h-4 w-4 text-indigo-400" />
-                {eh.receiveMedsHeaderTitle}
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {eh.receiveMedsHeaderSubtitle}
-              </p>
+              <div className="font-semibold text-amber-200">{eh.receiveMedsHeaderTitle}</div>
+              <p className="text-amber-100/85">{eh.receiveMedsStagingBanner}</p>
             </div>
-
-            <button
-              type="button"
-              disabled={simulatingHl7}
-              onClick={() => void handleSimulateHl7()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3.5 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 transition cursor-pointer disabled:opacity-50"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {simulatingHl7 ? eh.simulatingHl7Btn : eh.simulateHl7Btn}
-            </button>
           </div>
 
           {loading ? (
@@ -1489,87 +1506,143 @@ export const EmarWorkspace: React.FC = () => {
           ) : (
             <div className="space-y-3">
               {inboundQueue.map((item) => {
-                const isUnmatched = item.status === 'unmatched';
+                const isUnmatched = item.status === 'unmatched' || !item.resident_id;
                 const matchedResident = item.resident_id ? residentMap.get(item.resident_id) : null;
                 const matchedIdInfo = matchedResident
                   ? resolveResidentIdentity(matchedResident.id, matchedResident.mrn)
                   : null;
 
+                // Build truthful Matched Resident Name & Room string from backend Step 10E-A fields or local map
+                const matchedNameDisplay = (() => {
+                  const pref = item.matched_resident_preferred_name?.trim();
+                  const full =
+                    item.matched_resident_name?.trim() ??
+                    matchedIdInfo?.legalName ??
+                    item.patient_name_raw;
+                  const room = item.matched_room_label ?? matchedIdInfo?.roomLabel ?? null;
+                  const nameWithPref =
+                    pref && !full.toLowerCase().startsWith(pref.toLowerCase())
+                      ? `"${pref}" ${full}`
+                      : full;
+                  return room ? `${nameWithPref} · ${room}` : nameWithPref;
+                })();
+
                 return (
                   <div
                     key={item.id}
-                    className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 sm:p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between overflow-visible"
+                    className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 sm:p-5 space-y-3 overflow-visible"
                   >
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
-                            isUnmatched
-                              ? 'border-amber-500/35 bg-amber-500/15 text-amber-200'
-                              : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
-                          }`}
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                              isUnmatched
+                                ? 'border-amber-500/35 bg-amber-500/15 text-amber-200'
+                                : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
+                            }`}
+                          >
+                            {isUnmatched
+                              ? eh.badgeUnmatched
+                              : eh.badgeMatchedTemplate.replace('{resident}', matchedNameDisplay)}
+                          </span>
+                          <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                            {item.pharmacy_source}
+                          </span>
+                          {isUnmatched && (
+                            <span className="text-xs text-[var(--text-secondary)]">
+                              {eh.pharmacyPatientLabel}: <strong className="text-white">{item.patient_name_raw}</strong>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-semibold text-white">
+                            {item.medication_name}{' '}
+                            <span className="font-normal text-[var(--text-secondary)]">
+                              {item.strength} · {item.dosage} · {item.route} · {item.frequency}
+                            </span>
+                          </h3>
+                          {item.rx_number && (
+                            <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                              {item.rx_number}
+                            </span>
+                          )}
+                          <MedNdcDeaMicroBadges
+                            medicationName={item.medication_name}
+                            ndc={item.ndc}
+                            route={item.route}
+                            orderSource={item.pharmacy_source}
+                            isControlled={item.is_controlled}
+                            deaSchedule={item.dea_schedule}
+                          />
+                        </div>
+
+                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                          {item.raw_sig}
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setLinkingInbound(item)}
+                          style={{ backgroundColor: 'var(--accent-primary)' }}
+                          className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
                         >
-                          {isUnmatched ? eh.badgeUnmatched : eh.badgePendingReview}
-                        </span>
-                        <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-primary)]">
-                          {item.pharmacy_source} · {item.hl7_message_type}
-                        </span>
-                        <span className="font-mono text-[11px] text-indigo-300">
-                          PID-3: {item.external_patient_id}
-                        </span>
-                        <span className="text-xs text-[var(--text-secondary)]">
-                          {item.patient_name_raw}
-                        </span>
-                        {matchedIdInfo && (
-                          <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10.5px] text-emerald-200">
-                            → {matchedIdInfo.mrn} ({matchedIdInfo.formattedName})
-                          </span>
-                        )}
+                          {isUnmatched ? (
+                            <Link2 className="h-3.5 w-3.5" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          {isUnmatched ? eh.linkAndReviewBtn : eh.reviewAndApproveBtn}
+                        </button>
                       </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-semibold text-white">
-                          {item.medication_name}{' '}
-                          <span className="font-normal text-[var(--text-secondary)]">
-                            {item.strength} · {item.dosage} · {item.route} · {item.frequency}
-                          </span>
-                        </h3>
-                        {item.rx_number && (
-                          <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-                            {item.rx_number}
-                          </span>
-                        )}
-                        <MedNdcDeaMicroBadges
-                          medicationName={item.medication_name}
-                          ndc={item.ndc}
-                          route={item.route}
-                          orderSource={item.pharmacy_source}
-                          isControlled={item.is_controlled}
-                          deaSchedule={item.dea_schedule}
-                        />
-                      </div>
-
-                      <p className="text-xs text-[var(--text-secondary)] font-mono">
-                        Sig: {item.raw_sig}
-                      </p>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setLinkingInbound(item)}
-                        style={{ backgroundColor: 'var(--accent-primary)' }}
-                        className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
-                      >
-                        <Link2 className="h-3.5 w-3.5" />
-                        {eh.linkAndAcceptBtn}
-                      </button>
-                    </div>
+                    {/* Collapsed Technical / HL7 Details */}
+                    <details className="text-[10.5px] text-[var(--text-muted)] pt-1 border-t border-white/[0.05]">
+                      <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)] w-fit">
+                        {eh.technicalDetailsToggle}
+                      </summary>
+                      <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[10px] space-y-0.5 break-all">
+                        <div>
+                          HL7 Type: {item.hl7_message_type} · External Order: {item.external_order_id}
+                        </div>
+                        <div>
+                          PID-3 (External Patient ID): {item.external_patient_id}
+                          {item.matched_resident_mrn ? ` · MRN: ${item.matched_resident_mrn}` : ''}
+                        </div>
+                        {item.raw_hl7_payload && <div className="opacity-75">{item.raw_hl7_payload}</div>}
+                      </div>
+                    </details>
                   </div>
                 );
               })}
             </div>
           )}
+
+          {/* Subtle Collapsed Sandbox / Test Tools Footer (Kept Out of Primary Nurse Bar) */}
+          <details className="rounded-2xl border border-white/[0.06] bg-white/[0.015] px-4 py-3 text-xs text-[var(--text-muted)]">
+            <summary className="flex items-center gap-2 cursor-pointer select-none font-medium text-[var(--text-muted)] hover:text-[var(--text-secondary)] w-fit">
+              <Wrench className="h-3.5 w-3.5" />
+              {eh.sandboxTestToolsFooter}
+            </summary>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {eh.sandboxTestToolsDesc}
+              </p>
+              <button
+                type="button"
+                disabled={simulatingHl7}
+                onClick={() => void handleSimulateHl7()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-1.5 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/25 transition cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {simulatingHl7 ? eh.simulatingHl7Btn : eh.simulateHl7Btn}
+              </button>
+            </div>
+          </details>
         </div>
       )}
 
@@ -1578,6 +1651,7 @@ export const EmarWorkspace: React.FC = () => {
         <AdministerMedModal
           order={adminTarget.order}
           part={adminTarget.part}
+          totalParts={adminTarget.totalParts}
           residentName={
             resolveResidentIdentity(
               adminTarget.order.resident_id,
@@ -1597,7 +1671,7 @@ export const EmarWorkspace: React.FC = () => {
             }));
             pushToast({
               title: eh.medRecordedToastTitle,
-              detail: `${target.order.medication_name}${target.part ? ` · ${target.part.part_label}` : ''} · ${admin.status.toUpperCase()}`,
+              detail: `${target.order.medication_name} · ${admin.status.toUpperCase()}`,
               tone: admin.status === 'held' ? 'amber' : 'matcha',
             });
             void loadWorkspaceData();
@@ -1609,9 +1683,14 @@ export const EmarWorkspace: React.FC = () => {
         <LinkAndAcceptDrawer
           inbound={linkingInbound}
           residents={residents}
+          residentRoomLookup={residentRoomLookup}
           facilityId={resolvedFacilityId}
           actorId={actorId}
           onClose={() => setLinkingInbound(null)}
+          onAdmitResident={() => {
+            setLinkingInbound(null);
+            setActiveWorkspace('census');
+          }}
           onAccepted={(createdOrder) => {
             setLinkingInbound(null);
             pushToast({
@@ -1627,6 +1706,7 @@ export const EmarWorkspace: React.FC = () => {
       {isManualModalOpen && (
         <ManualOrderModal
           residents={residents}
+          residentRoomLookup={residentRoomLookup}
           facilityId={resolvedFacilityId}
           onClose={() => setIsManualModalOpen(false)}
           onCreated={(createdOrder) => {

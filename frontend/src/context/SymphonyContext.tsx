@@ -854,10 +854,9 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!allowedByFlag(activeWorkspace) || !allowedByRole(activeWorkspace)) {
       const order: WorkspaceId[] = [
         'today',
-        'property',
-        'ehr',
         'emar',
         'census',
+        'property',
         'pharmacy',
         'billing',
         'admin',

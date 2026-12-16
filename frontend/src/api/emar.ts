@@ -68,6 +68,10 @@ export interface InboundPharmacyOrderRead {
   external_patient_id: string;
   patient_name_raw: string;
   resident_id?: string | null;
+  matched_resident_name?: string | null;
+  matched_resident_preferred_name?: string | null;
+  matched_resident_mrn?: string | null;
+  matched_room_label?: string | null;
   medication_name: string;
   ndc?: string | null;
   strength: string;
@@ -964,6 +968,10 @@ let FALLBACK_INBOUND: InboundPharmacyOrderRead[] = [
     external_patient_id: 'FW-99412',
     patient_name_raw: 'Holloway, M.',
     resident_id: null,
+    matched_resident_name: null,
+    matched_resident_preferred_name: null,
+    matched_resident_mrn: null,
+    matched_room_label: null,
     medication_name: 'Eliquis',
     ndc: '50458-0331',
     strength: '5 mg',
@@ -992,6 +1000,10 @@ let FALLBACK_INBOUND: InboundPharmacyOrderRead[] = [
     external_patient_id: 'SYNTH-0001',
     patient_name_raw: 'Vance, Eleanor',
     resident_id: '33333333-3333-3333-3333-333333333331',
+    matched_resident_name: 'Eleanor Vance',
+    matched_resident_preferred_name: 'Ellie',
+    matched_resident_mrn: 'SYNTH-0001',
+    matched_room_label: 'AL-102',
     medication_name: 'Lisinopril',
     ndc: '00378-0032',
     strength: '10 mg',
@@ -1114,6 +1126,12 @@ export async function ingestReceiveMedOrder(
         external_patient_id: payload.external_patient_id,
         patient_name_raw: payload.patient_name_raw,
         resident_id: matchedResidentId,
+        matched_resident_name: matchedResidentId ? payload.patient_name_raw : null,
+        matched_resident_preferred_name: null,
+        matched_resident_mrn: matchedResidentId
+          ? (FALLBACK_RESIDENT_MRNS[matchedResidentId] ?? null)
+          : null,
+        matched_room_label: matchedResidentId ? 'AL-102' : null,
         medication_name: payload.medication_name,
         ndc: payload.ndc ?? null,
         strength: payload.strength,

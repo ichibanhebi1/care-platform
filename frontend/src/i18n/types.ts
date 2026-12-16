@@ -1119,5 +1119,28 @@ export interface TranslationDict {
     partUpcomingBadge: string;
     partCompletedBadge: string;
     lyricPartsPopulatedDetail: string;
+    residentsNavLabel: string;
+    residentsNavSub: string;
+    operationsNavLabel: string;
+    operationsNavSub: string;
+    todayHudSubtitle: string;
+    todayCardMedsTitle: string;
+    todayCardReceiveSub: string;
+    todayCardOpsSub: string;
+    todayTriageSubtitle: string;
+    schedulePrefix: string;
+    stepOfTemplate: string;
+    technicalDetailsToggle: string;
+    receiveMedsStagingBanner: string;
+    badgeMatchedTemplate: string;
+    pharmacyPatientLabel: string;
+    linkAndReviewBtn: string;
+    reviewAndApproveBtn: string;
+    linkReviewDrawerTitle: string;
+    reviewApproveDrawerTitle: string;
+    approveToMarBtn: string;
+    admitResidentQuickLink: string;
+    sandboxTestToolsFooter: string;
+    sandboxTestToolsDesc: string;
   };
 }

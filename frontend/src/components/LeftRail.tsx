@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   BedDouble,
   ClipboardCheck,
   CreditCard,
@@ -73,17 +72,9 @@ export const LeftRail: React.FC = () => {
     },
     {
       id: 'census',
-      label: isActivePropertyClinical ? t.nav.census : t.platformHud.unitsTenantsNav,
-      subtitle: isActivePropertyClinical ? t.nav.censusSub : t.platformHud.unitsTenantsSub,
+      label: isActivePropertyClinical ? t.emarHub.residentsNavLabel : t.platformHud.unitsTenantsNav,
+      subtitle: isActivePropertyClinical ? t.emarHub.residentsNavSub : t.platformHud.unitsTenantsSub,
       icon: BedDouble,
-    },
-    {
-      id: 'ehr',
-      label: t.nav.ehr,
-      subtitle: 'eMAR · Plans · Notes',
-      icon: Activity,
-      flag: 'ENABLE_EHR',
-      clinicalOnly: true,
     },
     {
       id: 'emar',
@@ -103,9 +94,9 @@ export const LeftRail: React.FC = () => {
     },
     {
       id: 'property',
-      label: isActivePropertyClinical ? t.nav.property : t.platformHud.maintenanceTurnsNav,
+      label: isActivePropertyClinical ? t.emarHub.operationsNavLabel : t.platformHud.maintenanceTurnsNav,
       subtitle: isActivePropertyClinical
-        ? 'Maintenance · Work Orders'
+        ? t.emarHub.operationsNavSub
         : t.platformHud.maintenanceTurnsSub,
       icon: Wrench,
       flag: 'ENABLE_PROPERTY',
