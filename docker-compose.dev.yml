@@ -40,8 +40,11 @@ services:
       ENABLE_TIME_TRACKING: "true"
       ENABLE_FHIR_API: "true"
       ENABLE_WEBHOOKS: "true"
+      RESIDENT_PHOTO_DIR: /app/data/uploads/residents
     ports:
       - "8400:8000"
+    volumes:
+      - ./.data/uploads/residents:/app/data/uploads/residents
     depends_on:
       postgres:
         condition: service_healthy

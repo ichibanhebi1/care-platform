@@ -51,6 +51,8 @@ class Wing(Base):
     care_level: Mapped[str | None] = mapped_column(Text, nullable=True)
     floor_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    med_cart_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    station_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
 
@@ -98,6 +100,12 @@ class Bed(Base):
     turn_status: Mapped[str] = mapped_column(
         Text, nullable=False, default="ready"
     )  # ready | cleaning | maintenance_turn | inspection_pending
+    turn_checklist: Mapped[list[dict]] = mapped_column(
+        JSONB, nullable=False, server_default="[]::jsonb"
+    )
+    turn_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     precautions: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, server_default="{}"
     )
@@ -162,6 +170,11 @@ class CensusResident(Base):
     )
     external_pharmacy_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     account_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo_storage_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo_content_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     admitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     discharged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())

@@ -39,6 +39,7 @@ class DischargeRequest(BaseModel):
     resident_id: UUID
     facility_id: UUID
     require_make_ready: bool = True
+    discontinue_orders: bool = True  # default true on permanent discharge
     hospital_or_loa: bool = False  # True = hospital discharge (A04), False = move-out (A03)
     reason: Optional[str] = None
     notes: Optional[str] = None

@@ -69,6 +69,8 @@ class WingBase(BaseModel):
     care_level: Optional[str] = None
     floor_label: Optional[str] = None
     is_active: bool = True
+    med_cart_name: Optional[str] = None
+    station_label: Optional[str] = None
 
 
 class WingCreate(WingBase):
@@ -95,6 +97,8 @@ class BedBase(BaseModel):
     status: str = "available"
     turn_status: str = "ready"
     precautions: List[str] = []
+    turn_checklist: list[dict] = []
+    turn_started_at: Optional[datetime] = None
 
 
 class BedCreate(BedBase):
@@ -195,6 +199,9 @@ class ResidentRead(ResidentBase):
     discharged_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
+    has_photo: bool = False
+    photo_url: Optional[str] = None
+    photo_content_type: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -277,3 +284,34 @@ class WingWithBeds(WingRead):
     beds: List[BedRead] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# ---------------------------------------------------------------------------
+# Resident Photo
+# ---------------------------------------------------------------------------
+class ResidentPhotoRead(BaseModel):
+    resident_id: UUID
+    has_photo: bool
+    photo_url: Optional[str] = None
+    photo_content_type: Optional[str] = None
+    photo_updated_at: Optional[datetime] = None
+
+
+# ---------------------------------------------------------------------------
+# Bed Turn Checklist
+# ---------------------------------------------------------------------------
+class BedTurnChecklistUpdate(BaseModel):
+    turn_checklist: list[dict] = Field(..., description="Array of {item, done, note} checklist entries")
+
+
+class BedMarkReady(BaseModel):
+    note: Optional[str] = None
+
+
+class BedTurnReadyRead(BaseModel):
+    bed_id: UUID
+    status: str
+    turn_status: str
+    turn_started_at: Optional[datetime] = None
+    turn_checklist: list[dict] = []
+    marked_ready_at: Optional[datetime] = None

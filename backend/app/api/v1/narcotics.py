@@ -140,7 +140,7 @@ async def _verify_same_facility_role(
 NARCOTIC_WITNESS_ROLES = ["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing"]
 
 # Roles that can resolve discrepancies
-DISCREPANCY_RESOLVER_ROLES = ["director_nursing", "rph", "org_admin", "super_admin"]
+DISCREPANCY_RESOLVER_ROLES = ["director_nursing", "rph", "org_admin", "super_admin", "platform_super_admin"]
 
 
 # ---------------------------------------------------------------------------

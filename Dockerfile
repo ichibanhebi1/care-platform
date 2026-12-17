@@ -39,6 +39,7 @@ RUN pip install --no-cache-dir --prefix=/install \
     openai \
     pyjwt \
     cryptography \
+    python-multipart \
     && pip install --no-cache-dir --prefix=/install \
     pytest \
     pytest-asyncio \

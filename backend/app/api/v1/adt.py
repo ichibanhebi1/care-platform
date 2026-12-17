@@ -14,6 +14,7 @@ from backend.app.core.rbac import require_any_role
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import Facility
 from backend.app.models.census import Bed, CensusResident, OccupancyEvent
+from backend.app.models.emar import EmarMedicationOrder
 from backend.app.models.core_auth import User
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.adt import AdmitRequest, TransferRequest, DischargeRequest, AdtEventRead
@@ -312,16 +313,57 @@ async def adt_discharge(
 
         resident.updated_at = datetime.now(timezone.utc)
 
-        # Release bed and optionally mark for make-ready
+        # Release bed and optionally mark for make-ready turnover
         old_bed_id = resident.current_bed_id
         if old_bed_id:
             bed_result = await db.execute(select(Bed).where(Bed.id == old_bed_id))
             old_bed = bed_result.scalar_one_or_none()
             if old_bed:
-                old_bed.status = "maintenance" if discharge.require_make_ready else "available"
-                old_bed.turn_status = "maintenance_turn" if discharge.require_make_ready else "ready"
+                if discharge.require_make_ready:
+                    old_bed.status = "maintenance"
+                    old_bed.turn_status = "cleaning"
+                    old_bed.turn_started_at = datetime.now(timezone.utc)
+                    # Mode-appropriate default turnover checklist
+                    if clinical_enabled:
+                        old_bed.turn_checklist = [
+                            {"item": "Sanitize / deep clean", "done": False, "note": ""},
+                            {"item": "Bed / mattress inspection", "done": False, "note": ""},
+                            {"item": "Call-light check", "done": False, "note": ""},
+                            {"item": "Maintenance touch-up", "done": False, "note": ""},
+                            {"item": "Final DON / Admin release", "done": False, "note": ""},
+                        ]
+                    else:
+                        old_bed.turn_checklist = [
+                            {"item": "Walk-through inspection", "done": False, "note": ""},
+                            {"item": "Deep clean", "done": False, "note": ""},
+                            {"item": "Paint / carpet", "done": False, "note": ""},
+                            {"item": "Lock rekey", "done": False, "note": ""},
+                            {"item": "Appliances check", "done": False, "note": ""},
+                            {"item": "Final PM release", "done": False, "note": ""},
+                        ]
+                else:
+                    old_bed.status = "available"
+                    old_bed.turn_status = "ready"
                 old_bed.updated_at = datetime.now(timezone.utc)
             resident.current_bed_id = None
+
+        # In clinical mode, flag active medication orders to reconcile/discontinue
+        # on permanent discharge (move-out) unless discontinue_orders is False.
+        if (
+            clinical_enabled
+            and discharge.discontinue_orders
+            and not discharge.hospital_or_loa
+            and resident.status == "discharged"
+        ):
+            order_result = await db.execute(
+                select(EmarMedicationOrder).where(
+                    EmarMedicationOrder.resident_id == resident.id,
+                    EmarMedicationOrder.status == "active",
+                )
+            )
+            for mo in order_result.scalars().all():
+                mo.status = "discontinued"
+                mo.end_date = (discharge.effective_at or datetime.now(timezone.utc)).date()
 
         await db.flush()
         await db.refresh(resident)

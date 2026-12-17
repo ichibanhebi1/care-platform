@@ -359,6 +359,7 @@ class MedicationOrderPartRead(MedicationOrderPartBase):
     order_id: UUID
     created_at: datetime
     updated_at: datetime
+    due_bucket: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -389,6 +390,11 @@ class MarBoardOrder(BaseModel):
     dea_schedule: Optional[str] = None
     status: str
     rx_number: Optional[str] = None
+    wing_id: Optional[UUID] = None
+    wing_name: Optional[str] = None
+    med_cart_name: Optional[str] = None
+    resident_has_photo: bool = False
+    resident_photo_url: Optional[str] = None
     parts: list["MedicationOrderPartRead"] = []
     last_administered_at: Optional[datetime] = None
     last_status: Optional[str] = None

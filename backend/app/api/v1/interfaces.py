@@ -31,7 +31,7 @@ from backend.app.schemas.interfaces import (
 router = APIRouter(prefix="/api/v1/interfaces", tags=["interfaces"])
 
 # Roles permitted to submit inbound pharmacy interface messages
-INTERFACE_ROLES = ["super_admin", "org_admin", "facility_admin", "pharmacy_tech", "rph"]
+INTERFACE_ROLES = ["super_admin", "org_admin", "facility_admin", "pharmacy_tech", "rph", "platform_super_admin"]
 
 
 def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:

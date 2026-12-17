@@ -4,13 +4,17 @@
 from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID
+import os
+import pathlib
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, status, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.rbac import require_any_role
+from backend.app.config import settings
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import Facility
 from backend.app.models.census import Wing, Bed, CensusResident, OccupancyEvent
@@ -35,9 +39,13 @@ from backend.app.schemas.census import (
     ResidentRead,
     ResidentUpdate,
     ResidentSummary,
+    ResidentPhotoRead,
     OccupancyEventCreate,
     OccupancyEventRead,
     CensusSummary,
+    BedTurnChecklistUpdate,
+    BedMarkReady,
+    BedTurnReadyRead,
 )
 
 router = APIRouter(prefix="/api/v1/census", tags=["census"])
@@ -788,3 +796,381 @@ async def address_autocomplete(q: str = Query(..., min_length=3)):
             }
         )
     return results
+
+
+# ---------------------------------------------------------------------------
+# Resident Photo (face-sheet) — private, tenant-scoped storage
+# ---------------------------------------------------------------------------
+_PHOTO_DIR = pathlib.Path(os.environ.get("RESIDENT_PHOTO_DIR", "/app/data/uploads/residents"))
+_PHOTO_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
+
+# Magic-byte signatures -> (content_type, extension)
+_PHOTO_SIGNATURES = [
+    (b"\xff\xd8\xff", "image/jpeg", ".jpg"),
+    (b"\x89PNG\r\n\x1a\n", "image/png", ".png"),
+    (b"RIFF", "image/webp", ".webp"),  # WEBP: RIFF + .... + WEBP at offset 8
+]
+
+
+def _validate_photo(content_type: str, data: bytes) -> str:
+    """Validate MIME + magic bytes. Returns the file extension."""
+    allowed = {"image/jpeg", "image/png", "image/webp"}
+    if content_type not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported content type '{content_type}'. Allowed: image/jpeg, image/png, image/webp.",
+        )
+    if len(data) > _PHOTO_MAX_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds {_PHOTO_MAX_BYTES // (1024 * 1024)} MB limit.",
+        )
+    if len(data) < 12:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File too small to be a valid image.",
+        )
+    # JPEG / PNG / WEBP magic check
+    if content_type == "image/webp":
+        if data[0:4] != b"RIFF" or data[8:12] != b"WEBP":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="WebP magic bytes mismatch.",
+            )
+        return ".webp"
+    if content_type == "image/png":
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="PNG magic bytes mismatch.")
+        return ".png"
+    if content_type == "image/jpeg":
+        if not data.startswith(b"\xff\xd8\xff"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="JPEG magic bytes mismatch.")
+        return ".jpg"
+    return ".jpg"
+
+
+def _photo_url(resident_id: UUID, storage_key: str) -> str:
+    return f"/api/v1/census/residents/{resident_id}/photo"
+
+
+@router.post(
+    "/residents/{resident_id}/photo",
+    response_model=ResidentPhotoRead,
+    status_code=status.HTTP_200_OK,
+)
+async def upload_resident_photo(
+    resident_id: UUID,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES),
+):
+    """Upload a face-sheet photo for a resident (JPEG/PNG/WEBP, max 5 MB).
+
+    Stored under the private RESIDENT_PHOTO_DIR volume; never served publicly.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    resident = await _get_resident_or_404(db, resident_id, UUID(facility_id_raw))
+
+    data = await file.read()
+    content_type = file.content_type or "application/octet-stream"
+    ext = _validate_photo(content_type, data)
+
+    _PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+    storage_key = f"residents/{resident_id}{ext}"
+    dest = _PHOTO_DIR / storage_key
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        resident.photo_storage_key = storage_key
+        resident.photo_content_type = content_type
+        resident.photo_updated_at = datetime.now(timezone.utc)
+        resident.updated_at = resident.photo_updated_at
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=UUID(facility_id_raw),
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.residents",
+            record_id=resident.id,
+            operation="UPDATE",
+            new_values={
+                "action": "upload_resident_photo",
+                "photo_storage_key": storage_key,
+                "photo_content_type": content_type,
+                "size_bytes": len(data),
+            },
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(resident)
+
+    return ResidentPhotoRead(
+        resident_id=resident.id,
+        has_photo=bool(resident.photo_storage_key),
+        photo_url=_photo_url(resident.id, resident.photo_storage_key),
+        photo_content_type=resident.photo_content_type,
+        photo_updated_at=resident.photo_updated_at,
+    )
+
+
+@router.get(
+    "/residents/{resident_id}/photo",
+    status_code=status.HTTP_200_OK,
+)
+async def get_resident_photo(
+    resident_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_READ_ROLES),
+):
+    """Stream a resident's face-sheet photo (private, tenant-scoped, no public URL)."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    resident = await _get_resident_or_404(db, resident_id, UUID(facility_id_raw))
+
+    if not resident.photo_storage_key:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No photo on file for this resident.",
+        )
+
+    dest = _PHOTO_DIR / resident.photo_storage_key
+    if not dest.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Photo file not found on disk.",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        ledger_entry = LedgerEntry(
+            event_type="phi_read",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=UUID(facility_id_raw),
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.residents",
+            record_id=resident.id,
+            operation="SELECT",
+            new_values={"action": "get_resident_photo", "photo_storage_key": resident.photo_storage_key},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+
+    def iter_file():
+        with open(dest, "rb") as f:
+            while chunk := f.read(64 * 1024):
+                yield chunk
+
+    return StreamingResponse(
+        iter_file(),
+        media_type=resident.photo_content_type or "application/octet-stream",
+        headers={"Cache-Control": "private, max-age=300"},
+    )
+
+
+@router.delete(
+    "/residents/{resident_id}/photo",
+    status_code=status.HTTP_200_OK,
+    response_model=ResidentPhotoRead,
+)
+async def delete_resident_photo(
+    resident_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES),
+):
+    """Remove a resident's face-sheet photo file and clear the columns."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    resident = await _get_resident_or_404(db, resident_id, UUID(facility_id_raw))
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        had_photo = bool(resident.photo_storage_key)
+        if had_photo:
+            dest = _PHOTO_DIR / resident.photo_storage_key
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        resident.photo_storage_key = None
+        resident.photo_content_type = None
+        resident.photo_updated_at = None
+        resident.updated_at = datetime.now(timezone.utc)
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=UUID(facility_id_raw),
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.residents",
+            record_id=resident.id,
+            operation="UPDATE",
+            new_values={"action": "delete_resident_photo", "had_photo": had_photo},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(resident)
+
+    return ResidentPhotoRead(
+        resident_id=resident.id,
+        has_photo=False,
+        photo_url=None,
+        photo_content_type=None,
+        photo_updated_at=None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Bed Turn Checklist & Mark-Ready
+# ---------------------------------------------------------------------------
+@router.patch(
+    "/beds/{bed_id}/turn-checklist",
+    response_model=BedTurnReadyRead,
+    status_code=status.HTTP_200_OK,
+)
+async def update_bed_turn_checklist(
+    bed_id: UUID,
+    update: BedTurnChecklistUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES + ["rn", "lpn", "med_aide", "caregiver", "maintenance"]),
+):
+    """Update the make-ready turnover checklist items on a bed."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    bed = await _get_bed_or_404(db, bed_id, UUID(facility_id_raw))
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        bed.turn_checklist = update.turn_checklist
+        bed.updated_at = datetime.now(timezone.utc)
+        if bed.turn_status == "ready":
+            bed.turn_status = "cleaning"
+            bed.turn_started_at = datetime.now(timezone.utc)
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=UUID(facility_id_raw),
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.beds",
+            record_id=bed.id,
+            operation="UPDATE",
+            new_values={
+                "action": "update_turn_checklist",
+                "turn_status": bed.turn_status,
+                "turn_checklist": bed.turn_checklist,
+            },
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(bed)
+
+    return BedTurnReadyRead(
+        bed_id=bed.id,
+        status=bed.status,
+        turn_status=bed.turn_status,
+        turn_started_at=bed.turn_started_at,
+        turn_checklist=bed.turn_checklist or [],
+        marked_ready_at=None,
+    )
+
+
+@router.post(
+    "/beds/{bed_id}/mark-ready",
+    response_model=BedTurnReadyRead,
+    status_code=status.HTTP_200_OK,
+)
+async def mark_bed_ready(
+    bed_id: UUID,
+    mark: BedMarkReady,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES + ["maintenance", "director_nursing"]),
+):
+    """Complete make-ready turnover and transition the bed to `available`."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    bed = await _get_bed_or_404(db, bed_id, UUID(facility_id_raw))
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        bed.status = "available"
+        bed.turn_status = "ready"
+        bed.turn_started_at = None
+        bed.updated_at = datetime.now(timezone.utc)
+
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role"),
+            session_id=ctx.get("session_id"),
+            org_id=UUID(org_id_raw),
+            facility_id=UUID(facility_id_raw),
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.beds",
+            record_id=bed.id,
+            operation="UPDATE",
+            new_values={
+                "action": "mark_bed_ready",
+                "status": bed.status,
+                "turn_status": bed.turn_status,
+                "note": mark.note,
+            },
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(bed)
+
+    return BedTurnReadyRead(
+        bed_id=bed.id,
+        status=bed.status,
+        turn_status=bed.turn_status,
+        turn_started_at=bed.turn_started_at,
+        turn_checklist=bed.turn_checklist or [],
+        marked_ready_at=bed.updated_at,
+    )
