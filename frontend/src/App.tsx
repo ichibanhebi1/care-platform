@@ -14,6 +14,7 @@ import { CensusWorkspace } from './features/census/CensusWorkspace';
 import { EmarWorkspace } from './features/emar/EmarWorkspace';
 import { PlatformConsoleView } from './features/platform/PlatformConsoleView';
 import { AdminRolesView } from './views/AdminRolesView';
+import { EhrWorkspace } from './views/EhrWorkspace';
 import {
   BillingView,
   PropertyView,
@@ -91,6 +92,7 @@ const SymphonyShell: React.FC = () => {
       case 'census':
         return <CensusWorkspace />;
       case 'ehr':
+        return <EhrWorkspace />;
       case 'emar':
         return <EmarWorkspace />;
       case 'pharmacy':

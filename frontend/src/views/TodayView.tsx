@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   BedDouble,
+  CheckCircle2,
   ClipboardCheck,
   CreditCard,
   FileHeart,
@@ -12,21 +13,52 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  fetchCensusResidents,
   fetchCensusSummary,
   fetchEmarBoard,
   fetchReceiveMedsQueue,
+  fetchWings,
   type CensusSummary,
+  type EmarShiftWindow,
   type InboundPharmacyOrderRead,
+  type MarBoardOrder,
   type MarBoardRead,
+  type MedicationOrderPartRead,
+  type ResidentRead,
+  type WingWithBeds,
 } from '../api';
+import { ResidentAvatar } from '../components/ResidentAvatar';
 import { useSymphony } from '../context/SymphonyContext';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import { ResidentialOperationsHome } from '../features/census/ResidentialOperationsHome';
+import {
+  AdministerMedModal,
+  cleanPartSublabel,
+  formatClinicalPartBadge,
+} from '../features/emar/EmarModals';
 import type { TriageItem } from '../types';
 
 const FALLBACK_FACILITY_UUID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
+const SHIFT_WINDOWS: EmarShiftWindow[] = [
+  'due_now',
+  'overdue',
+  'am',
+  'midday',
+  'pm',
+  'hs',
+  'prn',
+  'all',
+];
+
+/** Strict mode gate: residential campuses never mount clinical hooks. */
 export const TodayView: React.FC = () => {
+  const { isActivePropertyClinical } = useSymphony();
+  if (!isActivePropertyClinical) return <ResidentialOperationsHome />;
+  return <ClinicalTodayView />;
+};
+
+const ClinicalTodayView: React.FC = () => {
   const {
     activeStaff,
     activeRole,
@@ -39,16 +71,12 @@ export const TodayView: React.FC = () => {
     featureFlags,
     activeCommunity,
     activeStateRulebook,
-    isActivePropertyClinical,
     getApiClientContext,
+    openEmarTab,
+    pushToast,
     t,
   } = useSymphony();
-  const { facilityId: liveFacilityId } = useLiveAuth();
-
-  // Strict Global Mode Adaptation: render calm Residential Operations Overview when clinical_enabled === false
-  if (!isActivePropertyClinical) {
-    return <ResidentialOperationsHome />;
-  }
+  const { facilityId: liveFacilityId, profile: liveProfile } = useLiveAuth();
 
   const resolvedFacilityId = useMemo(() => {
     if (activePropertyId && activePropertyId !== 'all') return activePropertyId;
@@ -60,6 +88,145 @@ export const TodayView: React.FC = () => {
   const [marBoard, setMarBoard] = useState<MarBoardRead | null>(null);
   const [receiveQueue, setReceiveQueue] = useState<InboundPharmacyOrderRead[]>([]);
   const [censusSummary, setCensusSummary] = useState<CensusSummary | null>(null);
+
+  // Live Shift Med Pass Queue state
+  const [shiftWindow, setShiftWindow] = useState<EmarShiftWindow>('due_now');
+  const [medCart, setMedCart] = useState<string>('ALL');
+  const [passBoard, setPassBoard] = useState<MarBoardRead | null>(null);
+  const [passLoading, setPassLoading] = useState<boolean>(true);
+  const [wings, setWings] = useState<WingWithBeds[]>([]);
+  const [residents, setResidents] = useState<ResidentRead[]>([]);
+  const [adminTarget, setAdminTarget] = useState<{
+    order: MarBoardOrder;
+    part: MedicationOrderPartRead | null;
+    totalParts: number;
+  } | null>(null);
+
+  const loadMedPass = useCallback(async () => {
+    setPassLoading(true);
+    try {
+      const res = await fetchEmarBoard(
+        {
+          facility_id: resolvedFacilityId,
+          shift_window: shiftWindow,
+          med_cart: medCart === 'ALL' ? null : medCart,
+          local_hour: new Date().getHours(),
+        },
+        getApiClientContext()
+      );
+      setPassBoard(res.data);
+    } catch {
+      setPassBoard(null);
+    } finally {
+      setPassLoading(false);
+    }
+  }, [getApiClientContext, medCart, resolvedFacilityId, shiftWindow]);
+
+  useEffect(() => {
+    void loadMedPass();
+  }, [loadMedPass]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const ctx = getApiClientContext();
+    Promise.all([
+      fetchWings(resolvedFacilityId, ctx).catch(() => null),
+      fetchCensusResidents({}, ctx).catch(() => null),
+    ]).then(([wingsRes, resRes]) => {
+      if (cancelled) return;
+      if (wingsRes) setWings(wingsRes.data);
+      if (resRes) setResidents(resRes.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [getApiClientContext, resolvedFacilityId]);
+
+  const cartOptions = useMemo(() => {
+    const names = new Set<string>();
+    wings.forEach((w) => names.add((w.med_cart_name ?? w.name).trim()));
+    return Array.from(names).filter(Boolean);
+  }, [wings]);
+
+  const residentInfo = useCallback(
+    (order: MarBoardOrder) => {
+      const r = residents.find((x) => x.id === order.resident_id);
+      const legal = r ? `${r.first_name} ${r.last_name}`.trim() : (order.resident_mrn ?? 'Resident');
+      const pref =
+        r?.preferred_name &&
+        r.preferred_name.trim().toLowerCase() !== r.first_name.trim().toLowerCase()
+          ? r.preferred_name.trim()
+          : null;
+      let room: string | null = null;
+      if (r?.current_bed_id) {
+        for (const w of wings) {
+          const bed = w.beds.find((b) => b.id === r.current_bed_id);
+          if (bed) {
+            room = bed.bed_label ? `${bed.room_number}-${bed.bed_label}` : bed.room_number;
+            break;
+          }
+        }
+      }
+      return {
+        legal,
+        pref,
+        formatted: pref ? `"${pref}" ${legal}` : legal,
+        room,
+        hasPhoto: Boolean(order.resident_has_photo ?? r?.has_photo),
+      };
+    },
+    [residents, wings]
+  );
+
+  const passCards = useMemo(() => {
+    const cards: Array<{
+      key: string;
+      order: MarBoardOrder;
+      part: MedicationOrderPartRead | null;
+      seq: number;
+      totalParts: number;
+    }> = [];
+    (passBoard?.orders ?? []).forEach((order) => {
+      const parts = order.parts ?? [];
+      if (parts.length === 0) {
+        cards.push({ key: order.order_id, order, part: null, seq: 1, totalParts: 1 });
+        return;
+      }
+      parts.forEach((p) => {
+        if (shiftWindow !== 'all' && (p.status === 'upcoming' || p.status === 'completed')) return;
+        cards.push({
+          key: p.id,
+          order,
+          part: p,
+          seq: p.tq1_sequence || p.part_number,
+          totalParts: parts.length,
+        });
+      });
+    });
+    return cards;
+  }, [passBoard, shiftWindow]);
+
+  const windowLabel = (w: EmarShiftWindow): string => {
+    const mp = t.medPass;
+    switch (w) {
+      case 'due_now':
+        return mp.windowDueNow;
+      case 'overdue':
+        return mp.windowOverdue;
+      case 'am':
+        return mp.windowAm;
+      case 'midday':
+        return mp.windowMidday;
+      case 'pm':
+        return mp.windowPm;
+      case 'hs':
+        return mp.windowHs;
+      case 'prn':
+        return mp.windowPrn;
+      default:
+        return mp.windowAll;
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -94,13 +261,7 @@ export const TodayView: React.FC = () => {
     [tickets]
   );
 
-  const dueNowCount = useMemo(() => {
-    if (!marBoard) return 0;
-    const orders = marBoard.orders ?? [];
-    return orders.length > 0
-      ? orders.filter((o) => o.last_status !== 'given').length
-      : marBoard.summary.due_now;
-  }, [marBoard]);
+  const dueNowCount = useMemo(() => marBoard?.summary.due_now ?? 0, [marBoard]);
 
   const activeHoldsCount = useMemo(() => {
     if (!marBoard) return 0;
@@ -199,7 +360,10 @@ export const TodayView: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setActiveWorkspace('emar')}
+          onClick={() => {
+            setActiveWorkspace('emar');
+            openEmarTab('receive-meds');
+          }}
           className="group rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 text-left transition hover:border-amber-400/50 hover:bg-amber-500/[0.04] cursor-pointer space-y-3"
         >
           <div className="flex items-center justify-between">
@@ -272,6 +436,202 @@ export const TodayView: React.FC = () => {
           </div>
         </button>
       </div>
+
+      {/* Live Shift Med Pass Queue — canonical home for passing what's due */}
+      <section className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              {t.medPass.queueTitle}
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t.medPass.queueSubtitle}</p>
+          </div>
+          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-xs font-medium tabular-nums text-[var(--text-secondary)]">
+            {passCards.length}
+          </span>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] text-[var(--text-muted)]">
+              {t.medPass.timeFilterLabel}
+            </span>
+            {SHIFT_WINDOWS.map((w) => (
+              <button
+                key={w}
+                type="button"
+                onClick={() => setShiftWindow(w)}
+                aria-pressed={shiftWindow === w}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  shiftWindow === w
+                    ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                }`}
+              >
+                {windowLabel(w)}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] text-[var(--text-muted)]">
+              {t.medPass.cartFilterLabel}
+            </span>
+            {['ALL', ...cartOptions].map((cart) => (
+              <button
+                key={cart}
+                type="button"
+                onClick={() => setMedCart(cart)}
+                aria-pressed={medCart === cart}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  medCart === cart
+                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                }`}
+              >
+                {cart === 'ALL' ? t.medPass.allCarts : cart}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {passLoading ? (
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
+            {t.medPass.loadingQueue}
+          </div>
+        ) : passCards.length === 0 ? (
+          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-4 py-6 text-center text-xs text-emerald-200">
+            {t.medPass.emptyQueue}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {passCards.map(({ key, order, part, seq, totalParts }) => {
+              const info = residentInfo(order);
+              const badge = formatClinicalPartBadge(
+                part?.part_type ?? order.order_type,
+                seq,
+                totalParts,
+                {
+                  schedulePrefix: eh.schedulePrefix,
+                  stepOfTemplate: eh.stepOfTemplate,
+                  routineShort: eh.partTypeRoutineShort,
+                  prnShort: eh.typePrn,
+                  slidingScaleShort: eh.typeSlidingScale,
+                }
+              );
+              const sub = cleanPartSublabel(part?.part_label);
+              const times = part?.scheduled_times?.length ? part.scheduled_times : order.schedules;
+              const isOverdue = part?.due_bucket === 'overdue';
+              return (
+                <div
+                  key={key}
+                  className={`rounded-xl border p-4 space-y-3 ${
+                    isOverdue
+                      ? 'border-amber-400/35 bg-amber-500/[0.05]'
+                      : 'border-white/10 bg-white/[0.02]'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <ResidentAvatar
+                      residentId={order.resident_id}
+                      name={info.legal}
+                      hasPhoto={info.hasPhoto}
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-white truncate">
+                          {info.formatted}
+                        </span>
+                        {isOverdue && (
+                          <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                            {t.medPass.overdueBadge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                        <span className="font-mono text-indigo-300">{order.resident_mrn}</span>
+                        {info.room && <span>· {info.room}</span>}
+                        {(order.med_cart_name ?? order.wing_name) && (
+                          <span className="rounded border border-white/10 px-1.5 py-0.5">
+                            {order.med_cart_name ?? order.wing_name}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-xs font-semibold text-white">
+                      {order.medication_name}{' '}
+                      <span className="font-normal text-[var(--text-secondary)]">
+                        · {order.strength} · {order.route}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-200">
+                        {badge}
+                      </span>
+                      {sub && <span className="text-[11px] text-white">{sub}</span>}
+                      {order.is_controlled && (
+                        <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200">
+                          {order.dea_schedule ?? 'DEA'}
+                        </span>
+                      )}
+                      {times.map((slot) => (
+                        <span
+                          key={slot}
+                          className="rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+                        >
+                          {slot}
+                        </span>
+                      ))}
+                    </div>
+                    {part?.part_instructions && (
+                      <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
+                        {part.part_instructions}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setAdminTarget({ order, part, totalParts })}
+                      style={{ backgroundColor: 'var(--accent-primary)' }}
+                      className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {eh.administerBtn}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {adminTarget && (
+        <AdministerMedModal
+          order={adminTarget.order}
+          part={adminTarget.part}
+          totalParts={adminTarget.totalParts}
+          residentName={residentInfo(adminTarget.order).formatted}
+          actorId={liveProfile?.id ?? null}
+          actorName={liveProfile?.full_name || activeStaff.name}
+          onClose={() => setAdminTarget(null)}
+          onRecorded={(admin) => {
+            const target = adminTarget;
+            setAdminTarget(null);
+            pushToast({
+              title: eh.medRecordedToastTitle,
+              detail: `${target.order.medication_name} · ${admin.status.toUpperCase()}`,
+              tone: admin.status === 'held' ? 'amber' : 'matcha',
+            });
+            void loadMedPass();
+          }}
+        />
+      )}
 
       {/* Needs Your Eyes — Calm Clinical Triage Queue */}
       <section className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-4">

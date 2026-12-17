@@ -982,6 +982,7 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
 }) => {
   const { getApiClientContext, pushToast, t } = useSymphony();
   const [requireMakeReady, setRequireMakeReady] = useState(true);
+  const [discontinueOrders, setDiscontinueOrders] = useState(true);
   const [hospitalOrLoa, setHospitalOrLoa] = useState(false);
   const [reason, setReason] = useState(
     clinicalEnabled ? 'Planned discharge / transition' : 'End of lease term'
@@ -993,6 +994,7 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
   React.useEffect(() => {
     if (!open) return;
     setRequireMakeReady(true);
+    setDiscontinueOrders(true);
     setHospitalOrLoa(false);
     setReason(clinicalEnabled ? 'Planned discharge / transition' : 'End of lease term');
     setNotes('');
@@ -1016,6 +1018,9 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
           facility_id: facilityId,
           require_make_ready: requireMakeReady,
           hospital_or_loa: clinicalEnabled ? hospitalOrLoa : false,
+          ...(clinicalEnabled
+            ? { discontinue_orders: hospitalOrLoa ? false : discontinueOrders }
+            : {}),
           reason: reason.trim() || null,
           notes: notes.trim() || null,
         },
@@ -1089,10 +1094,37 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
               <input
                 type="checkbox"
                 checked={hospitalOrLoa}
-                onChange={(e) => setHospitalOrLoa(e.target.checked)}
+                onChange={(e) => {
+                  setHospitalOrLoa(e.target.checked);
+                  setDiscontinueOrders(!e.target.checked);
+                }}
                 className="h-4 w-4 accent-amber-500"
               />
             </label>
+          )}
+
+          {clinicalEnabled && (
+            <div className="space-y-2 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] px-4 py-3">
+              <div className="flex items-start gap-2 text-[11px] text-amber-100">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span>{t.medPass.dischargeActiveMedsWarning}</span>
+              </div>
+              <label className="flex cursor-pointer items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium text-slate-100">
+                    {t.medPass.discontinueOrdersToggle}
+                  </div>
+                  <div className="text-[11px] text-slate-400">{t.medPass.discontinueOrdersHint}</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={discontinueOrders}
+                  disabled={hospitalOrLoa}
+                  onChange={(e) => setDiscontinueOrders(e.target.checked)}
+                  className="h-4 w-4 accent-amber-500"
+                />
+              </label>
+            </div>
           )}
 
           <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-4 py-3 cursor-pointer">

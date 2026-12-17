@@ -215,10 +215,15 @@ interface SymphonyContextValue {
   // Navigation & Global Shell
   careLevel: CareLevel;
   setCareLevel: (level: CareLevel) => void;
+  hudDensity: 'auto' | 'compact' | 'balanced' | 'high-acuity';
+  setHudDensity: (density: 'auto' | 'compact' | 'balanced' | 'high-acuity') => void;
   featureFlags: FeatureFlags;
   toggleFeatureFlag: (flag: keyof FeatureFlags) => void;
   activeWorkspace: WorkspaceId;
   setActiveWorkspace: (ws: WorkspaceId) => void;
+  emarActiveTab: 'receive-meds' | 'orders' | 'mar-grid';
+  setEmarActiveTab: (tab: 'receive-meds' | 'orders' | 'mar-grid') => void;
+  openEmarTab: (tab: 'receive-meds' | 'orders' | 'mar-grid') => void;
   adminActiveTab: AdminSubTab;
   setAdminActiveTab: (tab: AdminSubTab) => void;
   openAdminTab: (tab: AdminSubTab) => void;
@@ -414,11 +419,42 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     useState<ByoaiProviderConfig[]>(INITIAL_BYOAI_PROVIDERS);
 
   const [careLevel, setCareLevel] = useState<CareLevel>('AL');
+  const [hudDensity, setHudDensityState] = useState<'auto' | 'compact' | 'balanced' | 'high-acuity'>(
+    () => {
+      try {
+        const stored = window.localStorage.getItem('symphony:hud-density');
+        if (stored === 'compact' || stored === 'balanced' || stored === 'high-acuity' || stored === 'auto') {
+          return stored;
+        }
+      } catch {
+        // ignore
+      }
+      return 'auto';
+    }
+  );
+  const setHudDensity = useCallback(
+    (density: 'auto' | 'compact' | 'balanced' | 'high-acuity') => {
+      setHudDensityState(density);
+      try {
+        window.localStorage.setItem('symphony:hud-density', density);
+      } catch {
+        // ignore
+      }
+    },
+    []
+  );
   const [rawFeatureFlags, setRawFeatureFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceId>('today');
+  const [emarActiveTab, setEmarActiveTab] = useState<'receive-meds' | 'orders' | 'mar-grid'>(
+    'receive-meds'
+  );
+  const openEmarTab = useCallback((tab: 'receive-meds' | 'orders' | 'mar-grid') => {
+    setEmarActiveTab(tab);
+    setActiveWorkspace('emar');
+  }, []);
   const [adminActiveTab, setAdminActiveTab] = useState<AdminSubTab>('user-settings');
   const [selectedResidentId, setSelectedResidentId] = useState<string>('SYNTH-0001');
-  const [activeEhrTab, setActiveEhrTab] = useState<EhrSubTab>('emar');
+  const [activeEhrTab, setActiveEhrTab] = useState<EhrSubTab>('assessments');
 
   // Shift clock
   const [isClockedIn, setIsClockedIn] = useState(true);
@@ -869,15 +905,15 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => {
     const canSeeTab = (tab: EhrSubTab) => {
-      if (tab === 'emar' && !featureFlags.ENABLE_EMAR) return false;
+      if (tab === 'emar') return false;
       return activeRole.permissions.ehrTabs[tab];
     };
     if (!canSeeTab(activeEhrTab)) {
-      const fallback: EhrSubTab[] = ['emar', 'vitals', 'care-plan', 'assessments', 'notes'];
+      const fallback: EhrSubTab[] = ['assessments', 'care-plan', 'vitals', 'notes'];
       const firstAllowed = fallback.find(canSeeTab);
       if (firstAllowed) setActiveEhrTab(firstAllowed);
     }
-  }, [activeEhrTab, activeRole, featureFlags.ENABLE_EMAR]);
+  }, [activeEhrTab, activeRole]);
 
   const setActiveCommunityId = useCallback(
     (id: string) => {
@@ -2360,10 +2396,15 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     careLevel,
     setCareLevel,
+    hudDensity,
+    setHudDensity,
     featureFlags,
     toggleFeatureFlag,
     activeWorkspace,
     setActiveWorkspace,
+    emarActiveTab,
+    setEmarActiveTab,
+    openEmarTab,
     adminActiveTab,
     setAdminActiveTab,
     openAdminTab,

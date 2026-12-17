@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -12,6 +12,7 @@ import {
   MapPin,
   Plus,
   RefreshCw,
+  Search,
   ShieldAlert,
   Unlock,
   UserPlus,
@@ -40,6 +41,9 @@ import {
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
 import { RequestSoxAccessModal } from './RequestSoxAccessModal';
+
+type OrgFilter = 'all' | 'senior_living' | 'property_management' | 'ltc_pharmacy' | 'sox_locked';
+const ORG_PAGE_SIZE = 10;
 
 function formatRemainingWindow(expiresIso: string | null | undefined): string {
   if (!expiresIso) return '';
@@ -117,6 +121,33 @@ export const PlatformConsoleView: React.FC = () => {
   const [onboardOpen, setOnboardOpen] = useState(false);
   const [addEmployeeOpen, setAddEmployeeOpen] = useState(false);
   const [soxModalOrg, setSoxModalOrg] = useState<PlatformOrganizationRead | null>(null);
+  const [orgSearch, setOrgSearch] = useState('');
+  const [orgFilter, setOrgFilter] = useState<OrgFilter>('all');
+  const [orgPage, setOrgPage] = useState(1);
+
+  const filteredOrgs = useMemo(() => {
+    const q = orgSearch.trim().toLowerCase();
+    return orgs.filter((o) => {
+      if (orgFilter === 'sox_locked') {
+        if (!(o.sox_access_gate_enabled && !o.has_active_support_access)) return false;
+      } else if (orgFilter !== 'all') {
+        if ((o.org_type ?? 'senior_living') !== orgFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        o.name.toLowerCase().includes(q) ||
+        (o.legal_name ?? '').toLowerCase().includes(q) ||
+        (o.account_number ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [orgs, orgFilter, orgSearch]);
+
+  const orgPageCount = Math.max(1, Math.ceil(filteredOrgs.length / ORG_PAGE_SIZE));
+  const safeOrgPage = Math.min(orgPage, orgPageCount);
+  const pagedOrgs = useMemo(
+    () => filteredOrgs.slice((safeOrgPage - 1) * ORG_PAGE_SIZE, safeOrgPage * ORG_PAGE_SIZE),
+    [filteredOrgs, safeOrgPage]
+  );
 
   const orgTypeLabel = (orgType: string | undefined): string => {
     if (orgType === 'property_management') return t.platformHud.orgTypePropertyMgmt;
@@ -354,167 +385,241 @@ export const PlatformConsoleView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 1: Customer Corporations */}
+      {/* TAB 1: Customer Organizations — compact searchable table */}
       {activeTab === 'orgs' && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {orgs.map((org) => {
-            const isGated = Boolean(org.sox_access_gate_enabled);
-            const isUnlocked = isGated && Boolean(org.has_active_support_access);
-            const isLocked = isGated && !org.has_active_support_access;
-            const remainingStr = isUnlocked
-              ? formatRemainingWindow(org.active_grant_expires_at)
-              : '';
-            const pendingReq = supportRequests.find(
-              (r) =>
-                r.target_org_id === org.id &&
-                r.status === 'pending' &&
-                (!profile?.id || r.platform_user_id === profile.id)
-            );
-            const canDirectEnter = !isLocked;
-            const draftMaxDays = maxDaysDrafts[org.id] ?? org.sox_max_grant_days ?? 180;
+        <div className="space-y-4">
+          <p className="max-w-3xl text-xs leading-relaxed text-slate-400">
+            {t.medPass.platformTierZeroCopy}
+          </p>
 
-            return (
-              <div
-                key={org.id}
-                className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-4"
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h2 className="font-serif text-xl text-slate-50 truncate">{org.name}</h2>
-                      {org.legal_name && org.legal_name !== org.name && (
-                        <p className="text-xs text-slate-400 truncate">{org.legal_name}</p>
-                      )}
-                    </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        org.is_active
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-slate-700/60 text-slate-400'
-                      }`}
-                    >
-                      {org.is_active ? t.common.active : t.common.inactive}
-                    </span>
-                  </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative min-w-[240px] max-w-sm flex-1">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+              <input
+                type="text"
+                value={orgSearch}
+                onChange={(e) => {
+                  setOrgSearch(e.target.value);
+                  setOrgPage(1);
+                }}
+                placeholder={t.medPass.orgSearchPlaceholder}
+                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: t.medPass.orgFilterAll },
+                  { id: 'senior_living', label: t.medPass.orgFilterSeniorLiving },
+                  { id: 'property_management', label: t.medPass.orgFilterPropertyMgmt },
+                  { id: 'ltc_pharmacy', label: t.medPass.orgFilterLtcPharmacy },
+                  { id: 'sox_locked', label: t.medPass.orgFilterSoxLocked },
+                ] as Array<{ id: OrgFilter; label: string }>
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => {
+                    setOrgFilter(pill.id);
+                    setOrgPage(1);
+                  }}
+                  aria-pressed={orgFilter === pill.id}
+                  className={`rounded-full border px-3 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    orgFilter === pill.id
+                      ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-100'
+                      : 'border-white/10 bg-white/[0.02] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-                  {/* Account Number (SYM-1000x) & Org Type Badges */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {org.account_number && (
-                      <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-slate-200">
-                        {org.account_number}
-                      </span>
-                    )}
-                    <span className="rounded-md border border-indigo-400/20 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-200">
-                      {orgTypeLabel(org.org_type)}
-                    </span>
-                  </div>
+          <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[var(--bg-card)]">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 text-[10.5px] uppercase tracking-wider text-slate-500">
+                  <th className="px-4 py-3 font-medium">{t.medPass.colOrganization}</th>
+                  <th className="px-4 py-3 font-medium">{t.medPass.colAccount}</th>
+                  <th className="px-4 py-3 font-medium">{t.medPass.colType}</th>
+                  <th className="px-4 py-3 font-medium">{t.medPass.colSoxGate}</th>
+                  <th className="px-4 py-3 text-right font-medium">{t.medPass.colAction}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {pagedOrgs.map((org) => {
+                  const isGated = Boolean(org.sox_access_gate_enabled);
+                  const isUnlocked = isGated && Boolean(org.has_active_support_access);
+                  const isLocked = isGated && !org.has_active_support_access;
+                  const remainingStr = isUnlocked
+                    ? formatRemainingWindow(org.active_grant_expires_at)
+                    : '';
+                  const pendingReq = supportRequests.find(
+                    (r) =>
+                      r.target_org_id === org.id &&
+                      r.status === 'pending' &&
+                      (!profile?.id || r.platform_user_id === profile.id)
+                  );
+                  const draftMaxDays = maxDaysDrafts[org.id] ?? org.sox_max_grant_days ?? 180;
 
-                  {/* SOX Lock / Unlock Status Badge (ONLY when sox_access_gate_enabled === true) */}
-                  {isLocked && (
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/12 px-2.5 py-0.5 text-[10.5px] font-semibold text-amber-300">
-                      <Lock className="h-3 w-3" />
-                      {t.platformHud.soxLockedBadge}
-                    </div>
-                  )}
-
-                  {isUnlocked && (
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-300">
-                      <Unlock className="h-3 w-3" />
-                      {t.platformHud.soxUnlockedBadge}
-                      {remainingStr ? ` · ${remainingStr}` : ''}
-                    </div>
-                  )}
-
-                  {isLocked && pendingReq && (
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/25 bg-indigo-500/10 px-2.5 py-0.5 text-[10.5px] text-indigo-200 ml-1.5">
-                      <Clock className="h-3 w-3" />
-                      {t.platformHud.soxPendingBadge}
-                    </div>
-                  )}
-
-                  {/* Opt-In SOX Support Access Gate Controls (Peter Admin / platform_super_admin) */}
-                  {isPlatformSuperAdmin && (
-                    <div className="rounded-xl border border-white/10 bg-[#0B0F17]/65 p-3 space-y-2">
-                      <label className="flex items-center justify-between gap-2 text-[11px] cursor-pointer">
-                        <span className="font-medium text-slate-200">
-                          {t.platformHud.soxGateTitle}
-                        </span>
-                        <input
-                          type="checkbox"
-                          disabled={savingGateOrgId === org.id}
-                          checked={isGated}
-                          onChange={(e) =>
-                            void handleUpdateOrgSoxGate(org, e.target.checked, draftMaxDays)
-                          }
-                          className="h-3.5 w-3.5 accent-amber-500"
-                        />
-                      </label>
-                      <div className="text-[10px] text-slate-400">
-                        {isGated ? t.platformHud.soxGateOnDesc : t.platformHud.soxGateOffDesc}
-                      </div>
-                      {isGated && (
-                        <div className="flex items-center justify-between gap-2 pt-1">
-                          <span className="text-[10.5px] text-slate-400">
-                            {t.platformHud.soxMaxGrantDaysLabel}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              min={1}
-                              max={180}
-                              value={draftMaxDays}
-                              onChange={(e) =>
-                                setMaxDaysDrafts((prev) => ({
-                                  ...prev,
-                                  [org.id]: Math.min(180, Math.max(1, Number(e.target.value) || 1)),
-                                }))
-                              }
-                              className="w-16 rounded-lg border border-white/10 bg-[#0F1522] px-2 py-1 font-mono text-[11px] text-slate-100 tabular-nums"
-                            />
-                            {draftMaxDays !== org.sox_max_grant_days && (
-                              <button
-                                type="button"
-                                disabled={savingGateOrgId === org.id}
-                                onClick={() =>
-                                  void handleUpdateOrgSoxGate(org, isGated, draftMaxDays)
-                                }
-                                className="rounded-lg bg-indigo-500 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-400 cursor-pointer"
-                              >
-                                {t.common.save}
-                              </button>
-                            )}
-                          </div>
+                  return (
+                    <tr key={org.id} className="align-middle hover:bg-white/[0.02]">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate font-medium text-slate-100">{org.name}</span>
+                          {!org.is_active && (
+                            <span className="rounded-full bg-slate-700/60 px-2 py-0.5 text-[10px] text-slate-400">
+                              {t.common.inactive}
+                            </span>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+                        {org.legal_name && org.legal_name !== org.name && (
+                          <div className="truncate text-[11px] text-slate-500">{org.legal_name}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {org.account_number && (
+                          <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-slate-200">
+                            {org.account_number}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="rounded-md border border-indigo-400/20 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-200">
+                          {orgTypeLabel(org.org_type)}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {isPlatformSuperAdmin ? (
+                            <label className="inline-flex cursor-pointer items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                disabled={savingGateOrgId === org.id}
+                                checked={isGated}
+                                onChange={(e) =>
+                                  void handleUpdateOrgSoxGate(org, e.target.checked, draftMaxDays)
+                                }
+                                aria-label={t.platformHud.soxGateTitle}
+                                className="h-3.5 w-3.5 accent-amber-500"
+                              />
+                              <span className="text-[11px] text-slate-400">
+                                {isGated ? t.platformHud.soxGateOnShort : t.platformHud.soxGateOffShort}
+                              </span>
+                            </label>
+                          ) : null}
+                          {isPlatformSuperAdmin && isGated && (
+                            <span className="inline-flex items-center gap-1">
+                              <input
+                                type="number"
+                                min={1}
+                                max={180}
+                                value={draftMaxDays}
+                                aria-label={t.platformHud.soxMaxGrantDaysLabel}
+                                onChange={(e) =>
+                                  setMaxDaysDrafts((prev) => ({
+                                    ...prev,
+                                    [org.id]: Math.min(180, Math.max(1, Number(e.target.value) || 1)),
+                                  }))
+                                }
+                                className="w-14 rounded-lg border border-white/10 bg-[#0F1522] px-1.5 py-0.5 font-mono text-[11px] text-slate-100 tabular-nums"
+                              />
+                              {draftMaxDays !== org.sox_max_grant_days && (
+                                <button
+                                  type="button"
+                                  disabled={savingGateOrgId === org.id}
+                                  onClick={() => void handleUpdateOrgSoxGate(org, isGated, draftMaxDays)}
+                                  className="rounded-lg bg-indigo-500 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-indigo-400 cursor-pointer"
+                                >
+                                  {t.common.save}
+                                </button>
+                              )}
+                            </span>
+                          )}
+                          {isLocked && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-amber-300">
+                              <Lock className="h-3 w-3" />
+                              {t.platformHud.soxLockedBadge}
+                            </span>
+                          )}
+                          {isUnlocked && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300">
+                              <Unlock className="h-3 w-3" />
+                              {t.platformHud.soxUnlockedBadge}
+                              {remainingStr ? ` · ${remainingStr}` : ''}
+                            </span>
+                          )}
+                          {isLocked && pendingReq && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-400/25 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] text-indigo-200">
+                              <Clock className="h-3 w-3" />
+                              {t.platformHud.soxPendingBadge}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {!isLocked ? (
+                          <button
+                            type="button"
+                            disabled={enteringOrgId === org.id}
+                            onClick={() => void handleEnterOrg(org)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50 cursor-pointer"
+                          >
+                            <LogIn className="h-3.5 w-3.5" />
+                            {enteringOrgId === org.id ? t.common.loading : t.platformHud.enterOrgBtn}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setSoxModalOrg(org)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 cursor-pointer"
+                          >
+                            <KeyRound className="h-3.5 w-3.5 text-amber-300" />
+                            {t.platformHud.requestSoxAccessBtn}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {pagedOrgs.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-500">
+                      {t.medPass.noOrgsMatch}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                  {canDirectEnter ? (
-                    <button
-                      type="button"
-                      disabled={enteringOrgId === org.id}
-                      onClick={() => void handleEnterOrg(org)}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50 cursor-pointer"
-                    >
-                      <LogIn className="h-3.5 w-3.5" />
-                      {enteringOrgId === org.id ? t.common.loading : t.platformHud.enterOrgBtn}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setSoxModalOrg(org)}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 cursor-pointer"
-                    >
-                      <KeyRound className="h-3.5 w-3.5 text-amber-300" />
-                      {t.platformHud.requestSoxAccessBtn}
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span className="tabular-nums">
+              {t.medPass.pageOfTemplate
+                .replace('{page}', String(safeOrgPage))
+                .replace('{pages}', String(orgPageCount))}{' '}
+              · {filteredOrgs.length}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safeOrgPage <= 1}
+                onClick={() => setOrgPage(safeOrgPage - 1)}
+                className="rounded-lg border border-white/10 px-3 py-1 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
+              >
+                {t.medPass.prevPage}
+              </button>
+              <button
+                type="button"
+                disabled={safeOrgPage >= orgPageCount}
+                onClick={() => setOrgPage(safeOrgPage + 1)}
+                className="rounded-lg border border-white/10 px-3 py-1 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
+              >
+                {t.medPass.nextPage}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

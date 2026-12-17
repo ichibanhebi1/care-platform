@@ -11,6 +11,24 @@ export type EmarPartType = 'scheduled' | 'prn' | 'titration' | 'sliding_scale';
 export type EmarPartStatus = 'active' | 'upcoming' | 'completed' | 'held' | 'discontinued';
 export type EmarAdminStatus = 'given' | 'held' | 'refused' | 'missed';
 export type InboundOrderStatus = 'unmatched' | 'pending_review' | 'accepted' | 'rejected';
+export type EmarShiftWindow =
+  | 'due_now'
+  | 'overdue'
+  | 'am'
+  | 'midday'
+  | 'pm'
+  | 'hs'
+  | 'prn'
+  | 'all';
+
+export interface FetchEmarBoardParams {
+  facility_id: string;
+  resident_id?: string | null;
+  wing_id?: string | null;
+  med_cart?: string | null;
+  shift_window?: EmarShiftWindow | string | null;
+  local_hour?: number | null;
+}
 
 export interface MedicationOrderPartCreate {
   part_number: number;
@@ -36,6 +54,7 @@ export interface MedicationOrderPartRead extends MedicationOrderPartCreate {
   created_at: string;
   updated_at: string;
   last_administration?: MedAdministrationRead | null;
+  due_bucket?: string | null;
 }
 
 export interface VitalsHoldRule {
@@ -255,6 +274,11 @@ export interface MarBoardOrder {
   order_id: string;
   resident_id: string;
   resident_mrn?: string | null;
+  wing_id?: string | null;
+  wing_name?: string | null;
+  med_cart_name?: string | null;
+  resident_has_photo?: boolean;
+  resident_photo_url?: string | null;
   medication_name: string;
   ndc?: string | null;
   order_source?: string | null;
@@ -556,6 +580,11 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_id: '10000000-0000-0000-0000-000000000011',
     resident_id: '33333333-3333-3333-3333-333333333331',
     resident_mrn: 'SYNTH-0001',
+    wing_id: 'w-willow-maple',
+    wing_name: 'Maple Wing',
+    med_cart_name: 'Maple Med Cart',
+    resident_has_photo: false,
+    resident_photo_url: null,
     rx_number: 'RX-440812',
     medication_name: 'Tramadol HCl',
     ndc: '00093-0058-01',
@@ -626,6 +655,11 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_id: '10000000-0000-0000-0000-000000000012',
     resident_id: '33333333-3333-3333-3333-333333333331',
     resident_mrn: 'SYNTH-0001',
+    wing_id: 'w-willow-maple',
+    wing_name: 'Maple Wing',
+    med_cart_name: 'Maple Med Cart',
+    resident_has_photo: false,
+    resident_photo_url: null,
     rx_number: 'RX-440915',
     medication_name: 'Prednisone',
     ndc: '00054-0018-25',
@@ -718,6 +752,11 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_id: '10000000-0000-0000-0000-000000000001',
     resident_id: '33333333-3333-3333-3333-333333333331',
     resident_mrn: 'SYNTH-0001',
+    wing_id: 'w-willow-maple',
+    wing_name: 'Maple Wing',
+    med_cart_name: 'Maple Med Cart',
+    resident_has_photo: false,
+    resident_photo_url: null,
     rx_number: 'RX-440101',
     medication_name: 'Metoprolol Tartrate',
     ndc: '00378-3250-01',
@@ -765,6 +804,11 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_id: '10000000-0000-0000-0000-000000000002',
     resident_id: '33333333-3333-3333-3333-333333333332',
     resident_mrn: 'SYNTH-0002',
+    wing_id: 'w-willow-maple',
+    wing_name: 'Maple Wing',
+    med_cart_name: 'Maple Med Cart',
+    resident_has_photo: false,
+    resident_photo_url: null,
     rx_number: 'RX-440202',
     medication_name: 'Acetaminophen',
     ndc: '55154-3322-01',
@@ -1030,11 +1074,82 @@ const FALLBACK_ADMINS: MedAdministrationRead[] = [];
 // Typed API Client Functions
 // ============================================================================
 
+function parseSlotHour(slot: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})/.exec(slot.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mins = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(mins)) return null;
+  return h + mins / 60;
+}
+
+function computePartDueBucket(
+  part: MedicationOrderPartRead,
+  localHour: number
+): 'due_now' | 'overdue' | 'am' | 'midday' | 'pm' | 'hs' | 'prn' | 'upcoming' {
+  if (part.part_type === 'prn') return 'prn';
+  if (part.status === 'upcoming') return 'upcoming';
+  const times = part.scheduled_times ?? [];
+  if (times.length === 0) return 'due_now';
+  const alreadyGivenToday =
+    part.last_administration?.status === 'given' &&
+    part.last_administration.administered_at.slice(0, 10) === new Date().toISOString().slice(0, 10);
+
+  let hasOverdue = false;
+  let hasDueNow = false;
+  let primarySlotHour = 8;
+
+  for (const t of times) {
+    const h = parseSlotHour(t);
+    if (h === null) continue;
+    primarySlotHour = h;
+    const diff = h - localHour;
+    if (Math.abs(diff) <= 1.0) hasDueNow = true;
+    else if (diff < -1.0 && !alreadyGivenToday) hasOverdue = true;
+  }
+
+  if (hasDueNow) return 'due_now';
+  if (hasOverdue) return 'overdue';
+  if (primarySlotHour < 11) return 'am';
+  if (primarySlotHour < 15) return 'midday';
+  if (primarySlotHour < 20) return 'pm';
+  return 'hs';
+}
+
+function partMatchesShiftWindow(
+  part: MedicationOrderPartRead,
+  window: string,
+  localHour: number
+): boolean {
+  if (!window || window === 'all') return true;
+  const bucket = computePartDueBucket(part, localHour);
+  if (window === 'prn') return part.part_type === 'prn';
+  if (window === 'due_now') return bucket === 'due_now' || bucket === 'overdue';
+  if (window === 'overdue') return bucket === 'overdue';
+  const times = part.scheduled_times ?? [];
+  if (window === 'am') return times.some((t) => { const h = parseSlotHour(t); return h !== null && h >= 5 && h < 11; });
+  if (window === 'midday') return times.some((t) => { const h = parseSlotHour(t); return h !== null && h >= 11 && h < 15; });
+  if (window === 'pm') return times.some((t) => { const h = parseSlotHour(t); return h !== null && h >= 15 && h < 20; });
+  if (window === 'hs') return times.some((t) => { const h = parseSlotHour(t); return h !== null && (h >= 20 || h < 5); });
+  return true;
+}
+
 export async function fetchEmarBoard(
-  facilityId: string,
+  facilityIdOrParams: string | FetchEmarBoardParams,
   ctx?: ApiClientContext
 ): Promise<ApiResult<MarBoardRead>> {
-  const qs = new URLSearchParams({ facility_id: facilityId });
+  const params: FetchEmarBoardParams =
+    typeof facilityIdOrParams === 'string'
+      ? { facility_id: facilityIdOrParams, shift_window: 'all' }
+      : facilityIdOrParams;
+
+  const qs = new URLSearchParams({ facility_id: params.facility_id });
+  if (params.resident_id) qs.set('resident_id', params.resident_id);
+  if (params.wing_id) qs.set('wing_id', params.wing_id);
+  if (params.med_cart) qs.set('med_cart', params.med_cart);
+  if (params.shift_window) qs.set('shift_window', params.shift_window);
+  if (typeof params.local_hour === 'number') qs.set('local_hour', String(params.local_hour));
+
   try {
     if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
     const data = await requestEmarJson<MarBoardRead>(
@@ -1045,6 +1160,41 @@ export async function fetchEmarBoard(
     return { data, source: 'live' };
   } catch (err) {
     if (isOfflineFallback(err, ctx)) {
+      const localHour =
+        typeof params.local_hour === 'number' ? params.local_hour : new Date().getHours();
+      const shiftWindow = params.shift_window ?? 'all';
+
+      let filtered = FALLBACK_BOARD_ORDERS.map((order) => ({
+        ...order,
+        parts: (order.parts ?? []).map((p) => ({
+          ...p,
+          due_bucket: computePartDueBucket(p, localHour),
+        })),
+      }));
+
+      if (params.resident_id) {
+        filtered = filtered.filter((o) => o.resident_id === params.resident_id);
+      }
+      if (params.wing_id) {
+        filtered = filtered.filter((o) => o.wing_id === params.wing_id);
+      }
+      if (params.med_cart) {
+        const needle = params.med_cart.trim().toLowerCase();
+        filtered = filtered.filter(
+          (o) =>
+            (o.med_cart_name ?? '').toLowerCase() === needle ||
+            (o.wing_name ?? '').toLowerCase() === needle
+        );
+      }
+      if (shiftWindow && shiftWindow !== 'all') {
+        filtered = filtered
+          .map((o) => ({
+            ...o,
+            parts: o.parts.filter((p) => partMatchesShiftWindow(p, shiftWindow, localHour)),
+          }))
+          .filter((o) => o.parts.length > 0);
+      }
+
       const pendingInbound = FALLBACK_INBOUND.filter(
         (o) => o.status === 'unmatched' || o.status === 'pending_review'
       ).length;
@@ -1052,17 +1202,24 @@ export async function fetchEmarBoard(
       const prnDue = FALLBACK_ADMINS.filter(
         (a) => a.prn_followup_due_at && !a.prn_followup_at
       ).length;
+      const dueNowCount = FALLBACK_BOARD_ORDERS.filter((o) =>
+        (o.parts ?? []).some((p) => {
+          const b = computePartDueBucket(p, localHour);
+          return b === 'due_now' || b === 'overdue';
+        })
+      ).length;
+
       return {
         data: {
           summary: {
-            facility_id: facilityId || FALLBACK_FACILITY_ID,
-            due_now: FALLBACK_BOARD_ORDERS.length,
+            facility_id: params.facility_id || FALLBACK_FACILITY_ID,
+            due_now: dueNowCount,
             holds_active: holdsActive,
             prn_followups_due: prnDue,
             receive_meds_pending: pendingInbound,
             controlled_count: FALLBACK_BOARD_ORDERS.filter((o) => o.is_controlled).length,
           },
-          orders: [...FALLBACK_BOARD_ORDERS],
+          orders: filtered,
         },
         source: 'fallback',
       };

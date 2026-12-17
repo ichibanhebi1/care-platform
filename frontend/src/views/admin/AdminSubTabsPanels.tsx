@@ -58,6 +58,8 @@ export const UserSettingsTab: React.FC = () => {
     setLocale,
     use24hClock,
     setUse24hClock,
+    hudDensity,
+    setHudDensity,
     activeStaff,
     activeRole,
     getApiClientContext,
@@ -258,6 +260,41 @@ export const UserSettingsTab: React.FC = () => {
                 </button>
               );
             })}
+          </div>
+
+          {/* HUD Density Preference */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3.5 space-y-2.5">
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                {t.emarHub.hudDensityTitle}
+              </div>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {t.emarHub.hudDensitySubtitle}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {(
+                [
+                  { id: 'auto', label: t.emarHub.hudDensityAuto },
+                  { id: 'compact', label: t.emarHub.hudDensityCompact },
+                  { id: 'balanced', label: t.emarHub.hudDensityBalanced },
+                  { id: 'high-acuity', label: t.emarHub.hudDensityHighAcuity },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setHudDensity(opt.id)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                    hudDensity === opt.id
+                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Inline AI Adaptive Theme Composer */}

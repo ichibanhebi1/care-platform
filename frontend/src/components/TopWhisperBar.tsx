@@ -24,11 +24,9 @@ import {
   type PlatformOrganizationRead,
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
-import { CARE_LEVEL_PRESETS } from '../data/residents';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import { ShiftStatusPill } from '../features/auth/ShiftStatusPill';
 import { RequestSoxAccessModal } from '../features/platform/RequestSoxAccessModal';
-import type { CareLevel } from '../types';
 import { LanguageRegionSwitcher } from './LanguageRegionSwitcher';
 import { LyricWisp } from './LyricWisp';
 
@@ -114,9 +112,18 @@ export const TopWhisperBar: React.FC = () => {
   } = useLiveAuth();
 
   const [openMenu, setOpenMenu] = useState<'facility' | 'clock' | 'security' | null>(null);
+  const [switcherQuery, setSwitcherQuery] = useState<string>('');
   const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
   const [soxPromptOrg, setSoxPromptOrg] = useState<PlatformOrganizationRead | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const switcherSearchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (openMenu === 'facility') {
+      setSwitcherQuery('');
+      window.setTimeout(() => switcherSearchRef.current?.focus(), 20);
+    }
+  }, [openMenu]);
 
   const orgTypeShortLabel = (orgType: string | undefined): string => {
     if (orgType === 'property_management') return t.platformHud.orgTypePropertyMgmtShort;
@@ -248,8 +255,43 @@ export const TopWhisperBar: React.FC = () => {
             <ChevronDown className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
           </button>
 
-          {openMenu === 'facility' && (
-            <div className="absolute left-0 mt-2 w-96 max-h-[80vh] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2.5 shadow-2xl space-y-3">
+          {openMenu === 'facility' && (() => {
+            const q = switcherQuery.trim().toLowerCase();
+            const filteredOrgs = q
+              ? platformOrganizations.filter((org) => {
+                  const hay = `${org.name} ${org.account_number ?? ''} ${org.org_type} ${orgTypeShortLabel(org.org_type)}`.toLowerCase();
+                  return hay.includes(q);
+                })
+              : platformOrganizations;
+            const MAX_ORGS = 6;
+            const visibleOrgs = filteredOrgs.slice(0, MAX_ORGS);
+            const hiddenOrgsCount = Math.max(0, filteredOrgs.length - visibleOrgs.length);
+
+            const filteredProps = q
+              ? assignedProperties.filter((prop) => {
+                  const hay = `${prop.name} ${prop.city ?? ''} ${prop.state ?? ''} ${prop.property_type}`.toLowerCase();
+                  return hay.includes(q);
+                })
+              : assignedProperties;
+            const MAX_PROPS = 8;
+            const visibleProps = filteredProps.slice(0, MAX_PROPS);
+            const hiddenPropsCount = Math.max(0, filteredProps.length - visibleProps.length);
+
+            return (
+            <div className="absolute left-0 mt-2 w-[400px] max-w-[92vw] max-h-[82vh] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2.5 shadow-2xl space-y-3">
+              {/* Auto-Focused Search-First Bar for 150+ Orgs & Properties */}
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                <input
+                  ref={switcherSearchRef}
+                  type="text"
+                  value={switcherQuery}
+                  onChange={(e) => setSwitcherQuery(e.target.value)}
+                  placeholder={t.emarHub.switcherSearchPlaceholder}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] pl-8 pr-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+                />
+              </div>
+
               {/* Platform Console Switcher (Symphony Platform Staff / Peter Admin) */}
               {isPlatformStaff && (
                 <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2.5">
@@ -263,49 +305,51 @@ export const TopWhisperBar: React.FC = () => {
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (enteredOrgName) {
-                        void exitEnteredOrgSession();
-                      }
-                      setActiveWorkspace('platform');
-                      setOpenMenu(null);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
-                      activeWorkspace === 'platform'
-                        ? 'border-[var(--accent-warm)] bg-[var(--accent-warm-soft)] text-[var(--text-primary)]'
-                        : 'border-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Globe2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-warm)]" />
-                      <div className="min-w-0">
-                        <div className="font-semibold truncate">
-                          {t.platformHud.platformConsoleShort}
-                        </div>
-                        <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
-                          {t.platformHud.platformConsoleHint}
+                  {!q && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (enteredOrgName) {
+                          void exitEnteredOrgSession();
+                        }
+                        setActiveWorkspace('platform');
+                        setOpenMenu(null);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
+                        activeWorkspace === 'platform'
+                          ? 'border-[var(--accent-warm)] bg-[var(--accent-warm-soft)] text-[var(--text-primary)]'
+                          : 'border-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Globe2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-warm)]" />
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">
+                            {t.platformHud.platformConsoleShort}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
+                            {t.platformHud.platformConsoleHint}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]">
-                      SOX
-                    </span>
-                  </button>
+                      <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]">
+                        SOX
+                      </span>
+                    </button>
+                  )}
 
-                  {/* Customer Corporations Directly Selectable in Top-Left Switcher */}
-                  {platformOrganizations.length > 0 && (
+                  {/* Customer Corporations (Capped Preview + Search) */}
+                  {filteredOrgs.length > 0 && (
                     <div className="pt-1.5 space-y-1">
                       <div className="flex items-center justify-between px-1.5">
                         <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           {t.platformHud.tabCustomerCorps}
                         </span>
                         <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
-                          {platformOrganizations.length}
+                          {filteredOrgs.length}
                         </span>
                       </div>
-                      {platformOrganizations.map((org) => {
+                      {visibleOrgs.map((org) => {
                         const isCurrentOrg =
                           activeWorkspace !== 'platform' &&
                           (liveOrgId === org.id || enteredOrgName === org.name);
@@ -370,24 +414,36 @@ export const TopWhisperBar: React.FC = () => {
                           </button>
                         );
                       })}
+                      {hiddenOrgsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveWorkspace('platform');
+                            setOpenMenu(null);
+                          }}
+                          className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-indigo-300 hover:bg-white/[0.04] cursor-pointer"
+                        >
+                          {t.emarHub.switcherMoreOrgsHint.replace('{n}', String(hiddenOrgsCount))}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Assigned Properties List from /api/v1/census/properties */}
+              {/* Assigned Properties List (Capped Preview + Search) */}
               <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2.5">
                 <div className="flex items-center justify-between px-1.5">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     {t.platformHud.assignedPropertiesLabel}
                   </span>
                   <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
-                    {assignedProperties.length}
+                    {filteredProps.length}
                   </span>
                 </div>
 
                 <div className="space-y-1">
-                  {canViewAllProperties && assignedProperties.length > 0 && (
+                  {!q && canViewAllProperties && assignedProperties.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
@@ -415,7 +471,7 @@ export const TopWhisperBar: React.FC = () => {
                     </button>
                   )}
 
-                  {assignedProperties.map((prop) => {
+                  {visibleProps.map((prop) => {
                     const isCurr =
                       !isAllPropertiesPortfolioMode &&
                       activeWorkspace !== 'platform' &&
@@ -458,109 +514,75 @@ export const TopWhisperBar: React.FC = () => {
                       </button>
                     );
                   })}
+
+                  {hiddenPropsCount > 0 && (
+                    <div className="px-2.5 py-1 text-center text-[10.5px] text-[var(--text-muted)]">
+                      {t.emarHub.switcherMorePropsHint.replace('{n}', String(hiddenPropsCount))}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Clinical-only Spatial Floor & Care-Level Controls — STRICTLY HIDDEN when clinical_enabled === false */}
+              {/* Unified Single-Row Floor · Care-Level · Med Cart Scope (No Duplicate Care-Level Preset Block) */}
               {isActivePropertyClinical && activeWorkspace !== 'platform' && (
-                <>
-                  <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2.5">
-                    <div className="flex items-center justify-between px-1.5">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        <Layers className="h-3 w-3" />
-                        Floor / Nursing Station Scope
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      <Layers className="h-3 w-3" />
+                      {t.emarHub.unifiedFloorCartScopeTitle}
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--accent-success)]">
+                      {activeStateRulebook.ruleVersion}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveFloorStationId('all');
+                        setOpenMenu(null);
+                      }}
+                      className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs cursor-pointer ${
+                        activeFloorStationId === 'all'
+                          ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      <span>{t.emarHub.allFloorsAndCartsLabel}</span>
+                      <span className="font-mono text-[10px] opacity-75">
+                        {activeStaff.floorStationIds.length > 0 ? 'Staff-Scoped' : 'Campus'}
                       </span>
-                      <span className="font-mono text-[10px] text-[var(--accent-success)]">
-                        {activeStateRulebook.ruleVersion}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 gap-1">
+                    </button>
+                    {activeCommunity.floorStations.map((fs) => (
                       <button
+                        key={fs.id}
                         type="button"
                         onClick={() => {
-                          setActiveFloorStationId('all');
+                          setActiveFloorStationId(fs.id);
+                          setCareLevel(fs.careLevelTag);
                           setOpenMenu(null);
                         }}
-                        className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs cursor-pointer ${
-                          activeFloorStationId === 'all'
+                        className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs cursor-pointer ${
+                          activeFloorStationId === fs.id
                             ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
                             : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                         }`}
                       >
-                        <span>All Floors &amp; Nursing Stations</span>
-                        <span className="font-mono text-[10px] opacity-75">
-                          {activeStaff.floorStationIds.length > 0 ? 'Staff-Scoped' : 'Campus'}
+                        <span className="truncate">
+                          {fs.floor} · {fs.building.replace(/\s+Wing$/i, '')} ({fs.careLevelTag}) ·{' '}
+                          <span className="text-[var(--text-secondary)]">{fs.nursingStation}</span>
+                        </span>
+                        <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px]">
+                          {fs.careLevelTag}
                         </span>
                       </button>
-                      {activeCommunity.floorStations.map((fs) => (
-                        <button
-                          key={fs.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveFloorStationId(fs.id);
-                            setCareLevel(fs.careLevelTag);
-                            setOpenMenu(null);
-                          }}
-                          className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs cursor-pointer ${
-                            activeFloorStationId === fs.id
-                              ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
-                              : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                          }`}
-                        >
-                          <div>
-                            <div>{fs.floor}</div>
-                            <div className="text-[10px] text-[var(--text-muted)]">
-                              {fs.building} › {fs.nursingStation}
-                            </div>
-                          </div>
-                          <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px]">
-                            {fs.careLevelTag}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
+                    ))}
                   </div>
-
-                  <div>
-                    <div className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Care-Level Preset · Live HUD Density
-                    </div>
-                    {(['IL', 'AL', 'MC', 'SNF'] as CareLevel[]).map((lvl) => {
-                      const preset = CARE_LEVEL_PRESETS[lvl];
-                      const isActive = lvl === careLevel;
-                      return (
-                        <button
-                          key={lvl}
-                          type="button"
-                          onClick={() => {
-                            setCareLevel(lvl);
-                            setOpenMenu(null);
-                          }}
-                          className={`mt-1 flex w-full flex-col rounded-lg border p-2 text-left transition cursor-pointer ${
-                            isActive
-                              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
-                              : 'border-transparent hover:bg-[var(--bg-subtle)]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-[var(--text-primary)]">
-                              {preset.label}
-                            </span>
-                            <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] tabular-nums">
-                              {preset.wingName} · {preset.residentCount}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-[10.5px] text-[var(--text-secondary)]">
-                            {preset.clinicalFocusNote}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
+                </div>
               )}
             </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* Cmd+K Command Palette Trigger */}

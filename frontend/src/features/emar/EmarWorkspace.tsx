@@ -39,7 +39,6 @@ import {
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
 import {
-  AdministerMedModal,
   cleanPartSublabel,
   formatClinicalPartBadge,
   LinkAndAcceptDrawer,
@@ -201,6 +200,8 @@ export const EmarWorkspace: React.FC = () => {
     isActivePropertyClinical,
     activeStaff,
     setActiveWorkspace,
+    emarActiveTab: activeTab,
+    setEmarActiveTab: setActiveTab,
     getApiClientContext,
     pushToast,
     t,
@@ -217,9 +218,7 @@ export const EmarWorkspace: React.FC = () => {
 
   const actorId = liveProfile?.id ?? null;
   const userScopeId = liveProfile?.id || activeStaff.id || 'default';
-  const actorName = liveProfile?.full_name || activeStaff.name || 'Clinical Staff';
 
-  const [activeTab, setActiveTab] = useState<'mar-pass' | 'receive-meds'>('mar-pass');
   const [board, setBoard] = useState<MarBoardRead | null>(null);
   const [inboundQueue, setInboundQueue] = useState<InboundPharmacyOrderRead[]>([]);
   const [residents, setResidents] = useState<ResidentRead[]>([]);
@@ -249,11 +248,6 @@ export const EmarWorkspace: React.FC = () => {
   }, [userScopeId, sortBy, orderFilter]);
 
   // Active modals & drawers
-  const [adminTarget, setAdminTarget] = useState<{
-    order: MarBoardOrder;
-    part?: MedicationOrderPartRead | null;
-    totalParts: number;
-  } | null>(null);
   const [linkingInbound, setLinkingInbound] = useState<InboundPharmacyOrderRead | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState<boolean>(false);
   const [simulatingHl7, setSimulatingHl7] = useState<boolean>(false);
@@ -388,7 +382,7 @@ export const EmarWorkspace: React.FC = () => {
   }, [board, inboundQueue.length, sessionPartAdmins]);
 
   const toggleHudFilter = (target: EmarOrderFilter) => {
-    setActiveTab('mar-pass');
+    setActiveTab('orders');
     setOrderFilter((prev) => (prev === target ? 'ALL' : target));
   };
 
@@ -694,7 +688,14 @@ export const EmarWorkspace: React.FC = () => {
               </span>
             )}
           </div>
-          <p className="text-xs text-[var(--text-secondary)] max-w-2xl">{eh.subtitle}</p>
+          <p className="text-xs text-[var(--text-secondary)] max-w-2xl">{t.medPass.hubSubtitle}</p>
+          <button
+            type="button"
+            onClick={() => setActiveWorkspace('today')}
+            className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
+          >
+            {t.medPass.passDueOnToday}
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -726,11 +727,11 @@ export const EmarWorkspace: React.FC = () => {
         <button
           type="button"
           onClick={() => {
-            setActiveTab('mar-pass');
+            setActiveTab('orders');
             setOrderFilter('ALL');
           }}
           className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
-            activeTab === 'mar-pass' && orderFilter === 'ALL'
+            activeTab === 'orders' && orderFilter === 'ALL'
               ? 'border-emerald-400/45 bg-emerald-500/[0.06] ring-1 ring-emerald-400/40'
               : 'border-white/10 bg-[var(--bg-card)] hover:border-white/20'
           }`}
@@ -775,9 +776,9 @@ export const EmarWorkspace: React.FC = () => {
         <button
           type="button"
           onClick={() => toggleHudFilter('due_now')}
-          aria-pressed={activeTab === 'mar-pass' && orderFilter === 'due_now'}
+          aria-pressed={activeTab === 'orders' && orderFilter === 'due_now'}
           className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
-            activeTab === 'mar-pass' && orderFilter === 'due_now'
+            activeTab === 'orders' && orderFilter === 'due_now'
               ? 'border-indigo-400/60 bg-indigo-500/[0.12] ring-2 ring-indigo-400/40'
               : 'border-white/10 bg-[var(--bg-card)] hover:border-indigo-400/40'
           }`}
@@ -790,7 +791,7 @@ export const EmarWorkspace: React.FC = () => {
             {telemetry.dueNow}
           </div>
           <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
-            {activeTab === 'mar-pass' && orderFilter === 'due_now'
+            {activeTab === 'orders' && orderFilter === 'due_now'
               ? eh.hudFilterActiveHint
               : eh.hudFilterClickHint}
           </div>
@@ -800,9 +801,9 @@ export const EmarWorkspace: React.FC = () => {
         <button
           type="button"
           onClick={() => toggleHudFilter('held')}
-          aria-pressed={activeTab === 'mar-pass' && orderFilter === 'held'}
+          aria-pressed={activeTab === 'orders' && orderFilter === 'held'}
           className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
-            activeTab === 'mar-pass' && orderFilter === 'held'
+            activeTab === 'orders' && orderFilter === 'held'
               ? 'border-amber-400/60 bg-amber-500/[0.12] ring-2 ring-amber-400/40'
               : 'border-white/10 bg-[var(--bg-card)] hover:border-amber-400/40'
           }`}
@@ -815,7 +816,7 @@ export const EmarWorkspace: React.FC = () => {
             {telemetry.holdsActive}
           </div>
           <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
-            {activeTab === 'mar-pass' && orderFilter === 'held'
+            {activeTab === 'orders' && orderFilter === 'held'
               ? eh.hudFilterActiveHint
               : eh.hudFilterClickHint}
           </div>
@@ -825,9 +826,9 @@ export const EmarWorkspace: React.FC = () => {
         <button
           type="button"
           onClick={() => toggleHudFilter('prn_followup')}
-          aria-pressed={activeTab === 'mar-pass' && orderFilter === 'prn_followup'}
+          aria-pressed={activeTab === 'orders' && orderFilter === 'prn_followup'}
           className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
-            activeTab === 'mar-pass' && orderFilter === 'prn_followup'
+            activeTab === 'orders' && orderFilter === 'prn_followup'
               ? 'border-sky-400/60 bg-sky-500/[0.12] ring-2 ring-sky-400/40'
               : 'border-white/10 bg-[var(--bg-card)] hover:border-sky-400/40'
           }`}
@@ -840,7 +841,7 @@ export const EmarWorkspace: React.FC = () => {
             {telemetry.prnFollowupsDue}
           </div>
           <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
-            {activeTab === 'mar-pass' && orderFilter === 'prn_followup'
+            {activeTab === 'orders' && orderFilter === 'prn_followup'
               ? eh.hudFilterActiveHint
               : eh.hudFilterClickHint}
           </div>
@@ -871,9 +872,9 @@ export const EmarWorkspace: React.FC = () => {
         <button
           type="button"
           onClick={() => toggleHudFilter('controlled')}
-          aria-pressed={activeTab === 'mar-pass' && orderFilter === 'controlled'}
+          aria-pressed={activeTab === 'orders' && orderFilter === 'controlled'}
           className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
-            activeTab === 'mar-pass' && orderFilter === 'controlled'
+            activeTab === 'orders' && orderFilter === 'controlled'
               ? 'border-rose-400/60 bg-rose-500/[0.12] ring-2 ring-rose-400/40'
               : 'border-white/10 bg-[var(--bg-card)] hover:border-rose-400/40'
           }`}
@@ -886,7 +887,7 @@ export const EmarWorkspace: React.FC = () => {
             {telemetry.controlledCount}
           </div>
           <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
-            {activeTab === 'mar-pass' && orderFilter === 'controlled'
+            {activeTab === 'orders' && orderFilter === 'controlled'
               ? eh.hudFilterActiveHint
               : eh.hudFilterClickHint}
           </div>
@@ -898,20 +899,20 @@ export const EmarWorkspace: React.FC = () => {
         <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[var(--bg-card)] p-1">
           <button
             type="button"
-            onClick={() => setActiveTab('mar-pass')}
+            onClick={() => setActiveTab('orders')}
             style={
-              activeTab === 'mar-pass'
+              activeTab === 'orders'
                 ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
                 : undefined
             }
             className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
-              activeTab === 'mar-pass'
+              activeTab === 'orders'
                 ? ''
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             <ClipboardCheck className="h-3.5 w-3.5" />
-            {eh.tabShiftMar}
+            {t.medPass.hubTabOrders}
             <span className="rounded-full bg-black/20 px-1.5 py-0.5 text-[10px] tabular-nums">
               {board?.orders.length ?? 0}
             </span>
@@ -939,10 +940,28 @@ export const EmarWorkspace: React.FC = () => {
               </span>
             )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('mar-grid')}
+            style={
+              activeTab === 'mar-grid'
+                ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                : undefined
+            }
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              activeTab === 'mar-grid'
+                ? ''
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Calendar className="h-3.5 w-3.5" />
+            {t.medPass.hubTabMarGrid}
+          </button>
         </div>
 
         {/* Saved Nurse View Sort Selector */}
-        {activeTab === 'mar-pass' && (
+        {activeTab === 'orders' && (
           <div className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[var(--bg-card)] px-3 py-1.5 text-xs">
             <ArrowUpDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             <label htmlFor="emar-sort-select" className="text-[11px] text-[var(--text-muted)]">
@@ -983,7 +1002,7 @@ export const EmarWorkspace: React.FC = () => {
       )}
 
       {/* TAB 1: SHIFT MAR PASS BOARD */}
-      {activeTab === 'mar-pass' && (
+      {activeTab === 'orders' && (
         <div className="space-y-4">
           {/* Quiet Filter Bar */}
           <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 space-y-3">
@@ -1374,23 +1393,7 @@ export const EmarWorkspace: React.FC = () => {
                                         <span className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-300">
                                           {eh.partCompletedBadge}
                                         </span>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setAdminTarget({
-                                              order,
-                                              part: row.part,
-                                              totalParts: displayParts.length,
-                                            })
-                                          }
-                                          style={{ backgroundColor: 'var(--accent-primary)' }}
-                                          className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
-                                        >
-                                          <CheckCircle2 className="h-3.5 w-3.5" />
-                                          {eh.administerBtn}
-                                        </button>
-                                      )}
+                                      ) : null}
                                     </div>
                                   </div>
 
@@ -1476,6 +1479,64 @@ export const EmarWorkspace: React.FC = () => {
                   </div>
                 </section>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: MAR HISTORY GRID */}
+      {activeTab === 'mar-grid' && (
+        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-3">
+          <p className="text-xs text-[var(--text-secondary)]">{t.medPass.marGridHint}</p>
+          {(board?.orders ?? []).length === 0 ? (
+            <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+              {t.medPass.marGridEmpty}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <th className="py-2 pr-3 font-medium">{eh.sortResidentName}</th>
+                    <th className="py-2 pr-3 font-medium">{eh.title}</th>
+                    <th className="py-2 pr-3 font-medium">{eh.schedulePrefix}</th>
+                    <th className="py-2 pr-3 font-medium">{eh.adminStatusLabel}</th>
+                    <th className="py-2 font-medium">{eh.sortDueTime}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {(board?.orders ?? []).flatMap((o) => {
+                    const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
+                    const rows = o.parts && o.parts.length > 0 ? o.parts : [null];
+                    return rows.map((p, i) => {
+                      const adm = p ? (sessionPartAdmins[p.id] ?? p.last_administration) : null;
+                      const st = statusBadge(adm?.status ?? (rows.length === 1 ? o.last_status : null));
+                      const at = adm?.administered_at ?? (rows.length === 1 ? o.last_administered_at : null);
+                      return (
+                        <tr key={`${o.order_id}-${p?.id ?? i}`}>
+                          <td className="py-2 pr-3 text-white">{idInfo.formattedName}</td>
+                          <td className="py-2 pr-3 text-[var(--text-secondary)]">
+                            {o.medication_name} {o.strength}
+                          </td>
+                          <td className="py-2 pr-3 tabular-nums text-[var(--text-secondary)]">
+                            {p ? `${eh.schedulePrefix} ${p.tq1_sequence || p.part_number}` : '—'}
+                          </td>
+                          <td className="py-2 pr-3">
+                            {st ? (
+                              <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${st.cls}`}>
+                                {st.label}
+                              </span>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="py-2 tabular-nums text-[var(--text-muted)]">{formatShortTime(at)}</td>
+                        </tr>
+                      );
+                    });
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
@@ -1647,38 +1708,6 @@ export const EmarWorkspace: React.FC = () => {
       )}
 
       {/* Portaled Modals & Drawers */}
-      {adminTarget && (
-        <AdministerMedModal
-          order={adminTarget.order}
-          part={adminTarget.part}
-          totalParts={adminTarget.totalParts}
-          residentName={
-            resolveResidentIdentity(
-              adminTarget.order.resident_id,
-              adminTarget.order.resident_mrn
-            ).formattedName
-          }
-          actorId={actorId}
-          actorName={actorName}
-          onClose={() => setAdminTarget(null)}
-          onRecorded={(admin) => {
-            const target = adminTarget;
-            const trackingKey = target.part?.id ?? target.order.order_id;
-            setAdminTarget(null);
-            setSessionPartAdmins((prev) => ({
-              ...prev,
-              [trackingKey]: admin,
-            }));
-            pushToast({
-              title: eh.medRecordedToastTitle,
-              detail: `${target.order.medication_name} · ${admin.status.toUpperCase()}`,
-              tone: admin.status === 'held' ? 'amber' : 'matcha',
-            });
-            void loadWorkspaceData();
-          }}
-        />
-      )}
-
       {linkingInbound && (
         <LinkAndAcceptDrawer
           inbound={linkingInbound}

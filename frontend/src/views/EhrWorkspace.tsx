@@ -11,7 +11,6 @@ import {
   History,
   Lock,
   PauseOctagon,
-  Pill,
   Plus,
   RefreshCw,
   Scale,
@@ -188,25 +187,26 @@ export const EhrWorkspace: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  // Ensure EHR & Assessments never shows the duplicated eMAR med-pass table (med pass lives on Today / Medications)
+  useEffect(() => {
+    if (activeEhrTab === 'emar') {
+      setActiveEhrTab('assessments');
+    }
+  }, [activeEhrTab, setActiveEhrTab]);
+
   const allSubTabs: Array<{ id: EhrSubTab; label: string; icon: React.ReactNode; visible: boolean }> =
     [
       {
-        id: 'emar',
-        label: t.ehr.tabEmar,
-        icon: <Pill className="h-3.5 w-3.5" />,
-        visible: featureFlags.ENABLE_EMAR && activeRole.permissions.ehrTabs.emar,
+        id: 'assessments',
+        label: t.ehr.tabAssessments,
+        icon: <Stethoscope className="h-3.5 w-3.5" />,
+        visible: activeRole.permissions.ehrTabs.assessments,
       },
       {
         id: 'care-plan',
         label: t.ehr.tabCarePlan,
         icon: <ClipboardList className="h-3.5 w-3.5" />,
         visible: activeRole.permissions.ehrTabs['care-plan'],
-      },
-      {
-        id: 'assessments',
-        label: t.ehr.tabAssessments,
-        icon: <Stethoscope className="h-3.5 w-3.5" />,
-        visible: activeRole.permissions.ehrTabs.assessments,
       },
       {
         id: 'vitals',

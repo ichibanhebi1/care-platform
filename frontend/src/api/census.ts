@@ -79,6 +79,8 @@ export interface WingRead {
   name: string;
   care_level?: string | null;
   floor_label?: string | null;
+  med_cart_name?: string | null;
+  station_label?: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -88,7 +90,35 @@ export interface WingCreate {
   name: string;
   care_level?: string | null;
   floor_label?: string | null;
+  med_cart_name?: string | null;
+  station_label?: string | null;
   is_active?: boolean;
+}
+
+export interface TurnChecklistItem {
+  item: string;
+  done: boolean;
+  note?: string | null;
+}
+
+export interface BedTurnReadyRead {
+  id: string;
+  facility_id: string;
+  room_number: string;
+  bed_label?: string | null;
+  status: string;
+  turn_status: string;
+  turn_checklist: TurnChecklistItem[];
+  turn_started_at?: string | null;
+  updated_at: string;
+}
+
+export interface ResidentPhotoRead {
+  resident_id: string;
+  has_photo: boolean;
+  photo_url?: string | null;
+  photo_content_type?: string | null;
+  photo_updated_at?: string | null;
 }
 
 export interface BedRead {
@@ -102,6 +132,8 @@ export interface BedRead {
   monthly_base_rate_cents: number;
   status: string;
   turn_status: string;
+  turn_checklist?: TurnChecklistItem[];
+  turn_started_at?: string | null;
   precautions: string[];
   external_pharmacy_id?: string | null;
   account_number?: string | null;
@@ -162,6 +194,9 @@ export interface ResidentRead {
   diet_consistency?: string | null;
   fall_risk: boolean;
   isolation_precaution: boolean;
+  has_photo?: boolean;
+  photo_url?: string | null;
+  photo_content_type?: string | null;
   status: string;
   current_bed_id?: string | null;
   admitted_at?: string | null;
@@ -257,6 +292,7 @@ export interface DischargeRequest {
   facility_id: string;
   require_make_ready: boolean;
   hospital_or_loa: boolean;
+  discontinue_orders?: boolean;
   reason?: string | null;
   notes?: string | null;
   performed_by?: string | null;
@@ -344,6 +380,8 @@ const fallbackCensusStore: {
       name: 'Maple Wing',
       care_level: 'AL',
       floor_label: 'Floor 2',
+      med_cart_name: 'Maple Med Cart',
+      station_label: 'Maple Nursing Station',
       is_active: true,
       created_at: NOW_ISO,
       beds: [
@@ -416,6 +454,8 @@ const fallbackCensusStore: {
       name: 'Cedar Sanctuary',
       care_level: 'MC',
       floor_label: 'Floor 1',
+      med_cart_name: 'Cedar Care Station',
+      station_label: 'Cedar Memory Desk',
       is_active: true,
       created_at: NOW_ISO,
       beds: [
@@ -1501,4 +1541,220 @@ export async function adtDischarge(
   };
   recordOccupantEvent(res.id, evt);
   return { data: evt, source: 'fallback' };
+}
+
+// ============================================================================
+// Step 10F: Resident Face-Sheet Photos & Room Turn Checklist / Mark Ready
+// ============================================================================
+
+const FALLBACK_PHOTO_DATA_URLS = new Map<string, string>();
+const DEFAULT_API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
+
+export const CLINICAL_DEFAULT_TURN_CHECKLIST: TurnChecklistItem[] = [
+  { item: 'Sanitize & Terminal Clean', done: false },
+  { item: 'Inspect Call Light & Bed Rail Safety', done: false },
+  { item: 'Fresh Linens & Welcome Pack', done: false },
+  { item: 'Clinical Walk-Through Sign-Off', done: false },
+];
+
+export const RESIDENTIAL_DEFAULT_TURN_CHECKLIST: TurnChecklistItem[] = [
+  { item: 'Paint & Carpet Touch-Up', done: false },
+  { item: 'Appliance & HVAC Safety Check', done: false },
+  { item: 'Rekey Locks & Smart Access Reset', done: false },
+  { item: 'Final Move-In Ready Inspection', done: false },
+];
+
+export async function uploadResidentPhoto(
+  residentId: string,
+  file: File,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ApiResult<ResidentPhotoRead>> {
+  const base = ctx?.baseUrl ?? DEFAULT_API_BASE;
+  if (ctx?.authToken) {
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      const res = await fetch(
+        `${base}/api/v1/census/residents/${encodeURIComponent(residentId)}/photo`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${ctx.authToken}` },
+          body: form,
+        }
+      );
+      if (!res.ok) {
+        let detail = `HTTP ${res.status} ${res.statusText}`;
+        try {
+          const body = (await res.json()) as { detail?: string };
+          if (typeof body.detail === 'string') detail = body.detail;
+        } catch {
+          // ignore
+        }
+        throw new SymphonyApiError(res.status, detail);
+      }
+      const data = (await res.json()) as ResidentPhotoRead;
+      return { data, source: 'live' };
+    } catch (err) {
+      if (err instanceof SymphonyApiError) throw err;
+      // network error -> fall through to offline preview
+    }
+  }
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+  FALLBACK_PHOTO_DATA_URLS.set(residentId, dataUrl);
+  const found = fallbackCensusStore.residents.find((r) => r.id === residentId);
+  if (found) {
+    found.has_photo = true;
+    found.photo_url = `/api/v1/census/residents/${residentId}/photo`;
+    found.photo_content_type = file.type || 'image/jpeg';
+  }
+  return {
+    data: {
+      resident_id: residentId,
+      has_photo: true,
+      photo_url: `/api/v1/census/residents/${residentId}/photo`,
+      photo_content_type: file.type || 'image/jpeg',
+      photo_updated_at: new Date().toISOString(),
+    },
+    source: 'fallback',
+  };
+}
+
+export async function fetchResidentPhotoBlobUrl(
+  residentId: string,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ url: string; isObjectUrl: boolean } | null> {
+  const fallbackLocal = FALLBACK_PHOTO_DATA_URLS.get(residentId);
+  const base = ctx?.baseUrl ?? DEFAULT_API_BASE;
+  if (ctx?.authToken) {
+    try {
+      const res = await fetch(
+        `${base}/api/v1/census/residents/${encodeURIComponent(residentId)}/photo`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${ctx.authToken}` },
+        }
+      );
+      if (res.status === 404) return fallbackLocal ? { url: fallbackLocal, isObjectUrl: false } : null;
+      if (!res.ok) return fallbackLocal ? { url: fallbackLocal, isObjectUrl: false } : null;
+      const blob = await res.blob();
+      if (!blob || blob.size === 0) return null;
+      return { url: URL.createObjectURL(blob), isObjectUrl: true };
+    } catch {
+      return fallbackLocal ? { url: fallbackLocal, isObjectUrl: false } : null;
+    }
+  }
+  return fallbackLocal ? { url: fallbackLocal, isObjectUrl: false } : null;
+}
+
+export async function deleteResidentPhoto(
+  residentId: string,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ApiResult<ResidentPhotoRead>> {
+  const live = await requestLiveJson<ResidentPhotoRead>(
+    `/api/v1/census/residents/${encodeURIComponent(residentId)}/photo`,
+    { method: 'DELETE' },
+    ctx
+  );
+  FALLBACK_PHOTO_DATA_URLS.delete(residentId);
+  if (live !== null) return { data: live, source: 'live' };
+
+  const found = fallbackCensusStore.residents.find((r) => r.id === residentId);
+  if (found) {
+    found.has_photo = false;
+    found.photo_url = null;
+    found.photo_content_type = null;
+  }
+  return {
+    data: {
+      resident_id: residentId,
+      has_photo: false,
+      photo_url: null,
+      photo_content_type: null,
+      photo_updated_at: null,
+    },
+    source: 'fallback',
+  };
+}
+
+export async function updateBedTurnChecklist(
+  bedId: string,
+  turnChecklist: TurnChecklistItem[],
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ApiResult<BedTurnReadyRead>> {
+  const live = await requestLiveJson<BedTurnReadyRead>(
+    `/api/v1/census/beds/${encodeURIComponent(bedId)}/turn-checklist`,
+    { method: 'PATCH', body: JSON.stringify({ turn_checklist: turnChecklist }) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+
+  const now = new Date().toISOString();
+  for (const w of fallbackCensusStore.wings) {
+    const bed = w.beds.find((b) => b.id === bedId);
+    if (bed) {
+      bed.turn_checklist = turnChecklist;
+      bed.turn_started_at = bed.turn_started_at ?? now;
+      bed.updated_at = now;
+      return {
+        data: {
+          id: bed.id,
+          facility_id: bed.facility_id,
+          room_number: bed.room_number,
+          bed_label: bed.bed_label ?? null,
+          status: bed.status,
+          turn_status: bed.turn_status,
+          turn_checklist: turnChecklist,
+          turn_started_at: bed.turn_started_at ?? null,
+          updated_at: now,
+        },
+        source: 'fallback',
+      };
+    }
+  }
+  throw new SymphonyApiError(404, 'Unit / bed not found.');
+}
+
+export async function markBedReady(
+  bedId: string,
+  note?: string | null,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ApiResult<BedTurnReadyRead>> {
+  const live = await requestLiveJson<BedTurnReadyRead>(
+    `/api/v1/census/beds/${encodeURIComponent(bedId)}/mark-ready`,
+    { method: 'POST', body: JSON.stringify({ note: note ?? null }) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+
+  const now = new Date().toISOString();
+  for (const w of fallbackCensusStore.wings) {
+    const bed = w.beds.find((b) => b.id === bedId);
+    if (bed) {
+      bed.status = 'available';
+      bed.turn_status = 'ready';
+      bed.turn_checklist = (bed.turn_checklist ?? []).map((item) => ({ ...item, done: true }));
+      bed.updated_at = now;
+      return {
+        data: {
+          id: bed.id,
+          facility_id: bed.facility_id,
+          room_number: bed.room_number,
+          bed_label: bed.bed_label ?? null,
+          status: bed.status,
+          turn_status: bed.turn_status,
+          turn_checklist: bed.turn_checklist ?? [],
+          turn_started_at: bed.turn_started_at ?? null,
+          updated_at: now,
+        },
+        source: 'fallback',
+      };
+    }
+  }
+  throw new SymphonyApiError(404, 'Unit / bed not found.');
 }

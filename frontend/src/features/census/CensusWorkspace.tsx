@@ -19,7 +19,6 @@ import {
   fetchProperties,
   fetchWings,
   formatFriendlyApiError,
-  updateBedTurnStatus,
   type BedRead,
   type CensusSummary,
   type PropertyRead,
@@ -36,6 +35,8 @@ import {
   TransferModal,
 } from './CensusActionModals';
 import { OccupantDrawer } from './OccupantDrawer';
+import { TurnChecklistModal } from './TurnChecklistModal';
+import { ResidentAvatar } from '../../components/ResidentAvatar';
 
 type UnitStatusFilter = 'all' | 'available' | 'occupied' | 'make_ready' | 'reserved' | 'isolation';
 
@@ -131,6 +132,7 @@ export const CensusWorkspace: React.FC = () => {
   const [archivePropertyOpen, setArchivePropertyOpen] = useState(false);
   const [admitModalBed, setAdmitModalBed] = useState<BedRead | null>(null);
   const [admitModalOpen, setAdmitModalOpen] = useState(false);
+  const [turnBed, setTurnBed] = useState<BedRead | null>(null);
   const [transferOccupant, setTransferOccupant] = useState<ResidentRead | null>(null);
   const [dischargeOccupant, setDischargeOccupant] = useState<ResidentRead | null>(null);
 
@@ -315,26 +317,6 @@ export const CensusWorkspace: React.FC = () => {
     });
   }, [residents, rosterSearch, rosterStatusFilter]);
 
-  const handleMarkBedReady = async (bed: BedRead) => {
-    try {
-      await updateBedTurnStatus(bed.id, { turn_status: 'ready' }, getApiClientContext());
-      pushToast({
-        title: `${bed.room_number} · ${t.censusHud.markReadyBtn}`,
-        detail: t.censusHud.unitReadyToast,
-        tone: 'matcha',
-      });
-      if (selectedPropertyId) {
-        await loadPropertyDetails(selectedPropertyId);
-      }
-    } catch (err) {
-      pushToast({
-        title: 'Unable to update turn status',
-        detail: formatFriendlyApiError(err, 'Request failed.'),
-        tone: 'coral',
-      });
-    }
-  };
-
   const refreshCurrent = () => {
     if (selectedPropertyId) {
       void loadPropertyDetails(selectedPropertyId);
@@ -363,8 +345,11 @@ export const CensusWorkspace: React.FC = () => {
             )}
           </div>
           <h1 className="font-serif text-3xl text-[var(--text-primary)]">
-            {clinicalEnabled ? t.censusHud.titleClinical : t.censusHud.titleResidential}
+            {clinicalEnabled ? t.medPass.residentsTitle : t.censusHud.titleResidential}
           </h1>
+          {activeProperty && (
+            <p className="text-xs text-slate-500">{activeProperty.name}</p>
+          )}
         </div>
 
         {/* Property Switcher, View Toggle, + Add Property */}
@@ -439,6 +424,18 @@ export const CensusWorkspace: React.FC = () => {
               <span>{t.censusHud.archivePropertyBtn}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setAdmitModalBed(null);
+              setAdmitModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-400 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {clinicalEnabled ? t.medPass.admitResidentBtn : t.medPass.moveInTenantBtn}
+          </button>
 
           {canAddProperty && (
             <button
@@ -573,6 +570,23 @@ export const CensusWorkspace: React.FC = () => {
             })}
           </div>
 
+          {allBeds.length === 0 && residents.length === 0 && !loading && (
+            <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
+              <p className="text-sm text-slate-200">{t.medPass.emptyAdmitHint}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdmitModalBed(null);
+                  setAdmitModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-400 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {clinicalEnabled ? t.medPass.admitResidentBtn : t.medPass.moveInTenantBtn}
+              </button>
+            </div>
+          )}
+
           {filteredWings.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.015] p-10 text-center text-xs text-slate-400">
               {t.censusHud.emptyFilteredUnits}
@@ -633,7 +647,14 @@ export const CensusWorkspace: React.FC = () => {
                           <span className="h-2 w-2 rounded-full bg-emerald-400" />
                         </div>
 
-                        <div className="mt-3 space-y-1">
+                        <div className="mt-3 flex items-center gap-3">
+                          <ResidentAvatar
+                            residentId={occupant.id}
+                            name={`${occupant.first_name} ${occupant.last_name}`}
+                            hasPhoto={Boolean(occupant.has_photo)}
+                            size="sm"
+                          />
+                        <div className="min-w-0 flex-1 space-y-1">
                           <div className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-indigo-200 transition truncate">
                             {occupant.first_name} {occupant.last_name}
                           </div>
@@ -662,6 +683,7 @@ export const CensusWorkspace: React.FC = () => {
                               ? occupant.care_level_tier ?? bed.unit_type
                               : `${bed.unit_type} · ${formatUsdMonthly(occupant.monthly_rate_cents)}/mo`}
                           </div>
+                        </div>
                         </div>
 
                         {/* Subtle semantic clinical indicators ONLY when clinicalEnabled === true */}
@@ -724,16 +746,20 @@ export const CensusWorkspace: React.FC = () => {
                           {canMarkReady ? (
                             <button
                               type="button"
-                              onClick={() => void handleMarkBedReady(bed)}
+                              onClick={() => setTurnBed(bed)}
                               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              {t.censusHud.markReadyBtn}
+                              {t.medPass.openChecklistBtn}
                             </button>
                           ) : (
-                            <span className="text-[11px] text-slate-500">
-                              {t.censusHud.awaitingTurnClearance}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setTurnBed(bed)}
+                              className="text-[11px] text-slate-400 underline underline-offset-4 hover:text-slate-200 cursor-pointer"
+                            >
+                              {t.medPass.openChecklistBtn}
+                            </button>
                           )}
                         </div>
                       </div>
@@ -854,6 +880,13 @@ export const CensusWorkspace: React.FC = () => {
                   }}
                   className="flex w-full flex-wrap items-center justify-between gap-4 px-5 py-4 text-left transition hover:bg-white/[0.025] cursor-pointer"
                 >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <ResidentAvatar
+                      residentId={r.id}
+                      name={`${r.first_name} ${r.last_name}`}
+                      hasPhoto={Boolean(r.has_photo)}
+                      size="sm"
+                    />
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-slate-100">
                       {r.first_name} {r.last_name}
@@ -898,6 +931,7 @@ export const CensusWorkspace: React.FC = () => {
                       <span>·</span>
                       <span>{unitLabel}</span>
                     </div>
+                  </div>
                   </div>
 
                   <div className="flex items-center gap-4 text-xs">
@@ -1001,6 +1035,14 @@ export const CensusWorkspace: React.FC = () => {
         facilityId={selectedPropertyId}
         clinicalEnabled={clinicalEnabled}
         onClose={() => setDischargeOccupant(null)}
+        onCompleted={refreshCurrent}
+      />
+      <TurnChecklistModal
+        open={Boolean(turnBed)}
+        bed={turnBed}
+        clinicalEnabled={clinicalEnabled}
+        canMarkReady={canMarkReady}
+        onClose={() => setTurnBed(null)}
         onCompleted={refreshCurrent}
       />
     </div>

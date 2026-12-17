@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   BedDouble,
   ClipboardCheck,
-  CreditCard,
   Globe2,
   Pill,
   Shield,
@@ -67,7 +67,7 @@ export const LeftRail: React.FC = () => {
     {
       id: 'today',
       label: isActivePropertyClinical ? t.nav.today : t.platformHud.residentialHomeNav,
-      subtitle: isActivePropertyClinical ? t.nav.todaySub : t.platformHud.residentialHomeSub,
+      subtitle: isActivePropertyClinical ? t.emarHub.todayNavSub : t.platformHud.residentialHomeSub,
       icon: Sun,
     },
     {
@@ -75,6 +75,14 @@ export const LeftRail: React.FC = () => {
       label: isActivePropertyClinical ? t.emarHub.residentsNavLabel : t.platformHud.unitsTenantsNav,
       subtitle: isActivePropertyClinical ? t.emarHub.residentsNavSub : t.platformHud.unitsTenantsSub,
       icon: BedDouble,
+    },
+    {
+      id: 'ehr',
+      label: t.emarHub.ehrAssessmentsNavLabel,
+      subtitle: t.emarHub.ehrAssessmentsNavSub,
+      icon: Activity,
+      flag: 'ENABLE_EHR',
+      clinicalOnly: true,
     },
     {
       id: 'emar',
@@ -86,29 +94,24 @@ export const LeftRail: React.FC = () => {
     },
     {
       id: 'pharmacy',
-      label: t.nav.pharmacy,
-      subtitle: t.nav.pharmacySub,
+      label: t.emarHub.pharmacyVaultNavLabel,
+      subtitle: t.emarHub.pharmacyVaultNavSub,
       icon: Pill,
       flag: 'ENABLE_PHARMACY',
       clinicalOnly: true,
     },
     {
       id: 'property',
-      label: isActivePropertyClinical ? t.emarHub.operationsNavLabel : t.platformHud.maintenanceTurnsNav,
+      label: isActivePropertyClinical
+        ? t.emarHub.maintenanceTicketsNavLabel
+        : t.platformHud.maintenanceTurnsNav,
       subtitle: isActivePropertyClinical
         ? t.emarHub.operationsNavSub
         : t.platformHud.maintenanceTurnsSub,
       icon: Wrench,
       flag: 'ENABLE_PROPERTY',
     },
-    {
-      id: 'billing',
-      label: t.nav.billing,
-      subtitle: t.nav.billingSub,
-      icon: CreditCard,
-      flag: 'ENABLE_BILLING',
-      clinicalOnly: true,
-    },
+    { id: 'admin', label: t.nav.admin, subtitle: t.nav.adminSub, icon: Shield },
     {
       id: 'platform',
       label: t.platformHud.navLabel,
@@ -116,7 +119,6 @@ export const LeftRail: React.FC = () => {
       icon: Globe2,
       platformOnly: true,
     },
-    { id: 'admin', label: t.nav.admin, subtitle: t.nav.adminSub, icon: Shield },
   ];
 
   const openTriageCount = isActivePropertyClinical

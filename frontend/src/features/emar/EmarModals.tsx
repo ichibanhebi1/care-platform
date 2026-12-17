@@ -42,6 +42,7 @@ import {
   type VitalsSnapshot,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import { ResidentAvatar } from '../../components/ResidentAvatar';
 
 const DEFAULT_FALLBACK_ACTOR_UUID = 'a1111111-2222-3333-4444-555555555555';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -764,6 +765,13 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+          <div className="flex items-start gap-3">
+          <ResidentAvatar
+            residentId={order.resident_id}
+            name={residentName}
+            hasPhoto={Boolean(order.resident_has_photo)}
+            size="lg"
+          />
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-200">
@@ -794,6 +802,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                 ? ` · ${(part?.scheduled_times?.length ? part.scheduled_times : order.schedules).join(', ')}`
                 : ''}
             </p>
+          </div>
           </div>
           <button
             type="button"
@@ -1375,6 +1384,28 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 </option>
               ))}
             </select>
+            {(() => {
+              const sel = residents.find((r) => r.id === residentId);
+              if (!sel) return null;
+              return (
+                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
+                  <ResidentAvatar
+                    residentId={sel.id}
+                    name={`${sel.first_name} ${sel.last_name}`}
+                    hasPhoto={Boolean(sel.has_photo)}
+                    size="md"
+                  />
+                  <div className="min-w-0 text-xs">
+                    <div className="font-semibold text-white truncate">
+                      {formatResidentOptionLabel(sel)}
+                    </div>
+                    <div className="text-[10.5px] text-indigo-200/80">
+                      {t.medPass.rightResidentCheck}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
             <p className="text-[11px] leading-relaxed text-indigo-200/80">
               {eh.pid3PermanentLinkNote.replace('{source}', inbound.pharmacy_source)}
             </p>

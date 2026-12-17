@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
+  Camera,
   Check,
   Clock,
   Copy,
@@ -9,20 +10,30 @@ import {
   HeartPulse,
   Link2,
   LogOut,
+  Pill,
   Save,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
 import {
+  deleteResidentPhoto,
+  fetchEmarBoard,
   formatFriendlyApiError,
   getRecordedOccupantEvents,
   updateCensusResident,
+  uploadResidentPhoto,
   type AdtEventRead,
   type BedRead,
+  type MarBoardOrder,
   type ResidentRead,
 } from '../../api';
+import { ResidentAvatar } from '../../components/ResidentAvatar';
 import { useSymphony } from '../../context/SymphonyContext';
 import { formatClinicalDate } from '../../i18n';
+import { ManualOrderModal } from '../emar/EmarModals';
+
+type DrawerTab = 'overview' | 'stay' | 'medications' | 'assessments';
 
 interface OccupantDrawerProps {
   occupant: ResidentRead | null;
@@ -73,7 +84,118 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
   onOpenDischarge,
   onUpdated,
 }) => {
-  const { getApiClientContext, pushToast, locale, t } = useSymphony();
+  const {
+    getApiClientContext,
+    pushToast,
+    locale,
+    t,
+    setActiveWorkspace,
+    setSelectedResidentId,
+    setActiveEhrTab,
+  } = useSymphony();
+
+  const [tab, setTab] = useState<DrawerTab>('overview');
+  const [hasPhoto, setHasPhoto] = useState(false);
+  const [photoVersion, setPhotoVersion] = useState(0);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [medOrders, setMedOrders] = useState<MarBoardOrder[]>([]);
+  const [medsLoading, setMedsLoading] = useState(false);
+  const [newOrderOpen, setNewOrderOpen] = useState(false);
+
+  const occupantId = occupant?.id ?? null;
+  const occupantFacilityId = occupant?.facility_id ?? null;
+
+  const loadMeds = useCallback(async () => {
+    if (!occupantId || !occupantFacilityId) return;
+    setMedsLoading(true);
+    try {
+      const res = await fetchEmarBoard(
+        {
+          facility_id: occupantFacilityId,
+          resident_id: occupantId,
+          shift_window: 'all',
+          local_hour: new Date().getHours(),
+        },
+        getApiClientContext()
+      );
+      setMedOrders(res.data.orders.filter((o) => o.resident_id === occupantId));
+    } catch {
+      setMedOrders([]);
+    } finally {
+      setMedsLoading(false);
+    }
+  }, [getApiClientContext, occupantFacilityId, occupantId]);
+
+  useEffect(() => {
+    setTab('overview');
+    setHasPhoto(Boolean(occupant?.has_photo));
+    setPhotoVersion(0);
+    setMedOrders([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [occupantId]);
+
+  useEffect(() => {
+    if (tab === 'medications' && clinicalEnabled) void loadMeds();
+  }, [clinicalEnabled, loadMeds, tab]);
+
+  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !occupant) return;
+    if (!file.type.startsWith('image/') || file.size > 5 * 1024 * 1024) {
+      pushToast({
+        title: t.medPass.photoUpload,
+        detail: 'Please choose an image under 5 MB.',
+        tone: 'amber',
+      });
+      return;
+    }
+    setPhotoBusy(true);
+    try {
+      await uploadResidentPhoto(occupant.id, file, getApiClientContext());
+      setHasPhoto(true);
+      setPhotoVersion((v) => v + 1);
+      onUpdated({ ...occupant, has_photo: true });
+      pushToast({ title: t.medPass.photoSavedToast, detail: occupant.mrn, tone: 'matcha' });
+    } catch (err) {
+      pushToast({
+        title: t.medPass.photoUpload,
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handlePhotoRemove = async () => {
+    if (!occupant) return;
+    setPhotoBusy(true);
+    try {
+      await deleteResidentPhoto(occupant.id, getApiClientContext());
+      setHasPhoto(false);
+      setPhotoVersion((v) => v + 1);
+      onUpdated({ ...occupant, has_photo: false, photo_url: null });
+      pushToast({ title: t.medPass.photoRemovedToast, detail: occupant.mrn, tone: 'indigo' });
+    } catch (err) {
+      pushToast({
+        title: t.medPass.photoRemove,
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const openAssessments = () => {
+    if (!occupant) return;
+    setSelectedResidentId(occupant.mrn);
+    setActiveEhrTab('assessments');
+    setActiveWorkspace('ehr');
+    onClose();
+  };
 
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -188,6 +310,46 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
       >
         {/* Serene Drawer Header */}
         <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5">
+          <div className="flex min-w-0 items-start gap-4">
+          <div className="flex shrink-0 flex-col items-center gap-1.5">
+            <ResidentAvatar
+              residentId={occupant.id}
+              name={`${occupant.first_name} ${occupant.last_name}`}
+              hasPhoto={hasPhoto}
+              photoVersion={photoVersion}
+              size="xl"
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => void handlePhotoSelected(e)}
+            />
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={photoBusy}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white cursor-pointer disabled:opacity-50"
+              >
+                <Camera className="h-3 w-3" />
+                {hasPhoto ? t.medPass.photoReplace : t.medPass.photoUpload}
+              </button>
+              {hasPhoto && (
+                <button
+                  type="button"
+                  disabled={photoBusy}
+                  onClick={() => void handlePhotoRemove()}
+                  aria-label={t.medPass.photoRemove}
+                  title={t.medPass.photoRemove}
+                  className="rounded-lg border border-white/10 bg-white/[0.04] p-1 text-slate-400 hover:text-rose-300 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
           <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
               <button
@@ -280,6 +442,7 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
               </div>
             )}
           </div>
+          </div>
 
           <button
             type="button"
@@ -299,9 +462,7 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
           >
             <ArrowRightLeft className="h-3.5 w-3.5 text-indigo-300" />
-            {clinicalEnabled
-              ? t.censusHud.actionTransferClinical
-              : t.censusHud.actionTransferResidential}
+            {t.medPass.transferRoomBtn}
           </button>
 
           <button
@@ -310,14 +471,15 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-amber-200 transition hover:border-amber-400/50 cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5 text-amber-300" />
-            {clinicalEnabled
-              ? t.censusHud.actionDischargeClinical
-              : t.censusHud.actionMoveOutResidential}
+            {t.medPass.dischargeMoveOutBtn}
           </button>
 
           <button
             type="button"
-            onClick={() => setEditing((v) => !v)}
+            onClick={() => {
+              setTab('overview');
+              setEditing((v) => !v);
+            }}
             className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-white/25 hover:text-white cursor-pointer"
           >
             <Edit3 className="h-3.5 w-3.5" />
@@ -325,9 +487,41 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
           </button>
         </div>
 
+        {/* Contextual Tabs */}
+        <div className="flex flex-wrap items-center gap-1 border-b border-white/10 px-6 py-2">
+          {(
+            [
+              { id: 'overview', label: t.medPass.drawerTabOverview, show: true },
+              {
+                id: 'stay',
+                label: clinicalEnabled ? t.medPass.drawerTabStay : t.medPass.drawerTabLease,
+                show: true,
+              },
+              { id: 'medications', label: t.medPass.drawerTabMedications, show: clinicalEnabled },
+              { id: 'assessments', label: t.medPass.drawerTabAssessments, show: clinicalEnabled },
+            ] as const
+          )
+            .filter((x) => x.show)
+            .map((x) => (
+              <button
+                key={x.id}
+                type="button"
+                onClick={() => setTab(x.id)}
+                aria-pressed={tab === x.id}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  tab === x.id
+                    ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/40'
+                    : 'border border-transparent text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {x.label}
+              </button>
+            ))}
+        </div>
+
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-          {editing ? (
+          {tab === 'overview' && editing ? (
             <form
               onSubmit={(e) => void handleSaveEdit(e)}
               className="rounded-2xl border border-white/10 bg-[#121826] p-5 space-y-4"
@@ -438,6 +632,7 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
           ) : null}
 
           {/* Demographics & Lease / Responsible Party */}
+          {tab === 'overview' && (
           <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
               <User className="h-3.5 w-3.5 text-indigo-300" />
@@ -490,9 +685,10 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
               </div>
             </div>
           </section>
+          )}
 
           {/* Conditional Clinical Summary — STRICTLY OMITTED FROM DOM when clinicalEnabled === false */}
-          {clinicalEnabled && (
+          {tab === 'overview' && clinicalEnabled && (
             <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -554,7 +750,122 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
             </section>
           )}
 
+          {/* Room & Stay / Unit & Lease summary */}
+          {tab === 'stay' && (
+            <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 grid grid-cols-2 gap-4 text-xs">
+              <div>
+                <div className="text-[11px] text-slate-500">
+                  {clinicalEnabled ? t.medPass.stayRoomLabel : t.medPass.leaseUnitLabel}
+                </div>
+                <div className="mt-0.5 font-mono text-slate-200">{unitLabel}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">
+                  {clinicalEnabled ? t.medPass.stayAdmittedLabel : t.medPass.leaseSinceLabel}
+                </div>
+                <div className="mt-0.5 font-mono text-slate-200 tabular-nums">
+                  {occupant.admitted_at ? formatClinicalDate(occupant.admitted_at, locale) : '—'}
+                </div>
+              </div>
+              {clinicalEnabled && (
+                <div>
+                  <div className="text-[11px] text-slate-500">{t.medPass.stayCareTierLabel}</div>
+                  <div className="mt-0.5 text-slate-200">{occupant.care_level_tier ?? '—'}</div>
+                </div>
+              )}
+              <div>
+                <div className="text-[11px] text-slate-500">{t.censusHud.monthlyRateLabel}</div>
+                <div className="mt-0.5 font-mono text-emerald-300 tabular-nums">
+                  {formatUsdFromCents(occupant.monthly_rate_cents)}/mo
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Medications (clinical only) */}
+          {tab === 'medications' && clinicalEnabled && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <Pill className="h-3.5 w-3.5 text-indigo-300" />
+                  {t.medPass.drawerTabMedications}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNewOrderOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3 py-1.5 text-xs font-semibold text-indigo-100 hover:bg-indigo-500/30 cursor-pointer"
+                >
+                  {t.medPass.newOrderBtn}
+                </button>
+              </div>
+              {medsLoading ? (
+                <div className="rounded-2xl border border-white/10 p-5 text-center text-xs text-slate-500">
+                  {t.common.loading}
+                </div>
+              ) : medOrders.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/10 p-5 text-center text-xs text-slate-500">
+                  {t.medPass.noOrdersForResident}
+                </div>
+              ) : (
+                <ul className="space-y-2">
+                  {medOrders.map((o) => (
+                    <li
+                      key={o.order_id}
+                      className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-100">
+                        {o.medication_name}
+                        <span className="font-normal text-slate-400">
+                          {o.strength} · {o.route}
+                        </span>
+                        {o.is_controlled && (
+                          <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10px] text-rose-200">
+                            {o.dea_schedule ?? 'DEA'}
+                          </span>
+                        )}
+                      </div>
+                      {(o.parts ?? []).map((p) => (
+                        <div
+                          key={p.id}
+                          className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400"
+                        >
+                          <span className="rounded border border-white/10 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                            {p.part_type} · {p.status}
+                          </span>
+                          <span>
+                            {p.dose} · {p.frequency}
+                          </span>
+                          {(p.scheduled_times ?? []).map((s) => (
+                            <span key={s} className="font-mono tabular-nums text-slate-300">
+                              {s}
+                            </span>
+                          ))}
+                        </div>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {/* Assessments & Notes bridge (clinical only) */}
+          {tab === 'assessments' && clinicalEnabled && (
+            <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-3">
+              <p className="text-xs text-slate-400">{t.medPass.assessmentsBridgeHint}</p>
+              <button
+                type="button"
+                onClick={openAssessments}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3.5 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-500/30 cursor-pointer"
+              >
+                <HeartPulse className="h-3.5 w-3.5" />
+                {t.medPass.openAssessmentsBtn}
+              </button>
+            </section>
+          )}
+
           {/* Chronological Occupancy / ADT Timeline */}
+          {tab === 'stay' && (
           <section className="space-y-3">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
               <Clock className="h-3.5 w-3.5 text-amber-300" />
@@ -596,8 +907,26 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
               </ol>
             )}
           </section>
+          )}
         </div>
       </aside>
+      {newOrderOpen && clinicalEnabled && (
+        <ManualOrderModal
+          residents={[occupant]}
+          residentRoomLookup={new Map([[occupant.id, unitLabel]])}
+          facilityId={occupant.facility_id}
+          onClose={() => setNewOrderOpen(false)}
+          onCreated={(created) => {
+            setNewOrderOpen(false);
+            pushToast({
+              title: t.emarHub.manualOrderCreatedToast,
+              detail: `${created.medication_name} ${created.strength}`,
+              tone: 'matcha',
+            });
+            void loadMeds();
+          }}
+        />
+      )}
     </div>
   );
 };
