@@ -899,6 +899,7 @@ async def emar_board(
                         hold_rules=p.hold_rules,
                         start_date=p.start_date,
                         end_date=p.end_date,
+                        weekly_weekdays=p.weekly_weekdays,
                         status=p.status,
                         created_at=p.created_at,
                         updated_at=p.updated_at,
@@ -939,6 +940,7 @@ async def emar_board(
                     wing_id=str(wing.id) if wing else None,
                     wing_name=wing.name if wing else None,
                     med_cart_name=wing.med_cart_name if wing else None,
+                    weekly_weekdays=order.weekly_weekdays,
                     resident_has_photo=resident_has_photo,
                     resident_photo_url=(
                         f"/api/v1/census/residents/{resident.id}/photo"

@@ -3241,14 +3241,19 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
         </div>
       }
     >
-      <div className="fixed inset-0 z-[100] flex justify-end bg-black/60 backdrop-blur-sm">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
         <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
-        <aside
+        <div
           role="dialog"
           aria-modal="true"
-          className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+          className="relative z-10 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
         >
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5">
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            id="review-approve-form"
+            className="flex flex-col h-full w-full"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5 shrink-0">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-200">
@@ -3275,10 +3280,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
           </button>
         </div>
 
-        <form
-          onSubmit={(e) => void handleSubmit(e)}
-          className="flex-1 overflow-y-auto px-6 py-5 space-y-5"
-        >
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
           {errorMsg && (
             <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
               {errorMsg}
@@ -3779,14 +3781,6 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2.5 border-t border-white/10 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-white cursor-pointer"
-            >
-              {eh.cancelBtn}
-            </button>
 
             {/* Related Medications — link this order to another of the resident's Rx orders */}
             <div className="flex items-center gap-2 px-3 py-2">
@@ -3981,7 +3975,15 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 Stands out on MAR grid and admin record
               </span>
             </div>
-
+          </div>
+          <div className="border-t border-white/10 bg-[#0B0F17]/40 px-6 py-4 shrink-0 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-white cursor-pointer"
+            >
+              {eh.cancelBtn}
+            </button>
             <button
               type="submit"
               disabled={submitting}
@@ -3996,7 +3998,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
             </button>
           </div>
         </form>
-      </aside>
+      </div>
     </div>
     </LyricErrorBoundary>
     {customVitalsOpen && (
@@ -5718,3 +5720,15 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
     document.body
   );
 };
+
+// ============================================================================
+// Order Schedule Drawer/Modal — view & edit an order's schedule (times,
+// weekly weekdays, start/end dates) with a required audit-trail reason.
+// ============================================================================
+
+export interface OrderScheduleModalProps {
+  order: MarBoardOrder;
+  residentName: string;
+  onClose: () => void;
+  onSaved: (updated: MedicationOrderRead) => void;
+}
