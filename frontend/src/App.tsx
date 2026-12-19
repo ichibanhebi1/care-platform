@@ -21,11 +21,13 @@ import {
 } from './views/ModulePreviews';
 import { PharmacyWorkspace } from './views/pharmacy/PharmacyWorkspace';
 import { TodayView } from './views/TodayView';
+import { VitalsReportsView } from './views/VitalsReportsView';
 
 const SymphonyShell: React.FC = () => {
   const {
     isAuthenticated,
     activeWorkspace,
+    activePropertyId,
     syncLiveProfileToShell,
     setCommandPaletteOpen,
     setAiDrawerOpen,
@@ -106,6 +108,8 @@ const SymphonyShell: React.FC = () => {
         return <AdminRolesView />;
       case 'platform':
         return <PlatformConsoleView />;
+      case 'vitals-reports':
+        return <VitalsReportsView facilityId={activePropertyId || 'all'} />;
       default:
         return <TodayView />;
     }

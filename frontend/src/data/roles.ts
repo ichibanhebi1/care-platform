@@ -19,6 +19,7 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: true,
         admin: true,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -57,6 +58,7 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: true,
         admin: true,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -95,6 +97,7 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: false,
         admin: true,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -132,6 +135,7 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: false,
         billing: false,
         admin: false,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -169,6 +173,7 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: false,
         admin: false,
+        'vitals-reports': false,
       },
       ehrTabs: {
         emar: false,
@@ -206,6 +211,7 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: false,
         billing: false,
         admin: false,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -243,6 +249,7 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: false,
         admin: false,
+        'vitals-reports': false,
       },
       ehrTabs: {
         emar: false,
@@ -280,6 +287,7 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: false,
         billing: true,
         admin: false,
+        'vitals-reports': false,
       },
       ehrTabs: {
         emar: false,
@@ -317,6 +325,7 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: false,
         admin: false,
+        'vitals-reports': false,
       },
       ehrTabs: {
         emar: false,

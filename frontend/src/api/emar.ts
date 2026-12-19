@@ -317,6 +317,7 @@ export interface MarBoardOrder {
   parts: MedicationOrderPartRead[];
   last_administered_at?: string | null;
   last_status?: string | null;
+  required_vital_ids?: string[];
 }
 
 export interface MarBoardRead {
@@ -411,7 +412,10 @@ function evalCriterion(
   c: VitalsHoldRuleCriterion,
   snapshot: VitalsSnapshot
 ): boolean {
-  const actual = snapshot[c.metric];
+  // Vital codes may arrive in any case (catalog codes are often uppercase like
+  // SBP/HR, while snapshot keys are lowercase sbp/hr). Normalize so they match.
+  const metric = c.metric.toLowerCase();
+  const actual = snapshot[metric];
   if (typeof actual !== 'number' || Number.isNaN(actual)) return false;
   switch (c.operator) {
     case '<':

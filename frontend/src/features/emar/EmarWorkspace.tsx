@@ -1320,7 +1320,7 @@ export const EmarWorkspace: React.FC = () => {
 
                           {/* Independent Plain-Clinical Schedule / Step Rows */}
                           <div className="space-y-2 pl-0 sm:pl-3 border-l-0 sm:border-l sm:border-white/10">
-                            {displayParts.map((row, i) => {
+                            {displayParts.map((row) => {
                               const clinicalBadge = formatClinicalPartBadge(
                                 row.partType,
                                 row.tq1Sequence,
@@ -1439,8 +1439,16 @@ export const EmarWorkspace: React.FC = () => {
                                               part_instructions: row.instructions,
                                               dose: row.dose,
                                             }}
-                                            partIndex={i}
-                                            totalParts={displayParts.length}
+                                            partIndex={
+                                              displayParts.filter(
+                                                (p) => p.partType === 'titration'
+                                              ).findIndex((p) => p.key === row.key)
+                                            }
+                                            totalParts={
+                                              displayParts.filter(
+                                                (p) => p.partType === 'titration'
+                                              ).length
+                                            }
                                           />
                                         </div>
                                       )}

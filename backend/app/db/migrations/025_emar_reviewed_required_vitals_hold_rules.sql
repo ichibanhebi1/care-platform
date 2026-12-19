@@ -48,7 +48,8 @@ COMMENT ON COLUMN core_emar.medication_order_parts.max_24h_dose_unit IS 'PRN max
 -- so each org can reuse standard codes and custom codes don't collide with seeds.
 -- ============================================================================
 DROP INDEX IF EXISTS core_vitals.ix_vital_definitions_code;
-DROP INDEX IF EXISTS core_vitals.vital_definitions_code_key;
+ALTER TABLE core_vitals.vital_definitions
+    DROP CONSTRAINT IF EXISTS vital_definitions_code_key;
 
 CREATE UNIQUE INDEX IF NOT EXISTS ix_vital_definitions_code_org
     ON core_vitals.vital_definitions (COALESCE(org_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(code));
@@ -71,5 +72,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ix_related_medications_active_pair
 -- no DELETE. Soft-unlink is performed via UPDATE (is_active=false), never DELETE.
 -- ============================================================================
 REVOKE DELETE ON core_emar.related_medications FROM symphony;
+REVOKE DELETE ON core_vitals.vital_definitions FROM symphony;
+REVOKE DELETE ON core_emar.vital_readings FROM symphony;
 
 SELECT 'Migration 025 applied successfully' AS status;

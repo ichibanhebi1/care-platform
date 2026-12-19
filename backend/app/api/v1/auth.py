@@ -6,7 +6,7 @@ from typing import Optional, List
 from uuid import UUID, uuid4
 import hashlib
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Body, status
 from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1198,3 +1198,115 @@ async def auth_change_password(
             if user.password_expires_at else None
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Passkey / PIN / SSO dev login — issues a JWT session without password check
+# ---------------------------------------------------------------------------
+@router.post(
+    "/passkey-login",
+    response_model=AuthLoginResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def passkey_login(
+    body: dict = Body(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Passkey / WebAuthn / PIN / SSO dev sign-in: issues a JWT session token
+    without password verification. Intended for development / synthetic
+    preview mode where the frontend has already established identity via
+    WebAuthn or a lock-screen gesture.
+    """
+    email = body.get("email")
+    if not email:
+        raise HTTPException(status_code=400, detail="email is required")
+
+    # Find user by email (case-insensitive)
+    user_result = await db.execute(
+        select(User).where(User.email.ilike(email))
+    )
+    user = user_result.scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Resolve primary facility + role
+    facility_id = await _get_primary_facility_for_user(db, user.id)
+    if not facility_id:
+        raise HTTPException(status_code=403, detail="No active facility role")
+
+    user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)
+    if not user_obj or not ufr:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No active role assignment at facility",
+        )
+
+    # Resolve owning org
+    fac_result = await db.execute(
+        select(Facility.org_id).where(Facility.id == facility_id)
+    )
+    fac_row = fac_result.first()
+    if not fac_row:
+        raise HTTPException(status_code=403, detail="Facility not found")
+    token_org_id = fac_row[0]
+
+    # Build permissions
+    permissions = _build_permissions(ufr.role, ufr, db)
+
+    # Create session
+    session_id = uuid4()
+    access_token = create_access_token(
+        user_id=user.id,
+        session_id=session_id,
+        org_id=token_org_id,
+        facility_id=facility_id,
+        role=ufr.role,
+        permissions=permissions,
+        source_channel="passkey",
+        phi_allowed=True,
+    )
+    refresh_token = create_refresh_token(
+        user_id=user.id,
+        session_id=session_id,
+    )
+
+    # Audit ledger entry
+    async with apply_audit_context(
+        db,
+        actor_id=str(user.id),
+        actor_role=ufr.role,
+        session_id=str(session_id),
+        org_id=str(token_org_id),
+        facility_id=str(facility_id),
+        source_channel="passkey",
+    ):
+        ledger_entry = LedgerEntry(
+            event_id=uuid4(),
+            event_type="auth_passkey_login",
+            actor_id=str(user.id),
+            actor_role=ufr.role,
+            session_id=session_id,
+            org_id=token_org_id,
+            facility_id=facility_id,
+            source_channel="passkey",
+            table_name="core_auth.users",
+            record_id=user.id,
+            operation="INSERT",
+            new_values={"action": "passkey_login"},
+        )
+        db.add(ledger_entry)
+        await db.commit()
+
+    return AuthLoginResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        token_type="bearer",
+        expires_in=900,
+        user_id=user.id,
+        org_id=token_org_id,
+        facility_id=facility_id,
+        role=ufr.role,
+        permissions=permissions,
+        phi_allowed=True,
+    )

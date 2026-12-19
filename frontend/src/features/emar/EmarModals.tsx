@@ -1,22 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Activity,
-  AlertTriangle,
-  Calendar,
-  CheckCircle2,
-  ChevronDown,
-  Layers,
-  Link2,
-  Pill,
-  Plus,
-  ShieldAlert,
-  Sparkles,
-  Stethoscope,
-  Trash2,
-  UserPlus,
-  X,
-  Zap,
+ Activity,
+ AlertTriangle,
+ Calendar,
+ CheckCircle2,
+ ChevronDown,
+ Layers,
+ Link2,
+ Pill,
+ Plus,
+ ShieldAlert,
+ Sparkles,
+ Trash2,
+ UserPlus,
+ X,
+ Zap,
 } from 'lucide-react';
 import {
   createCensusResident,
@@ -58,6 +57,7 @@ import { useSymphony } from '../../context/SymphonyContext';
 import { ResidentAvatar } from '../../components/ResidentAvatar';
 import { LyricAvatar } from '../../components/LyricAvatar';
 import { LyricErrorBoundary } from './LyricErrorBoundary';
+import { VitalsCapture } from './VitalsCapture';
 import type { LyricAmbientState } from '../../types';
 
 const DEFAULT_FALLBACK_ACTOR_UUID = 'a1111111-2222-3333-4444-555555555555';
@@ -245,6 +245,9 @@ function emptyCompanionDraft(): {
   dosage: string;
   route: string;
   frequency: string;
+  schedules: string[];
+  weeklyWeekdays: string[];
+  partInstructions: string;
 } {
   return {
     medicationName: '',
@@ -252,6 +255,9 @@ function emptyCompanionDraft(): {
     dosage: '',
     route: 'PO',
     frequency: 'daily',
+    schedules: [],
+    weeklyWeekdays: [],
+    partInstructions: '',
   };
 }
 
@@ -1767,10 +1773,18 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   className="w-full rounded-xl border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
                 />
               </div>
-            </div>
-          </div>
+              </div>
+              </div>
 
-          {/* Sliding Scale Helper */}
+              {/* Vitals Capture — required vitals for this order, persisted to vital_readings */}
+              {(order.required_vital_ids?.length ?? 0) > 0 && (
+                      <VitalsCapture
+                          order={order}
+                          residentId={order.resident_id}
+                      />
+              )}
+
+              {/* Sliding Scale Helper */}
           {isSlidingPass && order.sliding_scale && order.sliding_scale.length > 0 && (
             <div className="rounded-xl border border-indigo-400/25 bg-indigo-500/[0.06] p-3.5 space-y-2">
               <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-200">
@@ -2249,7 +2263,9 @@ function VitalRequirementsEditor({
               </select>
             </div>
             {holdRules.map((rule, idx) => {
-              const def = vitalDefinitions.find((d) => d.code === rule.metric);
+              const def = vitalDefinitions.find(
+                (d) => d.code.toLowerCase() === rule.metric.toLowerCase()
+              );
               return (
                 <div key={idx} className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
                   <select
@@ -2569,10 +2585,6 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
   const [parsingLyric, setParsingLyric] = useState<boolean>(false);
   const [lyricParseMode, setLyricParseMode] = useState<'ai' | 'fallback' | null>(null);
   // Parsed hold rules (array) + multi-medication flag surfaced by Lyric parsing.
-  const [parsedVitalsHoldRules, setParsedVitalsHoldRules] = useState<
-    VitalsHoldRule['rules'] | null
-  >(null);
-  const [parsedHoldMatch, setParsedHoldMatch] = useState<'any' | 'all'>('any');
   const [isMultiMedication, setIsMultiMedication] = useState<boolean>(false);
   // Related Medications — link this order to another of the resident's orders
   // (Companion / Co-therapy / Combined Dose). Soft-unlink on uncheck.
@@ -2581,6 +2593,22 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
   const [mRelationshipLabel, setMRelationshipLabel] = useState<RelationshipLabel>('Companion');
   const [mRelationshipNote, setMRelationshipNote] = useState<string>('');
   const [mRelatedLinkId, setMRelatedLinkId] = useState<string | null>(null);
+  // Split into Companion Order — staged when Lyric detects multiple drugs so
+  // the primary Rx + companion Rx are saved together and auto-linked.
+  const [companionStaged, setCompanionStaged] = useState<{
+    medicationName: string;
+    strength: string;
+    dosage: string;
+    route: string;
+    frequency: string;
+    schedules: string[];
+    weeklyWeekdays: string[];
+    partInstructions: string;
+  } | null>(null);
+  const [companionConfirm, setCompanionConfirm] = useState<boolean>(false);
+  // localKey of the orderPart that was split out as the companion, so it is
+  // excluded from the primary order's apiParts on submit.
+  const [companionPartLocalKey, setCompanionPartLocalKey] = useState<string | null>(null);
   // Parsed PRN vitals suggestions (Require Vitals) — distinct from hold thresholds.
   const [parsedRequireVitals, setParsedRequireVitals] = useState<
     Array<{metric: string; indication: string}> | null
@@ -2684,8 +2712,6 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
     setLyricAvatarState('thinking');
     // Reset parsed-derived state so values from a previous order never leak
     // onto the next order.
-    setParsedVitalsHoldRules(null);
-    setParsedHoldMatch('any');
     setIsMultiMedication(false);
     setParsedRequireVitals(null);
     setLyricReviewed(false);
@@ -2693,6 +2719,12 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
     setRequiresClinicianSignoff(false);
     setVitalsHoldRuleEnabled(false);
     setVitalsHoldRules([]);
+    setRequireVitalsEnabled(false);
+    setRequireVitalIds([]);
+    setVitalsHoldMatch('any');
+    setCompanionStaged(null);
+    setCompanionConfirm(false);
+    setCompanionPartLocalKey(null);
     try {
       const instruction = `${medicationName} ${strength} ${inbound.raw_sig}`.trim();
 
@@ -2808,7 +2840,8 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
       }
 
       if (parsed.parts && parsed.parts.length > 0) {
-        setOrderParts(mapLyricPartsToDrafts(parsed.parts, parsed.dosage ?? dosage));
+        const mappedParts = mapLyricPartsToDrafts(parsed.parts, parsed.dosage ?? dosage);
+        setOrderParts(mappedParts);
         // Ensure sliding_scale parts are marked correctly
         if (isSlidingScale) {
           setOrderParts(orderParts.map(p => ({
@@ -2820,6 +2853,32 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
         // Surface multi-medication detection
         if (parsed.multi_medication) {
           setIsMultiMedication(true);
+          // Auto-pre-fill the companion stage from the second distinct drug's
+          // part(s), preserving medication, strength, dosage, route, frequency,
+          // weekly_weekdays, schedules and part_instructions (never hardcode
+          // daily / 08:00).
+          const primaryMed = (parsed.medication || '').trim();
+          const companionPart = parsed.parts.find(
+            (p) => (p.medication || '').trim() && (p.medication || '').trim() !== primaryMed
+          );
+          if (companionPart) {
+            setCompanionStaged({
+              medicationName: companionPart.medication ?? '',
+              strength: companionPart.strength ?? '',
+              dosage: companionPart.dosage ?? '',
+              route: companionPart.route ?? 'PO',
+              frequency: companionPart.frequency ?? 'daily',
+              schedules: companionPart.schedules ?? [],
+              weeklyWeekdays: companionPart.weekly_weekdays ?? [],
+              partInstructions: companionPart.part_instructions ?? '',
+            });
+            const compIdx = parsed.parts.findIndex(
+              (p) => (p.medication || '').trim() === (companionPart.medication || '').trim()
+            );
+            if (compIdx >= 0 && mappedParts[compIdx]) {
+              setCompanionPartLocalKey(mappedParts[compIdx].localKey);
+            }
+          }
           pushToast({
             title: 'Lyric · multiple medications detected',
             detail: 'Each drug was mapped as its own part — split into a companion order before submitting.',
@@ -2829,8 +2888,6 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
         // Pre-check Enforce Vitals Hold Rule from parsed hold-rule array
         const rules = parsed.vitals_hold_rules;
         if (rules && rules.length > 0) {
-          setParsedVitalsHoldRules(rules);
-          setParsedHoldMatch((parsed.hold_match === 'all' ? 'all' : 'any') as 'any' | 'all');
           const first = rules[0];
           if (first.metric) {
             setVitalsHoldRules(rules);
@@ -2997,7 +3054,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
 
     // Split into Companion Order: when Lyric detects multiple drugs, require
     // an explicit companion staging before submitting instead of a hard block.
-    if (isMultiMedication) {
+    if (isMultiMedication && !companionConfirm) {
       setErrorMsg(
         'Multiple medications detected — stage the companion drug in the Split into Companion Order panel below, then confirm before creating both orders.'
       );
@@ -3016,13 +3073,15 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
     let vitalsHoldRule: VitalsHoldRule | null = null;
     if (vitalsHoldRuleEnabled && vitalsHoldRules.length > 0) {
       vitalsHoldRule = { match: vitalsHoldMatch, rules: vitalsHoldRules };
-    } else if (parsedVitalsHoldRules && parsedVitalsHoldRules.length > 0) {
-      vitalsHoldRule = { match: parsedHoldMatch, rules: parsedVitalsHoldRules };
     }
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const apiParts = draftsToApiParts(orderParts, dosage, instructions || inbound.raw_sig);
+      const apiParts = draftsToApiParts(
+        orderParts.filter((p) => p.localKey !== companionPartLocalKey),
+        dosage,
+        instructions || inbound.raw_sig
+      );
       const primaryPart = apiParts[0];
       const res = await linkAndAcceptInboundOrder(
         inbound.id,
@@ -3052,9 +3111,61 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
         getApiClientContext()
       );
       onAccepted(res.data);
-      // Automatically create the related-medications link once the primary
-      // order ID exists (Companion / Co-therapy / Combined Dose).
-      if (selectedRelatedOrderId) {
+      // Split into Companion Order: create the companion Rx, then auto-link.
+      if (companionStaged && companionConfirm) {
+        try {
+          const compRes = await createEmarOrder(
+            {
+              resident_id: residentId,
+              order_source: 'manual_entry',
+              medication_name: companionStaged.medicationName.trim(),
+              strength: companionStaged.strength.trim(),
+              dosage: companionStaged.dosage.trim(),
+              route: companionStaged.route.trim() || 'PO',
+              frequency: companionStaged.frequency.trim() || 'daily',
+              order_type: 'scheduled',
+              schedules: companionStaged.schedules.length > 0 ? companionStaged.schedules : ['08:00'],
+              parts: [
+                {
+                  part_number: 1,
+                  tq1_sequence: 1,
+                  part_label: 'Schedule 1 · Routine',
+                  part_type: 'scheduled',
+                  dose: companionStaged.dosage.trim(),
+                  frequency: companionStaged.frequency.trim() || 'daily',
+                  scheduled_times: companionStaged.schedules.length > 0 ? companionStaged.schedules : ['08:00'],
+                  part_instructions: companionStaged.partInstructions.trim() || 'Companion order — see related medication note.',
+                  start_date: todayIsoDate(),
+                  end_date: null,
+                  status: 'active',
+                },
+              ],
+              lyric_assisted: lyricAssisted,
+            },
+            getApiClientContext()
+          );
+          if (compRes.data) {
+            const linkRes = await createRelatedMedication(
+              {
+                resident_id: residentId,
+                primary_order_id: res.data.id,
+                related_order_id: compRes.data.id,
+                relationship_label: mRelationshipLabel,
+                relationship_note: mRelationshipNote.trim() || null,
+              },
+              getApiClientContext()
+            );
+            setMRelatedLinkId(linkRes.data?.id ?? null);
+            pushToast({
+              title: 'Companion order created',
+              detail: `${companionStaged.medicationName} linked as ${mRelationshipLabel}`,
+              tone: 'indigo',
+            });
+          }
+        } catch (err) {
+          setErrorMsg(formatFriendlyApiError(err));
+        }
+      } else if (selectedRelatedOrderId) {
         createRelatedMedication(
           {
             resident_id: residentId,
@@ -3665,32 +3776,6 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
             </div>
           )}
 
-          {/* Require Vitals — PRN indications that need a vital-sign reading before
-              administration (e.g. fever → Temp, mild pain → Pain). Distinct from
-              Enforce Vitals Hold Rule thresholds. */}
-          {parsedRequireVitals && parsedRequireVitals.length > 0 && (
-            <div className="rounded-2xl border border-blue-500/40 bg-blue-500/[0.10] p-3 space-y-1.5">
-              <div className="flex items-start gap-2">
-                <Stethoscope className="h-4 w-4 shrink-0 text-blue-400 mt-0.5" />
-                <div className="text-[10px]">
-                  <div className="font-semibold text-blue-200 mb-0.5">
-                    Require Vitals
-                  </div>
-                  <div className="text-blue-100/90 leading-snug">
-                    Check before giving this PRN dose:
-                    <ul className="list-disc list-inside text-xs text-blue-100/80 mt-0.5 space-y-0.5">
-                      {parsedRequireVitals.map((rv, i) => (
-                        <li key={i}>
-                          <span className="font-medium">{rv.metric}</span> — {rv.indication}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
           <div className="flex items-center justify-end gap-2.5 border-t border-white/10 pt-4">
             <button
               type="button"
@@ -3734,6 +3819,131 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 onLabelChange={setMRelationshipLabel}
                 onNoteChange={setMRelationshipNote}
               />
+            )}
+
+            {/* Split into Companion Order — multiple medications detected by Lyric */}
+            {isMultiMedication && (
+              <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+                <div className="flex items-start gap-2">
+                  <div className="text-[10px]">
+                    <div className="font-semibold text-amber-200 mb-0.5">Split into Companion Order</div>
+                    <div className="text-amber-100/90 leading-snug text-[10px]">
+                      Lyric detected multiple medications. Primary:
+                      <span className="font-semibold">{medicationName} {strength}</span>. Stage the companion drug below; both orders are created together and automatically linked as Related.
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                  <div className="col-span-2">
+                    <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Companion medication name</label>
+                    <input
+                      type="text"
+                      value={companionStaged?.medicationName ?? ''}
+                      onChange={(e) =>
+                        setCompanionStaged({
+                          ...(companionStaged ?? emptyCompanionDraft()),
+                          medicationName: e.target.value,
+                        })}
+                      placeholder="e.g. Oxycodone IR"
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Strength</label>
+                    <input
+                      type="text"
+                      value={companionStaged?.strength ?? ''}
+                      onChange={(e) =>
+                        setCompanionStaged({
+                          ...(companionStaged ?? emptyCompanionDraft()),
+                          strength: e.target.value,
+                        })}
+                      placeholder="e.g. 5 mg"
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Dosage</label>
+                    <input
+                      type="text"
+                      value={companionStaged?.dosage ?? ''}
+                      onChange={(e) =>
+                        setCompanionStaged({
+                          ...(companionStaged ?? emptyCompanionDraft()),
+                          dosage: e.target.value,
+                        })}
+                      placeholder="e.g. 1 tablet"
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Route</label>
+                    <input
+                      type="text"
+                      value={companionStaged?.route ?? 'PO'}
+                      onChange={(e) =>
+                        setCompanionStaged({
+                          ...(companionStaged ?? emptyCompanionDraft()),
+                          route: e.target.value,
+                        })}
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Frequency</label>
+                  <input
+                    type="text"
+                    value={companionStaged?.frequency ?? 'daily'}
+                    onChange={(e) =>
+                      setCompanionStaged({
+                        ...(companionStaged ?? emptyCompanionDraft()),
+                        frequency: e.target.value,
+                      })}
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs font-medium text-white cursor-pointer mt-1">
+                  <input
+                    type="checkbox"
+                    checked={companionConfirm}
+                    onChange={(e) => {
+                      setCompanionConfirm(e.target.checked);
+                      if (e.target.checked) {
+                        setCompanionStaged(companionStaged ?? emptyCompanionDraft());
+                      } else {
+                        setCompanionStaged(null);
+                      }
+                    }}
+                    className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+                  />
+                  Create companion order and link as <span className="font-semibold">{mRelationshipLabel}</span>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Relationship</label>
+                    <select
+                      value={mRelationshipLabel}
+                      onChange={(e) => setMRelationshipLabel(e.target.value as RelationshipLabel)}
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer"
+                    >
+                      {RELATIONSHIP_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Note</label>
+                    <input
+                      type="text"
+                      value={mRelationshipNote}
+                      onChange={(e) => setMRelationshipNote(e.target.value)}
+                      placeholder="e.g. = 5 mg total"
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white"
+                    />
+                  </div>
+                </div>
+              </div>
             )}
 
             {/* Vital Requirements — Require Vitals + Enforce Vitals Hold Rule (catalog-driven) */}
@@ -4059,8 +4269,14 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
     dosage: string;
     route: string;
     frequency: string;
+    schedules: string[];
+    weeklyWeekdays: string[];
+    partInstructions: string;
   } | null>(null);
   const [companionConfirm, setCompanionConfirm] = useState<boolean>(false);
+  // localKey of the orderPart that was split out as the companion, so it is
+  // excluded from the primary order's apiParts on submit.
+  const [companionPartLocalKey, setCompanionPartLocalKey] = useState<string | null>(null);
   const manualResidentComboRef = useRef<HTMLDivElement>(null);
   const manualComboCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [lyricSigInput, setLyricSigInput] = useState<string>('');
@@ -4109,10 +4325,6 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
   ]);
 
   // Parsed hold rules (array) + multi-medication flag surfaced by Lyric parsing.
-  const [parsedVitalsHoldRules, setParsedVitalsHoldRules] = useState<
-    VitalsHoldRule['rules'] | null
-  >(null);
-  const [parsedHoldMatch, setParsedHoldMatch] = useState<'any' | 'all'>('any');
   const [isMultiMedication, setIsMultiMedication] = useState<boolean>(false);
   // Related Medications — link this order to another of the resident's orders
   // (Companion / Co-therapy / Combined Dose). Soft-unlink on uncheck.
@@ -4180,8 +4392,6 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
     }
     // Reset parsed-derived state so values from a previous order never leak
     // onto the next order.
-    setParsedVitalsHoldRules(null);
-    setParsedHoldMatch('any');
     setIsMultiMedication(false);
     setParsedRequireVitals(null);
     setLyricReviewed(false);
@@ -4189,6 +4399,12 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
     setRequiresClinicianSignoff(false);
     setVitalsHoldRuleEnabled(false);
     setVitalsHoldRules([]);
+    setRequireVitalsEnabled(false);
+    setRequireVitalIds([]);
+    setVitalsHoldMatch('any');
+    setCompanionStaged(null);
+    setCompanionConfirm(false);
+    setCompanionPartLocalKey(null);
     setParsingLyric(true);
     setErrorMsg(null);
     setLyricAvatarState('thinking');
@@ -4286,6 +4502,34 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
         // so the companion can be split into its own order in Pass 2.
         if (parsed.multi_medication) {
           setIsMultiMedication(true);
+          // Auto-pre-fill the companion stage from the second distinct drug's
+          // part(s), preserving medication, strength, dosage, route, frequency,
+          // weekly_weekdays, schedules and part_instructions (never hardcode
+          // daily / 08:00).
+          const primaryMed = (parsed.medication || '').trim();
+          const companionPart = parsed.parts.find(
+            (p) => (p.medication || '').trim() && (p.medication || '').trim() !== primaryMed
+          );
+          if (companionPart) {
+            setCompanionStaged({
+              medicationName: companionPart.medication ?? '',
+              strength: companionPart.strength ?? '',
+              dosage: companionPart.dosage ?? '',
+              route: companionPart.route ?? 'PO',
+              frequency: companionPart.frequency ?? 'daily',
+              schedules: companionPart.schedules ?? [],
+              weeklyWeekdays: companionPart.weekly_weekdays ?? [],
+              partInstructions: companionPart.part_instructions ?? '',
+            });
+            // Track the matching draft localKey so it is excluded from the
+            // primary order's apiParts on submit.
+            const compIdx = parsed.parts.findIndex(
+              (p) => (p.medication || '').trim() === (companionPart.medication || '').trim()
+            );
+            if (compIdx >= 0 && mappedParts[compIdx]) {
+              setCompanionPartLocalKey(mappedParts[compIdx].localKey);
+            }
+          }
           pushToast({
             title: 'Lyric · multiple medications detected',
             detail: 'Each drug was mapped as its own part — split into a companion order before submitting.',
@@ -4296,8 +4540,6 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
         // (e.g. Lisinopril: SBP < 100 OR HR < 60).
         const rules = parsed.vitals_hold_rules;
         if (rules && rules.length > 0) {
-          setParsedVitalsHoldRules(rules);
-          setParsedHoldMatch((parsed.hold_match === 'all' ? 'all' : 'any') as 'any' | 'all');
           const first = rules[0];
           if (first.metric) {
             setVitalsHoldRules(rules);
@@ -4408,11 +4650,13 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
     let vitalsHoldRule: VitalsHoldRule | null = null;
     if (mvitalsHoldRuleEnabled && mvitalsHoldRules.length > 0) {
       vitalsHoldRule = { match: mvitalsHoldMatch, rules: mvitalsHoldRules };
-    } else if (parsedVitalsHoldRules && parsedVitalsHoldRules.length > 0) {
-      vitalsHoldRule = { match: parsedHoldMatch, rules: parsedVitalsHoldRules };
     }
 
-    const apiParts = draftsToApiParts(orderParts, firstPartDose, instructions.trim());
+    const apiParts = draftsToApiParts(
+      orderParts.filter((p) => p.localKey !== companionPartLocalKey),
+      firstPartDose,
+      instructions.trim()
+    );
     const primaryPart = apiParts[0];
 
     const startDates = apiParts.map((p) => p.start_date).filter(Boolean) as string[];
@@ -4483,7 +4727,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
               route: companionStaged.route.trim() || 'PO',
               frequency: companionStaged.frequency.trim() || 'daily',
               order_type: 'scheduled',
-              schedules: [],
+              schedules: companionStaged.schedules.length > 0 ? companionStaged.schedules : ['08:00'],
               parts: [
                 {
                   part_number: 1,
@@ -4492,8 +4736,8 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                   part_type: 'scheduled',
                   dose: companionStaged.dosage.trim(),
                   frequency: companionStaged.frequency.trim() || 'daily',
-                  scheduled_times: ['08:00'],
-                  part_instructions: 'Companion order — see related medication note.',
+                  scheduled_times: companionStaged.schedules.length > 0 ? companionStaged.schedules : ['08:00'],
+                  part_instructions: companionStaged.partInstructions.trim() || 'Companion order — see related medication note.',
                   start_date: todayIsoDate(),
                   end_date: null,
                   status: 'active',

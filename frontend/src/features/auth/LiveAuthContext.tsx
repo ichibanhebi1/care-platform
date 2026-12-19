@@ -61,6 +61,8 @@ function writePersistedAuth(data: PersistedLiveAuth | null): void {
   }
 }
 
+export { writePersistedAuth };
+
 export function getLiveAccessToken(): string | null {
   if (inMemoryAccessToken) return inMemoryAccessToken;
   return readPersistedAuth()?.accessToken ?? null;
@@ -95,6 +97,13 @@ export interface LiveAuthContextValue {
   lockTerminal: () => Promise<void>;
   unlockWithPin: (pin: string) => Promise<void>;
   requestPasskey: () => Promise<PasskeyOptionsResponse>;
+  // Session setters — used by signInAsStaff to store a JWT after passkey/PIN/SSO sign-in
+  setAccessToken: (token: string | null) => void;
+  setRefreshToken: (token: string | null) => void;
+  setFacilityId: (id: string | null) => void;
+  setOrgId: (id: string | null) => void;
+  setPermissions: (perms: string[]) => void;
+  setProfile: (prof: UserProfileRead | null) => void;
 }
 
 const LiveAuthContext = createContext<LiveAuthContextValue | null>(null);
@@ -459,6 +468,12 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       lockTerminal,
       unlockWithPin,
       requestPasskey,
+      setAccessToken,
+      setRefreshToken,
+      setFacilityId,
+      setOrgId,
+      setPermissions,
+      setProfile,
     }),
     [
       accessToken,
@@ -483,6 +498,12 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       lockTerminal,
       unlockWithPin,
       requestPasskey,
+      setAccessToken,
+      setRefreshToken,
+      setFacilityId,
+      setOrgId,
+      setPermissions,
+      setProfile,
     ]
   );
 

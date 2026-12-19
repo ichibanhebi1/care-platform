@@ -914,6 +914,7 @@ async def emar_board(
                     parts=part_reads,
                     last_administered_at=latest_admin.administered_at if latest_admin else None,
                     last_status=latest_admin.status if latest_admin else None,
+                    required_vital_ids=list(order.required_vital_ids or []),
                 ))
             if order.is_controlled:
                 controlled_count += 1

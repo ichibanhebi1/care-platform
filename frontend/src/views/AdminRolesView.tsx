@@ -163,6 +163,7 @@ function emptyPermissions(): RolePermissions {
       property: false,
       billing: false,
       admin: false,
+      'vitals-reports': false,
     },
     ehrTabs: {
       emar: false,
@@ -530,6 +531,7 @@ export const AdminRolesView: React.FC = () => {
           property: true,
           billing: false,
           admin: false,
+          'vitals-reports': false,
         },
         ehrTabs: {
           emar: true,

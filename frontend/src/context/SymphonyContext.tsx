@@ -19,7 +19,7 @@ import {
   type UserProfileRead,
   type WatchdogRunResponse,
 } from '../api';
-import { getLiveAccessToken, useLiveAuth } from '../features/auth/LiveAuthContext';
+import { getLiveAccessToken, useLiveAuth, writePersistedAuth } from '../features/auth/LiveAuthContext';
 import {
   INITIAL_BYOAI_PROVIDERS,
   type ByoaiProviderConfig,
@@ -359,6 +359,12 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     facilityId: liveFacilityId,
     orgId: liveOrgId,
     isPlatformStaff: liveIsPlatformStaff,
+    setAccessToken: setLiveAccessToken,
+    setRefreshToken: setLiveRefreshToken,
+    setFacilityId: setLiveFacilityId,
+    setOrgId: setLiveOrgId,
+    setPermissions: setLivePermissions,
+    refreshMe,
   } = useLiveAuth();
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -931,7 +937,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const signInAsStaff = useCallback(
-    (staffId: string, methodLabel = 'Passkey / WebAuthn') => {
+    async (staffId: string, methodLabel = 'Passkey / WebAuthn') => {
       const target = staffAccounts.find((s) => s.id === staffId);
       if (!target) return;
       const targetRole = roles.find((r) => r.id === target.roleId) ?? roles[0];
@@ -944,6 +950,57 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsAuthenticated(true);
       setLockedByStaffId(null);
+
+      // Issue a real JWT via the passkey-login dev endpoint so that
+      // getApiClientContext() carries a Bearer token for all subsequent API calls.
+      try {
+        const apiBase = import.meta.env.VITE_API_BASE_URL ?? '';
+        const loginRes = await fetch(`${apiBase}/api/v1/auth/passkey-login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: target.email }),
+        });
+        if (loginRes.ok) {
+          const data = (await loginRes.json()) as {
+            access_token: string;
+            refresh_token: string;
+            user_id: string;
+            org_id: string;
+            facility_id: string;
+            role: string;
+            permissions: string[];
+          };
+          setLiveAccessToken(data.access_token);
+          setLiveRefreshToken(data.refresh_token);
+          setLiveFacilityId(data.facility_id);
+          setLiveOrgId(data.org_id);
+          setLivePermissions(data.permissions);
+          writePersistedAuth({
+            accessToken: data.access_token,
+            refreshToken: data.refresh_token,
+            facilityId: data.facility_id,
+            orgId: data.org_id,
+            userId: data.user_id,
+            role: data.role,
+            permissions: data.permissions,
+            activeShift: null,
+          });
+          // Load the user profile so RBAC/pinned data is available immediately.
+          await refreshMe();
+        } else {
+          pushToast({
+            title: 'Session token issue',
+            detail: `passkey-login returned HTTP ${loginRes.status}`,
+            tone: 'amber',
+          });
+        }
+      } catch (err) {
+        pushToast({
+          title: 'Session token issue',
+          detail: err instanceof Error ? err.message : 'Unable to obtain session token.',
+          tone: 'amber',
+        });
+      }
 
       if (paused) {
         setActiveWorkspace(paused.workspace);

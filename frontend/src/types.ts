@@ -10,6 +10,7 @@ export type WorkspaceId =
   | 'billing'
   | 'admin'
   | 'audit'
+  | 'vitals-reports'
   | 'platform';
 
 export type EhrSubTab = 'emar' | 'care-plan' | 'assessments' | 'vitals' | 'notes';

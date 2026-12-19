@@ -417,6 +417,7 @@ class MarBoardOrder(BaseModel):
     parts: list["MedicationOrderPartRead"] = []
     last_administered_at: Optional[datetime] = None
     last_status: Optional[str] = None
+    required_vital_ids: list[UUID] = []
 
     model_config = ConfigDict(from_attributes=True)
 

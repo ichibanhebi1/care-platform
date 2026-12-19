@@ -4,6 +4,7 @@ import {
   BedDouble,
   ClipboardCheck,
   Globe2,
+  Heart,
   Pill,
   Shield,
   SlidersHorizontal,
@@ -82,6 +83,13 @@ export const LeftRail: React.FC = () => {
       subtitle: t.emarHub.ehrAssessmentsNavSub,
       icon: Activity,
       flag: 'ENABLE_EHR',
+      clinicalOnly: true,
+    },
+    {
+      id: 'vitals-reports',
+      label: 'Vitals Reports',
+      subtitle: 'Resident vital-sign history',
+      icon: Heart,
       clinicalOnly: true,
     },
     {
