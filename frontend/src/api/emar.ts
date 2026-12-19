@@ -2119,6 +2119,14 @@ export interface SearchMedication {
   rx_number?: string | null;
   dea_schedule?: string | null;
   is_controlled: boolean;
+  status?: string | null;
+  frequency?: string | null;
+  order_type?: string | null;
+  schedules: string[];
+  weekly_weekdays?: string[] | null;
+  vitals_hold_rule?: Record<string, unknown> | null;
+  instructions?: string | null;
+  prescriber_name?: string | null;
   strength?: string | null;
   dosage?: string | null;
   route?: string | null;
@@ -2172,6 +2180,7 @@ export async function fetchGlobalSearch(
             rx_number: o.rx_number ?? null,
             dea_schedule: o.dea_schedule ?? null,
             is_controlled: Boolean(o.is_controlled),
+            schedules: o.schedules ?? [],
             strength: o.strength,
             dosage: o.dosage,
             route: o.route,

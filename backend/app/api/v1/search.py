@@ -46,6 +46,30 @@ CONTROLLED_SUBSTANCE_ROLES = [
 
 router = APIRouter(prefix="/api/v1", tags=["search"])
 
+_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def normalize_schedule_times(times: Optional[list[str]]) -> list[str]:
+    """Validate HH:MM slots, dedupe preserving first-seen order, sort chronologically."""
+    if not times:
+        return []
+    seen: set[str] = set()
+    valid: list[str] = []
+    for t in times:
+        if not isinstance(t, str):
+            continue
+        t = t.strip()
+        if not t or not _TIME_RE.match(t):
+            continue
+        h, m = t.split(":")
+        normalized = f"{int(h):02d}:{int(m):02d}"
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        valid.append(normalized)
+    valid.sort()
+    return valid
+
 # ---------------------------------------------------------------------------
 # Schemas (mirroring the frontend search result shapes)
 # ---------------------------------------------------------------------------
@@ -69,6 +93,14 @@ class SearchMedication(BaseModel):
     rx_number: Optional[str] = None
     dea_schedule: Optional[str] = None
     is_controlled: bool = False
+    status: Optional[str] = None
+    frequency: Optional[str] = None
+    order_type: Optional[str] = None
+    schedules: list[str] = []  # normalized/deduped HH:MM slots
+    weekly_weekdays: Optional[list[str]] = None
+    vitals_hold_rule: Optional[dict] = None
+    instructions: Optional[str] = None
+    prescriber_name: Optional[str] = None
     strength: Optional[str] = None
     dosage: Optional[str] = None
     route: Optional[str] = None
@@ -225,6 +257,14 @@ async def _search_medications(
             mo.rx_number AS rx_number,
             mo.dea_schedule AS dea_schedule,
             mo.is_controlled AS is_controlled,
+            mo.status AS status,
+            mo.order_type AS order_type,
+            mo.frequency AS frequency,
+            mo.schedules AS schedules,
+            mo.weekly_weekdays AS weekly_weekdays,
+            mo.vitals_hold_rule AS vitals_hold_rule,
+            mo.instructions AS instructions,
+            mo.prescriber_name AS prescriber_name,
             mo.strength AS strength,
             mo.dosage AS dosage,
             mo.route AS route,
@@ -260,6 +300,14 @@ async def _search_medications(
                 rx_number=row["rx_number"],
                 dea_schedule=row["dea_schedule"],
                 is_controlled=bool(row["is_controlled"]),
+                status=row["status"],
+                frequency=row["frequency"],
+                order_type=row["order_type"],
+                schedules=normalize_schedule_times(row["schedules"] or []),
+                weekly_weekdays=row["weekly_weekdays"],
+                vitals_hold_rule=row["vitals_hold_rule"],
+                instructions=row["instructions"],
+                prescriber_name=row["prescriber_name"],
                 strength=row["strength"],
                 dosage=row["dosage"],
                 route=row["route"],

@@ -3251,7 +3251,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
           <form
             onSubmit={(e) => void handleSubmit(e)}
             id="review-approve-form"
-            className="flex flex-col h-full w-full"
+            className="flex flex-col min-h-0 flex-1 overflow-hidden w-full"
           >
             <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5 shrink-0">
           <div className="space-y-1">
@@ -5467,10 +5467,17 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
     )
   );
 
+  const normalizeDate = (d?: string | null): string =>
+    d ? new String(d).slice(0, 10) : '';
+
   const [times, setTimes] = useState<string[]>(initialTimes);
   const [weekdays, setWeekdays] = useState<string[]>(initialWeekdays);
-  const [startDate, setStartDate] = useState<string>(order.start_date ?? '');
-  const [endDate, setEndDate] = useState<string>(order.end_date ?? '');
+  const [startDate, setStartDate] = useState<string>(
+    normalizeDate(order.start_date ?? order.parts?.[0]?.start_date ?? null)
+  );
+  const [endDate, setEndDate] = useState<string>(
+    normalizeDate(order.end_date ?? order.parts?.[0]?.end_date ?? null)
+  );
   const [reason, setReason] = useState<string>('');
 
   const addTime = () => {
@@ -5610,7 +5617,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
                   type="button"
                   onClick={addTime}
                   disabled={!timeInput.trim() || Boolean(timeErr)}
-                  className="rounded-lg border border-white/10 bg-indigo-500/15 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-indigo-500/25 transition cursor-pointer"
+                  className="rounded-lg border border-white/10 bg-indigo-500/15 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-indigo-500/25 transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="h-3 w-3" />
                   {eh.scheduleAddTimeBtn}

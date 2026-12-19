@@ -347,6 +347,14 @@ async def test_search_medication_visible_to_clinical_role():
         "rx_number": "RX-440606",
         "dea_schedule": None,
         "is_controlled": False,
+        "status": "active",
+        "order_type": "scheduled",
+        "frequency": "once weekly",
+        "schedules": ["08:00", "08:00"],
+        "weekly_weekdays": ["Mon"],
+        "vitals_hold_rule": None,
+        "instructions": "Take once weekly.",
+        "prescriber_name": "Dr. Chen",
         "strength": "2.5 mg",
         "dosage": "2.5 mg tablets",
         "route": "PO",
@@ -363,6 +371,9 @@ async def test_search_medication_visible_to_clinical_role():
     assert m.medication_name == "Methotrexate"
     assert m.rx_number == "RX-440606"
     assert m.is_controlled is False
+    assert m.status == "active"
+    assert m.schedules == ["08:00"]
+    assert m.weekly_weekdays == ["Mon"]
 
 
 @pytest.mark.asyncio
@@ -374,6 +385,14 @@ async def test_search_medication_controlled_visible_to_rn_hidden_from_med_aide()
         "rx_number": "RX-440404",
         "dea_schedule": "C-II",
         "is_controlled": True,
+        "status": "active",
+        "order_type": "scheduled",
+        "frequency": "every 4 hours",
+        "schedules": ["08:00", "12:00", "16:00", "20:00"],
+        "weekly_weekdays": None,
+        "vitals_hold_rule": None,
+        "instructions": "Take with food.",
+        "prescriber_name": "Dr. Chen",
         "strength": "5 mg",
         "dosage": "1 tablet",
         "route": "PO",
@@ -414,6 +433,14 @@ async def test_search_medication_controlled_visible_to_rn_with_rows():
         "rx_number": "RX-440404",
         "dea_schedule": "C-II",
         "is_controlled": True,
+        "status": "active",
+        "order_type": "scheduled",
+        "frequency": "every 4 hours",
+        "schedules": ["08:00", "12:00", "16:00", "20:00"],
+        "weekly_weekdays": None,
+        "vitals_hold_rule": None,
+        "instructions": "Take with food.",
+        "prescriber_name": "Dr. Chen",
         "strength": "5 mg",
         "dosage": "1 tablet",
         "route": "PO",

@@ -29,8 +29,10 @@ interface PaletteItem {
   group: 'Residents' | 'Medications' | 'Modules' | 'Quick Actions';
   title: string;
   subtitle: string;
-  badge?: string;
+  line3?: string; // third truncated line (e.g. medication instructions preview)
+  badge?: string; // legacy single badge
   badgeCls?: string;
+  badges?: Array<{ label: string; cls: string }>; // multiple chips (meds row)
   icon: React.ReactNode;
   run: () => void;
 }
@@ -142,13 +144,59 @@ export const CommandPalette: React.FC = () => {
 
     (results?.medications ?? []).forEach((m) => {
       const controlled = Boolean(m.is_controlled && m.dea_schedule);
+      const timePart = m.schedules?.length ? m.schedules.join(', ') : '';
+      const dayPart = m.weekly_weekdays?.length
+        ? m.weekly_weekdays.join(', ')
+        : m.frequency ?? '';
+      const scheduleStr = [dayPart, timePart].filter(Boolean).join(' · ');
+      const subtitle = [
+        m.resident_name ?? 'Resident',
+        m.resident_mrn,
+        scheduleStr,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const line3 = m.instructions
+        ? `${m.instructions.slice(0, 60)}${m.instructions.length > 60 ? '…' : ''}`
+        : undefined;
+      const badges: Array<{ label: string; cls: string }> = [];
+      if (m.rx_number) {
+        badges.push({
+          label: `Rx ${m.rx_number}`,
+          cls: 'border-indigo-400/30 bg-indigo-500/15 text-indigo-200',
+        });
+      }
+      if (m.status) {
+        badges.push({
+          label: String(m.status).charAt(0).toUpperCase() + String(m.status).slice(1),
+          cls: 'border-white/10 bg-white/[0.04] text-[var(--text-primary)]',
+        });
+      }
+      if (controlled && m.dea_schedule) {
+        badges.push({
+          label: `DEA ${m.dea_schedule}`,
+          cls: 'border-rose-500/30 bg-rose-500/15 text-rose-200',
+        });
+      }
+      if (m.vitals_hold_rule) {
+        badges.push({
+          label: 'Hold Rule',
+          cls: 'border-amber-500/30 bg-amber-500/15 text-amber-200',
+        });
+      }
       build.push({
         id: `med-${m.order_id}`,
         group: 'Medications',
-        title: m.medication_name,
-        subtitle: [m.resident_name ?? 'Resident', m.strength ?? m.dosage ?? '', m.route ?? '']
+        title: [
+          m.medication_name,
+          m.strength ? m.strength : '',
+          m.route ? m.route : '',
+        ]
           .filter(Boolean)
-          .join(' · '),
+          .join(' '),
+        subtitle,
+        line3,
+        badges: badges.length > 0 ? badges : undefined,
         badge: m.rx_number ? `Rx ${m.rx_number}` : undefined,
         badgeCls: controlled ? 'border-rose-500/35 bg-rose-500/15 text-rose-200' : undefined,
         icon: <Pill className="h-4 w-4 text-[var(--accent-primary)]" />,
@@ -435,15 +483,31 @@ export const CommandPalette: React.FC = () => {
                         <div className="text-[11px] text-[var(--text-secondary)] truncate">
                           {item.subtitle}
                         </div>
+                        {item.line3 && (
+                          <div className="text-[10px] text-[var(--text-muted)] truncate">
+                            {item.line3}
+                          </div>
+                        )}
                       </div>
-                      {item.badge && (
+                      {item.badges ? (
+                        <div className="flex gap-1 shrink-0">
+                          {item.badges.map((b, bi) => (
+                            <span
+                              key={bi}
+                              className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${b.cls}`}
+                            >
+                              {b.label}
+                            </span>
+                          ))}
+                        </div>
+                      ) : item.badge ? (
                         <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
                           item.badgeCls ??
                           'border-white/10 bg-white/[0.04] text-[var(--text-primary)]'
                         }`}>
                           {item.badge}
                         </span>
-                      )}
+                      ) : null}
                     </div>
                     <ArrowRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                   </button>
