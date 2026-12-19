@@ -23,6 +23,7 @@ import {
   fetchCensusResidents,
   fetchEmarBoard,
   fetchReceiveMedsQueue,
+  fetchRelatedMedications,
   fetchWings,
   formatFriendlyApiError,
   formatVitalsHoldRule,
@@ -33,6 +34,7 @@ import {
   type MarBoardRead,
   type MedAdministrationRead,
   type MedicationOrderPartRead,
+  type RelatedMedicationRead,
   type ResidentRead,
   type WingWithBeds,
 } from '../../api';
@@ -44,7 +46,10 @@ import {
   LinkAndAcceptDrawer,
   ManualOrderModal,
   MedNdcDeaMicroBadges,
+  QuickAdmitModal,
+  TaperStepper,
 } from './EmarModals';
+import { LyricErrorBoundary } from './LyricErrorBoundary';
 
 const FALLBACK_FACILITY_UUID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
@@ -56,7 +61,8 @@ type EmarOrderFilter =
   | 'sliding_scale'
   | 'controlled'
   | 'held'
-  | 'prn_followup';
+  | 'prn_followup'
+  | 'related';
 
 type EmarSortMode = 'due_time' | 'room_wing' | 'resident_name';
 
@@ -69,6 +75,7 @@ const VALID_ORDER_FILTERS = new Set<EmarOrderFilter>([
   'controlled',
   'held',
   'prn_followup',
+  'related',
 ]);
 
 const VALID_SORT_MODES = new Set<EmarSortMode>(['due_time', 'room_wing', 'resident_name']);
@@ -247,8 +254,49 @@ export const EmarWorkspace: React.FC = () => {
     writeSavedEmarPrefs(userScopeId, { sortBy, orderFilter });
   }, [userScopeId, sortBy, orderFilter]);
 
+  // Related-medication links per resident (for the 'Related' filter + linked-Rx badges).
+  const [relatedLinksByResident, setRelatedLinksByResident] = useState<
+    Map<string, RelatedMedicationRead[]>
+  >(new Map());
+
+  useEffect(() => {
+    const residentIds = [...new Set((board?.orders ?? []).map((o) => o.resident_id))];
+    const ctx = getApiClientContext();
+    if (!ctx?.authToken || residentIds.length === 0) return;
+    let cancelled = false;
+    Promise.all(
+      residentIds.map((rid) =>
+        fetchRelatedMedications(rid, ctx).then((r) => ({
+          rid,
+          links: r.source === 'live' ? (r.data ?? []) : [],
+        }))
+      )
+    ).then((results) => {
+      if (cancelled) return;
+      const m = new Map<string, RelatedMedicationRead[]>();
+      results.forEach(({ rid, links }) => m.set(rid, links));
+      setRelatedLinksByResident(m);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [board?.orders, getApiClientContext]);
+
+  const linkedOrderIds = useMemo(() => {
+    const ids = new Set<string>();
+    relatedLinksByResident.forEach((links) => {
+      links.filter((l) => l.is_active).forEach((l) => {
+        ids.add(l.primary_order_id);
+        ids.add(l.related_order_id);
+      });
+    });
+    return ids;
+  }, [relatedLinksByResident]);
+
   // Active modals & drawers
   const [linkingInbound, setLinkingInbound] = useState<InboundPharmacyOrderRead | null>(null);
+  const [quickAdmitModalOpen, setQuickAdmitModalOpen] = useState(false);
+  const [quickAdmitNewResident, setQuickAdmitNewResident] = useState<ResidentRead | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState<boolean>(false);
   const [simulatingHl7, setSimulatingHl7] = useState<boolean>(false);
   const [simCounter, setSimCounter] = useState<number>(0);
@@ -458,6 +506,7 @@ export const EmarWorkspace: React.FC = () => {
           });
         if (!hasPendingForOrder) return false;
       }
+      if (orderFilter === 'related' && !linkedOrderIds.has(o.order_id)) return false;
       if (q) {
         const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
         const partsHay = parts
@@ -1069,6 +1118,7 @@ export const EmarWorkspace: React.FC = () => {
                     { id: 'controlled', label: eh.filterControlled },
                     { id: 'held', label: eh.filterHeld },
                     { id: 'prn_followup', label: eh.kpiPrnFollowups },
+                    { id: 'related', label: 'Related' },
                   ] as const
                 ).map((pill) => (
                   <button
@@ -1237,10 +1287,22 @@ export const EmarWorkspace: React.FC = () => {
                                 isControlled={order.is_controlled}
                                 deaSchedule={order.dea_schedule}
                               />
+                              {order.is_stat && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10.5px] font-medium text-rose-200">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  STAT
+                                </span>
+                              )}
                               {order.vitals_hold_rule && (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
                                   <AlertTriangle className="h-3 w-3" />
                                   {formatVitalsHoldRule(order.vitals_hold_rule)}
+                                </span>
+                              )}
+                              {linkedOrderIds.has(order.order_id) && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-200">
+                                  <Link2 className="h-3 w-3" />
+                                  Related
                                 </span>
                               )}
                             </div>
@@ -1258,7 +1320,7 @@ export const EmarWorkspace: React.FC = () => {
 
                           {/* Independent Plain-Clinical Schedule / Step Rows */}
                           <div className="space-y-2 pl-0 sm:pl-3 border-l-0 sm:border-l sm:border-white/10">
-                            {displayParts.map((row) => {
+                            {displayParts.map((row, i) => {
                               const clinicalBadge = formatClinicalPartBadge(
                                 row.partType,
                                 row.tq1Sequence,
@@ -1330,6 +1392,13 @@ export const EmarWorkspace: React.FC = () => {
                                             ))}
                                           </span>
                                         )}
+                                        {/* Clinical / Lab Hold badge — non-vital holds on this part */}
+                                        {(row.part as any)?.hold_rules && (row.part as any).hold_rules.length > 0 && (
+                                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
+                                            <AlertTriangle className="h-3 w-3" />
+                                            Clinical / Lab Hold
+                                          </span>
+                                        )}
                                       </div>
 
                                       {/* Part-Specific Instructions */}
@@ -1359,6 +1428,20 @@ export const EmarWorkspace: React.FC = () => {
                                               {eh.partCompletedBadge}
                                             </span>
                                           )}
+                                        </div>
+                                      )}
+                                      {row.partType === 'titration' && (
+                                        <div className="mt-2">
+                                          <TaperStepper
+                                            part={{
+                                              start_date: row.startDate ?? undefined,
+                                              end_date: row.endDate ?? undefined,
+                                              part_instructions: row.instructions,
+                                              dose: row.dose,
+                                            }}
+                                            partIndex={i}
+                                            totalParts={displayParts.length}
+                                          />
                                         </div>
                                       )}
                                     </div>
@@ -1709,45 +1792,123 @@ export const EmarWorkspace: React.FC = () => {
 
       {/* Portaled Modals & Drawers */}
       {linkingInbound && (
-        <LinkAndAcceptDrawer
-          inbound={linkingInbound}
-          residents={residents}
-          residentRoomLookup={residentRoomLookup}
+        <LyricErrorBoundary
+          fallback={
+            <div className="fixed inset-0 z-[100] flex justify-end bg-black/60 backdrop-blur-sm">
+              <div className="fixed inset-0" aria-hidden="true" onClick={() => setLinkingInbound(null)} />
+              <aside
+                role="dialog"
+                aria-modal="true"
+                className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+              >
+                <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
+                  <div className="text-rose-400 text-xs font-semibold mb-1">
+                    Review drawer encountered an error
+                  </div>
+                  <div className="text-[10px] text-rose-200/90 text-center max-w-xs">
+                    Unable to render the order review form. Please close and reopen the drawer.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLinkingInbound(null)}
+                    className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </aside>
+            </div>
+          }
+        >
+          <LinkAndAcceptDrawer
+            inbound={linkingInbound}
+            residents={residents}
+            residentRoomLookup={residentRoomLookup}
+            facilityId={resolvedFacilityId}
+            actorId={actorId}
+            defaultResidentId={quickAdmitNewResident?.id ?? undefined}
+            onClose={() => setLinkingInbound(null)}
+            onAdmitResident={() => {
+              setQuickAdmitModalOpen(true);
+            }}
+            onAccepted={(createdOrder) => {
+              setLinkingInbound(null);
+              pushToast({
+                title: eh.orderPromotedToastTitle,
+                detail: `${createdOrder.medication_name} ${createdOrder.strength}`,
+                tone: 'matcha',
+              });
+              void loadWorkspaceData();
+            }}
+          />
+        </LyricErrorBoundary>
+      )}
+
+      {quickAdmitModalOpen && (
+        <QuickAdmitModal
           facilityId={resolvedFacilityId}
-          actorId={actorId}
-          onClose={() => setLinkingInbound(null)}
-          onAdmitResident={() => {
-            setLinkingInbound(null);
-            setActiveWorkspace('census');
+          onClose={() => {
+            setQuickAdmitModalOpen(false);
+            setQuickAdmitNewResident(null);
           }}
-          onAccepted={(createdOrder) => {
-            setLinkingInbound(null);
+          onResidentCreated={(newResident) => {
+            setResidents((prev) => [...prev, newResident]);
+            setQuickAdmitNewResident(newResident);
+            setQuickAdmitModalOpen(false);
             pushToast({
-              title: eh.orderPromotedToastTitle,
-              detail: `${createdOrder.medication_name} ${createdOrder.strength}`,
+              title: eh.quickAdmitSuccessTitle ?? 'Resident Admitted',
+              detail: `${newResident.first_name} ${newResident.last_name} (${newResident.mrn})`,
               tone: 'matcha',
             });
-            void loadWorkspaceData();
           }}
         />
       )}
 
       {isManualModalOpen && (
-        <ManualOrderModal
-          residents={residents}
-          residentRoomLookup={residentRoomLookup}
-          facilityId={resolvedFacilityId}
-          onClose={() => setIsManualModalOpen(false)}
-          onCreated={(createdOrder) => {
-            setIsManualModalOpen(false);
-            pushToast({
-              title: eh.manualOrderCreatedToast,
-              detail: `${createdOrder.medication_name} ${createdOrder.strength}`,
-              tone: 'matcha',
-            });
-            void loadWorkspaceData();
-          }}
-        />
+        <LyricErrorBoundary
+          fallback={
+            <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm">
+              <div className="fixed inset-0" aria-hidden="true" onClick={() => setIsManualModalOpen(false)} />
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="relative z-10 w-full max-w-3xl rounded-2xl border border-white/10 bg-[#0B0F17] p-6 text-[var(--text-primary)] shadow-2xl"
+              >
+                <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
+                  <div className="text-rose-400 text-xs font-semibold mb-1">
+                    Manual order form encountered an error
+                  </div>
+                  <div className="text-[10px] text-rose-200/90 text-center max-w-xs">
+                    Unable to render the manual order form. Please close and reopen it.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsManualModalOpen(false)}
+                    className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          }
+        >
+          <ManualOrderModal
+            residents={residents}
+            residentRoomLookup={residentRoomLookup}
+            facilityId={resolvedFacilityId}
+            onClose={() => setIsManualModalOpen(false)}
+            onCreated={(createdOrder) => {
+              setIsManualModalOpen(false);
+              pushToast({
+                title: eh.manualOrderCreatedToast,
+                detail: `${createdOrder.medication_name} ${createdOrder.strength}`,
+                tone: 'matcha',
+              });
+              void loadWorkspaceData();
+            }}
+          />
+        </LyricErrorBoundary>
       )}
     </div>
   );

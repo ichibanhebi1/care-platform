@@ -1,0 +1,55 @@
+# backend/app/models/core_settings.py
+# Symphony (care-platform) - Organization-scoped AI/Lyric settings models
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID, BYTEA, JSONB
+from sqlalchemy import Index, Text, Boolean, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from backend.app.db.base import Base
+
+
+class OrgAISettings(Base):
+    """Organization-scoped Lyric BYO-model provider configuration.
+
+    API key is stored Fernet-encrypted at rest (api_key_encrypted) and is
+    never returned by any API endpoint. Only api_key_masked (last-4 suffix)
+    is exposed as a UI hint.
+    """
+    __tablename__ = "org_ai_settings"
+    __table_args__ = (
+        Index("ix_org_ai_settings_org", "org_id"),
+        {"schema": "core_settings"},
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid()
+    )
+    org_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(
+        Text, nullable=False, default="local"
+    )  # 'local' | 'anthropic' | 'google' | 'openai' | 'nvidia-nim'
+    model: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    api_key_encrypted: Mapped[bytes | None] = mapped_column(BYTEA, nullable=True)
+    api_key_masked: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    compliance_trust_tier: Mapped[str] = mapped_column(
+        Text, nullable=False, default="tier_c_standard"
+    )  # 'tier_a_local' | 'tier_b_baa' | 'tier_c_standard'
+    reasoning_effort: Mapped[str] = mapped_column(
+        Text, nullable=False, default="medium"
+    )  # 'low' | 'medium' | 'high'
+    hitl_confidence_threshold: Mapped[float] = mapped_column(
+        nullable=False, default=0.85
+    )  # 0.50 - 0.99
+    intent_routing: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default={}
+    )  # intent -> { provider, model } overrides
+    updated_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=func.now(), onupdate=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())

@@ -161,25 +161,52 @@ export const PlatformConsoleView: React.FC = () => {
     setError(null);
     try {
       const ctx = getApiClientContext();
-      const [orgsRes, reqRes] = await Promise.all([
-        fetchPlatformOrganizations(ctx),
-        fetchSupportAccessRequests(ctx),
-      ]);
-      setOrgs(orgsRes.data);
-      const dayDrafts: Record<string, number> = {};
-      for (const o of orgsRes.data) {
-        dayDrafts[o.id] = o.sox_max_grant_days ?? 180;
+
+      // Load orgs and support requests independently so one failure
+      // doesn't block the other, and surface the real error message.
+      let orgsRes: Awaited<ReturnType<typeof fetchPlatformOrganizations>> | null = null;
+      let reqRes: Awaited<ReturnType<typeof fetchSupportAccessRequests>> | null = null;
+      let orgsErr: string | null = null;
+      let reqErr: string | null = null;
+
+      try {
+        orgsRes = await fetchPlatformOrganizations(ctx);
+      } catch (e) {
+        orgsErr = formatFriendlyApiError(e, 'Failed to load organizations.');
       }
-      setMaxDaysDrafts(dayDrafts);
-      setSupportRequests(reqRes.data);
-      if (isPlatformSuperAdmin) {
-        const staffRes = await fetchPlatformStaff(ctx);
-        setStaff(staffRes.data);
-        const drafts: Record<string, string[]> = {};
-        for (const s of staffRes.data) {
-          drafts[s.id] = [...s.scopes];
+      try {
+        reqRes = await fetchSupportAccessRequests(ctx);
+      } catch (e) {
+        reqErr = formatFriendlyApiError(e, 'Failed to load support requests.');
+      }
+
+      if (orgsErr) {
+        setError(orgsErr);
+      } else if (reqErr) {
+        setError(reqErr);
+      } else if (orgsRes && reqRes) {
+        setOrgs(orgsRes.data);
+        const dayDrafts: Record<string, number> = {};
+        for (const o of orgsRes.data) {
+          dayDrafts[o.id] = o.sox_max_grant_days ?? 180;
         }
-        setScopeDrafts(drafts);
+        setMaxDaysDrafts(dayDrafts);
+        setSupportRequests(reqRes.data);
+      }
+
+      if (isPlatformSuperAdmin) {
+        try {
+          const staffRes = await fetchPlatformStaff(ctx);
+          setStaff(staffRes.data);
+          const drafts: Record<string, string[]> = {};
+          for (const s of staffRes.data) {
+            drafts[s.id] = [...s.scopes];
+          }
+          setScopeDrafts(drafts);
+        } catch (e) {
+          // Non-fatal: staff list is supplementary
+          console.warn('Failed to load platform staff:', formatFriendlyApiError(e));
+        }
       }
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to load platform console data.'));

@@ -20,6 +20,7 @@ import {
   type ShiftRosterEntryRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import { LyricWisp } from '../../components/LyricWisp';
 import { useLiveAuth } from './LiveAuthContext';
 
 function formatRosterTime(iso: string): string {
@@ -211,6 +212,37 @@ export const ShiftLockOverlay: React.FC = () => {
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         <div className="absolute -left-24 top-0 h-96 w-96 rounded-full bg-indigo-500/10 blur-3xl" />
         <div className="absolute -right-24 bottom-0 h-96 w-96 rounded-full bg-amber-500/10 blur-3xl" />
+        {/* Distant multi-wisp field on lock screen: 4–6 miniature wisps on slow staggered drift. */}
+        <div
+          className="absolute top-[10%] left-[10%] scale-[0.2] animate-wisp-drift-1"
+          style={{ opacity: 0.14, filter: 'blur(1.5px)' }}
+        >
+          <LyricWisp mode="wisp" state="calm" size={40} />
+        </div>
+        <div
+          className="absolute top-[40%] right-[12%] scale-[0.28] animate-wisp-drift-2"
+          style={{ opacity: 0.16, filter: 'blur(2px)' }}
+        >
+          <LyricWisp mode="wisp" state="calm" size={44} />
+        </div>
+        <div
+          className="absolute top-[20%] right-[30%] scale-[0.18] animate-wisp-drift-3"
+          style={{ opacity: 0.12, filter: 'blur(1px)' }}
+        >
+          <LyricWisp mode="wisp" state="calm" size={36} />
+        </div>
+        <div
+          className="absolute bottom-[30%] left-[25%] scale-[0.25] animate-wisp-drift-4"
+          style={{ opacity: 0.15, filter: 'blur(1.5px)' }}
+        >
+          <LyricWisp mode="wisp" state="calm" size={42} />
+        </div>
+        <div
+          className="absolute bottom-[20%] right-[25%] scale-[0.3] animate-wisp-drift-5"
+          style={{ opacity: 0.13, filter: 'blur(2px)' }}
+        >
+          <LyricWisp mode="wisp" state="calm" size={46} />
+        </div>
       </div>
 
       {/* Top Sanctuary Header */}

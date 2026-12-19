@@ -440,19 +440,25 @@ async def create_support_access_request(
         facility_id=str(ctx.facility_id),
         source_channel=ctx.source_channel,
     ):
-        # Verify the platform user has scope to this target org
-        scope_result = await db.execute(
-            text("""
-                SELECT 1 FROM core_platform.platform_staff_scopes
-                WHERE platform_user_id = :uid AND target_org_id = :oid
-            """),
-            {"uid": ctx.user_id, "oid": req.target_org_id},
+        # Verify the platform user has scope to this target org.
+        # Platform super admins have global access to all orgs (present and
+        # future) without requiring a manual platform_staff_scopes row per org.
+        is_platform_super = (
+            ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"
         )
-        if not scope_result.first():
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Not scoped to support this organization",
+        if not is_platform_super:
+            scope_result = await db.execute(
+                text("""
+                    SELECT 1 FROM core_platform.platform_staff_scopes
+                    WHERE platform_user_id = :uid AND target_org_id = :oid
+                """),
+                {"uid": ctx.user_id, "oid": req.target_org_id},
             )
+            if not scope_result.first():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Not scoped to support this organization",
+                )
 
         # Get target org (and its sox_max_grant_days for validation)
         org_result = await db.execute(select(Organization).where(Organization.id == req.target_org_id))

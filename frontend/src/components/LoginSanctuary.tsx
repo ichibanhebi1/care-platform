@@ -162,7 +162,7 @@ export const LoginSanctuary: React.FC = () => {
 
   return (
     <div className="relative min-h-screen w-full overflow-hidden bg-[#0B1120] text-slate-100 flex flex-col justify-between">
-      {/* Twilight Indigo + Lantern Gold Atmospheric Backdrop */}
+      {/* Twilight Indigo + Lantern Gold Atmospheric Backdrop */ }
       <div className="pointer-events-none absolute inset-0">
         <div
           className="absolute inset-0"
@@ -184,6 +184,31 @@ export const LoginSanctuary: React.FC = () => {
         <span className="animate-float-slow absolute left-[18%] top-[28%] h-1.5 w-1.5 rounded-full bg-amber-300/70 shadow-[0_0_12px_rgba(251,191,36,0.9)]" />
         <span className="animate-float-slower absolute left-[44%] top-[16%] h-1 w-1 rounded-full bg-amber-200/60 shadow-[0_0_10px_rgba(253,230,138,0.8)]" />
         <span className="animate-float-slow absolute right-[24%] top-[34%] h-2 w-2 rounded-full bg-amber-300/50 shadow-[0_0_14px_rgba(251,191,36,0.85)]" />
+
+        {/* Pensieve Dreamscape: soft fog banks drifting around outer viewport edges. */}
+
+        {/* 3 soft fog banks drifting around outer viewport edges. */}
+        <div
+          className="pensieve-fog-bank pensieve-fog-bank-1"
+          style={{
+            left: '-10%', top: '20%', width: '55vw', height: '55vh',
+            backgroundColor: '#818cf8', opacity: '0.18',
+          }}
+        />
+        <div
+          className="pensieve-fog-bank pensieve-fog-bank-2"
+          style={{
+            right: '-10%', top: '45%', width: '60vw', height: '60vh',
+            backgroundColor: '#f59e0b', opacity: '0.16',
+          }}
+        />
+        <div
+          className="pensieve-fog-bank pensieve-fog-bank-3"
+          style={{
+            left: '25%', bottom: '-10%', width: '50vw', height: '55vh',
+            backgroundColor: '#10b981', opacity: '0.2',
+          }}
+        />
 
         {/* Blissful Figure-Eight Floating Lyric Wisp (visible on Signed-Out Sanctuary!) */}
         {!isLockedMode && (

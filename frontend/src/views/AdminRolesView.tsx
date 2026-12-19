@@ -8,7 +8,6 @@ import {
   Fingerprint,
   Globe2,
   Layers,
-  Lock,
   MapPin,
   Palette,
   Plus,
@@ -32,11 +31,7 @@ import {
   type UserGeoPolicy,
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
-import {
-  runPrivacyAirlockPreview,
-  TRUST_TIER_META,
-  type ComplianceTrustTier,
-} from '../data/byoai';
+import { runPrivacyAirlockPreview } from '../data/byoai';
 import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../data/themes';
 import { AuditLedgerConsole } from '../features/audit/AuditLedgerConsole';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
@@ -55,6 +50,7 @@ import {
 } from './admin/AdminSubTabsPanels';
 import { CorporateAndStateTab } from './admin/CorporateAndStateTab';
 import { ModulesAndPharmacyTab } from './admin/ModulesAndPharmacyTab';
+import { AISettingsTab } from './admin/AISettingsTab';
 
 type PrimaryAdminTab =
   | 'user-settings'
@@ -213,9 +209,6 @@ export const AdminRolesView: React.FC = () => {
     selectTheme,
     setPreviewTheme,
     saveCustomTheme,
-    byoaiProviders,
-    updateByoaiProvider,
-    setPrimaryByoaiProvider,
     t,
   } = useSymphony();
   const { profile: liveProfile, orgId: liveOrgId, isPlatformSuperAdmin } = useLiveAuth();
@@ -1985,6 +1978,9 @@ export const AdminRolesView: React.FC = () => {
       {/* SUB-TAB: AI & Lyric Models (BYOAI Providers, Intent Routing, Confidence Floor & Privacy Airlock) */}
       {activePrimaryTab === 'ai-models' && (
         <div className="space-y-5">
+          {/* AI / Lyric Settings (org-scoped BYO-model configuration) */}
+          <AISettingsTab />
+
           {/* Lyric Intent-to-Model Assignment & HITL Confidence Floor */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2046,13 +2042,7 @@ export const AdminRolesView: React.FC = () => {
                     }
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
                   >
-                    {byoaiProviders
-                      .filter((p) => p.enabled)
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.vendor} · {p.model}
-                        </option>
-                      ))}
+                    <option value="">No providers configured</option>
                   </select>
                 </div>
               ))}
@@ -2083,155 +2073,7 @@ export const AdminRolesView: React.FC = () => {
             </div>
           </section>
 
-          {/* Provider Matrix (Local Ollama / vLLM & Cloud Providers) */}
-          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  BYOAI Model Providers &amp; Compliance Trust Tiers
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Route Lyric intents (`vision-ocr`, `fast-extract`, `deep-reasoning`) through
-                  air-gapped local GPUs (Ollama / vLLM), BAA private clouds, or strict pre-flight
-                  scrubbed APIs.
-                </p>
-              </div>
-              <span
-                style={{
-                  backgroundColor: 'var(--accent-success-soft)',
-                  color: 'var(--accent-success)',
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 font-mono text-[10.5px] font-semibold"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                Zero Direct Clinical DB Writes
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-              {byoaiProviders.map((prov) => {
-                const tierMeta = TRUST_TIER_META[prov.trustTier];
-                return (
-                  <div
-                    key={prov.id}
-                    className={`rounded-2xl border p-4 space-y-3 transition ${
-                      prov.isActivePrimary
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                            {prov.vendor}
-                          </h3>
-                          {prov.isActivePrimary && (
-                            <span
-                              style={{ backgroundColor: 'var(--accent-primary)' }}
-                              className="rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
-                            >
-                              Primary Lyric Gateway
-                            </span>
-                          )}
-                        </div>
-                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                          <div>
-                            <label className="block text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
-                              Model ID
-                            </label>
-                            <input
-                              type="text"
-                              value={prov.model}
-                              onChange={(e) =>
-                                updateByoaiProvider(prov.id, { model: e.target.value })
-                              }
-                              className="mt-0.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)]"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
-                              OpenAI-Compatible Endpoint URL
-                            </label>
-                            <input
-                              type="text"
-                              value={prov.endpoint}
-                              onChange={(e) =>
-                                updateByoaiProvider(prov.id, { endpoint: e.target.value })
-                              }
-                              className="mt-0.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-[10.5px] text-[var(--text-primary)]"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => updateByoaiProvider(prov.id, { enabled: !prov.enabled })}
-                        style={{
-                          backgroundColor: prov.enabled
-                            ? 'var(--accent-success)'
-                            : 'var(--border-strong)',
-                        }}
-                        className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
-                        title="Enable/disable provider"
-                      >
-                        <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                            prov.enabled ? 'translate-x-4.5' : 'translate-x-0.5'
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Compliance Trust Tier
-                      </label>
-                      <select
-                        value={prov.trustTier}
-                        onChange={(e) =>
-                          updateByoaiProvider(prov.id, {
-                            trustTier: e.target.value as ComplianceTrustTier,
-                          })
-                        }
-                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)]"
-                      >
-                        <option value="tier-a">{TRUST_TIER_META['tier-a'].label}</option>
-                        <option value="tier-b">{TRUST_TIER_META['tier-b'].label}</option>
-                        <option value="tier-c">{TRUST_TIER_META['tier-c'].label}</option>
-                      </select>
-                      <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
-                        {tierMeta.policySummary}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
-                      <div className="flex flex-wrap gap-1">
-                        {prov.supportedIntents.map((intent) => (
-                          <span
-                            key={intent}
-                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
-                          >
-                            {intent}
-                          </span>
-                        ))}
-                      </div>
-                      {!prov.isActivePrimary && (
-                        <button
-                          type="button"
-                          onClick={() => setPrimaryByoaiProvider(prov.id)}
-                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] cursor-pointer"
-                        >
-                          Set as Primary
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          
 
           {/* Live PHI / SOX Pre-Flight Tokenization Airlock Preview */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">

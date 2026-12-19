@@ -12,6 +12,7 @@ frontend/dist/
 
 # Local env / data
 .env
+.env.dev
 .data/
 *.local
 

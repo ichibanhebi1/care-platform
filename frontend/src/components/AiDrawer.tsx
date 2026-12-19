@@ -24,10 +24,8 @@ import {
 import {
   fetchLyricContext,
   formatFriendlyApiError,
-  sendLyricChat,
-  type LyricChatRead,
+  askLyric,
   type LyricContextRead,
-  type LyricMessage,
   type ParsedOrder,
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
@@ -44,6 +42,25 @@ interface ChatTurn {
   suggestedFollowups?: string[];
   modelRoute?: string;
   privacyTier?: string;
+}
+
+/**
+ * Minimal markdown-to-JSX renderer for Lyric chat bubbles.
+ * Handles **bold**, line breaks, numbered lists, and bullet lists.
+ * No external dependencies — keeps bundle small and safe.
+ */
+function renderMarkdown(text: string): React.ReactNode {
+  if (!text) return '';
+  // Escape HTML, then restore allowed markdown formatting
+  const escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  // **bold** → <strong>
+  let html = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  // Line breaks → <br />
+  html = html.replace(/\n/g, '<br />');
+  return <span dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 const SAMPLE_PROMPTS = [
@@ -94,6 +111,7 @@ export const AiDrawer: React.FC = () => {
     locale,
     use24hClock,
     t,
+    portfolio,
   } = useSymphony();
 
   const [drawerSection, setDrawerSection] = useState<'chat' | 'staging' | 'reports'>('chat');
@@ -107,6 +125,7 @@ export const AiDrawer: React.FC = () => {
   const [chatError, setChatError] = useState<string | null>(null);
   const [expandedAirlockIds, setExpandedAirlockIds] = useState<Record<string, boolean>>({});
   const chatBottomRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Report Builder state
   const [nlQuery, setNlQuery] = useState(SAMPLE_PROMPTS[0]);
@@ -131,12 +150,28 @@ export const AiDrawer: React.FC = () => {
     }
   }, [isAiDrawerOpen, aiDrawerTab, isActivePropertyClinical, selectedStagingId]);
 
-  // Reset conversation cleanly when switching property mode (zero clinical bleed into residential)
+  // Reset conversation cleanly when switching org/facility (zero bleed across contexts).
+  // Aborts any in-flight Lyric request so a stale response never lands in the new context.
   useEffect(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
     setTurns([]);
     setChatError(null);
     setExpandedAirlockIds({});
-  }, [effectiveFacilityId, isActivePropertyClinical]);
+    setSendingChat(false);
+  }, [portfolio?.id, effectiveFacilityId, isActivePropertyClinical]);
+
+  // Abort any in-flight request on unmount.
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
+  }, []);
 
   // Load live mode-aware context from GET /api/v1/lyric/context?facility_id=...
   const refreshLyricContext = useCallback(async () => {
@@ -219,9 +254,20 @@ export const AiDrawer: React.FC = () => {
     ];
   }, [isActivePropertyClinical, t.lyric]);
 
-  const handleSendChat = async (overridePrompt?: string, intent?: string) => {
+  const handleSendChat = async (overridePrompt?: string) => {
     const textToSend = (overridePrompt ?? chatInput).trim();
     if (!textToSend || sendingChat) return;
+
+    // Abort any previous in-flight request before starting a new one.
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
+    // Client-side timeout: abort the request if the provider doesn't respond within 20s.
+    const timeoutId = setTimeout(() => abortController.abort(), 20000);
 
     const userTurn: ChatTurn = {
       id: `u-${Date.now()}`,
@@ -234,40 +280,45 @@ export const AiDrawer: React.FC = () => {
     setChatError(null);
     setSendingChat(true);
 
-    const apiMessages: LyricMessage[] = nextTurns.map((turn) => ({
-      role: turn.role,
-      content: turn.content,
-    }));
-
     try {
-      const res = await sendLyricChat(
-        {
-          messages: apiMessages,
-          facility_id: effectiveFacilityId,
-          intent: intent ?? null,
-        },
+      // Build live screen context for LLM-aware Q&A
+      const screenContext = JSON.stringify({
+        view: 'AiDrawer',
+        module: 'lyric_companion',
+        facility_id: effectiveFacilityId,
+        active_property: activeProperty?.name,
+        open_panel: 'Lyric Clinical Companion',
+        user_role: activeRole?.shortCode,
+        timestamp: new Date().toISOString(),
+      });
+
+      const res = await askLyric(
+        { question: textToSend, facility_id: effectiveFacilityId ?? undefined, screen_context: screenContext },
         getApiClientContext(),
-        {
-          clinicalEnabled: isActivePropertyClinical,
-          facilityName:
-            activeProperty?.name ??
-            (isActivePropertyClinical ? 'Willowbrook Community' : 'Riverstone Flats'),
-        }
+        abortController.signal
       );
-      const data: LyricChatRead = res.data;
+      clearTimeout(timeoutId);
+      abortControllerRef.current = null;
+      const data = res.data;
       const assistantTurn: ChatTurn = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        content: data.reply,
-        tokenizedPrompt: data.tokenized_prompt,
-        parsedOrder: isActivePropertyClinical ? data.parsed_order ?? null : null,
-        suggestedFollowups: data.suggested_followups ?? [],
-        modelRoute: data.model_route,
-        privacyTier: data.privacy_tier,
+        content: data.answer,
+        tokenizedPrompt: undefined,
+        parsedOrder: null,
+        suggestedFollowups: [],
+        modelRoute: data.provider_used,
+        privacyTier: res.source === 'fallback' ? 'C' : 'B',
       };
       setTurns((prev) => [...prev, assistantTurn]);
     } catch (err) {
-      setChatError(formatFriendlyApiError(err, 'Unable to reach Lyric Co-Pilot right now.'));
+      clearTimeout(timeoutId);
+      abortControllerRef.current = null;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setChatError('Request timed out. Please try again.');
+      } else {
+        setChatError(formatFriendlyApiError(err, 'Unable to reach Lyric right now.'));
+      }
     } finally {
       setSendingChat(false);
     }
@@ -648,7 +699,7 @@ export const AiDrawer: React.FC = () => {
                       key={chip.label}
                       type="button"
                       disabled={sendingChat}
-                      onClick={() => void handleSendChat(chip.prompt, chip.intent)}
+                      onClick={() => void handleSendChat(chip.prompt)}
                       className="rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/12 hover:text-white disabled:opacity-50 cursor-pointer"
                     >
                       {chip.label}
@@ -690,7 +741,7 @@ export const AiDrawer: React.FC = () => {
                           : 'border border-white/10 bg-[var(--bg-card)] text-slate-100 rounded-bl-sm'
                       }`}
                     >
-                      {turn.content}
+                      {renderMarkdown(turn.content)}
                     </div>
 
                     {/* Structured Parsed Medication Order Preview Card (Clinical Mode ONLY) */}

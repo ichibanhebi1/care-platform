@@ -32,6 +32,8 @@ class AuthLoginResponse(BaseModel):
     role: str
     permissions: List[str]
     phi_allowed: bool
+    is_platform_staff: bool = False
+    platform_role: Optional[str] = None
 
 
 class AuthLogoutRequest(BaseModel):
@@ -63,6 +65,8 @@ class UserProfileRead(BaseModel):
     facilities: List[UUID] = []
     active_role: Optional[str] = None
     is_locked: bool = False
+    is_platform_staff: bool = False
+    platform_role: Optional[str] = None
     # Password expiry
     password_expires_at: Optional[datetime] = None
     days_until_expiry: Optional[int] = None

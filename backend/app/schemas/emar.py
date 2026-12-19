@@ -202,6 +202,7 @@ class LinkAndAcceptOrder(BaseModel):
     sliding_scale: Optional[list[Any]] = None
     vitals_hold_rule: Optional[dict[str, Any]] = None
     is_controlled: bool = False
+    is_stat: bool = False
     dea_schedule: Optional[str] = None
     instructions: Optional[str] = None
     prescriber_name: Optional[str] = None
@@ -209,6 +210,8 @@ class LinkAndAcceptOrder(BaseModel):
     end_date: Optional[date] = None
     parts: Optional[list["MedicationOrderPartCreate"]] = None
     rx_number: Optional[str] = None
+    lyric_assisted: bool = False
+    required_vital_ids: list[UUID] = []
 
 
 class RejectInboundOrder(BaseModel):
@@ -230,6 +233,7 @@ class CreateMedicationOrder(BaseModel):
     sliding_scale: Optional[list[Any]] = None
     vitals_hold_rule: Optional[dict[str, Any]] = None
     is_controlled: bool = False
+    is_stat: bool = False
     dea_schedule: Optional[str] = None
     instructions: Optional[str] = None
     prescriber_name: Optional[str] = None
@@ -237,6 +241,10 @@ class CreateMedicationOrder(BaseModel):
     end_date: Optional[date] = None
     parts: Optional[list["MedicationOrderPartCreate"]] = None
     rx_number: Optional[str] = None
+    lyric_assisted: bool = False
+    reviewed_by: Optional[UUID] = None
+    reviewed_at: Optional[datetime] = None
+    required_vital_ids: list[UUID] = []
 
 
 class MedicationOrderRead(BaseModel):
@@ -257,6 +265,7 @@ class MedicationOrderRead(BaseModel):
     sliding_scale: Optional[list[Any]] = None
     vitals_hold_rule: Optional[dict[str, Any]] = None
     is_controlled: bool = False
+    is_stat: bool = False
     dea_schedule: Optional[str] = None
     instructions: Optional[str] = None
     prescriber_name: Optional[str] = None
@@ -267,6 +276,10 @@ class MedicationOrderRead(BaseModel):
     parts: list["MedicationOrderPartRead"] = []
     signed_off_by: Optional[UUID] = None
     signed_off_at: Optional[datetime] = None
+    lyric_assisted: bool = False
+    reviewed_by: Optional[UUID] = None
+    reviewed_at: Optional[datetime] = None
+    required_vital_ids: list[UUID] = []
     created_by: UUID
     created_at: datetime
     updated_at: datetime
@@ -336,13 +349,19 @@ class PrnFollowup(BaseModel):
 class MedicationOrderPartBase(BaseModel):
     part_number: int = Field(1, description="Part sequence number within the order")
     tq1_sequence: int = Field(1, description="TQ1 segment sequence number")
-    part_label: str = Field(..., description="Human-readable part label (e.g., 'TQ1-1 Routine')")
+    part_label: str = Field(..., description="Human-readable part label (system-derived from clinical purpose)")
     part_type: str = Field('scheduled', description="'scheduled', 'prn', 'titration', or 'sliding_scale'")
     dose: str = Field(..., description="Dose for this part")
     frequency: str = Field(..., description="Frequency for this part")
     scheduled_times: list[str] = Field([], description="Scheduled administration times")
     part_instructions: str = Field(..., description="Instructions specific to this part")
     prn_indication: Optional[str] = Field(None, description="PRN indication if part_type is prn")
+    prn_max_doses_per_day: Optional[int] = Field(None, description="Max PRN doses per 24-hour period")
+    prn_min_interval_minutes: Optional[int] = Field(None, description="Minimum minutes between PRN doses")
+    prn_repeat_hold_rules: Optional[dict] = Field(None, description="Optional structured repeat/hold rules for PRN")
+    max_24h_dose_amount: Optional[float] = Field(None, description="PRN max dose amount per 24 hours")
+    max_24h_dose_unit: Optional[str] = Field(None, description="PRN max dose unit per 24 hours")
+    hold_rules: Optional[list[dict]] = Field(None, description="Non-vital clinical / lab hold rules (free text), e.g. WBC < 3.5, active infection")
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     status: str = Field('active', description="'active', 'upcoming', 'completed', 'held', 'discontinued'")
@@ -402,6 +421,110 @@ class MarBoardOrder(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class RelatedMedicationCreate(BaseModel):
+    resident_id: UUID
+    primary_order_id: UUID
+    related_order_id: UUID
+    relationship_label: str = "Companion"
+    relationship_note: Optional[str] = None
+
+
+class RelatedMedicationRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    resident_id: UUID
+    primary_order_id: UUID
+    related_order_id: UUID
+    relationship_label: str
+    relationship_note: Optional[str] = None
+    is_active: bool
+    unlinked_at: Optional[datetime] = None
+    created_by: UUID
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class RelatedMedicationUpdate(BaseModel):
+    is_active: Optional[bool] = None
+    relationship_label: Optional[str] = None
+    relationship_note: Optional[str] = None
+
+
 class MarBoardRead(BaseModel):
     summary: MarBoardSummary
     orders: list[MarBoardOrder]
+
+
+class VitalDefinitionCreate(BaseModel):
+    org_id: Optional[UUID] = None
+    code: str
+    name: str
+    unit: str = ""
+    input_type: str = "numeric"
+    normal_range_low: Optional[float] = None
+    normal_range_high: Optional[float] = None
+    is_composite: bool = False
+    is_active: bool = True
+
+
+class VitalDefinitionUpdate(BaseModel):
+    """Partial update for a vital definition (PATCH). All fields optional."""
+    code: Optional[str] = None
+    name: Optional[str] = None
+    unit: Optional[str] = None
+    input_type: Optional[str] = None
+    normal_range_low: Optional[float] = None
+    normal_range_high: Optional[float] = None
+    is_composite: Optional[bool] = None
+    is_active: Optional[bool] = None
+
+
+class VitalDefinitionRead(BaseModel):
+    id: UUID
+    org_id: Optional[UUID] = None
+    code: str
+    name: str
+    unit: str
+    input_type: str
+    normal_range_low: Optional[float] = None
+    normal_range_high: Optional[float] = None
+    is_composite: bool
+    is_active: bool
+    created_by: UUID
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class VitalReadingCreate(BaseModel):
+    resident_id: UUID
+    vital_definition_id: UUID
+    value_numeric: Optional[float] = None
+    value_text: Optional[str] = None
+    unit: Optional[str] = None
+    order_id: Optional[UUID] = None
+    order_part_id: Optional[UUID] = None
+    notes: Optional[str] = None
+
+
+class VitalReadingRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    resident_id: UUID
+    vital_definition_id: UUID
+    value_numeric: Optional[float] = None
+    value_text: Optional[str] = None
+    unit: Optional[str] = None
+    recorded_at: datetime
+    recorded_by: UUID
+    order_id: Optional[UUID] = None
+    order_part_id: Optional[UUID] = None
+    notes: Optional[str] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)

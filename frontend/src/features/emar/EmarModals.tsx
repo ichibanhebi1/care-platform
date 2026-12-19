@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity,
@@ -12,20 +12,30 @@ import {
   Plus,
   ShieldAlert,
   Sparkles,
+  Stethoscope,
   Trash2,
   UserPlus,
   X,
+  Zap,
 } from 'lucide-react';
 import {
+  createCensusResident,
   createEmarOrder,
+  createRelatedMedication,
   evaluateVitalsHoldRule,
+  fetchEmarBoard,
+  fetchVitalDefinitions,
+  createVitalDefinition,
+  updateVitalDefinition,
+  vitalLabelForCode,
   formatFriendlyApiError,
   formatNdcBreakdown,
   formatVitalsHoldRule,
   linkAndAcceptInboundOrder,
   recordEmarAdministration,
   resolveOrderNdc,
-  sendLyricChat,
+  softUnlinkRelatedMedication,
+  parseOrder,
   type EmarAdminStatus,
   type EmarOrderType,
   type EmarPartType,
@@ -36,13 +46,19 @@ import {
   type MedicationOrderPartRead,
   type MedicationOrderRead,
   type ParsedOrderPart,
+  type ResidentCreate,
   type ResidentRead,
   type SlidingScaleTier,
+  type VitalDefinitionRead,
+  type VitalsHoldRuleCriterion,
   type VitalsHoldRule,
   type VitalsSnapshot,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { ResidentAvatar } from '../../components/ResidentAvatar';
+import { LyricAvatar } from '../../components/LyricAvatar';
+import { LyricErrorBoundary } from './LyricErrorBoundary';
+import type { LyricAmbientState } from '../../types';
 
 const DEFAULT_FALLBACK_ACTOR_UUID = 'a1111111-2222-3333-4444-555555555555';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,11 +86,31 @@ function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function formatStrength(strength?: string | null): string {
+  if (!strength) return '';
+  const s = strength.trim();
+  const m = s.match(/^([\d.]+)\s*(.*)$/);
+  if (!m) return s;
+  const num = Number(m[1]);
+  if (Number.isFinite(num)) {
+    // String(10) -> "10", String(2.5) -> "2.5": never "10.0" / "500.0"
+    return String(num) + (m[2] ? ' ' + m[2] : '');
+  }
+  return s;
+}
+
 function formatShortDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+const LYRIC_PROMPT_WRAPPER_RE = /^(?:parse\s+this\s+sig\s+into\s+a\s+structured\s+order\s*:\s*)/i;
+
+function stripLyricPromptWrapper(text?: string | null): string {
+  if (!text) return '';
+  return text.replace(LYRIC_PROMPT_WRAPPER_RE, '').trim();
 }
 
 function derivePartStatus(
@@ -151,6 +187,24 @@ export interface OrderPartDraft {
   scheduled_times_text: string;
   part_instructions: string;
   prn_indication: string;
+  prn_max_doses_per_day: string;
+  prn_min_interval_minutes: string;
+  prn_repeat_hold_rules: string;
+  // Non-vital clinical / lab hold rules (free text) — shown as amber banner, separate from Enforce Vitals Hold Rule.
+  hold_rules: string[];
+  // Max 24h dose for PRN (amount + unit) so Q6H dosing isn't falsely capped.
+  max24hDoseAmount: string;
+  max24hDoseUnit: string;
+  sliding_scale?: Array<{ bg_low: number; bg_high: number | null; dose_units: number }>;
+  // Structured schedule fields
+  schedule_type: 'preset' | 'custom' | 'weekly' | 'monthly' | 'dates' | 'prn';
+  schedule_preset: string;
+  schedule_interval_value: string;
+  schedule_interval_unit: 'hours' | 'days' | 'weeks' | 'months';
+  schedule_days_of_week: boolean[];
+  schedule_day_of_month: number[];
+  schedule_specific_dates: string[];
+  schedule_start_time: string;
   start_date: string;
   end_date: string;
 }
@@ -166,8 +220,38 @@ function createEmptyPartDraft(index: number, defaults?: Partial<OrderPartDraft>)
     scheduled_times_text: defaults?.scheduled_times_text ?? '08:00',
     part_instructions: defaults?.part_instructions ?? '',
     prn_indication: defaults?.prn_indication ?? '',
+    prn_max_doses_per_day: defaults?.prn_max_doses_per_day ?? '',
+    prn_min_interval_minutes: defaults?.prn_min_interval_minutes ?? '',
+    prn_repeat_hold_rules: defaults?.prn_repeat_hold_rules ?? '',
+    hold_rules: defaults?.hold_rules ?? [],
+    max24hDoseAmount: defaults?.max24hDoseAmount ?? '',
+    max24hDoseUnit: defaults?.max24hDoseUnit ?? '',
+    schedule_type: defaults?.schedule_type ?? 'preset',
+    schedule_preset: defaults?.schedule_preset ?? 'daily',
+    schedule_interval_value: defaults?.schedule_interval_value ?? '1',
+    schedule_interval_unit: defaults?.schedule_interval_unit ?? 'days',
+    schedule_days_of_week: defaults?.schedule_days_of_week ?? [false, false, false, false, false, false, false],
+    schedule_day_of_month: defaults?.schedule_day_of_month ?? [],
+    schedule_specific_dates: defaults?.schedule_specific_dates ?? [],
+    schedule_start_time: defaults?.schedule_start_time ?? '08:00',
     start_date: defaults?.start_date ?? todayIsoDate(),
     end_date: defaults?.end_date ?? '',
+  };
+}
+
+function emptyCompanionDraft(): {
+  medicationName: string;
+  strength: string;
+  dosage: string;
+  route: string;
+  frequency: string;
+} {
+  return {
+    medicationName: '',
+    strength: '',
+    dosage: '',
+    route: 'PO',
+    frequency: 'daily',
   };
 }
 
@@ -177,6 +261,28 @@ function normalizePartType(raw?: string | null): EmarPartType {
   if (lower.includes('titrat') || lower.includes('step') || lower.includes('taper')) return 'titration';
   if (lower.includes('sliding')) return 'sliding_scale';
   return 'scheduled';
+}
+
+function weekdayShortsToBooleans(shorts: string[] | null | undefined): boolean[] {
+  const bools = [false, false, false, false, false, false, false];
+  if (!shorts) return bools;
+  const map: Record<string, number> = {Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6};
+  for (const s of shorts) {
+    const d = map[s];
+    if (d !== undefined) bools[d] = true;
+  }
+  return bools;
+}
+
+// Map backend-preset times to a preset value (bid -> ['08:00','20:00'], etc.)
+function presetForTimes(times: string[]): string | null {
+  if (!times.length) return null;
+  const sorted = [...times].sort();
+  const match = PRESET_OPTIONS.find((pr) => {
+    const pt = [...pr.times].sort();
+    return pt.length === sorted.length && pt.every((t, i) => t === sorted[i]);
+  });
+  return match ? match.value : null;
 }
 
 function mapLyricPartsToDrafts(parts: ParsedOrderPart[], fallbackDose: string): OrderPartDraft[] {
@@ -190,18 +296,177 @@ function mapLyricPartsToDrafts(parts: ParsedOrderPart[], fallbackDose: string): 
         : pType === 'titration'
           ? `Step ${idx + 1} of ${parts.length}${cleaned ? ` · ${cleaned}` : ''}`
           : `Schedule ${idx + 1} · Routine`;
+
+    // Derive the structured schedule from the backend part instead of forcing
+    // every part into Preset / Daily / 08:00.
+    let schedule_type: OrderPartDraft['schedule_type'] = 'preset';
+    let schedule_preset = 'daily';
+    let schedule_days_of_week = [false, false, false, false, false, false, false];
+    let schedule_start_time = '08:00';
+    let frequency = (p.frequency ?? (pType === 'prn' ? 'q6h prn' : 'daily')).trim();
+
+    if (pType === 'prn') {
+      schedule_type = 'prn';
+    } else if (p.weekly_weekdays && p.weekly_weekdays.length > 0) {
+      schedule_type = 'weekly';
+      schedule_days_of_week = weekdayShortsToBooleans(p.weekly_weekdays);
+      schedule_start_time = times[0] || '08:00';
+    } else {
+      const matched = presetForTimes(times);
+      if (matched) {
+        schedule_type = 'preset';
+        schedule_preset = matched;
+        schedule_start_time = times[0] || '08:00';
+      } else if (times.length > 0) {
+        schedule_type = 'custom';
+        schedule_start_time = times[0] || '08:00';
+      } else {
+        schedule_type = 'preset';
+        schedule_preset = 'daily';
+      }
+    }
+
     return createEmptyPartDraft(idx, {
       part_label: defaultLabel,
       part_type: pType,
-      dose: (p.dose ?? p.dosage ?? p.strength ?? fallbackDose).trim() || '1 tablet',
-      frequency: (p.frequency ?? (pType === 'prn' ? 'q6h prn' : 'daily')).trim(),
+      schedule_type,
+      schedule_preset,
+      schedule_days_of_week,
+      schedule_start_time,
+      // Normalize strength display ("500 mg", never "500.0 mg").
+      dose: formatStrength((p.dose ?? p.dosage ?? p.strength ?? fallbackDose).trim() || '1 tablet'),
+      frequency,
       scheduled_times_text: pType === 'prn' ? '' : times.join(', '),
-      part_instructions: (p.part_instructions ?? '').trim(),
+      // Preserve verbatim safety text ("active infection", "then stop").
+      part_instructions: stripLyricPromptWrapper(p.part_instructions ?? ''),
       prn_indication: (p.prn_indication ?? '').trim(),
-      start_date: p.start_date ?? todayIsoDate(),
+      prn_max_doses_per_day: (p.prn_max_doses_per_day ?? '').toString(),
+      prn_min_interval_minutes: (p.prn_min_interval_minutes ?? '').toString(),
+      prn_repeat_hold_rules: (p.prn_repeat_hold_rules ?? '').toString(),
+      // Non-vital clinical / lab hold rules (free text) — amber Clinical / Lab Hold banner.
+      hold_rules: Array.isArray(p.hold_rules)
+        ? p.hold_rules
+            .filter((r: any) => r && typeof r === 'object' && r.free_text)
+            .map((r: any) => r.free_text)
+        : [],
+      // Max 24h dose for PRN (amount + unit).
+      max24hDoseAmount: (p.max_24h_dose_amount ?? '').toString(),
+      max24hDoseUnit: (p.max_24h_dose_unit ?? '').toString(),
+      // Honor real start/end dates (taper steps compute these in the backend);
+      // do not force today / blank on every part.
+      start_date: p.start_date ?? '',
       end_date: p.end_date ?? '',
     });
   });
+}
+
+function generateScheduledTimes(d: OrderPartDraft): string[] {
+  const startTime = d.schedule_start_time || '08:00';
+  const [startH, startM] = startTime.split(':').map(Number);
+
+  const addHours = (date: Date, h: number) => {
+    const d2 = new Date(date);
+    d2.setHours(d2.getHours() + h);
+    return d2;
+  };
+  const formatTime = (date: Date) => {
+    return date.toTimeString().slice(0, 5);
+  };
+
+  switch (d.schedule_type) {
+    case 'prn':
+      return [];
+    case 'preset': {
+      switch (d.schedule_preset) {
+        case 'daily': return ['08:00'];
+        case 'bid': return ['08:00', '20:00'];
+        case 'tid': return ['08:00', '14:00', '20:00'];
+        case 'qid': return ['06:00', '12:00', '18:00', '24:00'];
+        case 'qhs': return ['21:00'];
+        case 'qod': return ['08:00'];
+        case 'weekly': return ['08:00'];
+        case 'monthly': return ['08:00'];
+        case 'yearly': return ['08:00'];
+        default: return [startTime];
+      }
+    }
+    case 'custom': {
+      const val = parseInt(d.schedule_interval_value, 10) || 1;
+      const unit = d.schedule_interval_unit;
+      const times: string[] = [];
+      let current = new Date();
+      current.setHours(startH, startM, 0, 0);
+      for (let i = 0; i < 4; i++) {
+        times.push(formatTime(current));
+        if (unit === 'hours') current = addHours(current, val);
+        else if (unit === 'days') current = addHours(current, val * 24);
+        else if (unit === 'weeks') current = addHours(current, val * 24 * 7);
+        else if (unit === 'months') current = addHours(current, val * 24 * 30);
+      }
+      return times;
+    }
+    case 'weekly': {
+      const selected = daysOfWeekFromDraft(d);
+      const times: string[] = [];
+      let current = new Date();
+      current.setHours(startH, startM, 0, 0);
+      let count = 0;
+      let checkDate = new Date(current);
+      while (count < 4) {
+        const dayIdx = checkDate.getDay();
+        if (selected[dayIdx]) {
+          times.push(formatTime(checkDate));
+          count++;
+        }
+        checkDate = addHours(checkDate, 24);
+      }
+      return times;
+    }
+    case 'monthly': {
+      const days = d.schedule_day_of_month.filter((dd) => dd >= 1 && dd <= 31);
+      const times: string[] = [];
+      let count = 0;
+      let month = 0;
+      while (count < 4 && month < 12) {
+        for (const dd of days) {
+          try {
+            const d2 = new Date();
+            d2.setMonth(d2.getMonth() + month);
+            d2.setDate(dd);
+            d2.setHours(startH, startM, 0, 0);
+            if (d2.getDate() === dd) {
+              times.push(formatTime(d2));
+              count++;
+              if (count >= 4) break;
+            }
+          } catch {
+            // Invalid date (e.g., Feb 30) — skip
+          }
+        }
+        month++;
+      }
+      return times;
+    }
+    case 'dates': {
+      const times: string[] = [];
+      for (const ds of d.schedule_specific_dates) {
+        try {
+          const d2 = new Date(ds + 'T' + startTime);
+          times.push(formatTime(d2));
+        } catch {
+          // skip invalid
+        }
+      }
+      return times.length > 0 ? times : [startTime];
+    }
+    default:
+      return [startTime];
+  }
+}
+
+function daysOfWeekFromDraft(d: OrderPartDraft): boolean[] {
+  // Map to the global daysOfWeek state if available, otherwise use draft's
+  return d.schedule_days_of_week;
 }
 
 function draftsToApiParts(
@@ -215,6 +480,13 @@ function draftsToApiParts(
     const endDate = d.end_date.trim() || null;
     const dose = d.dose.trim() || fallbackDose || '1 dose';
     const freq = d.frequency.trim() || (d.part_type === 'prn' ? 'q6h prn' : 'daily');
+    const maxDoses = d.prn_max_doses_per_day.trim();
+    const minInterval = d.prn_min_interval_minutes.trim();
+    const repeatHold = d.prn_repeat_hold_rules.trim();
+    // Convert structured schedule to scheduled_times array
+    const scheduledTimes = d.part_type === 'prn'
+      ? []
+      : generateScheduledTimes(d);
     return {
       part_number: seq,
       tq1_sequence: seq,
@@ -222,10 +494,21 @@ function draftsToApiParts(
       part_type: d.part_type,
       dose,
       frequency: freq,
-      scheduled_times: d.part_type === 'prn' ? [] : parseScheduleList(d.scheduled_times_text),
+      scheduled_times: scheduledTimes,
       part_instructions:
         d.part_instructions.trim() || fallbackInstructions || `${dose} · ${freq}`,
       prn_indication: d.part_type === 'prn' ? d.prn_indication.trim() || null : null,
+      prn_max_doses_per_day: d.part_type === 'prn' && maxDoses ? parseInt(maxDoses, 10) || undefined : undefined,
+      prn_min_interval_minutes: d.part_type === 'prn' && minInterval ? parseInt(minInterval, 10) || undefined : undefined,
+      prn_repeat_hold_rules: d.part_type === 'prn' && repeatHold ? (() => { try { return JSON.parse(repeatHold); } catch { return { free_text: repeatHold }; } })() : undefined,
+      // Non-vital clinical / lab hold rules — persisted so the Med Pass
+      // Clinical / Lab Hold badge renders per part.
+      hold_rules: d.hold_rules && d.hold_rules.length > 0
+        ? d.hold_rules.map((r: string) => ({ free_text: r }))
+        : undefined,
+      // Max 24h PRN dose (amount + unit) so Q6H dosing isn't falsely capped.
+      max_24h_dose_amount: d.part_type === 'prn' && d.max24hDoseAmount.trim() ? parseFloat(d.max24hDoseAmount) || undefined : undefined,
+      max_24h_dose_unit: d.part_type === 'prn' && d.max24hDoseUnit.trim() ? d.max24hDoseUnit.trim() : undefined,
       start_date: startDate,
       end_date: endDate,
       status: derivePartStatus(startDate, endDate),
@@ -233,6 +516,438 @@ function draftsToApiParts(
   });
 }
 
+// ============================================================================
+// Schedule Picker Component — replaces free-text frequency with structured model
+// ============================================================================
+
+interface SchedulePickerProps {
+  part: OrderPartDraft;
+  onChange: (next: OrderPartDraft) => void;
+}
+
+const PRESET_OPTIONS: Array<{value: string; label: string; times: string[]; summary: string}> = [
+  {value: 'daily', label: 'Daily', times: ['08:00'], summary: 'Every day at 08:00'},
+  {value: 'bid', label: 'BID (Twice Daily)', times: ['08:00', '20:00'], summary: 'Twice daily at 08:00 & 20:00'},
+  {value: 'tid', label: 'TID (Three Times Daily)', times: ['08:00', '14:00', '20:00'], summary: 'Three times daily at 08:00, 14:00 & 20:00'},
+  {value: 'qid', label: 'QID (Four Times Daily)', times: ['06:00', '12:00', '18:00', '24:00'], summary: 'Four times daily at 06:00, 12:00, 18:00 & 24:00'},
+  {value: 'qhs', label: 'QHS (At Bedtime)', times: ['21:00'], summary: 'At bedtime (21:00)'},
+  {value: 'qod', label: 'QOD (Every Other Day)', times: ['08:00'], summary: 'Every other day at 08:00'},
+  {value: 'yearly', label: 'Yearly', times: ['08:00'], summary: 'Once yearly at 08:00'},
+];
+
+const DAYS_OF_WEEK: Array<{key: number; label: string; short: string}> = [
+  {key: 0, label: 'Sunday', short: 'SU'},
+  {key: 1, label: 'Monday', short: 'MO'},
+  {key: 2, label: 'Tuesday', short: 'TU'},
+  {key: 3, label: 'Wednesday', short: 'WE'},
+  {key: 4, label: 'Thursday', short: 'TH'},
+  {key: 5, label: 'Friday', short: 'FR'},
+  {key: 6, label: 'Saturday', short: 'SA'},
+];
+
+// ============================================================================
+// Single source of truth for scheduling.
+// Every schedule view (Frequency label, Times array, Schedule Summary)
+// derives from this one function so they can never disagree.
+// ============================================================================
+function computeScheduleSummary(d: OrderPartDraft): {
+  label: string;
+  times: string[];
+  summary: string;
+} {
+  // PRN has no scheduled times.
+  if (d.schedule_type === 'prn') {
+    return {label: 'As needed (PRN)', times: [], summary: 'As needed (PRN)'};
+  }
+  // Times always come from the structured schedule generator.
+  const times = generateScheduledTimes(d);
+
+  if (d.schedule_type === 'preset') {
+    const preset = PRESET_OPTIONS.find((p) => p.value === d.schedule_preset);
+    if (preset) {
+      return {label: preset.label, times: [...preset.times], summary: preset.summary};
+    }
+    return {
+      label: d.schedule_preset || 'Daily',
+      times,
+      summary: `Every day at ${d.schedule_start_time || '08:00'}`,
+    };
+  }
+  if (d.schedule_type === 'custom') {
+    const unit = d.schedule_interval_unit || 'day(s)';
+    const val = d.schedule_interval_value || '1';
+    return {
+      label: `Every ${val} ${unit}`,
+      times,
+      summary: `Every ${val} ${unit} at ${d.schedule_start_time || '08:00'}`,
+    };
+  }
+  if (d.schedule_type === 'weekly') {
+    const days = (d.schedule_days_of_week || [])
+      .map((v, i) => (v ? DAYS_OF_WEEK[i].short : null))
+      .filter(Boolean);
+    const dayList = days.join(', ') || '—';
+    return {
+      label: `Weekly on ${dayList}`,
+      times,
+      summary: `Weekly on ${dayList} at ${d.schedule_start_time || '08:00'}`,
+    };
+  }
+  if (d.schedule_type === 'monthly') {
+    const dayList = (d.schedule_day_of_month || []).join(', ') || '—';
+    return {
+      label: `Monthly on day(s) ${dayList}`,
+      times,
+      summary: `Monthly on day(s) ${dayList} at ${d.schedule_start_time || '08:00'}`,
+    };
+  }
+  if (d.schedule_type === 'dates') {
+    const dateList = (d.schedule_specific_dates || []).join(', ') || '—';
+    return {
+      label: `Specific date(s): ${dateList}`,
+      times,
+      summary: `Specific date(s): ${dateList} at ${d.schedule_start_time || '08:00'}`,
+    };
+  }
+  return {
+    label: d.frequency || 'Daily',
+    times,
+    summary: d.frequency ? `Every day at ${d.schedule_start_time || '08:00'}` : 'Every day at 08:00',
+  };
+}
+
+function SchedulePicker({ part, onChange }: SchedulePickerProps) {
+  const [localMode, setLocalMode] = useState<SchedulePickerProps['part']['schedule_type']>(part.schedule_type);
+  const [localPreset, setLocalPreset] = useState(part.schedule_preset);
+  const [localIntervalValue, setLocalIntervalValue] = useState(part.schedule_interval_value);
+  const [localIntervalUnit, setLocalIntervalUnit] = useState(part.schedule_interval_unit);
+  const [localDaysOfWeek, setLocalDaysOfWeek] = useState<boolean[]>(part.schedule_days_of_week);
+  const [localDayOfMonth, setLocalDayOfMonth] = useState<number[]>(part.schedule_day_of_month);
+  const [localSpecificDates, setLocalSpecificDates] = useState<string[]>(part.schedule_specific_dates);
+  const [localStartTime, setLocalStartTime] = useState(part.schedule_start_time);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+
+  const patch = (updates: Partial<OrderPartDraft>) => {
+    onChange({...part, ...updates});
+  };
+
+  // Single source of truth for Frequency label, Times, and Schedule Summary.
+  const schedSummary = computeScheduleSummary(part);
+
+  return (
+    <div className="rounded-xl border border-white/10 bg-[#0B0F17] p-4 space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <label className="text-[11px] font-semibold text-[var(--text-secondary)]">Schedule Type</label>
+        <span className="text-[10px] text-[var(--text-muted)]">Structured scheduling</span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-1">
+        {[
+          {value: 'preset' as const, label: 'Preset'},
+          {value: 'custom' as const, label: 'Custom'},
+          {value: 'weekly' as const, label: 'Weekly'},
+          {value: 'monthly' as const, label: 'Monthly'},
+          {value: 'dates' as const, label: 'Dates'},
+          {value: 'prn' as const, label: 'PRN'},
+        ].map((m) => (
+          <button
+            key={m.value}
+            type="button"
+            onClick={() => {
+              const nextPartType =
+                m.value === 'prn' ? ('prn' as EmarPartType) : ('scheduled' as EmarPartType);
+              setLocalMode(m.value);
+              patch({
+                schedule_type: m.value,
+                part_type: nextPartType,
+                scheduled_times_text:
+                  m.value === 'prn' ? '' : part.scheduled_times_text || '08:00',
+              });
+            }}
+            className={`px-2 py-1.5 text-xs rounded-lg border transition ${
+              localMode === m.value
+                ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
+                : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+            }`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+
+      {localMode === 'preset' && (
+        <div className="space-y-2">
+          <label className="text-[11px] font-semibold text-[var(--text-secondary)] mb-1">Preset</label>
+          <div className="grid grid-cols-2 gap-1">
+            {PRESET_OPTIONS.map((p) => (
+              <button
+                key={p.value}
+                type="button"
+                onClick={() => { setLocalPreset(p.value); patch({schedule_preset: p.value, schedule_type: 'preset'}); }}
+                className={`px-2 py-1.5 text-xs rounded-lg border transition ${
+                  localPreset === p.value
+                    ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
+                    : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {localMode === 'custom' && (
+        <div className="space-y-2">
+          <label className="text-[11px] font-semibold text-[var(--text-secondary)] mb-1">Custom Interval</label>
+          <div className="flex items-center gap-2">
+            <input
+              type="number" min="1" value={localIntervalValue}
+              onChange={(e) => { setLocalIntervalValue(e.target.value); patch({schedule_interval_value: e.target.value}); }}
+              className="w-16 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+            />
+            <select
+              value={localIntervalUnit}
+              onChange={(e) => { setLocalIntervalUnit(e.target.value as any); patch({schedule_interval_unit: e.target.value as any}); }}
+              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+            >
+              <option value="hours">hour(s)</option>
+              <option value="days">day(s)</option>
+              <option value="weeks">week(s)</option>
+              <option value="months">month(s)</option>
+            </select>
+            <span className="text-[10px] text-[var(--text-muted)]">at {localStartTime}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="text-[10px] text-[var(--text-muted)]">Start time</label>
+            <input
+              type="time" value={localStartTime}
+              onChange={(e) => { setLocalStartTime(e.target.value); patch({schedule_start_time: e.target.value}); }}
+              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+            />
+          </div>
+        </div>
+      )}
+
+      {localMode === 'weekly' && (
+        <div className="space-y-2">
+          <label className="text-[11px] font-semibold text-[var(--text-secondary)] mb-1">Days of Week</label>
+          <div className="grid grid-cols-7 gap-1">
+            {DAYS_OF_WEEK.map((d) => (
+              <button
+                key={d.key}
+                type="button"
+                onClick={() => {
+                  const next = [...localDaysOfWeek];
+                  next[d.key] = !next[d.key];
+                  setLocalDaysOfWeek(next); patch({schedule_days_of_week: next});
+                }}
+                className={`h-8 rounded-lg border transition flex flex-col items-center ${
+                  localDaysOfWeek[d.key]
+                    ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
+                    : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+                }`}
+              >
+                <span className="text-xs font-semibold">{d.short}</span>
+                <span className="text-[9px] opacity-60">{d.label.slice(0, 2)}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="text-[10px] text-[var(--text-muted)]">Time</label>
+            <input
+              type="time" value={localStartTime}
+              onChange={(e) => { setLocalStartTime(e.target.value); patch({schedule_start_time: e.target.value}); }}
+              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+            />
+          </div>
+        </div>
+      )}
+
+      {localMode === 'monthly' && (
+        <div className="space-y-2">
+          <label className="text-[11px] font-semibold text-[var(--text-secondary)] mb-1">Days of Month</label>
+          <div className="grid grid-cols-7 gap-1">
+            {[...Array(31)].map((_, i) => {
+              const dd = i + 1;
+              return (
+                <button
+                  key={dd}
+                  type="button"
+                  onClick={() => {
+                    const next = localDayOfMonth.includes(dd)
+                      ? localDayOfMonth.filter((x) => x !== dd)
+                      : [...localDayOfMonth, dd];
+                    setLocalDayOfMonth(next); patch({schedule_day_of_month: next});
+                  }}
+                  className={`h-7 w-7 rounded-lg border transition flex items-center justify-center ${
+                    localDayOfMonth.includes(dd)
+                      ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
+                      : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {dd}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="text-[10px] text-[var(--text-muted)]">Time</label>
+            <input
+              type="time" value={localStartTime}
+              onChange={(e) => { setLocalStartTime(e.target.value); patch({schedule_start_time: e.target.value}); }}
+              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+            />
+          </div>
+        </div>
+      )}
+
+      {localMode === 'dates' && (
+        <div className="space-y-2">
+          <label className="text-[11px] font-semibold text-[var(--text-secondary)] mb-1">Specific Dates</label>
+          <div className="flex items-center gap-2">
+            <input
+              type="date" value={localSpecificDates[0] || ''}
+              onChange={(e) => {
+                if (e.target.value) {
+                  const next = [...localSpecificDates, e.target.value];
+                  setLocalSpecificDates(next); patch({schedule_specific_dates: next});
+                }
+              }}
+              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setCalendarOpen(!calendarOpen)}
+              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+            >
+              {calendarOpen ? 'Close Calendar' : 'Open Calendar'}
+            </button>
+          </div>
+          {localSpecificDates.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {localSpecificDates.map((ds, i) => (
+                <div key={i} className="rounded-lg border border-white/10 bg-[#121826] px-2 py-1 text-[10px] text-white flex items-center gap-1">
+                  {ds}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = [...localSpecificDates];
+                      next.splice(i, 1);
+                      setLocalSpecificDates(next); patch({schedule_specific_dates: next});
+                    }}
+                    className="text-[var(--text-muted)] hover:text-white"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <label className="text-[10px] text-[var(--text-muted)]">Time</label>
+            <input
+              type="time" value={localStartTime}
+              onChange={(e) => { setLocalStartTime(e.target.value); patch({schedule_start_time: e.target.value}); }}
+              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+            />
+          </div>
+        </div>
+      )}
+
+      {localMode === 'prn' && (
+        <div className="space-y-2">
+          <label className="text-[11px] font-semibold text-[var(--text-secondary)] mb-1">PRN (As Needed)</label>
+          <p className="text-xs text-[var(--text-muted)]">
+            No scheduled times. Use PRN fields above for max doses, interval, and hold rules.
+          </p>
+        </div>
+      )}
+
+      <div className="rounded-lg border border-indigo-400/25 bg-indigo-500/[0.04] p-3">
+        <label className="text-[10px] font-semibold text-indigo-200 mb-1">Schedule Summary</label>
+        <p className="text-sm font-medium text-white">{schedSummary.summary}</p>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// Tidy Taper / Titration stepper (order drawer + med pass card)
+// Active step: full contrast, part_instructions as actionable give instruction.
+// Completed steps: compact greyed-out single-line rows with checkmark/Done label.
+// Upcoming steps: softly dimmed/collapsible under the same Rx.
+// ============================================================================
+interface TaperStepperProps {
+  part: {
+    start_date: string | null | undefined;
+    end_date: string | null | undefined;
+    part_instructions: string;
+    dose: string;
+  };
+  partIndex: number;
+  totalParts: number;
+}
+
+export function TaperStepper({ part, partIndex, totalParts }: TaperStepperProps) {
+  const { start_date, end_date, part_instructions, dose } = part;
+  const today = new Date().toISOString().slice(0, 10);
+  const isCompleted = end_date && end_date < today;
+  const isActive = !isCompleted && start_date && start_date <= today;
+
+  const stepLabel =
+    partIndex === 0
+      ? 'Step 1'
+      : `Step ${partIndex + 1}`;
+  const progress = `${partIndex + 1} of ${totalParts}`;
+
+  const rowClass = isActive
+    ? 'border-amber-500/60 bg-amber-500/[0.10]'
+    : isCompleted
+      ? 'border-white/10 bg-white/[0.02]'
+      : 'border-white/5 bg-white/[0.01] opacity-60';
+
+  return (
+    <div className={`rounded-lg border p-3 space-y-2 ${rowClass}`}>
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <span className="text-[10px] font-semibold text-white">
+          {stepLabel} · {progress}
+        </span>
+        {isActive ? (
+          <span className="text-[9px] font-medium text-amber-400">Active step · give now</span>
+        ) : isCompleted ? (
+          <span className="text-[9px] font-medium text-[var(--text-muted)]">Done</span>
+        ) : (
+          <span className="text-[9px] font-medium text-[var(--text-muted)]">Upcoming</span>
+        )}
+      </div>
+      <div className={`text-xs leading-relaxed ${isActive ? 'text-white' : 'text-[var(--text-secondary)]'}`}>
+        {isActive ? (
+          <>
+            <span className="font-semibold text-[var(--text-accent-amber, '#f59e0b')]">Give:</span>{' '}
+            {part_instructions || dose}
+          </>
+        ) : (
+          <>
+            {part_instructions || dose}
+            {isCompleted && (
+              <span className="ml-1 text-[10px] text-emerald-400">✓ Done</span>
+            )}
+          </>
+        )}
+      </div>
+      <div className="flex items-center gap-2 text-[9px] text-[var(--text-muted)] mt-0.5">
+        <span>{formatShortDate(start_date)}</span>
+        <span>→</span>
+        <span>{end_date ? formatShortDate(end_date) : 'ongoing'}</span>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// Multi-Part TQ1 Builder
+// ============================================================================
 interface MultiPartTq1BuilderProps {
   parts: OrderPartDraft[];
   onChange: (next: OrderPartDraft[]) => void;
@@ -321,12 +1036,14 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                   </label>
                   <input
                     type="text"
-                    required
+                    readOnly
                     value={part.part_label}
-                    onChange={(e) => updatePart(part.localKey, { part_label: e.target.value })}
                     placeholder={clinicalBadge}
-                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17]/50 px-2.5 py-1.5 text-xs text-[var(--text-muted)] focus:border-transparent focus:outline-none"
                   />
+                  <span className="text-[9px] text-[var(--text-muted)] mt-0.5">
+                    System-derived from part type
+                  </span>
                 </div>
 
                 <div>
@@ -372,14 +1089,9 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                   <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
                     {eh.fieldFrequency}
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={part.frequency}
-                    onChange={(e) => updatePart(part.localKey, { frequency: e.target.value })}
-                    placeholder={part.part_type === 'prn' ? 'q6h prn' : 'twice daily'}
-                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
-                  />
+                  <div className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white">
+                  {computeScheduleSummary(part).label}
+                </div>
                 </div>
 
                 <div>
@@ -391,20 +1103,18 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                       type="text"
                       value={part.prn_indication}
                       onChange={(e) =>
-                        updatePart(part.localKey, { prn_indication: e.target.value })
-                      }
+                        updatePart(part.localKey, { prn_indication: e.target.value })}
                       placeholder={eh.prnIndicationPlaceholder}
                       className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                     />
                   ) : (
                     <input
                       type="text"
-                      value={part.scheduled_times_text}
+                      value={part.scheduled_times_text ?? ''}
                       onChange={(e) =>
-                        updatePart(part.localKey, { scheduled_times_text: e.target.value })
-                      }
-                      placeholder="08:00, 20:00"
-                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                        updatePart(part.localKey, { scheduled_times_text: e.target.value })}
+                      placeholder="e.g. 08:00, 20:00"
+                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs font-mono text-white focus:border-indigo-400 focus:outline-none"
                     />
                   )}
                 </div>
@@ -414,11 +1124,15 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                     {eh.fieldPartStartDate}
                   </label>
                   <input
-                    type="date"
-                    value={part.start_date}
+                    type="text"
+                    value={part.start_date ?? ''}
                     onChange={(e) => updatePart(part.localKey, { start_date: e.target.value })}
+                    placeholder="MM/DD/YYYY"
                     className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
                   />
+                  <span className="text-[9px] text-[var(--text-muted)] mt-0.5 block">
+                    MM/DD/YYYY
+                  </span>
                 </div>
 
                 <div>
@@ -426,13 +1140,69 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                     {eh.fieldPartEndDate}
                   </label>
                   <input
-                    type="date"
-                    value={part.end_date}
+                    type="text"
+                    value={part.end_date ?? ''}
                     onChange={(e) => updatePart(part.localKey, { end_date: e.target.value })}
+                    placeholder="MM/DD/YYYY"
                     className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
                   />
+                  <span className="text-[9px] text-[var(--text-muted)] mt-0.5 block">
+                    MM/DD/YYYY
+                  </span>
                 </div>
               </div>
+
+              {/* Schedule Picker — full-width row underneath Frequency / dates */}
+              <div className="col-span-full">
+                <SchedulePicker part={part} onChange={(next) => updatePart(part.localKey, next)} />
+              </div>
+
+              {/* PRN-specific fields — full-width row when PRN */}
+              {part.part_type === 'prn' && (
+                <div className="col-span-full grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                      Max Doses / Day
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={part.prn_max_doses_per_day}
+                      onChange={(e) =>
+                        updatePart(part.localKey, { prn_max_doses_per_day: e.target.value })}
+                      placeholder="4"
+                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                      Min Interval (min)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={part.prn_min_interval_minutes}
+                      onChange={(e) =>
+                        updatePart(part.localKey, { prn_min_interval_minutes: e.target.value })}
+                      placeholder="120"
+                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                      Repeat / Hold Rules
+                    </label>
+                    <input
+                      type="text"
+                      value={part.prn_repeat_hold_rules}
+                      onChange={(e) =>
+                        updatePart(part.localKey, { prn_repeat_hold_rules: e.target.value })}
+                      placeholder="e.g. hold if BP &lt; 100/60"
+                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
@@ -447,6 +1217,39 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                   className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                 />
               </div>
+
+              {/* Clinical / Lab Hold banner — non-vital holds (e.g. WBC < 3.5, active infection),
+                  separate from Enforce Vitals Hold Rule. Amber, per part. */}
+              {part.hold_rules.length > 0 && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/[0.12] p-2.5 space-y-1.5">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                    <div className="text-[10px]">
+                      <div className="font-semibold text-amber-200 mb-0.5">
+                        Clinical / Lab Hold
+                      </div>
+                      <div className="text-amber-100/90 leading-snug whitespace-pre-wrap">
+                        {part.hold_rules.map((r, i) => (
+                          <React.Fragment key={i}>
+                            {i > 0 && <span className="block">• </span>}
+                            {r}
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tidy Taper / Titration stepper — active step full contrast,
+                  completed greyed-out with checkmark, upcoming dimmed. */}
+              {part.part_type === 'titration' && (
+                <TaperStepper
+                  part={part}
+                  partIndex={parts.filter((p) => p.part_type === 'titration').findIndex((p) => p.localKey === part.localKey)}
+                  totalParts={parts.filter((p) => p.part_type === 'titration').length}
+                />
+              )}
             </div>
           );
         })}
@@ -1134,12 +1937,555 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
 // 2. Portaled Link & Review / Review & Approve Slide-Over Drawer
 // ============================================================================
 
+export type RelationshipLabel = 'Companion' | 'Co-therapy' | 'Combined Dose' | 'Other';
+
+const RELATIONSHIP_OPTIONS: Array<{value: RelationshipLabel; label: string; hint?: string}> = [
+  {value: 'Companion', label: 'Companion / Co-therapy', hint: 'Two medications given together as a pair'},
+  {value: 'Co-therapy', label: 'Co-therapy', hint: 'Different drugs for the same condition'},
+  {value: 'Combined Dose', label: 'Combined Dose', hint: 'Doses that combine to a single total (e.g. = 5 mg total)'},
+  {value: 'Other', label: 'Other', hint: 'Free-text relationship note'},
+];
+
+interface RelatedMedicationPickerProps {
+  residentId: string;
+  facilityId: string;
+  excludeOrderId: string | null;
+  selectedOrderId: string | null;
+  relationshipLabel: RelationshipLabel;
+  relationshipNote: string;
+  onSelect: (orderId: string | null) => void;
+  onLabelChange: (value: RelationshipLabel) => void;
+  onNoteChange: (value: string) => void;
+}
+
+function RelatedMedicationPicker({
+  residentId,
+  facilityId,
+  excludeOrderId,
+  selectedOrderId,
+  relationshipLabel,
+  relationshipNote,
+  onSelect,
+  onLabelChange,
+  onNoteChange,
+}: RelatedMedicationPickerProps) {
+  const { getApiClientContext } = useSymphony();
+  const [orders, setOrders] = useState<MarBoardOrder[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!residentId || !facilityId) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    fetchEmarBoard({facility_id: facilityId, resident_id: residentId, shift_window: 'all'}, getApiClientContext())
+      .then((res) => {
+        if (cancelled) return;
+        setLoading(false);
+        if (res.source === 'live') {
+          setOrders((res.data.orders ?? []).filter((o) => o.order_id !== excludeOrderId));
+        } else {
+          setOrders((res.data.orders ?? []).filter((o) => o.order_id !== excludeOrderId));
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoading(false);
+        setError(formatFriendlyApiError(err));
+      });
+    return () => { cancelled = true; };
+  }, [residentId, facilityId, excludeOrderId, getApiClientContext, formatFriendlyApiError]);
+
+  const resolveMedName = (o: MarBoardOrder) => o.medication_name || 'Unknown medication';
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#0B0F17]/60 p-3 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-[10px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
+          Related Medications
+        </label>
+        {error && (
+          <span className="text-[9px] text-rose-400">{error}</span>
+        )}
+      </div>
+      {loading && (
+        <div className="h-8 flex items-center justify-center text-[var(--text-muted)] text-[10px]">Loading resident orders…</div>
+      )}
+      {!loading && orders.length === 0 && (
+        <div className="rounded-xl border border-white/5 bg-white/[0.02] px-3 py-2 text-[10px] text-[var(--text-muted)]">
+          No other active orders found for this resident to link.
+        </div>
+      )}
+      {!loading && orders.map((o) => {
+        const checked = selectedOrderId === o.order_id;
+        const adm = o.parts?.[0]?.last_administration;
+        const lastGiven = adm ? ` · last ${adm.status}` : '';
+        return (
+          <div
+            key={o.order_id}
+            className={`rounded-xl border p-2.5 ${checked ? 'border-indigo-400/50 bg-indigo-500/10' : 'border-white/5 bg-white/[0.02] hover:border-white/10 cursor-pointer'} `} onClick={() => onSelect(checked ? null : o.order_id)}>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  checked={checked}
+                  onChange={() => onSelect(checked ? null : o.order_id)}
+                  className="rounded border-white/20 text-indigo-400 bg-[#0B0F17]"
+                />
+                <span className="text-xs font-medium text-white truncate">{resolveMedName(o)}</span>
+                <span className="text-[9px] font-mono text-[var(--text-muted)] truncate">· {o.rx_number ?? '—'}</span>
+              </div>
+              <span className="text-[9px] text-[var(--text-secondary)]">{o.frequency}{lastGiven}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="col-span-2">
+                <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Relationship</label>
+                <select
+                  value={relationshipLabel}
+                  onChange={(e) => onLabelChange((e.target.value as RelationshipLabel))}
+                  disabled={!checked}
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer disabled:opacity-50"
+                >
+                  {RELATIONSHIP_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-1 flex items-end">
+                <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1 ml-1">Note</label>
+                <input
+                  type="text"
+                  value={relationshipNote}
+                  onChange={(e) => onNoteChange(e.target.value)}
+                  disabled={!checked}
+                  placeholder="e.g. = 5 mg total"
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white disabled:opacity-50"
+                />
+              </div>
+            </div>
+            {checked && (
+              <div className="mt-1.5 flex items-center gap-1.5 text-[9px] text-indigo-300">
+                <Link2 className="h-3 w-3" /> Will link as <span className="font-semibold">{relationshipLabel}</span>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ============================================================================
+// Vital Requirements Editor — Require Vitals (checkbox + catalog multi-select)
+// and Enforce Vitals Hold Rule (multi-rule OR/AND from the same catalog)
+// ============================================================================
+interface VitalRequirementsEditorProps {
+  vitalDefinitions: VitalDefinitionRead[];
+  onManageCustomVitals: () => void;
+  // Require Vitals — vitals that must be checked before PRN administration
+  requireVitalsEnabled: boolean;
+  setRequireVitalsEnabled: (v: boolean) => void;
+  requireVitalIds: string[];
+  setRequireVitalIds: (ids: string[]) => void;
+  parsedRequireVitals: Array<{metric: string; indication: string}> | null;
+  // Enforce Vitals Hold Rule — multi-rule thresholds over the catalog
+  enableHoldRule: boolean;
+  setEnableHoldRule: (v: boolean) => void;
+  holdMatch: 'any' | 'all';
+  setHoldMatch: (v: 'any' | 'all') => void;
+  holdRules: VitalsHoldRuleCriterion[];
+  setHoldRules: (rules: VitalsHoldRuleCriterion[]) => void;
+}
+
+function VitalRequirementsEditor({
+  vitalDefinitions,
+  onManageCustomVitals,
+  requireVitalsEnabled,
+  setRequireVitalsEnabled,
+  requireVitalIds,
+  setRequireVitalIds,
+  parsedRequireVitals,
+  enableHoldRule,
+  setEnableHoldRule,
+  holdMatch,
+  setHoldMatch,
+  holdRules,
+  setHoldRules,
+}: VitalRequirementsEditorProps) {
+  const numericDefs = vitalDefinitions.filter((d) => d.input_type === 'numeric' && d.is_active);
+  const requireSelected = requireVitalsEnabled ? requireVitalIds : [];
+
+  const toggleRequireVital = (id: string) => {
+    setRequireVitalIds(requireSelected.includes(id)
+      ? requireSelected.filter((x) => x !== id)
+      : [...requireSelected, id]);
+  };
+
+  const addHoldRow = () => {
+    const def = numericDefs[0];
+    setHoldRules([...holdRules, { metric: def ? def.code : 'SBP', operator: '<', threshold: 100 }]);
+  };
+
+  const removeHoldRow = (idx: number) => {
+    setHoldRules(holdRules.filter((_, i) => i !== idx));
+  };
+
+  const vitalOption = (d: VitalDefinitionRead) => (
+    <option key={d.id} value={d.code}>
+      {d.name} ({d.code}{d.unit ? ` · ${d.unit}` : ''})
+    </option>
+  );
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#0B0F17]/60 p-3 space-y-3">
+      {/* Require Vitals */}
+      <div className="border-t border-white/[0.06] pt-2 space-y-2">
+        <div className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={requireVitalsEnabled}
+            onChange={(e) => setRequireVitalsEnabled(e.target.checked)}
+            className="rounded border-white/10 bg-[#0B0F17] text-blue-600 focus:ring-blue-500 focus:ring-1"
+          />
+          <label className="text-xs font-semibold text-white cursor-pointer">Require Vitals</label>
+          <span className="text-[9px] text-[var(--text-muted)]">
+            checked before PRN administration
+          </span>
+        </div>
+        {requireVitalsEnabled && (
+          <div className="space-y-2">
+            {parsedRequireVitals && parsedRequireVitals.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                <span className="text-[9px] text-blue-300">Lyric suggests:</span>
+                {parsedRequireVitals.map((rv, i) => {
+                  const def = numericDefs.find((d) => d.code.toLowerCase() === rv.metric.toLowerCase() || d.name.toLowerCase() === rv.metric.toLowerCase());
+                  const already = requireSelected.includes(def ? def.id : `suggest-${i}`);
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => def ? toggleRequireVital(def.id) : null}
+                      disabled={!def}
+                      className={`rounded-lg border px-2 py-1 text-[10px] ${already ? 'border-blue-500 bg-blue-500/10 text-blue-200' : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:border-white/10 cursor-pointer'} ${!def ? 'opacity-50' : ''}`}
+                    >
+                      {rv.metric} — {rv.indication}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {numericDefs.map((d) => {
+                const checked = requireSelected.includes(d.id);
+                return (
+                  <label key={d.id} className="flex items-start gap-2 cursor-pointer text-[10px]">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleRequireVital(d.id)}
+                      className="rounded border-white/20 bg-[#0B0F17] text-blue-600 focus:ring-blue-500 focus:ring-1 mt-0.5"
+                    />
+                    <div>
+                      <div className="text-white font-medium">{d.name}</div>
+                      <div className="text-[9px] text-[var(--text-muted)]">{d.code}{d.unit ? ` · ${d.unit}` : ''}</div>
+                    </div>
+                  </label>
+                );
+              })}
+              {numericDefs.length === 0 && (
+                <div className="col-span-full text-[9px] text-[var(--text-muted)]">No numeric vital definitions available.</div>
+              )}
+            </div>
+            {requireSelected.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-1">
+                <span className="text-[9px] font-semibold text-blue-300">Selected:</span>
+                {requireSelected.map((id) => {
+                  const d = numericDefs.find((x) => x.id === id);
+                  return (
+                    <span key={id} className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[9px] text-blue-200 flex items-center gap-1">
+                      {d?.name || id} <span className="text-blue-300/70">({d?.code || id})</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleRequireVital(id)}
+                        className="ml-1 text-[9px] hover:text-blue-400"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Enforce Vitals Hold Rule */}
+      <div className="border-t border-white/[0.06] pt-2 space-y-2">
+        <div className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={enableHoldRule}
+            onChange={(e) => setEnableHoldRule(e.target.checked)}
+            className="rounded border-white/10 bg-[#0B0F17] text-amber-600 focus:ring-amber-500 focus:ring-1"
+          />
+          <label className="text-xs font-semibold text-white cursor-pointer">Enforce Vitals Hold Rule</label>
+          <span className="text-[9px] text-[var(--text-muted)]">hold when any threshold is breached</span>
+        </div>
+        {enableHoldRule && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[9px] text-[var(--text-muted)]">Match logic:</span>
+              <select
+                value={holdMatch}
+                onChange={(e) => setHoldMatch(e.target.value as 'any' | 'all')}
+                className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer"
+              >
+                <option value="any">ANY (hold if any rule breached)</option>
+                <option value="all">ALL (hold only if every rule breached)</option>
+              </select>
+            </div>
+            {holdRules.map((rule, idx) => {
+              const def = vitalDefinitions.find((d) => d.code === rule.metric);
+              return (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+                  <select
+                    value={def ? def.code : rule.metric}
+                    onChange={(e) => {
+                      const next = [...holdRules];
+                      next[idx] = { ...next[idx], metric: e.target.value };
+                      setHoldRules(next);
+                    }}
+                    className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer"
+                  >
+                    {numericDefs.map(vitalOption)}
+                  </select>
+                  <select
+                    value={rule.operator}
+                    onChange={(e) => {
+                      const next = [...holdRules];
+                      next[idx] = { ...next[idx], operator: e.target.value as '<' | '>' | '<=' | '>=' };
+                      setHoldRules(next);
+                    }}
+                    className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] font-mono text-white cursor-pointer"
+                  >
+                    <option value="<">&lt;</option>
+                    <option value="<=">&lt;=</option>
+                    <option value=">">&gt;</option>
+                    <option value=">=">&gt;=</option>
+                  </select>
+                  <input
+                    type="number"
+                    value={String(rule.threshold ?? '')}
+                    onChange={(e) => {
+                      const next = [...holdRules];
+                      next[idx] = { ...next[idx], threshold: Number(e.target.value) };
+                      setHoldRules(next);
+                    }}
+                    className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] tabular-nums text-white"
+                    placeholder="0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeHoldRow(idx)}
+                    disabled={holdRules.length === 1}
+                    className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[10px] text-rose-200 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={addHoldRow}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/[0.05] cursor-pointer"
+              >
+                <span className="text-[10px]">+</span> Add rule
+              </button>
+              {holdRules.length > 0 && (
+                <span className="text-[9px] text-[var(--text-muted)]">
+                  Hold if {holdRules.map((r) => `${vitalLabelForCode(r.metric)} ${r.operator} ${r.threshold}`).join(` ${holdMatch === 'all' ? 'AND' : 'OR'} `)}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onManageCustomVitals}
+              className="text-[9px] text-indigo-300 underline underline-offset-2 hover:text-indigo-200 cursor-pointer"
+            >
+              Manage custom vitals
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// Custom Vitals Modal — create custom vital definitions + soft-disable
+// ============================================================================
+interface CustomVitalsModalProps {
+  open: boolean;
+  onClose: () => void;
+  definitions: VitalDefinitionRead[];
+  onChange: (next: VitalDefinitionRead[]) => void;
+}
+
+function CustomVitalsModal({
+  open,
+  onClose,
+  definitions,
+  onChange,
+}: CustomVitalsModalProps) {
+  const { getApiClientContext, pushToast } = useSymphony();
+  const [code, setCode] = useState<string>('');
+  const [name, setName] = useState<string>('');
+  const [unit, setUnit] = useState<string>('');
+  const [inputType, setInputType] = useState<'numeric' | 'boolean' | 'text' | 'select'>('numeric');
+  const [rangeLow, setRangeLow] = useState<string>('');
+  const [rangeHigh, setRangeHigh] = useState<string>('');
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const ctx = getApiClientContext();
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!code.trim() || !name.trim()) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await createVitalDefinition(
+        {
+          code: code.trim(),
+          name: name.trim(),
+          unit: unit.trim(),
+          input_type: inputType,
+          normal_range_low: rangeLow ? parseFloat(rangeLow) : undefined,
+          normal_range_high: rangeHigh ? parseFloat(rangeHigh) : undefined,
+          is_active: true,
+        },
+        ctx
+      );
+      if (res.data) {
+        onChange([...definitions, res.data]);
+        setCode(''); setName(''); setUnit(''); setRangeLow(''); setRangeHigh('');
+        pushToast({ title: 'Custom vital created', detail: res.data.name, tone: 'indigo' });
+      }
+    } catch (err) {
+      setError(formatFriendlyApiError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleActive = async (d: VitalDefinitionRead) => {
+    setSubmitting(true);
+    try {
+      const res = await updateVitalDefinition(d.id, { is_active: !d.is_active }, ctx);
+      if (res.data) {
+        onChange(definitions.map((x) => (x.id === d.id ? res.data : x)));
+      }
+    } catch (err) {
+      setError(formatFriendlyApiError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+      <div className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0B0F17] p-5 text-[var(--text-primary)] shadow-2xl">
+        <div className="flex items-start justify-between gap-4 mb-3">
+          <h3 className="text-sm font-semibold text-white">Custom Vitals</h3>
+          <button type="button" onClick={onClose} className="rounded-lg border border-white/10 p-1.5 text-[var(--text-secondary)] hover:text-white"><X className="h-4 w-4" /></button>
+        </div>
+        <p className="text-[10px] text-[var(--text-muted)] mb-4">
+          Create custom vital signs (e.g. 'Oxygen Flow', 'Respiratory Effort'). Custom readings appear in resident Vitals Reports automatically.
+        </p>
+        {error && <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 mb-3">{error}</div>}
+        <form onSubmit={handleCreate} className="space-y-2.5 mb-4 border-b border-white/[0.06] pb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Code *</label>
+              <input type="text" value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. O2FLOW" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white font-mono focus:border-indigo-400 focus:outline-none" required />
+            </div>
+            <div>
+              <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Name *</label>
+              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Oxygen Flow" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white focus:border-indigo-400 focus:outline-none" required />
+            </div>
+            <div>
+              <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Unit</label>
+              <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. L/min" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white focus:border-indigo-400 focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Input type</label>
+              <select value={inputType} onChange={(e) => setInputType(e.target.value as any)} className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white focus:border-indigo-400 focus:outline-none">
+                <option value="numeric">Numeric</option>
+                <option value="boolean">Boolean</option>
+                <option value="text">Text</option>
+                <option value="select">Select</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Normal range low</label>
+              <input type="number" value={rangeLow} onChange={(e) => setRangeLow(e.target.value)} placeholder="optional" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white tabular-nums focus:border-indigo-400 focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Normal range high</label>
+              <input type="number" value={rangeHigh} onChange={(e) => setRangeHigh(e.target.value)} placeholder="optional" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white tabular-nums focus:border-indigo-400 focus:outline-none" />
+            </div>
+          </div>
+          <button type="submit" disabled={submitting} className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-[10px] font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer">
+            <Plus className="h-3 w-3" /> Create custom vital
+          </button>
+        </form>
+        <div className="space-y-1">
+          <span className="text-[10px] font-semibold text-[var(--text-secondary)] mb-1">Catalog ({definitions.length})</span>
+          {definitions.map((d) => (
+            <div key={d.id} className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] hover:border-white/10">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-medium text-[10px] text-white truncate">{d.name}</span>
+                <span className="text-[9px] font-mono text-[var(--text-muted)] truncate">{d.code}{d.unit ? ` · ${d.unit}` : ''}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[9px]">{d.is_active ? 'active' : 'disabled'}</span>
+                <button
+                  type="button"
+                  onClick={() => toggleActive(d)}
+                  disabled={submitting}
+                  className={`rounded-lg px-2 py-1 text-[9px] ${d.is_active ? 'border-white/10 text-[var(--text-secondary)] hover:text-white' : 'border-rose-500/30 bg-rose-500/10 text-rose-200'}`}
+                >
+                  {d.is_active ? 'Disable' : 'Enable'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 export interface LinkAndAcceptDrawerProps {
   inbound: InboundPharmacyOrderRead;
   residents: ResidentRead[];
   residentRoomLookup: Map<string, string>;
   facilityId: string;
   actorId?: string | null;
+  defaultResidentId?: string;
   onClose: () => void;
   onAdmitResident: () => void;
   onAccepted: (order: MedicationOrderRead) => void;
@@ -1149,8 +2495,8 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
   inbound,
   residents,
   residentRoomLookup,
-  facilityId,
   actorId,
+  defaultResidentId,
   onClose,
   onAdmitResident,
   onAccepted,
@@ -1159,8 +2505,27 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
   const eh = t.emarHub;
 
   const isUnmatched = inbound.status === 'unmatched' || !inbound.resident_id;
+  const isMatched = !isUnmatched;
+  const [residentId, setResidentId] = useState<string>((defaultResidentId || inbound.resident_id) ?? '');
+  const matchedResident = residents.find((r) => r.id === residentId);
+  const matchedResidentRoom = matchedResident ? residentRoomLookup.get(matchedResident.id) : undefined;
+  const [residentSearch, setResidentSearch] = useState('');
+  const [residentComboboxOpen, setResidentComboboxOpen] = useState(false);
+  const [showResidentCombobox, setShowResidentCombobox] = useState(false);
+  const residentComboRef = useRef<HTMLDivElement>(null);
+  const comboCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [residentId, setResidentId] = useState<string>(inbound.resident_id ?? '');
+  const filteredResidents = () => {
+    const q = residentSearch.toLowerCase().trim();
+    if (!q) return residents;
+    return residents.filter(
+      (r) =>
+        r.first_name.toLowerCase().includes(q) ||
+        r.last_name.toLowerCase().includes(q) ||
+        r.mrn.toLowerCase().includes(q) ||
+        (r.preferred_name && r.preferred_name.toLowerCase().includes(q))
+    );
+  };
   const [rxNumber, setRxNumber] = useState<string>(inbound.rx_number ?? '');
   const [medicationName, setMedicationName] = useState<string>(inbound.medication_name);
   const [strength, setStrength] = useState<string>(inbound.strength);
@@ -1172,6 +2537,21 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
   );
   const [slidingScale, setSlidingScale] = useState<SlidingScaleTier[] | null>(
     inbound.sliding_scale ?? null
+  );
+  const [slidingScaleRanges, setSlidingScaleRangesState] = useState<Array<{
+    min_bg?: number;
+    max_bg?: number;
+    dose_units?: number;
+    action?: string;
+  }>>(
+    inbound.sliding_scale?.length
+      ? inbound.sliding_scale.map((t) => ({
+          min_bg: t.bg_low,
+          max_bg: t.bg_high,
+          dose_units: t.dose_units,
+          action: '',
+        }))
+      : []
   );
   const [prescriberName, setPrescriberName] = useState<string>('');
   const [instructions, setInstructions] = useState<string>(inbound.raw_sig);
@@ -1187,79 +2567,457 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
     }),
   ]);
   const [parsingLyric, setParsingLyric] = useState<boolean>(false);
+  const [lyricParseMode, setLyricParseMode] = useState<'ai' | 'fallback' | null>(null);
+  // Parsed hold rules (array) + multi-medication flag surfaced by Lyric parsing.
+  const [parsedVitalsHoldRules, setParsedVitalsHoldRules] = useState<
+    VitalsHoldRule['rules'] | null
+  >(null);
+  const [parsedHoldMatch, setParsedHoldMatch] = useState<'any' | 'all'>('any');
+  const [isMultiMedication, setIsMultiMedication] = useState<boolean>(false);
+  // Related Medications — link this order to another of the resident's orders
+  // (Companion / Co-therapy / Combined Dose). Soft-unlink on uncheck.
+  const [relatedMedicationOpen, setRelatedMedicationOpen] = useState<boolean>(false);
+  const [selectedRelatedOrderId, setSelectedRelatedOrderId] = useState<string | null>(null);
+  const [mRelationshipLabel, setMRelationshipLabel] = useState<RelationshipLabel>('Companion');
+  const [mRelationshipNote, setMRelationshipNote] = useState<string>('');
+  const [mRelatedLinkId, setMRelatedLinkId] = useState<string | null>(null);
+  // Parsed PRN vitals suggestions (Require Vitals) — distinct from hold thresholds.
+  const [parsedRequireVitals, setParsedRequireVitals] = useState<
+    Array<{metric: string; indication: string}> | null
+  >(null);
+  // Lyric review attestation: user must verify before submitting a Lyric-drafted order.
+  const [lyricReviewed, setLyricReviewed] = useState<boolean>(false);
+  const [lyricAssisted, setLyricAssisted] = useState<boolean>(false);
+  // Whether the parsed order requires clinician signoff (highlighted in attestation).
+  const [requiresClinicianSignoff, setRequiresClinicianSignoff] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isStat, setIsStat] = useState<boolean>(false);
+
+  // RxNorm + openFDA autocomplete state
+  const [rxnormResults, setRxnormResults] = useState<Array<{rxcui: string; name: string; tty: string}>>([]);
+  const [rxnormSearching, setRxnormSearching] = useState<boolean>(false);
+  const [openFDAData, setOpenFDAData] = useState<{
+    strength?: string[];
+    dosage_form?: string[];
+    route?: string[];
+    dea_schedule?: string[];
+    generic_name?: string[];
+    brand_name?: string[];
+    ndc?: string;
+  } | null>(null);
+  const rxnormSearchRef = useRef<number>(0);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (residentComboboxOpen) {
+          setResidentComboboxOpen(false);
+          return;
+        }
+        onClose();
+      }
     };
+    const onClickOutside = (e: MouseEvent) => {
+      if (
+        residentComboboxOpen &&
+        residentComboRef.current &&
+        !residentComboRef.current.contains(e.target as Node)
+      ) {
+        setResidentComboboxOpen(false);
+      }
+    };
+    if (comboCloseTimer.current) window.clearTimeout(comboCloseTimer.current);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    document.addEventListener('mousedown', onClickOutside);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onClickOutside);
+      if (comboCloseTimer.current) window.clearTimeout(comboCloseTimer.current);
+    };
+  }, [onClose, residentComboboxOpen]);
+
+  // Sliding Scale Ranges handlers — LinkAndAcceptDrawer
+  const setSlidingScaleRange = (
+    idx: number,
+    field: 'min_bg' | 'max_bg' | 'dose_units' | 'action',
+    value: string
+  ) => {
+    setSlidingScaleRangesState((prev) => {
+      const next = [...prev];
+      next[idx] = { ...next[idx], [field]: value === '' ? undefined : value };
+      return next;
+    });
+  };
+
+  const addSlidingScaleRange = () => {
+    setSlidingScaleRangesState((prev) => [...prev, {}]);
+  };
+
+  const removeSlidingScaleRange = (idx: number) => {
+    setSlidingScaleRangesState((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const [lyricAvatarState, setLyricAvatarState] = useState<LyricAmbientState>('calm');
+  // Vital Definitions catalog (Require Vitals + Enforce Vitals Hold Rule)
+  const [vitalDefinitions, setVitalDefinitions] = useState<VitalDefinitionRead[]>([]);
+  const [customVitalsOpen, setCustomVitalsOpen] = useState<boolean>(false);
+  // Require Vitals
+  const [requireVitalsEnabled, setRequireVitalsEnabled] = useState<boolean>(false);
+  const [requireVitalIds, setRequireVitalIds] = useState<string[]>([]);
+  // Enforce Vitals Hold Rule
+  const [vitalsHoldRuleEnabled, setVitalsHoldRuleEnabled] = useState<boolean>(false);
+  const [vitalsHoldMatch, setVitalsHoldMatch] = useState<'any' | 'all'>('any');
+  const [vitalsHoldRules, setVitalsHoldRules] = useState<VitalsHoldRule['rules']>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchVitalDefinitions(getApiClientContext())
+      .then((res) => { if (!cancelled) setVitalDefinitions(res.data ?? []); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [getApiClientContext]);
 
   const handlePopulateWithLyric = async () => {
     setParsingLyric(true);
     setErrorMsg(null);
+    setLyricAvatarState('thinking');
+    // Reset parsed-derived state so values from a previous order never leak
+    // onto the next order.
+    setParsedVitalsHoldRules(null);
+    setParsedHoldMatch('any');
+    setIsMultiMedication(false);
+    setParsedRequireVitals(null);
+    setLyricReviewed(false);
+    setLyricAssisted(false);
+    setRequiresClinicianSignoff(false);
+    setVitalsHoldRuleEnabled(false);
+    setVitalsHoldRules([]);
     try {
-      const prompt = `Parse this pharmacy order sig: ${medicationName} ${strength} ${inbound.raw_sig}`;
-      const res = await sendLyricChat(
-        {
-          messages: [{ role: 'user', content: prompt }],
-          facility_id: facilityId,
-          intent: 'fast-extract',
+      const instruction = `${medicationName} ${strength} ${inbound.raw_sig}`.trim();
+
+      // Build live screen context for LLM-aware parsing
+      const screenContext = JSON.stringify({
+        view: 'LinkAndAcceptDrawer',
+        module: 'emar',
+        facility_id: inbound.facility_id,
+        resident_id: residentId,
+        open_modal: 'New Manual Medication Order',
+        form: {
+          medication_name: medicationName,
+          strength,
+          dosage,
+          route,
+          frequency,
+          schedules: schedulesText,
+          instructions,
+          rx_number: rxNumber,
+          prescriber_name: prescriberName,
+          resident_id: residentId,
         },
-        getApiClientContext(),
-        { clinicalEnabled: true, facilityName: 'Clinical Campus' }
+        inbound_order: {
+          medication_name: inbound.medication_name,
+          strength: inbound.strength,
+          dosage: inbound.dosage,
+          route: inbound.route,
+          raw_sig: inbound.raw_sig,
+          status: inbound.status,
+        },
+        order_parts_count: orderParts.length,
+        sliding_scale_ranges_count: slidingScaleRanges.length,
+      });
+
+      const res = await parseOrder(
+        { instruction, use_llm: true, screen_context: screenContext },
+        getApiClientContext()
       );
-      const parsed = res.data.parsed_order;
-      if (parsed) {
-        if (parsed.medication) setMedicationName(parsed.medication);
-        if (parsed.strength) setStrength(parsed.strength);
-        if (parsed.dosage) setDosage(parsed.dosage);
-        if (parsed.route) setRoute(parsed.route);
-        if (parsed.frequency) setFrequency(parsed.frequency);
-        if (parsed.schedules && parsed.schedules.length > 0) {
-          setSchedulesText(parsed.schedules.join(', '));
-        }
-        if (parsed.sliding_scale && parsed.sliding_scale.length > 0) {
-          setSlidingScale(parsed.sliding_scale);
-        }
-        if (parsed.parts && parsed.parts.length > 0) {
-          setOrderParts(mapLyricPartsToDrafts(parsed.parts, parsed.dosage ?? dosage));
-        }
-        pushToast({
-          title: eh.lyricPopulatedToast,
-          detail:
-            parsed.parts && parsed.parts.length > 1
-              ? eh.lyricPartsPopulatedDetail.replace('{n}', String(parsed.parts.length))
-              : eh.lyricPopulatedDetail,
-          tone: 'indigo',
+      const parsed = res.data;
+
+      // Always surface provider and fallback reason
+      const isGemini = parsed.provider_used === 'google' || parsed.provider_used === 'gemini';
+      const isLocalFallback = parsed.provider_used === 'local' || parsed.provider_used === 'local_fallback';
+      setLyricParseMode(isLocalFallback ? 'fallback' : 'ai');
+      pushToast({
+        title: isGemini
+          ? 'Lyric · Gemini'
+          : isLocalFallback
+            ? `Lyric · Regex Fallback${parsed.fallback_reason ? ` (${parsed.fallback_reason})` : ''}`
+            : `Lyric · ${parsed.provider_used}`,
+        detail: isLocalFallback
+          ? parsed.fallback_reason ?? 'Regex fallback used'
+          : 'LLM parsed successfully',
+        tone: isLocalFallback ? 'amber' : (isGemini ? 'indigo' : 'matcha'),
+      });
+
+      const isSlidingScale = parsed.sliding_scale_ranges && parsed.sliding_scale_ranges.length > 0;
+      const isBelowThreshold = parsed.hitl_confidence_threshold != null && parsed.hitl_confidence_threshold < 0.85;
+      const finalState = (parsed.provider_used === 'local' || isBelowThreshold) ? 'alert' : 'calm';
+
+      // Sequential animated field fill-in (~90ms stagger)
+      const applyField = (fn: () => void) => {
+        setLyricAvatarState('working');
+        fn();
+        return new Promise(resolve => setTimeout(resolve, 90));
+      };
+
+      if (parsed.medication) {
+        await applyField(() => setMedicationName(parsed.medication!));
+      }
+      if (parsed.strength) {
+        await applyField(() => setStrength(formatStrength(parsed.strength!)));
+      }
+      if (parsed.route) {
+        await applyField(() => setRoute(parsed.route!));
+      }
+      // Never copy strength into dose for sliding-scale orders
+      if (!isSlidingScale && parsed.dosage) {
+        await applyField(() => setDosage(parsed.dosage!));
+      }
+      if (parsed.frequency) {
+        await applyField(() => setFrequency(parsed.frequency!));
+      }
+      if (parsed.schedules && parsed.schedules.length > 0) {
+        await applyField(() => setSchedulesText(parsed.schedules.join(', ')));
+      }
+      if (parsed.instructions) {
+        await applyField(() => setInstructions(stripLyricPromptWrapper(parsed.instructions)));
+      }
+
+      // Sliding scale: flip part_type and add range rows one by one
+      if (isSlidingScale && parsed.sliding_scale_ranges) {
+        const ranges = parsed.sliding_scale_ranges;
+        await applyField(() => {
+          setSlidingScaleRangesState(
+            ranges.map((r) => ({
+              min_bg: r.min_bg,
+              max_bg: r.max_bg,
+              dose_units: r.dose_units,
+              action: r.action,
+            }))
+          );
         });
-      } else {
-        if (!schedulesText.trim()) {
-          const lower = inbound.raw_sig.toLowerCase();
-          if (lower.includes('twice') || lower.includes('bid')) setSchedulesText('08:00, 20:00');
-          else if (lower.includes('once') || lower.includes('daily')) setSchedulesText('08:00');
+        // Flip all parts to sliding_scale
+        setOrderParts(orderParts.map(p => ({
+          ...p,
+          part_type: 'sliding_scale' as const,
+          part_label: 'Schedule 1 · Sliding Scale',
+        })));
+        setSlidingScale(parsed.sliding_scale ?? null);
+      } else if (parsed.sliding_scale && parsed.sliding_scale.length > 0) {
+        setSlidingScale(parsed.sliding_scale);
+      }
+
+      if (parsed.parts && parsed.parts.length > 0) {
+        setOrderParts(mapLyricPartsToDrafts(parsed.parts, parsed.dosage ?? dosage));
+        // Ensure sliding_scale parts are marked correctly
+        if (isSlidingScale) {
+          setOrderParts(orderParts.map(p => ({
+            ...p,
+            part_type: 'sliding_scale' as const,
+            part_label: 'Schedule 1 · Sliding Scale',
+          })));
         }
+        // Surface multi-medication detection
+        if (parsed.multi_medication) {
+          setIsMultiMedication(true);
+          pushToast({
+            title: 'Lyric · multiple medications detected',
+            detail: 'Each drug was mapped as its own part — split into a companion order before submitting.',
+            tone: 'amber',
+          });
+        }
+        // Pre-check Enforce Vitals Hold Rule from parsed hold-rule array
+        const rules = parsed.vitals_hold_rules;
+        if (rules && rules.length > 0) {
+          setParsedVitalsHoldRules(rules);
+          setParsedHoldMatch((parsed.hold_match === 'all' ? 'all' : 'any') as 'any' | 'all');
+          const first = rules[0];
+          if (first.metric) {
+            setVitalsHoldRules(rules);
+            setVitalsHoldMatch((parsed.hold_match === 'all' ? 'all' : 'any') as 'any' | 'all');
+            setVitalsHoldRuleEnabled(true);
+          }
+        }
+        // Pre-check Require Vitals
+        const requireVitals = parsed.require_vitals;
+        if (requireVitals && requireVitals.length > 0) {
+          setParsedRequireVitals(requireVitals);
+          // Auto-preselect catalog definitions matching Lyric's suggestions (e.g. Temp, Pain)
+          const preset = requireVitals
+            .map((rv) =>
+              vitalDefinitions.find(
+                (d) => d.code.toLowerCase() === rv.metric.toLowerCase() || d.name.toLowerCase() === rv.metric.toLowerCase()
+              )?.id
+            )
+            .filter((id): id is string => Boolean(id));
+          if (preset.length > 0) {
+            setRequireVitalsEnabled(true);
+            setRequireVitalIds(preset);
+          }
+        }
+        // Flag the order as Lyric-assisted
+        if (parsed.provider_used !== undefined && parsed.provider_used !== null) {
+          setLyricAssisted(true);
+        }
+        if (parsed.requires_clinician_signoff) {
+          setRequiresClinicianSignoff(true);
+        }
+      }
+
+      setLyricAvatarState(finalState);
+
+      pushToast({
+        title: eh.lyricPopulatedToast,
+        detail:
+          parsed.parts && parsed.parts.length > 1
+            ? eh.lyricPartsPopulatedDetail.replace('{n}', String(parsed.parts.length))
+            : eh.lyricPopulatedDetail,
+        tone: 'indigo',
+      });
+      if (parsed.fallback_reason) {
         pushToast({
-          title: eh.lyricPopulatedToast,
-          detail: res.data.reply.slice(0, 120),
-          tone: 'indigo',
+          title: eh.lyricFallbackToast ?? 'Lyric used regex fallback',
+          detail: parsed.fallback_reason,
+          tone: 'amber',
         });
       }
     } catch (err) {
+      setLyricAvatarState('alert');
       setErrorMsg(formatFriendlyApiError(err));
     } finally {
       setParsingLyric(false);
+      if (lyricAvatarState !== 'alert') {
+        setLyricAvatarState('calm');
+      }
     }
   };
+
+  // ---------------------------------------------------------------------------
+  // RxNorm + openFDA autocomplete for medication name
+  // ---------------------------------------------------------------------------
+
+  const handleMedicationNameChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const val = e.target.value;
+      setMedicationName(val);
+      setOpenFDAData(null);
+      setRxnormResults([]);
+
+      const searchId = ++rxnormSearchRef.current;
+      if (!val.trim()) return;
+
+      setRxnormSearching(true);
+      setTimeout(async () => {
+        if (rxnormSearchRef.current !== searchId) return;
+        try {
+          const ctx = getApiClientContext();
+          const res = await fetch(
+            `${ctx.baseUrl}/api/v1/medication-library/rxnorm/search?q=${encodeURIComponent(val)}&limit=8`,
+            {
+              headers: {
+                Authorization: `Bearer ${ctx.authToken}`,
+                'Content-Type': 'application/json',
+              },
+            }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            if (rxnormSearchRef.current === searchId) {
+              setRxnormResults(
+                (data.results || []).map((r: any) => ({
+                  rxcui: r.rxcui,
+                  name: r.name || r.synonym || '',
+                  tty: r.tty,
+                }))
+              );
+            }
+          }
+        } catch {
+          // Silent — autocomplete is best-effort
+        } finally {
+          if (rxnormSearchRef.current === searchId) setRxnormSearching(false);
+        }
+      }, 250);
+    },
+    [getApiClientContext]
+  );
+
+  const handleSelectRxNormDrug = useCallback(
+    async (_rxcui: string, name: string) => {
+      setMedicationName(name);
+      setRxnormResults([]);
+      setRxnormSearching(true);
+      try {
+        const ctx = getApiClientContext();
+        // Fetch openFDA data for this drug name
+        const fdaRes = await fetch(
+          `${ctx.baseUrl}/api/v1/medication-library/openfda/search?q=${encodeURIComponent(name)}&limit=5`,
+          {
+            headers: {
+              Authorization: `Bearer ${ctx.authToken}`,
+              'Content-Type': 'application/json',
+            },
+          }
+        );
+        if (fdaRes.ok) {
+          const fdaData = await fdaRes.json();
+          const results = fdaData.results || [];
+          if (results.length > 0) {
+            const first = results[0];
+            setOpenFDAData({
+              strength: first.strength || [],
+              dosage_form: first.dosage_form || [],
+              route: first.route || [],
+              dea_schedule: first.dea_schedule || [],
+              generic_name: first.generic_name || [],
+              brand_name: first.brand_name || [],
+              ndc: first.ndc_normalized || first.ndc || null,
+            });
+            // Auto-populate first available values
+            if (first.strength?.[0]) setStrength(first.strength[0]);
+            if (first.dosage_form?.[0]) setDosage(first.dosage_form[0]);
+            if (first.route?.[0]) setRoute(first.route[0]);
+          }
+        }
+      } catch {
+        // Silent — best-effort
+      } finally {
+        setRxnormSearching(false);
+      }
+    },
+    [getApiClientContext]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!residentId) {
       setErrorMsg(eh.selectResidentRequiredError);
       return;
+    }
+
+    // Split into Companion Order: when Lyric detects multiple drugs, require
+    // an explicit companion staging before submitting instead of a hard block.
+    if (isMultiMedication) {
+      setErrorMsg(
+        'Multiple medications detected — stage the companion drug in the Split into Companion Order panel below, then confirm before creating both orders.'
+      );
+      return;
+    }
+
+    // Lyric review attestation: require explicit verification before submitting
+    // a Lyric-drafted order.
+    if (lyricAssisted && !lyricReviewed) {
+      setErrorMsg(
+        'Please verify the order against the source Rx by checking the attestation box above before creating the active order.'
+      );
+      return;
+    }
+
+    let vitalsHoldRule: VitalsHoldRule | null = null;
+    if (vitalsHoldRuleEnabled && vitalsHoldRules.length > 0) {
+      vitalsHoldRule = { match: vitalsHoldMatch, rules: vitalsHoldRules };
+    } else if (parsedVitalsHoldRules && parsedVitalsHoldRules.length > 0) {
+      vitalsHoldRule = { match: parsedHoldMatch, rules: parsedVitalsHoldRules };
     }
     setSubmitting(true);
     setErrorMsg(null);
@@ -1282,14 +3040,43 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
             : parseScheduleList(schedulesText),
           sliding_scale: slidingScale,
           is_controlled: inbound.is_controlled,
+          is_stat: isStat,
           dea_schedule: inbound.dea_schedule ?? null,
           instructions: instructions.trim() || inbound.raw_sig,
           prescriber_name: prescriberName.trim() || null,
+          vitals_hold_rule: vitalsHoldRule,
+          lyric_assisted: lyricAssisted,
+          required_vital_ids: requireVitalsEnabled ? requireVitalIds : [],
           parts: apiParts,
         },
         getApiClientContext()
       );
       onAccepted(res.data);
+      // Automatically create the related-medications link once the primary
+      // order ID exists (Companion / Co-therapy / Combined Dose).
+      if (selectedRelatedOrderId) {
+        createRelatedMedication(
+          {
+            resident_id: residentId,
+            primary_order_id: res.data.id,
+            related_order_id: selectedRelatedOrderId,
+            relationship_label: mRelationshipLabel,
+            relationship_note: mRelationshipNote.trim() || null,
+          },
+          getApiClientContext()
+        )
+          .then((linkRes) => {
+            setMRelatedLinkId(linkRes.data?.id ?? null);
+            pushToast({
+              title: 'Related order linked',
+              detail: `${mRelationshipLabel} link created`,
+              tone: 'indigo',
+            });
+          })
+          .catch((err) => {
+            setErrorMsg(formatFriendlyApiError(err));
+          });
+      }
     } catch (err) {
       setErrorMsg(formatFriendlyApiError(err));
     } finally {
@@ -1302,22 +3089,51 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
       r.preferred_name &&
       r.preferred_name.trim() &&
       r.preferred_name.trim().toLowerCase() !== r.first_name.trim().toLowerCase()
-        ? `"${r.preferred_name.trim()}" `
+        ? `"${r.preferred_name.trim()}"`
         : '';
     const room = residentRoomLookup.get(r.id);
-    return `${preferred}${r.first_name} ${r.last_name} · ${r.mrn}${room ? ` · ${room}` : ''}`;
+    return `${preferred}${preferred ? ' ' : ''}${r.first_name} ${r.last_name} · ${r.mrn}${room ? ` · ${room}` : ''}`;
   };
 
   if (typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex justify-end bg-black/60 backdrop-blur-sm">
-      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
-      <aside
-        role="dialog"
-        aria-modal="true"
-        className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
-      >
+    <>
+    <LyricErrorBoundary
+      fallback={
+        <div className="fixed inset-0 z-[100] flex justify-end bg-black/60 backdrop-blur-sm">
+          <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+          >
+            <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
+              <div className="text-rose-400 text-xs font-semibold mb-1">
+                Review drawer encountered an error
+              </div>
+              <div className="text-[10px] text-rose-200/90 text-center max-w-xs">
+                Unable to render order review form. Please try closing and reopening the drawer.
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </aside>
+        </div>
+      }
+    >
+      <div className="fixed inset-0 z-[100] flex justify-end bg-black/60 backdrop-blur-sm">
+        <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+        <aside
+          role="dialog"
+          aria-modal="true"
+          className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+        >
         <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -1365,47 +3181,119 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
               <button
                 type="button"
                 onClick={onAdmitResident}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-white underline underline-offset-4 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 transition cursor-pointer"
               >
                 <UserPlus className="h-3.5 w-3.5" />
-                {eh.admitResidentQuickLink}
+                <div className="flex flex-col leading-none">
+                  <span>Admit (A01)</span>
+                  <span className="text-[9px] opacity-80">{eh.newAdmissionSubtitle}</span>
+                </div>
               </button>
             </div>
-            <select
-              required
-              value={residentId}
-              onChange={(e) => setResidentId(e.target.value)}
-              className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
-            >
-              <option value="">{eh.chooseResidentOption}</option>
-              {residents.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {formatResidentOptionLabel(r)}
-                </option>
-              ))}
-            </select>
-            {(() => {
-              const sel = residents.find((r) => r.id === residentId);
-              if (!sel) return null;
-              return (
-                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
-                  <ResidentAvatar
-                    residentId={sel.id}
-                    name={`${sel.first_name} ${sel.last_name}`}
-                    hasPhoto={Boolean(sel.has_photo)}
-                    size="md"
-                  />
-                  <div className="min-w-0 text-xs">
-                    <div className="font-semibold text-white truncate">
-                      {formatResidentOptionLabel(sel)}
-                    </div>
-                    <div className="text-[10.5px] text-indigo-200/80">
-                      {t.medPass.rightResidentCheck}
-                    </div>
+            {/* Searchable Resident Combobox */}
+            {isMatched && matchedResident && !showResidentCombobox ? (
+              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
+                <ResidentAvatar
+                  residentId={matchedResident!.id}
+                  name={`${matchedResident.first_name} ${matchedResident.last_name}`}
+                  hasPhoto={Boolean(matchedResident.has_photo)}
+                  size="md"
+                />
+                <div className="min-w-0 text-xs">
+                  <div className="font-semibold text-white truncate">
+                    {formatResidentOptionLabel(matchedResident!)}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-muted)]">
+                    MRN: {matchedResident.mrn}{
+                      matchedResidentRoom ? ` · Room ${matchedResidentRoom}` : ''
+                    }
                   </div>
                 </div>
-              );
-            })()}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowResidentCombobox(true);
+                    setResidentComboboxOpen(true);
+                  }}
+                  className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[10.5px] text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                >
+                  Change
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="relative w-full" ref={residentComboRef}>
+                  <input
+                    required
+                    value={residentSearch}
+                    onChange={(e) => {
+                      setResidentSearch(e.target.value);
+                      setResidentComboboxOpen(true);
+                    }}
+                    onFocus={() => setResidentComboboxOpen(true)}
+                    onClick={() => setResidentComboboxOpen(true)}
+                    onBlur={() => {
+                      comboCloseTimer.current = window.setTimeout(() => {
+                        setResidentComboboxOpen(false);
+                      }, 120);
+                    }}
+                    placeholder={eh.chooseResidentOption}
+                    className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                  {residentComboboxOpen && (
+                    <div
+                      className="absolute z-[60] w-full mt-1 rounded-xl border border-white/20 bg-[#0B0F17] shadow-2xl max-h-48 overflow-y-auto"
+                    >
+                      {filteredResidents().map((r) => (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (comboCloseTimer.current) window.clearTimeout(comboCloseTimer.current);
+                            setResidentId(r.id);
+                            setResidentSearch(formatResidentOptionLabel(r));
+                            setResidentComboboxOpen(false);
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          className="w-full text-left px-3 py-2 text-xs text-white hover:bg-white/[0.05] border-b border-white/5 last:border-b-0"
+                        >
+                          {formatResidentOptionLabel(r)}
+                        </button>
+                      ))}
+                      {filteredResidents().length === 0 && (
+                        <div className="px-3 py-2 text-xs text-[var(--text-muted)]">
+                          No matching residents
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {(() => {
+                  const current = residents.find((r) => r.id === residentId);
+                  if (!current) return null;
+                  return (
+                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
+                      <ResidentAvatar
+                        residentId={current.id}
+                        name={`${current.first_name} ${current.last_name}`}
+                        hasPhoto={Boolean(current.has_photo)}
+                        size="md"
+                      />
+                      <div className="min-w-0 text-xs">
+                        <div className="font-semibold text-white truncate">
+                          {formatResidentOptionLabel(current)}
+                        </div>
+                        <div className="text-[10.5px] text-indigo-200/80">
+                          {t.medPass.rightResidentCheck}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </>
+            )}
             <p className="text-[11px] leading-relaxed text-indigo-200/80">
               {eh.pid3PermanentLinkNote.replace('{source}', inbound.pharmacy_source)}
             </p>
@@ -1413,10 +3301,16 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
 
           {/* Pharmacy Directions + Populate with Lyric */}
           <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                {eh.rawSigLabel}
-              </span>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <LyricAvatar
+                  state={lyricAvatarState}
+                  size={40}
+                />
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  {eh.rawSigLabel}
+                </span>
+              </div>
               <button
                 type="button"
                 disabled={parsingLyric}
@@ -1433,6 +3327,22 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 NDC: {inbound.ndc}
               </div>
             )}
+            {lyricParseMode && (
+              <div className="flex items-center gap-1.5 px-3 py-1.5">
+                {lyricParseMode === 'ai' ? (
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
+                    <Sparkles className="h-3 w-3" /> AI Parsed
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                    <Zap className="h-3 w-3" /> Basic Fallback
+                  </span>
+                )}
+                <span className="text-[9px] text-[var(--text-muted)]">
+                  {lyricParseMode === 'ai' ? 'LLM provider extracted structured fields' : 'Regex fallback used — configure LYRIC_PROVIDER for AI parsing'}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Parent Prescription Fields */}
@@ -1441,14 +3351,107 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
                 {eh.fieldMedName}
               </label>
-              <input
-                type="text"
-                required
-                value={medicationName}
-                onChange={(e) => setMedicationName(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
-              />
+              <div className="relative">
+                <input
+                  type="text"
+                  required
+                  value={medicationName}
+                  onChange={handleMedicationNameChange}
+                  placeholder="e.g. Lisinopril, Tramadol"
+                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                />
+                {rxnormSearching && (
+                  <div className="absolute right-3 top-3 h-4 w-4 animate-spin rounded-full border-2 border-indigo-400/50 border-t-transparent" />
+                )}
+                {rxnormResults.length > 0 && (
+                  <div className="absolute z-20 w-full mt-1 rounded-xl border border-white/10 bg-[#0B0F17] shadow-xl max-h-48 overflow-y-auto">
+                    {rxnormResults.map((r) => (
+                      <div
+                        key={r.rxcui}
+                        onClick={() => void handleSelectRxNormDrug(r.rxcui, r.name)}
+                        className="px-3 py-2 text-xs text-white hover:bg-indigo-500/20 cursor-pointer border-b border-white/5 last:border-b-0"
+                      >
+                        <div className="font-semibold">{r.name}</div>
+                        <div className="text-[9px] text-[var(--text-muted)]">RxNorm {r.rxcui} · {r.tty}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {openFDAData && (
+                <div className="mt-2 rounded-xl border border-indigo-400/25 bg-indigo-500/[0.04] px-3 py-2 space-y-1.5">
+                  <div className="flex items-center gap-2 text-[10px] text-indigo-200/80">
+                    <span className="font-semibold">openFDA:</span>
+                    <span>
+                      {(openFDAData.generic_name?.[0] || openFDAData.brand_name?.[0]) ||
+                        'Drug found'}
+                    </span>
+                    {openFDAData.dea_schedule?.[0] && (
+                      <span className="ml-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[9px] text-rose-200">
+                        DEA {openFDAData.dea_schedule[0]}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[9px] text-[var(--text-muted)]">
+                    NDC: {openFDAData.ndc || '—'}
+                  </div>
+                </div>
+              )}
             </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                {eh.fieldStrength}
+              </label>
+              {openFDAData?.strength?.length ? (
+                <select
+                  value={strength}
+                  onChange={(e) => setStrength(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                >
+                  {openFDAData.strength.map((s, i) => (
+                    <option key={i} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  required
+                  value={strength}
+                  onChange={(e) => setStrength(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                />
+              )}
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                {eh.fieldRoute}
+              </label>
+              {openFDAData?.route?.length ? (
+                <select
+                  value={route}
+                  onChange={(e) => setRoute(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                >
+                  {openFDAData.route.map((r, i) => (
+                    <option key={i} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  required
+                  value={route}
+                  onChange={(e) => setRoute(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                />
+              )}
+            </div>
+
+
             <div>
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
                 {eh.fieldRxNumber}
@@ -1459,30 +3462,6 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 onChange={(e) => setRxNumber(e.target.value)}
                 placeholder="RX-440812"
                 className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                {eh.fieldStrength}
-              </label>
-              <input
-                type="text"
-                required
-                value={strength}
-                onChange={(e) => setStrength(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                {eh.fieldRoute}
-              </label>
-              <input
-                type="text"
-                required
-                value={route}
-                onChange={(e) => setRoute(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
               />
             </div>
             <div>
@@ -1501,6 +3480,116 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
 
           {/* Unlimited Multi-Part Schedule / Titration Builder */}
           <MultiPartTq1Builder parts={orderParts} onChange={setOrderParts} />
+
+          {/* Sliding Scale Ranges Table — shown when any part is sliding_scale */}
+          {orderParts.some((p) => p.part_type === 'sliding_scale') && (
+            <div className="col-span-full">
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
+                Sliding Scale Ranges
+              </label>
+              <div className="rounded-xl border border-white/10 bg-[#0B0F17] overflow-hidden">
+                <table className="w-full text-[10px]">
+                  <thead>
+                    <tr className="border-b border-white/10 bg-[#121826]/50">
+                      <th className="px-3 py-2 text-left font-semibold text-[var(--text-secondary)]">
+                        Min BG
+                      </th>
+                      <th className="px-3 py-2 text-left font-semibold text-[var(--text-secondary)]">
+                        Max BG
+                      </th>
+                      <th className="px-3 py-2 text-left font-semibold text-[var(--text-secondary)]">
+                        Dose (units)
+                      </th>
+                      <th className="px-3 py-2 text-left font-semibold text-[var(--text-secondary)]">
+                        Action / Notes
+                      </th>
+                      <th className="px-3 py-2 text-left font-semibold text-[var(--text-secondary)]">
+                        &nbsp;
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {slidingScaleRanges.map((range, idx) => (
+                      <tr key={idx} className="border-b border-white/[0.05]">
+                        <td className="px-3 py-2">
+                          <input
+                            type="number"
+                            min="0"
+                            value={range.min_bg ?? ''}
+                            onChange={(e) =>
+                              setSlidingScaleRange(idx, 'min_bg', e.target.value)}
+                            placeholder="e.g. 151"
+                            className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="number"
+                            min="0"
+                            value={range.max_bg ?? ''}
+                            onChange={(e) =>
+                              setSlidingScaleRange(idx, 'max_bg', e.target.value)}
+                            placeholder="e.g. 200"
+                            className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="number"
+                            min="0"
+                            value={range.dose_units ?? ''}
+                            onChange={(e) =>
+                              setSlidingScaleRange(idx, 'dose_units', e.target.value)}
+                            placeholder="e.g. 2"
+                            className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="text"
+                            value={range.action ?? ''}
+                            onChange={(e) =>
+                              setSlidingScaleRange(idx, 'action', e.target.value)}
+                            placeholder="e.g. call MD"
+                            className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => removeSlidingScaleRange(idx)}
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-xs text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {slidingScaleRanges.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-3 py-4 text-center text-[var(--text-muted)] text-[10px]">
+                          No ranges defined. Add a range below.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={addSlidingScaleRange}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121826] px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/[0.05] cursor-pointer"
+                >
+                  <span className="text-[10px]">+</span> Add Range
+                </button>
+                <p className="ml-auto text-[9px] text-[var(--text-muted)]">
+                  e.g., BG 151-200 → 2 units, BG 201-250 → 4 units
+                </p>
+              </div>
+            </div>
+          )}
+
 
           <div>
             <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
@@ -1531,6 +3620,77 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
             </div>
           </details>
 
+          {/* Lyric review attestation — inline banner + required checkbox when
+              the order was drafted by Lyric. Reset on re-parse. */}
+          {lyricAssisted && (
+            <div className="rounded-lg border border-indigo-400/35 bg-indigo-500/[0.08] p-3 space-y-2">
+              <div className="flex items-start gap-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-indigo-400 mt-0.5" />
+                <div className="text-[10px]">
+                  <div className="font-semibold text-indigo-200 mb-0.5">
+                    Drafted by Lyric — verify against source Rx
+                  </div>
+                  <div className="text-indigo-100/90 leading-snug">
+                    Confirm the medication, dose, schedule, hold parameters, and
+                    instructions match the source prescription before creating the
+                    active order.
+                    {requiresClinicianSignoff && (
+                      <>
+                        <br />
+                        <span className="text-[9px] text-rose-400 font-medium mt-0.5 block">
+                          Clinician signoff required for this order.
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <label className="flex items-start gap-2 cursor-pointer text-[10px] text-[var(--text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={lyricReviewed}
+                  onChange={(e) => setLyricReviewed(e.target.checked)}
+                  className="rounded border-white/20 bg-[#0B0F17] mt-0.5"
+                />
+                <span>
+                  I have verified the medication, dose, schedule, hold parameters,
+                  and instructions against the source Rx.
+                </span>
+              </label>
+              {!lyricReviewed && (
+                <div className="text-[9px] text-rose-400 mt-1">
+                  Verification required before submitting a Lyric-drafted order.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Require Vitals — PRN indications that need a vital-sign reading before
+              administration (e.g. fever → Temp, mild pain → Pain). Distinct from
+              Enforce Vitals Hold Rule thresholds. */}
+          {parsedRequireVitals && parsedRequireVitals.length > 0 && (
+            <div className="rounded-2xl border border-blue-500/40 bg-blue-500/[0.10] p-3 space-y-1.5">
+              <div className="flex items-start gap-2">
+                <Stethoscope className="h-4 w-4 shrink-0 text-blue-400 mt-0.5" />
+                <div className="text-[10px]">
+                  <div className="font-semibold text-blue-200 mb-0.5">
+                    Require Vitals
+                  </div>
+                  <div className="text-blue-100/90 leading-snug">
+                    Check before giving this PRN dose:
+                    <ul className="list-disc list-inside text-xs text-blue-100/80 mt-0.5 space-y-0.5">
+                      {parsedRequireVitals.map((rv, i) => (
+                        <li key={i}>
+                          <span className="font-medium">{rv.metric}</span> — {rv.indication}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-2.5 border-t border-white/10 pt-4">
             <button
               type="button"
@@ -1539,6 +3699,76 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
             >
               {eh.cancelBtn}
             </button>
+
+            {/* Related Medications — link this order to another of the resident's Rx orders */}
+            <div className="flex items-center gap-2 px-3 py-2">
+              <input
+                type="checkbox"
+                checked={relatedMedicationOpen}
+                onChange={(e) => {
+                  setRelatedMedicationOpen(e.target.checked);
+                  if (!e.target.checked && mRelatedLinkId) {
+                    softUnlinkRelatedMedication(mRelatedLinkId, getApiClientContext())
+                      .then(() => setMRelatedLinkId(null))
+                      .catch(() => {});
+                  }
+                }}
+                className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+              />
+              <label className="text-[11px] font-semibold text-white cursor-pointer select-none">
+                Link related medication
+              </label>
+              <span className="text-[9px] text-[var(--text-muted)]">
+                Companion / co-therapy / combined dose
+              </span>
+            </div>
+            {relatedMedicationOpen && residentId && (
+              <RelatedMedicationPicker
+                residentId={residentId}
+                facilityId={inbound.facility_id}
+                excludeOrderId={null}
+                selectedOrderId={selectedRelatedOrderId}
+                relationshipLabel={mRelationshipLabel}
+                relationshipNote={mRelationshipNote}
+                onSelect={setSelectedRelatedOrderId}
+                onLabelChange={setMRelationshipLabel}
+                onNoteChange={setMRelationshipNote}
+              />
+            )}
+
+            {/* Vital Requirements — Require Vitals + Enforce Vitals Hold Rule (catalog-driven) */}
+            <VitalRequirementsEditor
+              vitalDefinitions={vitalDefinitions}
+              onManageCustomVitals={() => setCustomVitalsOpen(true)}
+              requireVitalsEnabled={requireVitalsEnabled}
+              setRequireVitalsEnabled={setRequireVitalsEnabled}
+              requireVitalIds={requireVitalIds}
+              setRequireVitalIds={setRequireVitalIds}
+              parsedRequireVitals={parsedRequireVitals}
+              enableHoldRule={vitalsHoldRuleEnabled}
+              setEnableHoldRule={setVitalsHoldRuleEnabled}
+              holdMatch={vitalsHoldMatch}
+              setHoldMatch={setVitalsHoldMatch}
+              holdRules={vitalsHoldRules}
+              setHoldRules={setVitalsHoldRules}
+            />
+
+            {/* STAT Order Toggle */}
+            <div className="flex items-center gap-2 px-3 py-2">
+              <input
+                type="checkbox"
+                checked={isStat}
+                onChange={(e) => setIsStat(e.target.checked)}
+                className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+              />
+              <label className="text-[11px] font-semibold text-white cursor-pointer select-none">
+                STAT — urgent dose
+              </label>
+              <span className="text-[9px] text-[var(--text-muted)]">
+                Stands out on MAR grid and admin record
+              </span>
+            </div>
+
             <button
               type="submit"
               disabled={submitting}
@@ -1554,13 +3784,238 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
           </div>
         </form>
       </aside>
-    </div>,
+    </div>
+    </LyricErrorBoundary>
+    {customVitalsOpen && (
+      <CustomVitalsModal
+        open={customVitalsOpen}
+        onClose={() => setCustomVitalsOpen(false)}
+        definitions={vitalDefinitions}
+        onChange={setVitalDefinitions}
+      />
+    )}
+    </>,
     document.body
   );
 };
 
 // ============================================================================
-// 3. Portaled + Manual / Lyric Order Entry Modal
+// 2-B. Quick Admit Modal — inline resident creation inside the Link Resident flow
+// ============================================================================
+
+export interface QuickAdmitModalProps {
+  facilityId: string;
+  onClose: () => void;
+  onResidentCreated: (resident: ResidentRead) => void;
+}
+
+export const QuickAdmitModal: React.FC<QuickAdmitModalProps> = ({
+  facilityId,
+  onClose,
+  onResidentCreated,
+}) => {
+  const { getApiClientContext, pushToast, t } = useSymphony();
+  const eh = t.emarHub;
+
+  // Auto-generate a unique MRN so users aren't blocked; editable if pharmacy sent one.
+  const generatedMrn = `MRN-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+  const [mrn, setMrn] = useState(generatedMrn);
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [gender, setGender] = useState('');
+  const [preferredName, setPreferredName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    if (!mrn.trim() || !firstName.trim() || !lastName.trim() || !dateOfBirth) {
+      setErrorMsg(eh.quickAdmitRequiredError ?? 'MRN, first name, last name, and date of birth are required.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      // Convert MM/DD/YYYY -> YYYY-MM-DD for the backend date field.
+      const dobParts = dateOfBirth.split('/');
+      const dobIso =
+        dobParts.length === 3
+          ? `${dobParts[2]}-${dobParts[0].padStart(2, '0')}-${dobParts[1].padStart(2, '0')}`
+          : dateOfBirth;
+
+      const payload: ResidentCreate = {
+        mrn: mrn.trim(),
+        first_name: firstName.trim(),
+        last_name: lastName.trim(),
+        preferred_name: preferredName.trim() || null,
+        date_of_birth: dobIso,
+        gender: gender.trim() || undefined,
+        facility_id: facilityId,
+        status: 'active',
+      };
+      const res = await createCensusResident(payload, getApiClientContext());
+      if (res.data) {
+        onResidentCreated(res.data);
+        pushToast({
+          title: eh.quickAdmitSuccessTitle ?? 'Resident Admitted',
+          detail: `${res.data.first_name} ${res.data.last_name} (${res.data.mrn})`,
+          tone: 'matcha',
+        });
+        onClose();
+      }
+    } catch (err) {
+      // Surface the actual backend detail message, not a generic fallback.
+      console.error('[Quick Admit] resident creation failed:', err);
+      setErrorMsg(formatFriendlyApiError(err, 'Unable to admit resident. Please check the details and try again.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex justify-center items-center bg-black/60 backdrop-blur-sm">
+      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5">
+          <div className="space-y-1">
+            <UserPlus className="h-5 w-5 text-emerald-400 shrink-0" />
+            <h3 className="text-base font-semibold text-white">{eh.quickAdmitTitle ?? 'Quick Admit — New Resident'}</h3>
+            <p className="text-xs text-[var(--text-secondary)]">{eh.quickAdmitDesc ?? 'Create a resident record inline and return to order linking.'}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-white/10 bg-white/[0.03] p-1.5 text-[var(--text-secondary)] hover:text-white cursor-pointer"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+          {errorMsg && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                {eh.fieldMrn ?? 'MRN'}
+              </label>
+              <input
+                type="text"
+                required
+                value={mrn}
+                onChange={(e) => setMrn(e.target.value)}
+                placeholder="e.g. SYNTH-0101"
+                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                {eh.fieldFirstName ?? 'First Name'}
+              </label>
+              <input
+                type="text"
+                required
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+            <div sm:col-span-2>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                {eh.fieldLastName ?? 'Last Name'}
+              </label>
+              <input
+                type="text"
+                required
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                {eh.fieldDateOfBirth ?? 'Date of Birth'}
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={10}
+                value={dateOfBirth}
+                onChange={(e) => {
+                  let v = e.target.value.replace(/\D/g, '');
+                  if (v.length > 2) v = v.substring(0, 2) + '/' + v.substring(2);
+                  if (v.length > 5) v = v.substring(0, 5) + '/' + v.substring(5);
+                  setDateOfBirth(v);
+                }}
+                placeholder="MM/DD/YYYY"
+                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+              />
+              <span className="text-[9px] text-[var(--text-muted)] mt-0.5 block">MM/DD/YYYY</span>
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                {eh.fieldGender ?? 'Gender'}
+              </label>
+              <select
+                value={gender}
+                onChange={(e) => setGender(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              >
+                <option value="">{eh.genderSelectPlaceholder ?? 'Select gender'}</option>
+                <option value="M">{eh.genderMale ?? 'Male'}</option>
+                <option value="F">{eh.genderFemale ?? 'Female'}</option>
+                <option value="O">{eh.genderOther ?? 'Other'}</option>
+                <option value="U">{eh.genderUnknown ?? 'Unknown'}</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                {eh.fieldPreferredName ?? 'Preferred Name (optional)'}
+              </label>
+              <input
+                type="text"
+                value={preferredName}
+                onChange={(e) => setPreferredName(e.target.value)}
+                placeholder="e.g. Mom"
+                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-white cursor-pointer"
+            >
+              {eh.cancelBtn ?? 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition cursor-pointer disabled:opacity-50"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              {submitting ? eh.admittingBtn ?? 'Admitting…' : eh.admitAndLinkBtn ?? 'Admit & Link'}
+            </button>
+          </div>
+        </form>
+      </aside>
+    </div>,
+    document.body
+  );
+};
+
 // ============================================================================
 
 export interface ManualOrderModalProps {
@@ -1582,8 +4037,53 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
   const eh = t.emarHub;
 
   const [residentId, setResidentId] = useState<string>(residents[0]?.id ?? '');
+  const [modalResidentSearch, setModalResidentSearch] = useState('');
+
+  const filteredResidentsManual = () => {
+    const q = modalResidentSearch.toLowerCase().trim();
+    if (!q) return residents;
+    return residents.filter(
+      (r) =>
+        r.first_name.toLowerCase().includes(q) ||
+        r.last_name.toLowerCase().includes(q) ||
+        r.mrn.toLowerCase().includes(q) ||
+        (r.preferred_name && r.preferred_name.toLowerCase().includes(q))
+    );
+  };
+  const [manualResidentComboboxOpen, setManualResidentComboboxOpen] = useState(false);
+  // Split into Companion Order — staged when Lyric detects multiple drugs so
+  // the primary Rx + companion Rx are saved together and auto-linked.
+  const [companionStaged, setCompanionStaged] = useState<{
+    medicationName: string;
+    strength: string;
+    dosage: string;
+    route: string;
+    frequency: string;
+  } | null>(null);
+  const [companionConfirm, setCompanionConfirm] = useState<boolean>(false);
+  const manualResidentComboRef = useRef<HTMLDivElement>(null);
+  const manualComboCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [lyricSigInput, setLyricSigInput] = useState<string>('');
   const [parsingLyric, setParsingLyric] = useState<boolean>(false);
+  const [lyricAvatarState, setLyricAvatarState] = useState<LyricAmbientState>('calm');
+  // Vital Definitions catalog (Require Vitals + Enforce Vitals Hold Rule)
+  const [mvitalDefinitions, setVitalDefinitions] = useState<VitalDefinitionRead[]>([]);
+  const [mcustomVitalsOpen, setCustomVitalsOpen] = useState<boolean>(false);
+  // Require Vitals
+  const [mrequireVitalsEnabled, setRequireVitalsEnabled] = useState<boolean>(false);
+  const [mrequireVitalIds, setRequireVitalIds] = useState<string[]>([]);
+  // Enforce Vitals Hold Rule
+  const [mvitalsHoldRuleEnabled, setVitalsHoldRuleEnabled] = useState<boolean>(false);
+  const [mvitalsHoldMatch, setVitalsHoldMatch] = useState<'any' | 'all'>('any');
+  const [mvitalsHoldRules, setVitalsHoldRules] = useState<VitalsHoldRule['rules']>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchVitalDefinitions(getApiClientContext())
+      .then((res) => { if (!cancelled) setVitalDefinitions(res.data ?? []); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [getApiClientContext]);
 
   const [orderType, setOrderType] = useState<EmarOrderType>('scheduled');
   const [rxNumber, setRxNumber] = useState<string>('');
@@ -1608,10 +4108,28 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
     }),
   ]);
 
-  const [enableHoldRule, setEnableHoldRule] = useState<boolean>(false);
-  const [holdMetric, setHoldMetric] = useState<'sbp' | 'dbp' | 'hr' | 'bg'>('sbp');
-  const [holdOperator, setHoldOperator] = useState<'<' | '>' | '<=' | '>='>('<');
-  const [holdThreshold, setHoldThreshold] = useState<string>('100');
+  // Parsed hold rules (array) + multi-medication flag surfaced by Lyric parsing.
+  const [parsedVitalsHoldRules, setParsedVitalsHoldRules] = useState<
+    VitalsHoldRule['rules'] | null
+  >(null);
+  const [parsedHoldMatch, setParsedHoldMatch] = useState<'any' | 'all'>('any');
+  const [isMultiMedication, setIsMultiMedication] = useState<boolean>(false);
+  // Related Medications — link this order to another of the resident's orders
+  // (Companion / Co-therapy / Combined Dose). Soft-unlink on uncheck.
+  const [relatedMedicationOpen, setRelatedMedicationOpen] = useState<boolean>(false);
+  const [selectedRelatedOrderId, setSelectedRelatedOrderId] = useState<string | null>(null);
+  const [mRelationshipLabel, setMRelationshipLabel] = useState<RelationshipLabel>('Companion');
+  const [mRelationshipNote, setMRelationshipNote] = useState<string>('');
+  const [mRelatedLinkId, setMRelatedLinkId] = useState<string | null>(null);
+  // Parsed PRN vitals suggestions (Require Vitals) — distinct from hold thresholds.
+  const [parsedRequireVitals, setParsedRequireVitals] = useState<
+    Array<{metric: string; indication: string}> | null
+  >(null);
+  // Lyric review attestation: user must verify before submitting a Lyric-drafted order.
+  const [lyricReviewed, setLyricReviewed] = useState<boolean>(false);
+  const [lyricAssisted, setLyricAssisted] = useState<boolean>(false);
+  // Whether the parsed order requires clinician signoff (highlighted in attestation).
+  const [requiresClinicianSignoff, setRequiresClinicianSignoff] = useState<boolean>(false);
 
   const [isControlled, setIsControlled] = useState<boolean>(false);
   const [deaSchedule, setDeaSchedule] = useState<string>('C-II');
@@ -1627,11 +4145,32 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (manualResidentComboboxOpen) {
+          setManualResidentComboboxOpen(false);
+          return;
+        }
+        onClose();
+      }
     };
+    const onClickOutside = (e: MouseEvent) => {
+      if (
+        manualResidentComboboxOpen &&
+        manualResidentComboRef.current &&
+        !manualResidentComboRef.current.contains(e.target as Node)
+      ) {
+        setManualResidentComboboxOpen(false);
+      }
+    };
+    if (manualComboCloseTimer.current) window.clearTimeout(manualComboCloseTimer.current);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    document.addEventListener('mousedown', onClickOutside);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onClickOutside);
+      if (manualComboCloseTimer.current) window.clearTimeout(manualComboCloseTimer.current);
+    };
+  }, [onClose, manualResidentComboboxOpen]);
 
   const handlePopulateWithLyric = async () => {
     const raw = lyricSigInput.trim() || instructions.trim();
@@ -1639,83 +4178,201 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
       setErrorMsg(eh.lyricPromptEmptyError);
       return;
     }
+    // Reset parsed-derived state so values from a previous order never leak
+    // onto the next order.
+    setParsedVitalsHoldRules(null);
+    setParsedHoldMatch('any');
+    setIsMultiMedication(false);
+    setParsedRequireVitals(null);
+    setLyricReviewed(false);
+    setLyricAssisted(false);
+    setRequiresClinicianSignoff(false);
+    setVitalsHoldRuleEnabled(false);
+    setVitalsHoldRules([]);
     setParsingLyric(true);
     setErrorMsg(null);
+    setLyricAvatarState('thinking');
     try {
-      const res = await sendLyricChat(
-        {
-          messages: [{ role: 'user', content: `Parse this sig into a structured order: ${raw}` }],
-          facility_id: facilityId,
-          intent: 'fast-extract',
-        },
-        getApiClientContext(),
-        { clinicalEnabled: true, facilityName: 'Clinical Campus' }
+      // Build live screen context for LLM-aware parsing
+      const screenContext = JSON.stringify({
+        view: 'ManualOrderDrawer',
+        module: 'emar',
+        facility_id: facilityId,
+        resident_id: residentId,
+        open_modal: 'New Manual Medication Order',
+      });
+
+      const res = await parseOrder(
+        { instruction: raw, use_llm: true, screen_context: screenContext },
+        getApiClientContext()
       );
-      const parsed = res.data.parsed_order;
-      if (parsed) {
-        if (parsed.medication) setMedicationName(parsed.medication);
-        if (parsed.strength) setStrength(parsed.strength);
-        if (parsed.dosage) setDosage(parsed.dosage);
-        if (parsed.route) setRoute(parsed.route);
-        if (parsed.frequency) setFrequency(parsed.frequency);
+      const parsed = res.data;
 
-        if (parsed.parts && parsed.parts.length > 0) {
-          const mappedParts = mapLyricPartsToDrafts(parsed.parts, parsed.dosage ?? dosage);
-          setOrderParts(mappedParts);
-          const firstType = mappedParts[0].part_type;
-          if (firstType === 'prn') setOrderType('prn');
-          else if (firstType === 'sliding_scale') setOrderType('sliding_scale');
-          else setOrderType('scheduled');
-        } else {
-          if (parsed.sliding_scale && parsed.sliding_scale.length > 0) {
-            setOrderType('sliding_scale');
-            setSlidingTiers(parsed.sliding_scale);
-          } else if (raw.toLowerCase().includes('prn') || raw.toLowerCase().includes('as needed')) {
-            setOrderType('prn');
-          }
-          setOrderParts([
-            createEmptyPartDraft(0, {
-              part_label:
-                parsed.sliding_scale?.length
-                  ? 'Schedule 1 · Sliding Scale'
-                  : raw.toLowerCase().includes('prn')
-                    ? 'Schedule 1 · PRN'
-                    : 'Schedule 1 · Routine',
-              part_type: parsed.sliding_scale?.length
-                ? 'sliding_scale'
-                : raw.toLowerCase().includes('prn')
-                  ? 'prn'
-                  : 'scheduled',
-              dose: parsed.dosage ?? dosage,
-              frequency: parsed.frequency ?? frequency,
-              scheduled_times_text: (parsed.schedules ?? []).join(', '),
-              part_instructions: raw,
-              start_date: todayIsoDate(),
-            }),
-          ]);
-        }
+      // Determine if any real medication/part fields were actually populated.
+      const hasRealFields = Boolean(
+        parsed.medication ||
+          parsed.strength ||
+          parsed.dosage ||
+          parsed.route ||
+          parsed.frequency ||
+          (parsed.parts && parsed.parts.length > 0)
+      );
 
-        if (!instructions.trim()) setInstructions(raw);
-        pushToast({
-          title: eh.lyricPopulatedToast,
-          detail:
-            parsed.parts && parsed.parts.length > 1
-              ? eh.lyricPartsPopulatedDetail.replace('{n}', String(parsed.parts.length))
-              : eh.lyricPopulatedDetail,
-          tone: 'indigo',
+      if (!hasRealFields) {
+        // No medication/part fields were populated — surface an error, not a success toast.
+        setLyricAvatarState('alert');
+        setErrorMsg(
+          parsed.fallback_reason ||
+            'Lyric could not parse a medication from that instruction. Please enter the details manually.'
+        );
+        setParsingLyric(false);
+        setLyricAvatarState('calm');
+        return;
+      }
+
+      pushToast({
+        title: `Lyric · ${parsed.provider_used}`,
+        detail: parsed.fallback_reason ?? 'LLM parsed successfully',
+        tone: parsed.provider_used === 'local' ? 'amber' : 'indigo',
+      });
+
+      const isSlidingScale = parsed.sliding_scale_ranges && parsed.sliding_scale_ranges.length > 0;
+      const isBelowThreshold = parsed.hitl_confidence_threshold != null && parsed.hitl_confidence_threshold < 0.85;
+      const finalState = (parsed.provider_used === 'local' || isBelowThreshold) ? 'alert' : 'calm';
+
+      const applyField = (fn: () => void) => {
+        setLyricAvatarState('working');
+        fn();
+        return new Promise(resolve => setTimeout(resolve, 90));
+      };
+
+      if (parsed.medication) {
+        await applyField(() => setMedicationName(parsed.medication!));
+      }
+      if (parsed.strength) {
+        await applyField(() => setStrength(formatStrength(parsed.strength!)));
+      }
+      if (parsed.route) {
+        await applyField(() => setRoute(parsed.route!));
+      }
+      if (!isSlidingScale && parsed.dosage) {
+        await applyField(() => setDosage(parsed.dosage!));
+      }
+      if (parsed.frequency) {
+        await applyField(() => setFrequency(parsed.frequency!));
+      }
+      if (parsed.instructions) {
+        await applyField(() => setInstructions(stripLyricPromptWrapper(parsed.instructions)));
+      }
+
+      if (isSlidingScale && parsed.sliding_scale_ranges) {
+        const ranges = parsed.sliding_scale_ranges;
+        await applyField(() => {
+          setSlidingTiers(
+            ranges.map((r) => ({
+              bg_low: r.min_bg ?? 0,
+              bg_high: r.max_bg ?? 0,
+              dose_units: r.dose_units ?? 0,
+            }))
+          );
+          setOrderType('sliding_scale');
         });
-      } else {
-        if (!instructions.trim()) setInstructions(raw);
+      }
+
+      if (parsed.parts && parsed.parts.length > 0) {
+        const mappedParts = mapLyricPartsToDrafts(parsed.parts, parsed.dosage ?? dosage);
+        setOrderParts(mappedParts);
+        // Surface multi-medication detection (e.g. Methotrexate + Folic acid)
+        // so the companion can be split into its own order in Pass 2.
+        if (parsed.multi_medication) {
+          setIsMultiMedication(true);
+          pushToast({
+            title: 'Lyric · multiple medications detected',
+            detail: 'Each drug was mapped as its own part — split into a companion order before submitting.',
+            tone: 'amber',
+          });
+        }
+        // Pre-check Enforce Vitals Hold Rule from parsed hold-rule array
+        // (e.g. Lisinopril: SBP < 100 OR HR < 60).
+        const rules = parsed.vitals_hold_rules;
+        if (rules && rules.length > 0) {
+          setParsedVitalsHoldRules(rules);
+          setParsedHoldMatch((parsed.hold_match === 'all' ? 'all' : 'any') as 'any' | 'all');
+          const first = rules[0];
+          if (first.metric) {
+            setVitalsHoldRules(rules);
+            setVitalsHoldMatch((parsed.hold_match === 'all' ? 'all' : 'any') as 'any' | 'all');
+            setVitalsHoldRuleEnabled(true);
+          }
+        }
+        // Pre-check Require Vitals from parsed PRN vitals suggestions
+        // (e.g. Acetaminophen: fever > 100.4°F -> Temp, mild pain -> Pain).
+        const requireVitals = parsed.require_vitals;
+        if (requireVitals && requireVitals.length > 0) {
+          setParsedRequireVitals(requireVitals);
+          const preset = requireVitals
+            .map((rv) =>
+              mvitalDefinitions.find(
+                (d) => d.code.toLowerCase() === rv.metric.toLowerCase() || d.name.toLowerCase() === rv.metric.toLowerCase()
+              )?.id
+            )
+            .filter((id): id is string => Boolean(id));
+          if (preset.length > 0) {
+            setRequireVitalsEnabled(true);
+            setRequireVitalIds(preset);
+          }
+        }
+        // Flag the order as Lyric-assisted so the attestation checkbox is required.
+        // Set for any Lyric parse (including local/fallback) — fallback needs
+        // clinician verification too.
+        if (parsed.provider_used !== undefined && parsed.provider_used !== null) {
+          setLyricAssisted(true);
+        }
+        if (parsed.requires_clinician_signoff) {
+          setRequiresClinicianSignoff(true);
+        }
+        const firstType = mappedParts[0].part_type;
+        if (firstType === 'prn') setOrderType('prn');
+        else if (firstType === 'sliding_scale') setOrderType('sliding_scale');
+        else setOrderType('scheduled');
+      } else if (parsed.sliding_scale && parsed.sliding_scale.length > 0) {
+        setOrderType('sliding_scale');
+        setSlidingTiers(parsed.sliding_scale);
+      } else if (raw.toLowerCase().includes('prn') || raw.toLowerCase().includes('as needed')) {
+        setOrderType('prn');
+      }
+
+      if (!instructions.trim() && parsed.instructions) {
+        setInstructions(stripLyricPromptWrapper(parsed.instructions));
+      } else if (!instructions.trim()) {
+        setInstructions(raw);
+      }
+
+      setLyricAvatarState(finalState);
+
+      pushToast({
+        title: eh.lyricPopulatedToast,
+        detail:
+          parsed.parts && parsed.parts.length > 1
+            ? eh.lyricPartsPopulatedDetail.replace('{n}', String(parsed.parts.length))
+            : eh.lyricPopulatedDetail,
+        tone: 'indigo',
+      });
+      if (parsed.fallback_reason) {
         pushToast({
-          title: eh.lyricPopulatedToast,
-          detail: res.data.reply.slice(0, 120),
-          tone: 'indigo',
+          title: eh.lyricFallbackToast ?? 'Lyric used regex fallback',
+          detail: parsed.fallback_reason,
+          tone: 'amber',
         });
       }
     } catch (err) {
+      setLyricAvatarState('alert');
       setErrorMsg(formatFriendlyApiError(err));
     } finally {
       setParsingLyric(false);
+      if (lyricAvatarState !== 'alert') {
+        setLyricAvatarState('calm');
+      }
     }
   };
 
@@ -1730,16 +4387,29 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
       return;
     }
 
+    // Split into Companion Order: when Lyric detects multiple drugs, require
+    // an explicit companion staging before submitting instead of a hard block.
+    if (isMultiMedication && !companionConfirm) {
+      setErrorMsg(
+        'Multiple medications detected — stage the companion drug in the Split into Companion Order panel below, then confirm before creating both orders.'
+      );
+      return;
+    }
+
+    // Lyric review attestation: require explicit verification before submitting
+    // a Lyric-drafted order.
+    if (lyricAssisted && !lyricReviewed) {
+      setErrorMsg(
+        'Please verify the order against the source Rx by checking the attestation box above before creating the active order.'
+      );
+      return;
+    }
+
     let vitalsHoldRule: VitalsHoldRule | null = null;
-    if (enableHoldRule) {
-      const thresholdVal = Number(holdThreshold);
-      if (Number.isFinite(thresholdVal)) {
-        vitalsHoldRule = {
-          metric: holdMetric,
-          operator: holdOperator,
-          threshold: thresholdVal,
-        };
-      }
+    if (mvitalsHoldRuleEnabled && mvitalsHoldRules.length > 0) {
+      vitalsHoldRule = { match: mvitalsHoldMatch, rules: mvitalsHoldRules };
+    } else if (parsedVitalsHoldRules && parsedVitalsHoldRules.length > 0) {
+      vitalsHoldRule = { match: parsedHoldMatch, rules: parsedVitalsHoldRules };
     }
 
     const apiParts = draftsToApiParts(orderParts, firstPartDose, instructions.trim());
@@ -1752,6 +4422,18 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
       endDates.length > 0 && endDates.length === apiParts.length
         ? [...endDates].sort()[endDates.length - 1]
         : null;
+
+    // Validate finite tapers have end dates so they cannot run indefinitely.
+    const missingEnd = orderParts.some(
+      (p) => p.part_type === 'titration' && (!p.end_date || p.end_date.trim() === '')
+    );
+    if (missingEnd) {
+      setErrorMsg(
+        'Finite taper is missing an end date — each step must end before the next begins.'
+      );
+      setSubmitting(false);
+      return;
+    }
 
     setSubmitting(true);
     setErrorMsg(null);
@@ -1782,10 +4464,80 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
           start_date: earliestStart,
           end_date: latestEnd,
           parts: apiParts,
+          lyric_assisted: lyricAssisted,
+          required_vital_ids: mrequireVitalsEnabled ? mrequireVitalIds : [],
         },
         getApiClientContext()
       );
       onCreated(res.data);
+      // Split into Companion Order: create the companion Rx, then auto-link.
+      if (companionStaged && companionConfirm) {
+        try {
+          const compRes = await createEmarOrder(
+            {
+              resident_id: residentId,
+              order_source: 'manual_entry',
+              medication_name: companionStaged.medicationName.trim(),
+              strength: companionStaged.strength.trim(),
+              dosage: companionStaged.dosage.trim(),
+              route: companionStaged.route.trim() || 'PO',
+              frequency: companionStaged.frequency.trim() || 'daily',
+              order_type: 'scheduled',
+              schedules: [],
+              parts: [
+                {
+                  part_number: 1,
+                  tq1_sequence: 1,
+                  part_label: 'Schedule 1 · Routine',
+                  part_type: 'scheduled',
+                  dose: companionStaged.dosage.trim(),
+                  frequency: companionStaged.frequency.trim() || 'daily',
+                  scheduled_times: ['08:00'],
+                  part_instructions: 'Companion order — see related medication note.',
+                  start_date: todayIsoDate(),
+                  end_date: null,
+                  status: 'active',
+                },
+              ],
+              lyric_assisted: lyricAssisted,
+            },
+            getApiClientContext()
+          );
+          if (compRes.data) {
+            const linkRes = await createRelatedMedication(
+              {
+                resident_id: residentId,
+                primary_order_id: res.data.id,
+                related_order_id: compRes.data.id,
+                relationship_label: mRelationshipLabel,
+                relationship_note: mRelationshipNote.trim() || null,
+              },
+              getApiClientContext()
+            );
+            setMRelatedLinkId(linkRes.data?.id ?? null);
+            pushToast({
+              title: 'Companion order created',
+              detail: `${companionStaged.medicationName} linked as ${mRelationshipLabel}`,
+              tone: 'indigo',
+            });
+          }
+        } catch (err) {
+          setErrorMsg(formatFriendlyApiError(err));
+        }
+      } else if (selectedRelatedOrderId) {
+        createRelatedMedication(
+          {
+            resident_id: residentId,
+            primary_order_id: res.data.id,
+            related_order_id: selectedRelatedOrderId,
+            relationship_label: mRelationshipLabel,
+            relationship_note: mRelationshipNote.trim() || null,
+          },
+          getApiClientContext()
+        )
+          .then((linkRes) => setMRelatedLinkId(linkRes.data?.id ?? null))
+          .catch(() => {});
+      }
     } catch (err) {
       setErrorMsg(formatFriendlyApiError(err));
     } finally {
@@ -1796,6 +4548,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
   if (typeof document === 'undefined') return null;
 
   return createPortal(
+    <>
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
       <div
@@ -1855,36 +4608,79 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
           />
         </div>
 
+        {/* Require Vitals + Enforce Vitals Hold Rule — driven by the vital-definitions catalog */}
+        <VitalRequirementsEditor
+          vitalDefinitions={mvitalDefinitions}
+          onManageCustomVitals={() => setCustomVitalsOpen(true)}
+          requireVitalsEnabled={mrequireVitalsEnabled}
+          setRequireVitalsEnabled={setRequireVitalsEnabled}
+          requireVitalIds={mrequireVitalIds}
+          setRequireVitalIds={setRequireVitalIds}
+          parsedRequireVitals={parsedRequireVitals}
+          enableHoldRule={mvitalsHoldRuleEnabled}
+          setEnableHoldRule={setVitalsHoldRuleEnabled}
+          holdMatch={mvitalsHoldMatch}
+          setHoldMatch={setVitalsHoldMatch}
+          holdRules={mvitalsHoldRules}
+          setHoldRules={setVitalsHoldRules}
+        />
+
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                {eh.selectResidentLabel}
-              </label>
-              <select
+            {/* Searchable Resident Combobox */}
+            <div className="relative w-full" ref={manualResidentComboRef}>
+              <input
                 required
-                value={residentId}
-                onChange={(e) => setResidentId(e.target.value)}
+                value={modalResidentSearch}
+                onChange={(e) => {
+                  setModalResidentSearch(e.target.value);
+                  setManualResidentComboboxOpen(true);
+                }}
+                onFocus={() => setManualResidentComboboxOpen(true)}
+                onClick={() => setManualResidentComboboxOpen(true)}
+                onBlur={() => {
+                  manualComboCloseTimer.current = window.setTimeout(() => {
+                    setManualResidentComboboxOpen(false);
+                  }, 120);
+                }}
+                placeholder={eh.chooseResidentOption}
                 className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
-              >
-                <option value="">{eh.chooseResidentOption}</option>
-                {residents.map((r) => {
-                  const preferred =
-                    r.preferred_name &&
-                    r.preferred_name.trim() &&
-                    r.preferred_name.trim().toLowerCase() !== r.first_name.trim().toLowerCase()
-                      ? `"${r.preferred_name.trim()}" `
-                      : '';
-                  const room = residentRoomLookup.get(r.id);
-                  return (
-                    <option key={r.id} value={r.id}>
-                      {preferred}
-                      {r.first_name} {r.last_name} · {r.mrn}
-                      {room ? ` · ${room}` : ''}
-                    </option>
-                  );
-                })}
-              </select>
+              />
+              {manualResidentComboboxOpen && (
+                <div className="absolute z-10 w-full mt-1 rounded-xl border border-white/20 bg-[#121826] shadow-xl max-h-48 overflow-y-auto">
+                  {filteredResidentsManual().map((r) => {
+                    const label =
+                      r.preferred_name &&
+                      r.preferred_name.trim() &&
+                      r.preferred_name.trim().toLowerCase() !== r.first_name.trim().toLowerCase()
+                        ? `"${r.preferred_name.trim()}" ${r.first_name} ${r.last_name} · ${r.mrn}${residentRoomLookup.get(r.id) ? ` · ${residentRoomLookup.get(r.id)}` : ''}`
+                        : `${r.first_name} ${r.last_name} · ${r.mrn}${residentRoomLookup.get(r.id) ? ` · ${residentRoomLookup.get(r.id)}` : ''}`;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (manualComboCloseTimer.current) window.clearTimeout(manualComboCloseTimer.current);
+                          setResidentId(r.id);
+                          setModalResidentSearch(label);
+                          setManualResidentComboboxOpen(false);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full text-left px-3 py-2 text-xs text-white hover:bg-white/[0.05] border-b border-white/5 last:border-b-0"
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                  {filteredResidentsManual().length === 0 && (
+                    <div className="px-3 py-2 text-xs text-[var(--text-muted)]">
+                      No matching residents
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div>
@@ -2071,52 +4867,158 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
             </div>
           )}
 
+          {/* Split into Companion Order — multiple medications detected by Lyric */}
+          {isMultiMedication && (
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+              <div className="flex items-start gap-2">
+                <div className="text-[10px]">
+                  <div className="font-semibold text-amber-200 mb-0.5">
+                    Split into Companion Order
+                  </div>
+                  <div className="text-amber-100/90 leading-snug text-[10px]">
+                    Lyric detected multiple medications. Primary:
+                    <span className="font-semibold">{medicationName} {strength}</span>. Stage the companion drug below; both orders are created together and automatically linked as Related.
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                <div className="col-span-2">
+                  <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">
+                    Companion medication name
+                  </label>
+                  <input
+                    type="text"
+                    value={companionStaged?.medicationName ?? ''}
+                    onChange={(e) =>
+                      setCompanionStaged({
+                        ...(companionStaged ?? emptyCompanionDraft()),
+                        medicationName: e.target.value,
+                      })
+                    }
+                    placeholder="e.g. Oxycodone IR"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">
+                    Strength
+                  </label>
+                  <input
+                    type="text"
+                    value={companionStaged?.strength ?? ''}
+                    onChange={(e) =>
+                      setCompanionStaged({
+                        ...(companionStaged ?? emptyCompanionDraft()),
+                        strength: e.target.value,
+                      })
+                    }
+                    placeholder="e.g. 5 mg"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">
+                    Dosage
+                  </label>
+                  <input
+                    type="text"
+                    value={companionStaged?.dosage ?? ''}
+                    onChange={(e) =>
+                      setCompanionStaged({
+                        ...(companionStaged ?? emptyCompanionDraft()),
+                        dosage: e.target.value,
+                      })
+                    }
+                    placeholder="e.g. 1 tablet"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">
+                    Route
+                  </label>
+                  <input
+                    type="text"
+                    value={companionStaged?.route ?? 'PO'}
+                    onChange={(e) =>
+                      setCompanionStaged({
+                        ...(companionStaged ?? emptyCompanionDraft()),
+                        route: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">
+                  Frequency
+                </label>
+                <input
+                  type="text"
+                  value={companionStaged?.frequency ?? 'daily'}
+                  onChange={(e) =>
+                    setCompanionStaged({
+                      ...(companionStaged ?? emptyCompanionDraft()),
+                      frequency: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs font-medium text-white cursor-pointer mt-1">
+                <input
+                  type="checkbox"
+                  checked={companionConfirm}
+                  onChange={(e) => {
+                    setCompanionConfirm(e.target.checked);
+                    if (e.target.checked) {
+                      setCompanionStaged(companionStaged ?? emptyCompanionDraft());
+                    } else {
+                      setCompanionStaged(null);
+                    }
+                  }}
+                  className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+                />
+                Create companion order and link as <span className="font-semibold">{mRelationshipLabel}</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">
+                    Relationship
+                  </label>
+                  <select
+                    value={mRelationshipLabel}
+                    onChange={(e) => setMRelationshipLabel(e.target.value as RelationshipLabel)}
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer"
+                  >
+                    {RELATIONSHIP_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">
+                    Note
+                  </label>
+                  <input
+                    type="text"
+                    value={mRelationshipNote}
+                    onChange={(e) => setMRelationshipNote(e.target.value)}
+                    placeholder="e.g. = 5 mg total"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Vitals Hold Guardrail & Controlled Substance Toggles */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-2.5">
-              <label className="flex items-center gap-2 text-xs font-medium text-white cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={enableHoldRule}
-                  onChange={(e) => setEnableHoldRule(e.target.checked)}
-                  className="rounded border-white/20 bg-[#0B0F17]"
-                />
-                {eh.enableVitalsHoldToggle}
-              </label>
-              {enableHoldRule && (
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    value={holdMetric}
-                    onChange={(e) =>
-                      setHoldMetric(e.target.value as 'sbp' | 'dbp' | 'hr' | 'bg')
-                    }
-                    className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1.5 text-xs text-white"
-                  >
-                    <option value="sbp">SBP</option>
-                    <option value="dbp">DBP</option>
-                    <option value="hr">HR</option>
-                    <option value="bg">BG</option>
-                  </select>
-                  <select
-                    value={holdOperator}
-                    onChange={(e) =>
-                      setHoldOperator(e.target.value as '<' | '>' | '<=' | '>=')
-                    }
-                    className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1.5 font-mono text-xs text-white"
-                  >
-                    <option value="<">&lt;</option>
-                    <option value="<=">&lt;=</option>
-                    <option value=">">&gt;</option>
-                    <option value=">=">&gt;=</option>
-                  </select>
-                  <input
-                    type="number"
-                    value={holdThreshold}
-                    onChange={(e) => setHoldThreshold(e.target.value)}
-                    className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1.5 text-xs tabular-nums text-white"
-                  />
-                </div>
-              )}
+              <p className="text-[10px] text-[var(--text-muted)]">
+                Enforce Vitals Hold Rule is configured in the Require Vitals section above (multi-rule OR/AND over the vital-definitions catalog).
+              </p>
             </div>
 
             <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-2.5">
@@ -2157,6 +5059,51 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
             />
           </div>
 
+          {/* Lyric review attestation — inline banner + required checkbox when
+              the order was drafted by Lyric. Reset on re-parse. */}
+          {lyricAssisted && (
+            <div className="rounded-lg border border-indigo-400/35 bg-indigo-500/[0.08] p-3 space-y-2">
+              <div className="flex items-start gap-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-indigo-400 mt-0.5" />
+                <div className="text-[10px]">
+                  <div className="font-semibold text-indigo-200 mb-0.5">
+                    Drafted by Lyric — verify against source Rx
+                  </div>
+                  <div className="text-indigo-100/90 leading-snug">
+                    Confirm the medication, dose, schedule, hold parameters, and
+                    instructions match the source prescription before creating the
+                    active order.
+                    {requiresClinicianSignoff && (
+                      <>
+                        <br />
+                        <span className="text-[9px] text-rose-400 font-medium mt-0.5 block">
+                          Clinician signoff required for this order.
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <label className="flex items-start gap-2 cursor-pointer text-[10px] text-[var(--text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={lyricReviewed}
+                  onChange={(e) => setLyricReviewed(e.target.checked)}
+                  className="rounded border-white/20 bg-[#0B0F17] mt-0.5"
+                />
+                <span>
+                  I have verified the medication, dose, schedule, hold parameters,
+                  and instructions against the source Rx.
+                </span>
+              </label>
+              {!lyricReviewed && (
+                <div className="text-[9px] text-rose-400 mt-1">
+                  Verification required before submitting a Lyric-drafted order.
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-2.5 border-t border-white/10 pt-4">
             <button
               type="button"
@@ -2165,6 +5112,42 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
             >
               {eh.cancelBtn}
             </button>
+            {/* Related Medications — link this order to another of the resident's Rx orders */}
+            <div className="flex items-center gap-2 px-3 py-2">
+              <input
+                type="checkbox"
+                checked={relatedMedicationOpen}
+                onChange={(e) => {
+                  setRelatedMedicationOpen(e.target.checked);
+                  if (!e.target.checked && mRelatedLinkId) {
+                    softUnlinkRelatedMedication(mRelatedLinkId, getApiClientContext())
+                      .then(() => setMRelatedLinkId(null))
+                      .catch(() => {});
+                  }
+                }}
+                className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+              />
+              <label className="text-[11px] font-semibold text-white cursor-pointer select-none">
+                Link related medication
+              </label>
+              <span className="text-[9px] text-[var(--text-muted)]">
+                Companion / co-therapy / combined dose
+              </span>
+            </div>
+            {relatedMedicationOpen && residentId && (
+              <RelatedMedicationPicker
+                residentId={residentId}
+                facilityId={facilityId}
+                excludeOrderId={null}
+                selectedOrderId={selectedRelatedOrderId}
+                relationshipLabel={mRelationshipLabel}
+                relationshipNote={mRelationshipNote}
+                onSelect={setSelectedRelatedOrderId}
+                onLabelChange={setMRelationshipLabel}
+                onNoteChange={setMRelationshipNote}
+              />
+            )}
+
             <button
               type="submit"
               disabled={submitting}
@@ -2177,7 +5160,16 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
           </div>
         </form>
       </div>
-    </div>,
+      {mcustomVitalsOpen && (
+        <CustomVitalsModal
+          open={mcustomVitalsOpen}
+          onClose={() => setCustomVitalsOpen(false)}
+          definitions={mvitalDefinitions}
+          onChange={setVitalDefinitions}
+        />
+      )}
+    </div>
+    </>,
     document.body
   );
 };

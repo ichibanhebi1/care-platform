@@ -35,6 +35,9 @@ from backend.app.models.emar import (
     EmarMedicationOrder,
     MedAdministration,
     MedicationOrderPart,
+    RelatedMedication,
+    VitalDefinition,
+    VitalReading,
 )
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.emar import (
@@ -61,6 +64,16 @@ from backend.app.schemas.emar import (
     MedicationOrderPartRead,
     # Step 10E-A schemas
     RejectInboundOrder,
+    # Related Medications schemas
+    RelatedMedicationCreate,
+    RelatedMedicationRead,
+    RelatedMedicationUpdate,
+    # Vital Definitions schemas
+    VitalDefinitionCreate,
+    VitalDefinitionRead,
+    VitalDefinitionUpdate,
+    VitalReadingCreate,
+    VitalReadingRead,
 )
 from backend.app.schemas.regulatory import ControlledOverrideCreate, ControlledOverrideRead
 
@@ -850,6 +863,7 @@ async def emar_board(
                         scheduled_times=p.scheduled_times or [],
                         part_instructions=p.part_instructions,
                         prn_indication=p.prn_indication,
+                        hold_rules=p.hold_rules,
                         start_date=p.start_date,
                         end_date=p.end_date,
                         status=p.status,
@@ -1255,6 +1269,7 @@ async def link_and_accept_order(
             sliding_scale=link_data.sliding_scale if link_data.sliding_scale is not None else inbound.sliding_scale,
             vitals_hold_rule=link_data.vitals_hold_rule,
             is_controlled=inbound.is_controlled,
+            is_stat=link_data.is_stat,
             dea_schedule=inbound.dea_schedule,
             instructions=link_data.instructions,
             prescriber_name=link_data.prescriber_name,
@@ -1263,6 +1278,11 @@ async def link_and_accept_order(
             rx_number=link_data.rx_number or inbound.rx_number,
             signed_off_by=None,
             signed_off_at=None,
+            lyric_assisted=bool(link_data.lyric_assisted),
+            # reviewed_by/reviewed_at set server-side when Lyric-assisted.
+            reviewed_by=link_data.linked_by if link_data.lyric_assisted else None,
+            reviewed_at=datetime.now(timezone.utc) if link_data.lyric_assisted else None,
+            required_vital_ids=list(link_data.required_vital_ids or []),
             created_by=link_data.linked_by,
         )
         db.add(promoted_order)
@@ -1285,6 +1305,9 @@ async def link_and_accept_order(
                     scheduled_times=part_data.scheduled_times or [],
                     part_instructions=part_data.part_instructions,
                     prn_indication=part_data.prn_indication,
+                    hold_rules=part_data.hold_rules,
+                    max_24h_dose_amount=part_data.max_24h_dose_amount,
+                    max_24h_dose_unit=part_data.max_24h_dose_unit,
                     start_date=part_data.start_date or start_date,
                     end_date=part_data.end_date,
                     status=part_data.status,
@@ -1393,6 +1416,9 @@ async def link_and_accept_order(
                     scheduled_times=p.scheduled_times or [],
                     part_instructions=p.part_instructions,
                     prn_indication=p.prn_indication,
+                    hold_rules=p.hold_rules,
+                    max_24h_dose_amount=p.max_24h_dose_amount,
+                    max_24h_dose_unit=p.max_24h_dose_unit,
                     start_date=p.start_date,
                     end_date=p.end_date,
                     status=p.status,
@@ -1403,6 +1429,10 @@ async def link_and_accept_order(
             ],
             signed_off_by=promoted_order.signed_off_by,
             signed_off_at=promoted_order.signed_off_at,
+            lyric_assisted=promoted_order.lyric_assisted,
+            reviewed_by=promoted_order.reviewed_by,
+            reviewed_at=promoted_order.reviewed_at,
+            required_vital_ids=list(promoted_order.required_vital_ids or []),
             created_by=promoted_order.created_by,
             created_at=promoted_order.created_at,
             updated_at=promoted_order.updated_at,
@@ -1561,6 +1591,7 @@ async def create_medication_order(
             schedules=order_data.schedules or [],
             sliding_scale=order_data.sliding_scale,
             vitals_hold_rule=order_data.vitals_hold_rule,
+            required_vital_ids=order_data.required_vital_ids,
             is_controlled=order_data.is_controlled,
             dea_schedule=order_data.dea_schedule,
             instructions=order_data.instructions,
@@ -1571,6 +1602,11 @@ async def create_medication_order(
             rx_number=order_data.rx_number,
             signed_off_by=None,
             signed_off_at=None,
+            lyric_assisted=order_data.lyric_assisted,
+            # reviewed_by/reviewed_at are set server-side when a Lyric-assisted
+            # order is created — never trusted from the client payload.
+            reviewed_by=UUID(user_id_raw) if order_data.lyric_assisted else None,
+            reviewed_at=datetime.now(timezone.utc) if order_data.lyric_assisted else None,
             created_by=UUID(user_id_raw),
         )
         db.add(new_order)
@@ -1593,6 +1629,9 @@ async def create_medication_order(
                     scheduled_times=part_data.scheduled_times or [],
                     part_instructions=part_data.part_instructions,
                     prn_indication=part_data.prn_indication,
+                    hold_rules=part_data.hold_rules,
+                    max_24h_dose_amount=part_data.max_24h_dose_amount,
+                    max_24h_dose_unit=part_data.max_24h_dose_unit,
                     start_date=part_data.start_date or start_date,
                     end_date=part_data.end_date,
                     status=part_data.status,
@@ -1681,6 +1720,7 @@ async def create_medication_order(
             end_date=new_order.end_date,
             status=new_order.status,
             rx_number=new_order.rx_number,
+            lyric_assisted=new_order.lyric_assisted,
             parts=[
                 MedicationOrderPartRead(
                     id=p.id,
@@ -1696,6 +1736,9 @@ async def create_medication_order(
                     scheduled_times=p.scheduled_times or [],
                     part_instructions=p.part_instructions,
                     prn_indication=p.prn_indication,
+                    hold_rules=p.hold_rules,
+                    max_24h_dose_amount=p.max_24h_dose_amount,
+                    max_24h_dose_unit=p.max_24h_dose_unit,
                     start_date=p.start_date,
                     end_date=p.end_date,
                     status=p.status,
@@ -1706,10 +1749,336 @@ async def create_medication_order(
             ],
             signed_off_by=new_order.signed_off_by,
             signed_off_at=new_order.signed_off_at,
+            reviewed_by=new_order.reviewed_by,
+            reviewed_at=new_order.reviewed_at,
+            required_vital_ids=list(new_order.required_vital_ids or []),
             created_by=new_order.created_by,
             created_at=new_order.created_at,
             updated_at=new_order.updated_at,
         )
+
+
+@router.get(
+    "/related-medications",
+    response_model=list[RelatedMedicationRead],
+    status_code=status.HTTP_200_OK,
+)
+async def list_related_medications(
+    resident_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """List active related-medication links for a resident."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    result = await db.execute(
+        select(RelatedMedication).where(
+            RelatedMedication.resident_id == resident_id,
+            RelatedMedication.facility_id == facility_id,
+            RelatedMedication.is_active == True,
+        )
+    )
+    return result.scalars().all()
+
+
+@router.post(
+    "/related-medications",
+    response_model=RelatedMedicationRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_related_medication(
+    link_data: RelatedMedicationCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """Link two medication orders as related (companion, co-therapy, combined dose)."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify both orders belong to the same resident/facility
+    order_result = await db.execute(
+        select(EmarMedicationOrder).where(
+            EmarMedicationOrder.id.in_(
+                [link_data.primary_order_id, link_data.related_order_id]
+            ),
+            EmarMedicationOrder.resident_id == link_data.resident_id,
+            EmarMedicationOrder.facility_id == facility_id,
+        )
+    )
+    orders = order_result.scalars().all()
+    if len(orders) != 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Both orders must belong to the same resident and facility",
+        )
+
+    # Check for existing active link in either direction (symmetric pair).
+    existing = await db.execute(
+        select(RelatedMedication).where(
+            RelatedMedication.is_active == True,  # noqa: E712
+            or_(
+                and_(
+                    RelatedMedication.primary_order_id == link_data.primary_order_id,
+                    RelatedMedication.related_order_id == link_data.related_order_id,
+                ),
+                and_(
+                    RelatedMedication.primary_order_id == link_data.related_order_id,
+                    RelatedMedication.related_order_id == link_data.primary_order_id,
+                ),
+            ),
+        )
+    )
+    if existing.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An active link between these orders already exists",
+        )
+
+    link = RelatedMedication(
+        org_id=UUID(org_id_raw),
+        facility_id=facility_id,
+        resident_id=link_data.resident_id,
+        primary_order_id=link_data.primary_order_id,
+        related_order_id=link_data.related_order_id,
+        relationship_label=link_data.relationship_label,
+        relationship_note=link_data.relationship_note,
+        created_by=UUID(user_id_raw),
+    )
+    db.add(link)
+    await db.commit()
+    await db.refresh(link)
+    return link
+
+
+@router.patch(
+    "/related-medications/{related_id}",
+    response_model=RelatedMedicationRead,
+    status_code=status.HTTP_200_OK,
+)
+async def update_related_medication(
+    related_id: UUID,
+    update_data: RelatedMedicationUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """Update a related-medication link (soft-unlink via is_active=false)."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    result = await db.execute(
+        select(RelatedMedication).where(
+            RelatedMedication.id == related_id,
+            RelatedMedication.facility_id == facility_id,
+        )
+    )
+    link = result.scalar_one_or_none()
+    if not link:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Related medication link not found",
+        )
+
+    if update_data.is_active is False and link.is_active:
+        link.is_active = False
+        link.unlinked_at = datetime.now(timezone.utc)
+    if update_data.relationship_label is not None:
+        link.relationship_label = update_data.relationship_label
+    if update_data.relationship_note is not None:
+        link.relationship_note = update_data.relationship_note
+
+    await db.commit()
+    await db.refresh(link)
+    return link
+
+
+@router.delete(
+    "/related-medications/{related_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_related_medication(
+    related_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """Soft-unlink a related-medication link (no hard delete)."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    result = await db.execute(
+        select(RelatedMedication).where(
+            RelatedMedication.id == related_id,
+            RelatedMedication.facility_id == facility_id,
+        )
+    )
+    link = result.scalar_one_or_none()
+    if not link:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Related medication link not found",
+        )
+
+    link.is_active = False
+    link.unlinked_at = datetime.now(timezone.utc)
+    await db.commit()
+    return None
+
+
+@router.get(
+    "/vital-definitions",
+    response_model=list[VitalDefinitionRead],
+    status_code=status.HTTP_200_OK,
+)
+async def list_vital_definitions(
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """List active vital definitions (standard + custom)."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    result = await db.execute(
+        select(VitalDefinition).where(
+            VitalDefinition.is_active == True,
+            (VitalDefinition.org_id.is_(None)) | (VitalDefinition.org_id == UUID(org_id_raw)),
+        )
+    )
+    return result.scalars().all()
+
+
+@router.post(
+    "/vital-definitions",
+    response_model=VitalDefinitionRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_vital_definition(
+    vd_data: VitalDefinitionCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """Create a custom vital definition."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    vd = VitalDefinition(
+        org_id=UUID(org_id_raw) if vd_data.org_id is None else vd_data.org_id,
+        code=vd_data.code,
+        name=vd_data.name,
+        unit=vd_data.unit,
+        input_type=vd_data.input_type,
+        normal_range_low=vd_data.normal_range_low,
+        normal_range_high=vd_data.normal_range_high,
+        is_composite=vd_data.is_composite,
+        is_active=vd_data.is_active,
+        created_by=UUID(user_id_raw),
+    )
+    db.add(vd)
+    await db.commit()
+    await db.refresh(vd)
+    return vd
+
+
+@router.patch(
+    "/vital-definitions/{vd_id}",
+    response_model=VitalDefinitionRead,
+    status_code=status.HTTP_200_OK,
+)
+async def update_vital_definition(
+    vd_id: UUID,
+    update_data: VitalDefinitionUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """Update a vital definition (soft-disable via is_active=false).
+
+    Tenants cannot edit global seeded rows (org_id IS NULL) — 403.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+
+    result = await db.execute(
+        select(VitalDefinition).where(VitalDefinition.id == vd_id)
+    )
+    vd = result.scalar_one_or_none()
+    if not vd:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Vital definition not found",
+        )
+
+    # Global seeded rows (org_id IS NULL) are read-only for tenants.
+    if vd.org_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Global seeded vital definitions cannot be edited by tenants",
+        )
+    # Org-scoped rows must belong to the caller's org.
+    if vd.org_id != UUID(org_id_raw):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not scoped to edit this vital definition",
+        )
+
+    update_values = update_data.model_dump(exclude_unset=True)
+    for field, value in update_values.items():
+        setattr(vd, field, value)
+
+    await db.commit()
+    await db.refresh(vd)
+    return vd
+
+
+@router.get(
+    "/vital-readings",
+    response_model=list[VitalReadingRead],
+    status_code=status.HTTP_200_OK,
+)
+async def list_vital_readings(
+    resident_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """List vital readings for a resident."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    result = await db.execute(
+        select(VitalReading).where(
+            VitalReading.resident_id == resident_id,
+            VitalReading.facility_id == facility_id,
+        ).order_by(VitalReading.recorded_at.desc())
+    )
+    return result.scalars().all()
+
+
+@router.post(
+    "/vital-readings",
+    response_model=VitalReadingRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def record_vital_reading(
+    reading_data: VitalReadingCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """Record a vital sign reading."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    reading = VitalReading(
+        org_id=UUID(org_id_raw),
+        facility_id=facility_id,
+        resident_id=reading_data.resident_id,
+        vital_definition_id=reading_data.vital_definition_id,
+        value_numeric=reading_data.value_numeric,
+        value_text=reading_data.value_text,
+        unit=reading_data.unit,
+        recorded_by=UUID(user_id_raw),
+        order_id=reading_data.order_id,
+        order_part_id=reading_data.order_part_id,
+        notes=reading_data.notes,
+    )
+    db.add(reading)
+    await db.commit()
+    await db.refresh(reading)
+    return reading
 
 
 @router.post("/administrations", response_model=MedAdministrationRead, status_code=status.HTTP_201_CREATED)

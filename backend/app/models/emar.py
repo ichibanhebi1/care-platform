@@ -9,7 +9,7 @@ from uuid import UUID
 
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 from sqlalchemy import (
-    CheckConstraint, DateTime, ForeignKey, Index, Text, func, Boolean,
+    ARRAY, CheckConstraint, DateTime, ForeignKey, Index, Text, func, Boolean,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -109,6 +109,7 @@ class EmarMedicationOrder(Base):
     vitals_hold_rule: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     is_controlled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     dea_schedule: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_stat: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     prescriber_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     start_date: Mapped[date] = mapped_column(nullable=False, default=func.current_date())
@@ -118,6 +119,12 @@ class EmarMedicationOrder(Base):
     )  # 'active', 'held', 'discontinued', 'completed'
     signed_off_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     signed_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    required_vital_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(PG_UUID(as_uuid=True)), nullable=False, default=list
+    )
+    lyric_assisted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
@@ -190,6 +197,12 @@ class MedicationOrderPart(Base):
     scheduled_times: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
     part_instructions: Mapped[str] = mapped_column(Text, nullable=False)
     prn_indication: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prn_max_doses_per_day: Mapped[int | None] = mapped_column(nullable=True)
+    prn_min_interval_minutes: Mapped[int | None] = mapped_column(nullable=True)
+    prn_repeat_hold_rules: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default={})
+    max_24h_dose_amount: Mapped[float | None] = mapped_column(nullable=True)
+    max_24h_dose_unit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hold_rules: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     start_date: Mapped[date] = mapped_column(nullable=False, default=func.current_date())
     end_date: Mapped[date | None] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False, default='active')
@@ -202,3 +215,82 @@ class MedicationOrderPart(Base):
         overlaps="parts",
         viewonly=True,
     )
+
+
+class RelatedMedication(Base):
+    """Links related medication orders (companion drugs, co-therapy, combined dose).
+
+    Soft-unlink via is_active=False + unlinked_at. No hard DELETE.
+    """
+    __tablename__ = "related_medications"
+    __table_args__ = (
+        Index("ix_related_medications_resident", "resident_id"),
+        Index("ix_related_medications_primary_order", "primary_order_id"),
+        Index("ix_related_medications_related_order", "related_order_id"),
+        {"schema": EMAR_SCHEMA},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    org_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    facility_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    resident_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    primary_order_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    related_order_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    relationship_label: Mapped[str] = mapped_column(Text, nullable=False, default="Companion")
+    relationship_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    unlinked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
+
+
+class VitalDefinition(Base):
+    """Catalog of vital sign definitions — standard seeded vitals plus custom vitals."""
+    __tablename__ = "vital_definitions"
+    __table_args__ = (
+        Index("ix_vital_definitions_code", "code", unique=True),
+        Index("ix_vital_definitions_org", "org_id"),
+        Index("ix_vital_definitions_active", "is_active"),
+        {"schema": "core_vitals"},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    org_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    unit: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    input_type: Mapped[str] = mapped_column(Text, nullable=False, default="numeric")
+    normal_range_low: Mapped[float | None] = mapped_column(nullable=True)
+    normal_range_high: Mapped[float | None] = mapped_column(nullable=True)
+    is_composite: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
+
+
+class VitalReading(Base):
+    """Vital sign reading captured during med pass or clinical review."""
+    __tablename__ = "vital_readings"
+    __table_args__ = (
+        Index("ix_vital_readings_resident", "resident_id"),
+        Index("ix_vital_readings_definition", "vital_definition_id"),
+        Index("ix_vital_readings_order", "order_id"),
+        {"schema": EMAR_SCHEMA},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid())
+    org_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    facility_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    resident_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    vital_definition_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    value_numeric: Mapped[float | None] = mapped_column(nullable=True)
+    value_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    unit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    recorded_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    order_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    order_part_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())

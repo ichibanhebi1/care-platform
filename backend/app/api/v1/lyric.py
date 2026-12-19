@@ -5,20 +5,27 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.config import settings
+from backend.app.core.ai_crypto import (
+    decrypt_api_key,
+)
+from cryptography.fernet import InvalidToken
 from backend.app.core.rbac import get_current_context, AuthContext, require_any_role
 from backend.app.db.session import get_db, apply_audit_context
-from backend.app.models import Facility, Bed
+from backend.app.models import Facility, Bed, OrgAISettings
 from backend.app.models.census import CensusResident
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.models.core_ai import RegulatoryUpdate
@@ -66,9 +73,19 @@ class ParsedOrder(BaseModel):
     route: Optional[str] = None
     frequency: Optional[str] = None
     schedules: list[str] = []
+    weekly_weekdays: Optional[list[str]] = None
+    yearly_date: Optional[str] = None
     sliding_scale: Optional[list[dict]] = None
+    sliding_scale_ranges: Optional[list[dict]] = None
+    instructions: Optional[str] = None
     parts: Optional[list[dict]] = None
+    prn_repeat_hold_rules: Optional[str] = None
     requires_clinician_signoff: bool = False
+    provider_used: Optional[str] = None
+    fallback_reason: Optional[str] = None
+    multi_medication: bool = False
+    vitals_hold_rules: Optional[list[dict]] = None
+    hold_match: str = "any"
 
 
 class LyricChatRead(BaseModel):
@@ -92,6 +109,165 @@ _TOKEN_COUNTER: dict[str, int] = {}
 
 def _reset_token_counter() -> None:
     _TOKEN_COUNTER.clear()
+
+
+_PROMPT_WRAPPER_RE = re.compile(
+    r"^(?:parse\s+this\s+sig\s+into\s+a\s+structured\s+order\s*:\s*)",
+    re.IGNORECASE,
+)
+
+
+def _strip_prompt_wrapper(text: Optional[str]) -> str:
+    """Strip any leaked \"Parse this sig into a structured order: \" wrapper from
+    instruction/instructions text before it is saved or displayed."""
+    if not text:
+        return ""
+    return _PROMPT_WRAPPER_RE.sub("", text).strip()
+
+
+def _format_strength_num(num_val: float) -> str:
+    """Format a parsed numeric strength/dose without a trailing \".0\" for whole
+    numbers (10.0 -> \"10\", 2.5 -> \"2.5\") so output is \"10 mg\" never \"10.0 mg\"."""
+    if num_val == int(num_val):
+        return str(int(num_val))
+    return str(num_val)
+
+
+def _metric_key(text: str) -> Optional[str]:
+    """Map a vital-sign mention to a canonical metric key, or None if non-vital."""
+    t = text.lower()
+    if "sbp" in t or "systolic" in t or "blood pressure" in t or t.startswith("bp"):
+        return "sbp"
+    if "dbp" in t or "diastolic" in t:
+        return "dbp"
+    if "hr" in t or "heart rate" in t or "pulse" in t:
+        return "hr"
+    if "bg" in t or "blood glucose" in t:
+        return "bg"
+    if "temp" in t or "temperature" in t:
+        return "temp"
+    return None
+
+
+def _parse_vital_hold_rule(text: str) -> Optional[dict]:
+    """Parse a vital hold rule like 'systolic BP < 100 mmHg' into
+    {metric, operator, threshold}. Returns None for non-vital holds
+    (e.g. 'WBC < 3.5', 'active infection')."""
+    m = re.search(
+        r"\b(systolic\s+blood\s+pressure|blood\s+pressure|sbp|bp|dbp|diastolic|heart\s+rate|hr|pulse|bg|blood\s+glucose|temperature|temp)\s*(<|>|<=|>=|==)\s*(\d+(?:\.\d+)?)",
+        text,
+        re.IGNORECASE,
+    )
+    if not m:
+        return None
+    metric = _metric_key(m.group(1))
+    if not metric:
+        return None
+    return {"metric": metric, "operator": m.group(2), "threshold": float(m.group(3))}
+
+
+def _coerce_hold_rules(val: Any) -> Optional[list[dict]]:
+    """Coerce LLM hold_rules into a list of dicts.
+
+    Each dict is either a structured vital criterion
+    {metric, operator, threshold} (e.g. systolic BP < 100) or a free-text
+    clinical hold {"free_text": ...} (e.g. WBC < 3.5, active infection).
+    Vital criteria are separated out into the top-level vitals_hold_rules
+    by the response builder; non-vital holds stay here for instructions.
+    """
+    if val is None:
+        return None
+    items: list[str] = []
+    if isinstance(val, str):
+        if val.strip():
+            items = [val]
+    elif isinstance(val, list):
+        for item in val:
+            if isinstance(item, str) and item.strip():
+                items.append(item)
+            elif isinstance(item, dict):
+                # Already structured; keep as-is.
+                items.append(json.dumps(item))
+    if not items:
+        return None
+    out: list[dict] = []
+    for text in items:
+        try:
+            parsed = json.loads(text)
+        except (json.JSONDecodeError, TypeError):
+            parsed = None
+        if isinstance(parsed, dict):
+            out.append(parsed)
+            continue
+        vital = _parse_vital_hold_rule(text)
+        if vital:
+            out.append(vital)
+        else:
+            out.append({"free_text": text})
+    return out
+
+
+def _coerce_require_vitals(val: Any) -> Optional[list[dict]]:
+    """Coerce LLM require_vitals into a list of {metric, indication} dicts.
+
+    The LLM may return a free-text string, a list of strings, or already
+    structured {metric, indication} dicts. Normalizes everything into the
+    structured form so the frontend can render a Require Vitals picker.
+    """
+    if val is None:
+        return None
+    items: list[str] = []
+    if isinstance(val, str):
+        if val.strip():
+            items = [val]
+    elif isinstance(val, list):
+        for item in val:
+            if isinstance(item, str) and item.strip():
+                items.append(item)
+            elif isinstance(item, dict):
+                metric = item.get("metric") or item.get("vital") or ""
+                indication = (
+                    item.get("indication")
+                    or item.get("text")
+                    or item.get("label")
+                    or json.dumps(item)
+                )
+                if metric or indication:
+                    items.append(f"{metric}:{indication}")
+    if not items:
+        return None
+    out: list[dict] = []
+    for text in items:
+        if ":" in text:
+            metric, indication = text.split(":", 1)
+            metric = metric.strip()
+            indication = indication.strip()
+        else:
+            metric = ""
+            indication = text.strip()
+        out.append({"metric": metric, "indication": indication})
+    return out
+
+
+def _split_vital_rules(
+    hold_rules: Optional[list[dict]],
+) -> tuple[Optional[list[dict]], Optional[list[dict]]]:
+    """Split coerced hold rules into (vital criteria, free-text rules).
+
+    Vital criteria have {metric, operator, threshold}; free-text rules have
+    {"free_text": ...}. Vital criteria feed vitals_hold_rules; free-text stays
+    in part-level hold_rules / instructions.
+    """
+    vitals: list[dict] = []
+    free_text: list[dict] = []
+    for rule in (hold_rules or []):
+        if not isinstance(rule, dict):
+            continue
+        if "metric" in rule and "operator" in rule and "threshold" in rule:
+            vitals.append(rule)
+        else:
+            free_text.append(rule)
+    return (vitals or None), (free_text or None)
 
 
 def _tokenize_name(name: str) -> str:
@@ -147,8 +323,13 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
     route: Optional[str] = None
     frequency: Optional[str] = None
     schedules: list[str] = []
+    weekly_weekdays: Optional[list[str]] = None
+    yearly_date: Optional[str] = None
     sliding_scale: Optional[list[dict]] = None
+    sliding_scale_ranges: Optional[list[dict]] = None
+    instructions: Optional[str] = None
     parts: Optional[list[dict]] = None
+    prn_repeat_hold_rules: Optional[str] = None
 
     # Check for multi-part Sig (e.g., "Take 1 tab PO daily and 1 tab Q6H PRN pain")
     # Split on " and " to detect multiple parts
@@ -176,7 +357,10 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
                     "route": part_parsed.get("route"),
                     "frequency": part_parsed.get("frequency"),
                     "schedules": part_parsed.get("schedules", []),
+                    "weekly_weekdays": part_parsed.get("weekly_weekdays"),
+                    "yearly_date": part_parsed.get("yearly_date"),
                     "sliding_scale": part_parsed.get("sliding_scale"),
+                    "prn_repeat_hold_rules": part_parsed.get("prn_repeat_hold_rules"),
                     "part_instructions": part_text,
                     "start_date": None,
                     "end_date": None,
@@ -192,6 +376,8 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
             route = primary.get("route")
             frequency = primary.get("frequency")
             schedules = primary.get("schedules", [])
+            weekly_weekdays = primary.get("weekly_weekdays")
+            yearly_date = primary.get("yearly_date")
             sliding_scale = primary.get("sliding_scale")
     else:
         # Single part - parse normally
@@ -203,7 +389,14 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
             route = parsed.get("route")
             frequency = parsed.get("frequency")
             schedules = parsed.get("schedules", [])
+            weekly_weekdays = parsed.get("weekly_weekdays")
+            yearly_date = parsed.get("yearly_date")
             sliding_scale = parsed.get("sliding_scale")
+            sliding_scale_ranges = parsed.get("sliding_scale_ranges")
+            instructions = parsed.get("instructions")
+            prn_repeat_hold_rules = parsed.get("prn_repeat_hold_rules")
+        else:
+            pass
 
     requires_signoff = bool(med or strength or sliding_scale or parts)
 
@@ -214,9 +407,15 @@ def _parse_medication_sig(text: str) -> Optional[ParsedOrder]:
         route=route,
         frequency=frequency,
         schedules=schedules,
+        weekly_weekdays=weekly_weekdays,
+        yearly_date=yearly_date,
         sliding_scale=sliding_scale,
+        sliding_scale_ranges=sliding_scale_ranges,
+        instructions=_strip_prompt_wrapper(instructions) if instructions else None,
         parts=parts,
+        prn_repeat_hold_rules=prn_repeat_hold_rules,
         requires_clinician_signoff=requires_signoff,
+        provider_used="local",
     )
 
 
@@ -227,48 +426,136 @@ def _parse_single_medication_sig(text: str) -> Optional[dict]:
 
     t = text.strip()
 
-    # Try to extract medication name + strength (e.g., "Lisinopril 10mg")
-    m = re.search(r"([A-Za-z][A-Za-z0-9\-]+)\s+(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml|units?)\b", t, re.IGNORECASE)
+    # Strip any internal prompt wrapper (e.g., "Parse this sig into a structured order: ")
+    t = re.sub(r"^(?:parse\s+this\s+sig\s+into\s+a\s+structured\s+order\s*:\s*)", "", t, flags=re.IGNORECASE).strip()
+
+    med: Optional[str] = None
+    strength: Optional[str] = None
+    dosage: Optional[str] = None
+    route: Optional[str] = None
+    frequency: Optional[str] = None
+    schedules: list[str] = []
+    weekly_weekdays: Optional[list[str]] = None
+    yearly_date: Optional[str] = None
+
+    # Word fraction mapping
+    word_fraction_map = {
+        "half": 0.5,
+        "a half": 0.5,
+        "one half": 0.5,
+        "quarter": 0.25,
+        "a quarter": 0.25,
+        "one quarter": 0.25,
+        "three quarters": 0.75,
+    }
+
+    # Try to match <med> <num_or_word> <unit> (e.g., "lispro 100 units/mL", "tablet half a")
+    m = re.search(
+        r"([A-Za-z][A-Za-z0-9\-]+)\s+(\d+(?:\.\d+)?|half|a half|one half|quarter|a quarter|one quarter)\s*(?:a\s+|an\s+)?(mg|mcg|g|ml|units?|tablet|cap|capsule)\b",
+        t,
+        re.IGNORECASE,
+    )
     if m:
         med = m.group(1)
-        strength = f"{m.group(2)}{m.group(3)}"
-        dosage = strength
+        num_str = m.group(2).lower()
+        if num_str in word_fraction_map:
+            num_val = word_fraction_map[num_str]
+        else:
+            num_val = float(num_str)
+        unit = m.group(3)
+        strength = f"{_format_strength_num(num_val)} {unit}"
+        dosage = f"{_format_strength_num(num_val)} {unit}"
         remainder = t[m.end():].strip()
     else:
-        # Try dosage-first (e.g., "1 tablet PO daily")
-        m2 = re.match(r"(\d+(?:\.\d+)?\s*(?:tablet|cap|capsule|ml|mg|mcg|unit)s?)\s+(.+)", t, re.IGNORECASE)
+        # Try dosage-first (e.g., "1 tablet PO daily", "half a tablet PO daily")
+        # Use search (not match) so dose can appear anywhere in the text
+        m2 = re.search(
+            r"(\d+(?:\.\d+)?|half|a half|one half|quarter|a quarter|one quarter)\s*(?:a\s+|an\s+)?(?:tablet|cap|capsule|ml|mg|mcg|unit)s?\b",
+            t,
+            re.IGNORECASE,
+        )
         if m2:
-            dosage = m2.group(1)
-            remainder = m2.group(2).strip()
+            num_str = m2.group(1).lower()
+            if num_str in word_fraction_map:
+                num_val = word_fraction_map[num_str]
+            else:
+                num_val = float(num_str)
+            # Capture unit if present
+            unit_match = re.search(
+                r"\s*(tablet|cap|capsule|ml|mg|mcg|unit)s?\b",
+                t[m2.end():m2.end()+10],
+                re.IGNORECASE,
+            )
+            unit = unit_match.group(1) if unit_match else ""
+            dosage = f"{_format_strength_num(num_val)} {unit}".strip()
+            strength = dosage
+            # Remove the matched dose from remainder
+            remainder = t[:m2.start()] + t[m2.end():]
+            remainder = remainder.strip()
         else:
             remainder = t
 
     # Extract route (PO, IM, IV, SUBQ, SL, PR, TOP, INH)
     route = None
-    route_match = re.search(r"\b(PO|IM|IV|SUBQ|SL|PR|TOP|INH|orally|by mouth)\b", remainder, re.IGNORECASE)
+    route_match = re.search(
+        r"\b(PO|IM|IV|SUBQ|SL|PR|TOP|INH|orally|by mouth)\b", remainder, re.IGNORECASE
+    )
     if route_match:
         route = route_match.group(1).upper()
         if route == "ORALLY":
             route = "PO"
         remainder = remainder.replace(route_match.group(0), "", 1).strip()
 
-    # Extract frequency
+    # Extract frequency — PRN/as-needed takes priority over scheduled frequencies
     frequency = None
-    freq_patterns = [
-        (r"\b(daily|qd|every day)\b", "daily"),
-        (r"\b(bid|twice daily|every 12 hours|q12h)\b", "twice daily"),
-        (r"\b(tid|three times daily|every 8 hours|q8h)\b", "three times daily"),
-        (r"\b(qid|four times daily|every 6 hours|q6h)\b", "four times daily"),
-        (r"\b(qhs|at bedtime|nightly)\b", "at bedtime"),
-        (r"\b(qam|every morning)\b", "every morning"),
-        (r"\b(qpm|every evening)\b", "every evening"),
-        (r"\b(prn|as needed)\b", "as needed"),
+    is_prn = False
+    # Check PRN first
+    prn_match = re.search(r"\b(prn|as needed)\b", remainder, re.IGNORECASE)
+    if prn_match:
+        frequency = "as needed"
+        is_prn = True
+    else:
+        freq_patterns = [
+            (r"\b(daily|qd|every day)\b", "daily"),
+            (r"\b(bid|twice daily|every 12 hours|q12h)\b", "twice daily"),
+            (r"\b(tid|three times daily|every 8 hours|q8h)\b", "three times daily"),
+            (r"\b(qid|four times daily|every 6 hours|q6h)\b", "four times daily"),
+            (r"\b(qhs|at bedtime|nightly)\b", "at bedtime"),
+            (r"\b(qam|every morning)\b", "every morning"),
+            (r"\b(qpm|every evening)\b", "every evening"),
+        ]
+        for pattern, freq_name in freq_patterns:
+            fm = re.search(pattern, remainder, re.IGNORECASE)
+            if fm:
+                frequency = freq_name
+                break
+
+    # Detect compound time phrases (e.g., "in the morning and at bedtime" -> BID)
+    compound_time_patterns = [
+        (r"morning\s*(?:and|&)\s*(?:at\s+)?bedtime", "twice daily", ["08:00", "21:00"]),
+        (r"morning\s*(?:and|&)\s*evening", "twice daily", ["08:00", "20:00"]),
+        (r"morning,\s*noon,\s*and\s*night", "three times daily", ["08:00", "14:00", "20:00"]),
+        (r"morning,\s*afternoon,\s*and\s*evening", "three times daily", ["08:00", "14:00", "20:00"]),
+        (r"breakfast\s*(?:and|&)\s*dinner", "twice daily", ["08:00", "18:00"]),
+        (r"breakfast\s*(?:and|&)\s*lunch\s*(?:and|&)\s*dinner", "three times daily", ["08:00", "12:00", "18:00"]),
     ]
-    for pattern, freq_name in freq_patterns:
-        fm = re.search(pattern, remainder, re.IGNORECASE)
-        if fm:
-            frequency = freq_name
-            break
+    if not frequency or frequency in ("every morning", "every evening", "at bedtime"):
+        for pattern, freq_name, schedules in compound_time_patterns:
+            cm = re.search(pattern, remainder, re.IGNORECASE)
+            if cm:
+                frequency = freq_name
+                # Override schedules with compound schedule
+                break
+
+    # Detect "hold if ..." phrases -> prn_repeat_hold_rules
+    prn_repeat_hold_rules = None
+    hold_match = re.search(
+        r"hold\s+if\s+(.+?)(?:\s*\.|$|\s*(?:and|,|\.))",
+        remainder,
+        re.IGNORECASE,
+    )
+    if hold_match:
+        prn_repeat_hold_rules = hold_match.group(1).strip()
 
     # Determine part_type based on frequency
     part_type = "scheduled"
@@ -296,14 +583,117 @@ def _parse_single_medication_sig(text: str) -> Optional[dict]:
         elif "as needed" in freq_lower or "prn" in freq_lower:
             schedules = ["PRN"]
 
-    # Sliding scale detection
+    # Override schedules with compound time schedules if matched
+    for pattern, freq_name, cschedules in compound_time_patterns:
+        if re.search(pattern, remainder, re.IGNORECASE):
+            schedules = cschedules
+            break
+
+    # Extract explicit 12-hour times (e.g., "9pm" -> "21:00", "8am" -> "08:00")
+    time_patterns = re.findall(
+        r"\b(\d{1,2})\s*(am|pm|a\.m\.|p\.m\.)\b", remainder, re.IGNORECASE
+    )
+    explicit_times = []
+    for hour_str, am_pm in time_patterns:
+        hour = int(hour_str)
+        am_pm_lower = am_pm.lower().replace(".", "")
+        if am_pm_lower == "pm" and hour != 12:
+            hour += 12
+        elif am_pm_lower == "am" and hour == 12:
+            hour = 0
+        explicit_times.append(f"{hour:02d}:00")
+
+    # Detect yearly schedule (e.g., "once a year on July 28th", "annually on March 15")
+    yearly_match = re.search(
+        r"\b(?:once\s+a\s+year|annually|yearly)\s+(?:on\s+)?(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(?:st|nd|rd|th)?\b",
+        remainder,
+        re.IGNORECASE,
+    )
+    if yearly_match:
+        month_names = {
+            'january': 1, 'february': 2, 'march': 3, 'april': 4,
+            'may': 5, 'june': 6, 'july': 7, 'august': 8,
+            'september': 9, 'october': 10, 'november': 11, 'december': 12,
+        }
+        month = month_names[yearly_match.group(1).lower()]
+        day = int(yearly_match.group(2))
+        frequency = "yearly"
+        schedules = [f"{month:02d}-{day:02d}"]
+        yearly_date = f"{month:02d}-{day:02d}"
+        part_type = "scheduled"
+    elif explicit_times:
+        schedules = explicit_times
+    else:
+        schedules = []
+
+    # Detect weekly weekday schedules (e.g., "every Monday, Wed, Friday at 7am")
+    weekly_match = re.search(
+        r"\b(?:every\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)"
+        r"(?:\s*,\s*|\s+and\s+|\s*,?\s*and\s+)?"
+        r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)?"
+        r"(?:\s*,\s*|\s+and\s+|\s*,?\s*and\s+)?"
+        r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)?\b.*?"
+        r"\b(\d{1,2})\s*(am|pm)\b",
+        remainder,
+        re.IGNORECASE,
+    )
+    if weekly_match:
+        weekday_names = {
+            'monday': 'Mon', 'tuesday': 'Tue', 'wednesday': 'Wed',
+            'thursday': 'Thu', 'friday': 'Fri', 'saturday': 'Sat', 'sunday': 'Sun',
+            'mon': 'Mon', 'tue': 'Tue', 'wed': 'Wed', 'thu': 'Thu',
+            'fri': 'Fri', 'sat': 'Sat', 'sun': 'Sun',
+        }
+        days = []
+        for i in range(1, 4):
+            wd = weekly_match.group(i)
+            if wd and wd.lower() in weekday_names:
+                days.append(weekday_names[wd.lower()])
+        hour = int(weekly_match.group(4))
+        am_pm = weekly_match.group(5).lower()
+        if am_pm == 'pm' and hour != 12:
+            hour += 12
+        elif am_pm == 'am' and hour == 12:
+            hour = 0
+        frequency = "weekly"
+        schedules = [f"{hour:02d}:00"]
+        part_type = "scheduled"
+        # Store weekday info for schedule summary
+        weekly_weekdays = days
+    else:
+        weekly_weekdays = []
+        # Fallback: named weekday without an explicit am/pm time
+        # (e.g. "every Sunday morning" / "every Monday"). Default to 08:00.
+        wd_match = re.search(
+            r"\b(?:every\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\b",
+            remainder,
+            re.IGNORECASE,
+        )
+        if wd_match:
+            wd_names = {
+                'monday': 'Mon', 'tuesday': 'Tue', 'wednesday': 'Wed',
+                'thursday': 'Thu', 'friday': 'Fri', 'saturday': 'Sat', 'sunday': 'Sun',
+                'mon': 'Mon', 'tue': 'Tue', 'wed': 'Wed', 'thu': 'Thu',
+                'fri': 'Fri', 'sat': 'Sat', 'sun': 'Sun',
+            }
+            day = wd_names[wd_match.group(1).lower()]
+            weekly_weekdays = [day]
+            frequency = "weekly"
+            schedules = ["08:00"]
+            part_type = "scheduled"
+
+    # Sliding scale detection — pattern-based (works even without literal "sliding scale" phrase)
     sliding_scale = None
+    sliding_scale_ranges = None
+
+    # First try explicit "sliding scale" label
     ss_match = re.search(
         r"sliding\s*scale[:\\s]+(.+)", remainder, re.IGNORECASE
     )
     if ss_match:
         ss_text = ss_match.group(1)
         tiers = []
+        range_list = []
         tier_parts = re.split(r"[;,]", ss_text)
         for part in tier_parts:
             part = part.strip()
@@ -318,8 +708,112 @@ def _parse_single_medication_sig(text: str) -> Optional[dict]:
                     "bg_high": int(tier_match.group(2)),
                     "dose_units": float(tier_match.group(3)),
                 })
+                range_list.append({
+                    "min_bg": int(tier_match.group(1)),
+                    "max_bg": int(tier_match.group(2)),
+                    "dose_units": float(tier_match.group(3)),
+                    "action": "",
+                })
         if tiers:
             sliding_scale = tiers
+            sliding_scale_ranges = range_list
+
+    # Pattern-based detection: BG ranges mapped to unit doses (even without "sliding scale" phrase)
+    # Matches patterns like: "BG 151-200: 2 units", "201-250: 4 units", ">300: 8 units & call MD"
+    if not sliding_scale_ranges:
+        bg_range_pattern = re.finditer(
+            r"(?:BG\s*)?(?:>\s*)?(\d+)\s*[-–]\s*(\d+)\s*[:–]\s*(\d+(?:\.\d+)?)\s*(?:units?)?",
+            remainder,
+            re.IGNORECASE,
+        )
+        gt_range_pattern = re.finditer(
+            r">\s*(\d+)\s*[:–]\s*(\d+(?:\.\d+)?)\s*(?:units?)?",
+            remainder,
+            re.IGNORECASE,
+        )
+        tiers = []
+        range_list = []
+        seen = set()
+        for m in list(bg_range_pattern) + list(gt_range_pattern):
+            key = (m.group(1), m.group(2))
+            if key in seen:
+                continue
+            seen.add(key)
+            low = int(m.group(1))
+            high = int(m.group(2))
+            dose = float(m.group(3)) if m.lastindex >= 3 else None
+            # For > patterns, group(2) is actually the dose
+            if m.lastindex < 3:
+                high = None
+                dose = float(m.group(2))
+            tiers.append({
+                "bg_low": low,
+                "bg_high": high,
+                "dose_units": dose,
+            })
+            range_list.append({
+                "min_bg": low,
+                "max_bg": high,
+                "dose_units": dose,
+                "action": "",
+            })
+        if tiers:
+            sliding_scale = tiers
+            sliding_scale_ranges = range_list
+
+    # Detect "call MD" / escalation actions and attach to the last range
+    if sliding_scale_ranges:
+        escalation_match = re.search(
+            r"call\s+(?:MD|physician|doctor|provider)", remainder, re.IGNORECASE
+        )
+        if escalation_match and sliding_scale_ranges:
+            sliding_scale_ranges[-1]["action"] = "call MD"
+
+    # Detect timing phrases: AC & HS, before meals, at bedtime, etc.
+    timing_parts = []
+    ac_match = re.search(
+        r"\bAC\s*[&]\s*HS\b|\bAC\s+and\s+HS\b|\bbefore meals\s*and\s*at\s+bedtime\b",
+        remainder,
+        re.IGNORECASE,
+    )
+    if ac_match:
+        timing_parts.append("AC & HS")
+    elif re.search(r"\bAC\b", remainder, re.IGNORECASE):
+        timing_parts.append("AC (before meals)")
+    if re.search(r"\bHS\b|\bat bedtime\b|\bqhs\b", remainder, re.IGNORECASE):
+        if not any("HS" in t for t in timing_parts):
+            timing_parts.append("HS (at bedtime)")
+
+    # Build instructions / clinical Sig string
+    instructions_parts = []
+    if med:
+        instructions_parts.append(med)
+    if strength:
+        instructions_parts.append(strength)
+    if route:
+        instructions_parts.append(route)
+    if timing_parts:
+        instructions_parts.append("; ".join(timing_parts))
+    if sliding_scale_ranges:
+        ss_desc = []
+        for r in sliding_scale_ranges:
+            if r.get("max_bg") is not None:
+                ss_desc.append(f"BG {r['min_bg']}-{r['max_bg']}: {r['dose_units']} units")
+            else:
+                ss_desc.append(f">BG {r['min_bg']}: {r['dose_units']} units")
+            if r.get("action"):
+                ss_desc[-1] += f" & {r['action']}"
+        instructions_parts.append("Sliding scale: " + "; ".join(ss_desc))
+    if prn_repeat_hold_rules:
+        instructions_parts.append(f"Hold if: {prn_repeat_hold_rules}")
+    instructions = "; ".join(instructions_parts) if instructions_parts else None
+
+    # Determine part_type based on frequency AND sliding scale presence
+    part_type = "scheduled"
+    if sliding_scale_ranges:
+        part_type = "sliding_scale"
+    elif is_prn:
+        part_type = "prn"
 
     return {
         "medication": med,
@@ -329,7 +823,12 @@ def _parse_single_medication_sig(text: str) -> Optional[dict]:
         "frequency": frequency,
         "part_type": part_type,
         "schedules": schedules,
+        "weekly_weekdays": weekly_weekdays,
+        "yearly_date": yearly_date,
         "sliding_scale": sliding_scale,
+        "sliding_scale_ranges": sliding_scale_ranges,
+        "instructions": instructions,
+        "prn_repeat_hold_rules": prn_repeat_hold_rules,
     }
 
 
@@ -441,6 +940,343 @@ def _build_suggested_followups(mode: str, intent: Optional[str]) -> list[str]:
         "List open maintenance tickets",
         "What is the current occupancy rate?",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Provider-Agnostic LLM Client for Lyric
+# ---------------------------------------------------------------------------
+
+class LyricLLMClient:
+    """Provider-agnostic LLM client for Lyric. Supports local, anthropic, google, openai, nvidia-nim.
+
+    Resolution order for provider/model/base_url/api_key:
+      1) Per-instance org settings (passed at construction from org DB row)
+      2) .env settings (LYRIC_PROVIDER / LYRIC_MODEL / NVIDIA_NIM_* / provider API keys)
+      3) local regex fallback (no provider)
+    """
+
+    def __init__(
+        self,
+        org_provider: Optional[str] = None,
+        org_model: Optional[str] = None,
+        org_base_url: Optional[str] = None,
+        org_api_key: Optional[str] = None,
+        org_reasoning_effort: Optional[str] = None,
+    ):
+        # Org DB settings take precedence
+        self.org_provider = org_provider or settings.LYRIC_PROVIDER or "local"
+        self.org_model = org_model or settings.LYRIC_MODEL
+        self.org_base_url = org_base_url or settings.NVIDIA_NIM_BASE_URL
+        self.org_api_key = org_api_key
+        self.org_reasoning_effort = org_reasoning_effort or getattr(settings, "LYRIC_REASONING_EFFORT", "medium") or "medium"
+
+    @property
+    def provider(self) -> str:
+        return self.org_provider
+
+    @property
+    def model(self) -> Optional[str]:
+        return self.org_model
+
+    @property
+    def base_url(self) -> Optional[str]:
+        return self.org_base_url
+
+    @property
+    def api_key(self) -> Optional[str]:
+        return self.org_api_key
+
+    @property
+    def reasoning_effort(self) -> str:
+        return self.org_reasoning_effort
+
+    async def complete(
+        self,
+        messages: list[dict[str, str]],
+        temperature: float = 0.1,
+        max_tokens: int = 1000,
+    ) -> str:
+        """Complete a chat message using the configured provider."""
+        if self.provider == "anthropic":
+            return await self._complete_anthropic(messages, temperature, max_tokens)
+        if self.provider == "google":
+            return await self._complete_google(messages, temperature, max_tokens)
+        if self.provider == "openai":
+            return await self._complete_openai(messages, temperature, max_tokens)
+        if self.provider == "nvidia-nim":
+            return await self._complete_nvidia_nim(messages, temperature, max_tokens)
+        # local: regex-based fallback (no LLM call)
+        return ""
+
+    async def _complete_anthropic(
+        self, messages: list[dict[str, str]], temperature: float, max_tokens: int
+    ) -> str:
+        if not self.api_key:
+            raise HTTPException(
+                status_code=503, detail="Anthropic API key not configured"
+            )
+        url = "https://api.anthropic.com/v1/messages"
+        system = ""
+        user_msgs = []
+        for m in messages:
+            if m["role"] == "system":
+                system = m["content"]
+            else:
+                user_msgs.append(m)
+        payload = {
+            "model": self.model or "claude-3-haiku-20240307",
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "system": system,
+            "messages": user_msgs,
+        }
+        # Claude 3.7+ supports thinking mode
+        if self.reasoning_effort == "high":
+            payload["thinking"] = {"type": "enabled", "budget_tokens": 1024}
+        elif self.reasoning_effort == "low":
+            payload["thinking"] = {"type": "disabled"}
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                url,
+                json=payload,
+                headers={
+                    "x-api-key": self.api_key,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+            )
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=502, detail=f"Anthropic error: HTTP {resp.status_code}"
+                )
+            data = resp.json()
+            return "".join(
+                b.get("text", "")
+                for b in data.get("content", [])
+                if b.get("type") == "text"
+            )
+
+    async def _complete_google(
+        self, messages: list[dict[str, str]], temperature: float, max_tokens: int
+    ) -> str:
+        if not self.api_key:
+            raise HTTPException(
+                status_code=503, detail="Google API key not configured"
+            )
+        model = self.model or "gemini-flash-latest"
+        # Redact the full model name in logs (show first/last few chars only)
+        model_log = model[:4] + "…" + model[-4:] if len(model) > 8 else "***"
+
+        # Try v1beta first, fall back to v1 on 404 (some newer models are v1-only)
+        api_versions = ["v1beta", "v1"]
+        last_err = None
+
+        for api_version in api_versions:
+            url = f"https://generativelanguage.googleapis.com/{api_version}/models/{model}:generateContent"
+            print(
+                f"[LYRIC GOOGLE] url=https://generativelanguage.googleapis.com/{api_version}/models/{model_log}:generateContent (redacted)"
+            )
+            contents = []
+            for m in messages:
+                role = "user" if m["role"] != "model" else "model"
+                contents.append({"role": role, "parts": [{"text": m["content"]}]})
+            payload = {
+                "contents": contents,
+                "generationConfig": {
+                    "temperature": temperature,
+                    "maxOutputTokens": max_tokens,
+                },
+            }
+            # Gemini 2.5+ supports thinking budget
+            effort_map = {"low": 0, "medium": 512, "high": 2048}
+            payload["generationConfig"]["thinkingConfig"] = {
+                "thinkingBudget": effort_map.get(self.reasoning_effort, 512)
+            }
+            # Retry once on 503 / timeout with short backoff
+            for attempt in range(2):
+                try:
+                    async with httpx.AsyncClient(timeout=30.0) as client:
+                        resp = await client.post(
+                            url,
+                            json=payload,
+                            params={"key": self.api_key},
+                        )
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            return data.get("candidates", [{}])[0].get("content", {}).get(
+                                "parts", [{}]
+                            )[0].get(
+                                "text", ""
+                            )
+                        if resp.status_code == 404:
+                            # Try next API version
+                            last_err = f"Google API returned HTTP 404 (model '{model}' not found at {api_version})"
+                            break
+                        if resp.status_code == 503:
+                            last_err = f"Google API returned HTTP 503 (temporary outage)"
+                            if attempt == 0:
+                                import asyncio
+
+                                await asyncio.sleep(1.5)
+                                continue
+                            raise HTTPException(
+                                status_code=502, detail=last_err
+                            )
+                        raise HTTPException(
+                            status_code=502, detail=f"Google error: HTTP {resp.status_code}"
+                        )
+                except httpx.TimeoutException:
+                    last_err = "Google API request timed out"
+                    if attempt == 0:
+                        import asyncio
+
+                        await asyncio.sleep(1.5)
+                        continue
+                    raise HTTPException(status_code=504, detail=last_err)
+                except HTTPException:
+                    raise
+        if last_err:
+            raise HTTPException(status_code=502, detail=last_err)
+        raise HTTPException(status_code=502, detail="Google error: unknown")
+
+    async def _complete_openai(
+        self, messages: list[dict[str, str]], temperature: float, max_tokens: int
+    ) -> str:
+        if not self.api_key:
+            raise HTTPException(
+                status_code=503, detail="OpenAI API key not configured"
+            )
+        url = (
+            self.base_url.rstrip("/") + "/v1/chat/completions"
+            if self.base_url
+            else "https://api.openai.com/v1/chat/completions"
+        )
+        payload = {
+            "model": self.model or "gpt-4o-mini",
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        # OpenAI o-series models support reasoning_effort
+        if self.reasoning_effort in ("low", "medium", "high"):
+            payload["reasoning_effort"] = self.reasoning_effort
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                url,
+                json=payload,
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "content-type": "application/json",
+                },
+            )
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=502, detail=f"OpenAI error: HTTP {resp.status_code}"
+                )
+            data = resp.json()
+            return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+
+    async def _complete_nvidia_nim(
+        self, messages: list[dict[str, str]], temperature: float, max_tokens: int
+    ) -> str:
+        if not self.base_url or not self.api_key:
+            raise HTTPException(
+                status_code=503,
+                detail="NVIDIA_NIM_BASE_URL and NVIDIA_NIM_API_KEY not configured",
+            )
+        url = f"{self.base_url.rstrip('/')}/chat/completions"
+        payload = {
+            "model": self.model or "meta/llama-3.1-70b-instruct",
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        # NVIDIA NIM supports reasoning_effort as an extra body field
+        if self.reasoning_effort in ("low", "medium", "high"):
+            payload["reasoning_effort"] = self.reasoning_effort
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                url,
+                json=payload,
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "content-type": "application/json",
+                },
+            )
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=502, detail=f"NVIDIA NIM error: HTTP {resp.status_code}"
+                )
+            data = resp.json()
+            return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+
+
+# ---------------------------------------------------------------------------
+# Structured Order Extraction Schemas
+# ---------------------------------------------------------------------------
+
+
+class ParseOrderRequest(BaseModel):
+    instruction: str = Field(..., description="Plain-text medication order instruction")
+    use_llm: bool = Field(
+        True, description="Use LLM provider for extraction when available"
+    )
+    screen_context: Optional[str] = Field(
+        None, description="JSON snapshot of current UI state (route, form values, etc.)"
+    )
+    start_date: Optional[str] = Field(
+        None,
+        description="Anchor date (ISO YYYY-MM-DD) used to compute sequential "
+        "taper/step start & end dates; defaults to today",
+    )
+
+
+class ParsedOrderPartOut(BaseModel):
+    part_number: int
+    part_type: str  # 'scheduled', 'prn', 'titration', 'sliding_scale'
+    part_label: str
+    medication: Optional[str] = None
+    strength: Optional[str] = None
+    dosage: Optional[str] = None
+    route: Optional[str] = None
+    frequency: Optional[str] = None
+    schedules: list[str] = []
+    weekly_weekdays: Optional[list[str]] = None
+    prn_max_doses_per_day: Optional[int] = None
+    prn_min_interval_minutes: Optional[int] = None
+    prn_repeat_hold_rules: Optional[str] = None
+    max_24h_dose_amount: Optional[float] = None
+    max_24h_dose_unit: Optional[str] = None
+    hold_rules: Optional[list[dict]] = None
+    sliding_scale: Optional[list[dict]] = None
+    part_instructions: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+
+
+class ParseOrderResponse(BaseModel):
+    medication: Optional[str] = None
+    strength: Optional[str] = None
+    dosage: Optional[str] = None
+    route: Optional[str] = None
+    frequency: Optional[str] = None
+    schedules: list[str] = []
+    weekly_weekdays: Optional[list[str]] = None
+    yearly_date: Optional[str] = None
+    sliding_scale: Optional[list[dict]] = None
+    sliding_scale_ranges: Optional[list[dict]] = None
+    parts: list[ParsedOrderPartOut] = []
+    prn_repeat_hold_rules: Optional[str] = None
+    requires_clinician_signoff: bool = False
+    provider_used: str = "local"
+    raw_response: Optional[str] = None
+    hitl_confidence_threshold: Optional[float] = None
+    fallback_reason: Optional[str] = None
+    instructions: Optional[str] = None
+    multi_medication: bool = False
+    vitals_hold_rules: Optional[list[dict]] = None
+    hold_match: str = "any"
+    require_vitals: Optional[list[dict]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +1437,495 @@ async def lyric_context(
     )
 
 
+def _extract_json_from_text(text: str) -> Optional[dict[str, Any]]:
+    """Try to extract a JSON object from LLM response text."""
+    if not text:
+        return None
+    # Try to find a JSON block
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        try:
+            return json.loads(text[start:end + 1])
+        except Exception:
+            pass
+    return None
+
+
+def _normalize_taper_dates(parts: list[dict], anchor: date) -> list[dict]:
+    """Compute real ISO start/end dates for sequential titration/taper steps.
+
+    Step 1 starts at `anchor`; each subsequent step starts the day after the
+    previous step ends; end_date = start + (N - 1) days where N is the duration
+    parsed from the step's part_instructions ("x N days" or "for N days").
+    Non-titration parts are left unchanged. Replaces placeholder/relative end
+    dates (e.g. "+3 days") with real calendar dates so finite tapers cannot run
+    indefinitely.
+    """
+    if not parts:
+        return parts
+    cursor = anchor
+    for p in parts:
+        if (p.get("part_type") or "").lower() != "titration":
+            continue
+        instructions = p.get("part_instructions") or ""
+        m = re.search(r"\b(?:x|for)\s*(\d+)\s*days?\b", instructions, re.IGNORECASE)
+        n = int(m.group(1)) if m else 1
+        start_raw = p.get("start_date") or ""
+        try:
+            start_d = date.fromisoformat(str(start_raw)) if start_raw else None
+        except (ValueError, TypeError):
+            start_d = None
+        if not start_d:
+            start_d = cursor
+        end_d = start_d + timedelta(days=n - 1)
+        p["start_date"] = start_d.isoformat()
+        p["end_date"] = end_d.isoformat()
+        cursor = end_d + timedelta(days=1)
+    return parts
+
+
+async def _parse_order_with_llm(
+    instruction: str,
+    org_provider: Optional[str] = None,
+    org_model: Optional[str] = None,
+    org_base_url: Optional[str] = None,
+    org_api_key: Optional[str] = None,
+    org_reasoning_effort: Optional[str] = None,
+    screen_context: Optional[str] = None,
+    start_date: Optional[str] = None,
+) -> ParseOrderResponse:
+    """Use the configured LLM provider to extract structured order fields."""
+    client = LyricLLMClient(
+        org_provider=org_provider,
+        org_model=org_model,
+        org_base_url=org_base_url,
+        org_api_key=org_api_key,
+        org_reasoning_effort=org_reasoning_effort,
+    )
+    system_prompt = """You are a clinical medication order parsing assistant. Extract structured fields from a plain-text medication order instruction.
+
+SYMPHONY NAVIGATION MANIFEST (real routes only — never invent paths not listed here):
+- Dashboard: property/hub overview with census, holds, and billing cards
+- Lyric drawer (this chat): AI assistant for clinical & ops questions; includes a "Custom Reports" tab for ad-hoc resident/medication/billing reports
+- eMAR / Med Pass: medication administration records and pass workflow
+- Receive Meds: incoming pharmacy order queue (match/link residents, review & approve)
+- Residents / Census: resident roster, rooms, vitals, care levels
+- Admin: settings, AI models, users, roles, regulatory log
+- Custom Reports: inside the Lyric drawer, export resident/medication/billing data as CSV, XLSX, DOCX, FHIR, or PDF
+
+HARD RULE: Never invent menu paths, reports, or features not listed in the manifest above or in screen_context. If a capability isn't built yet, say so clearly.
+
+CURRENT SCREEN CONTEXT (live UI snapshot):
+{screen_context}
+
+Use the screen context above to understand the current form state, active medications, and any values already filled in. Reference this context when resolving ambiguous medication names, routes, or dosages.
+
+Return ONLY a JSON object with these fields:
+- medication: drug name (string)
+- strength: drug strength (string) — keep as "N mg" (e.g. "500 mg", never "500.0 mg")
+- dosage: dose amount (string) — preserve ranges like "1–2 tablets (500–1000 mg)"
+- route: administration route (PO, IM, IV, SUBQ, SL, PR, TOP, INH)
+- frequency: how often (daily, twice daily, once weekly, every 6 hours, etc.)
+- schedules: array of time strings (e.g., ["08:00", "20:00"])
+- weekly_weekdays: array of weekday short names ["Mon".."Sun"] when a weekday is named (e.g. "every Monday" -> ["Mon"], "every Sunday" -> ["Sun"]); null if not a weekday schedule
+- yearly_date: "MM-DD" for annual schedules
+- sliding_scale: array of {bg_low, bg_high, dose_units} for insulin sliding scale
+- sliding_scale_ranges: array of {min_bg, max_bg, dose_units, action} for sliding scale ranges
+- parts: array of order parts, each with: part_number, part_type (scheduled/prn/titration/sliding_scale), part_label, medication, strength, dosage, route, frequency, schedules, weekly_weekdays, prn_max_doses_per_day, prn_min_interval_minutes, prn_repeat_hold_rules, max_24h_dose_amount, max_24h_dose_unit, hold_rules, sliding_scale, part_instructions, start_date, end_date
+- instructions: complete administration sig string (drug, strength, route, timing, sliding-scale/escalation guidance). KEEP safety text verbatim — never drop words like "active", "infection", "then stop".
+- requires_clinician_signoff: boolean
+- multi_medication: boolean — true when more than one distinct drug appears in a single sig (e.g. Methotrexate + Folic acid). When true, create one part per medication (do NOT nest a second drug under the first as "Schedule 2").
+- vitals_hold_rules: array of {metric, operator, threshold} for "hold if ..." clinical rules (e.g. [{"metric":"sbp","operator":"<","threshold":100},{"metric":"hr","operator":"<","threshold":60}]); null if none
+- hold_match: "any" or "all" — whether ANY hold rule violation triggers a hold (default "any")
+- require_vitals: array of {metric, indication} for PRN doses that require a vital-sign reading before administration (e.g. [{"metric":"temp","indication":"fever > 100.4°F"},{"metric":"pain","indication":"mild pain"}]); null if none. Distinct from vitals_hold_rules (hold thresholds like SBP < 100).
+
+For sequential tapers ("x N days, then ... then stop"): compute real ISO start_date/end_date per step using the anchor start date (today if not provided). Step 1 starts at the anchor; each subsequent step starts the day after the previous step ends; end_date = start + (N-1) days. part_type = "titration".
+
+Example input: "Lisinopril 10 mg PO daily"
+Example output: {"medication":"Lisinopril","strength":"10mg","dosage":"10 mg","route":"PO","frequency":"daily","schedules":["08:00"],"parts":[{"part_number":1,"part_type":"scheduled","part_label":"Schedule 1 · Routine","medication":"Lisinopril","strength":"10mg","dosage":"10 mg","route":"PO","frequency":"daily","schedules":["08:00"]}],"requires_clinician_signoff":false}"""
+
+    screen_context_text = screen_context or "No screen context available."
+    full_system_prompt = system_prompt.replace("{screen_context}", screen_context_text)
+
+    anchor_date = start_date or datetime.now(timezone.utc).date().isoformat()
+    user_prompt = (
+        "Parse this medication order: {instruction}\n"
+        "Anchor start date for any sequential/taper steps: {anchor_date} (YYYY-MM-DD). "
+        "Compute real ISO start_date/end_date per step for tapers."
+    ).format(instruction=instruction, anchor_date=anchor_date)
+
+    try:
+        raw = await client.complete(
+            messages=[
+                {"role": "system", "content": full_system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.1,
+            max_tokens=2000,
+        )
+    except HTTPException as e:
+        # Google 503 / timeout → graceful local fallback instead of red error banner
+        if e.status_code in (502, 504):
+            parsed = _parse_medication_sig(instruction)
+            if parsed:
+                return ParseOrderResponse(
+                    medication=parsed.medication,
+                    strength=parsed.strength,
+                    dosage=parsed.dosage,
+                    route=parsed.route,
+                    frequency=parsed.frequency,
+                    schedules=parsed.schedules,
+                    weekly_weekdays=getattr(parsed, 'weekly_weekdays', None),
+                    yearly_date=getattr(parsed, 'yearly_date', None),
+                    sliding_scale=getattr(parsed, 'sliding_scale', None),
+                    sliding_scale_ranges=getattr(parsed, 'sliding_scale_ranges', None),
+                    instructions=_strip_prompt_wrapper(getattr(parsed, "instructions", None)),
+                    prn_repeat_hold_rules=parsed.prn_repeat_hold_rules,
+                    parts=[
+                        ParsedOrderPartOut(
+                            part_number=p.get("part_number", i + 1),
+                            part_type=p.get("part_type", "scheduled"),
+                            part_label=p.get("part_label", f"Schedule {i + 1}"),
+                            medication=p.get("medication"),
+                            strength=p.get("strength"),
+                            dosage=p.get("dosage"),
+                            route=p.get("route"),
+                            frequency=p.get("frequency"),
+                            schedules=p.get("schedules", []),
+                            sliding_scale=p.get("sliding_scale"),
+                            part_instructions=p.get("part_instructions"),
+                            start_date=p.get("start_date"),
+                            end_date=p.get("end_date"),
+                        )
+                        for i, p in enumerate(parsed.parts or [])
+                    ],
+                    requires_clinician_signoff=parsed.requires_clinician_signoff,
+                    provider_used="local_fallback",
+                    raw_response=None,
+                    fallback_reason=e.detail or "Google API unavailable",
+                )
+            return ParseOrderResponse(
+                provider_used="local_fallback",
+                raw_response=str(e.detail),
+                sliding_scale_ranges=None,
+                instructions=None,
+                fallback_reason=e.detail or "Google API unavailable",
+            )
+        raise
+    except Exception as e:
+        # LLM failed, fall back to local regex parsing
+        parsed = _parse_medication_sig(instruction)
+        if parsed:
+            return ParseOrderResponse(
+                medication=parsed.medication,
+                strength=parsed.strength,
+                dosage=parsed.dosage,
+                route=parsed.route,
+                frequency=parsed.frequency,
+                schedules=parsed.schedules,
+                weekly_weekdays=getattr(parsed, 'weekly_weekdays', None),
+                yearly_date=getattr(parsed, 'yearly_date', None),
+                sliding_scale=getattr(parsed, 'sliding_scale', None),
+                sliding_scale_ranges=getattr(parsed, 'sliding_scale_ranges', None),
+                instructions=_strip_prompt_wrapper(getattr(parsed, "instructions", None)),
+                prn_repeat_hold_rules=parsed.prn_repeat_hold_rules,
+                parts=[
+                    ParsedOrderPartOut(
+                        part_number=p.get("part_number", i + 1),
+                        part_type=p.get("part_type", "scheduled"),
+                        part_label=p.get("part_label", f"Schedule {i + 1}"),
+                        medication=p.get("medication"),
+                        strength=p.get("strength"),
+                        dosage=p.get("dosage"),
+                        route=p.get("route"),
+                        frequency=p.get("frequency"),
+                        schedules=p.get("schedules", []),
+                        sliding_scale=p.get("sliding_scale"),
+                        part_instructions=p.get("part_instructions"),
+                        start_date=p.get("start_date"),
+                        end_date=p.get("end_date"),
+                    )
+                    for i, p in enumerate(parsed.parts or [])
+                ],
+                requires_clinician_signoff=parsed.requires_clinician_signoff,
+                provider_used="local",
+                raw_response=None,
+                fallback_reason=f"LLM unavailable ({type(e).__name__}) — regex fallback used",
+            )
+        return ParseOrderResponse(
+            provider_used="local",
+            raw_response=str(e),
+            sliding_scale_ranges=None,
+            instructions=None,
+            fallback_reason=f"LLM unavailable ({type(e).__name__}) — regex fallback used",
+        )
+
+    extracted = _extract_json_from_text(raw)
+    if extracted:
+        # Normalize taper/sequential step dates deterministically (replaces "+3 days"
+        # placeholders and blank end dates with real calendar dates).
+        anchor = (
+            date.fromisoformat(start_date)
+            if start_date
+            else datetime.now(timezone.utc).date()
+        )
+        parts = extracted.get("parts") or []
+        if parts:
+            extracted["parts"] = _normalize_taper_dates(parts, anchor)
+    if not extracted:
+        # Fall back to local regex
+        parsed = _parse_medication_sig(instruction)
+        if parsed:
+            return ParseOrderResponse(
+                medication=parsed.medication,
+                strength=parsed.strength,
+                dosage=parsed.dosage,
+                route=parsed.route,
+                frequency=parsed.frequency,
+                schedules=parsed.schedules,
+                weekly_weekdays=getattr(parsed, 'weekly_weekdays', None),
+                yearly_date=getattr(parsed, 'yearly_date', None),
+                sliding_scale=getattr(parsed, 'sliding_scale', None),
+                sliding_scale_ranges=getattr(parsed, 'sliding_scale_ranges', None),
+                instructions=_strip_prompt_wrapper(getattr(parsed, "instructions", None)),
+                parts=[
+                    ParsedOrderPartOut(
+                        part_number=p.get("part_number", i + 1),
+                        part_type=p.get("part_type", "scheduled"),
+                        part_label=p.get("part_label", f"Schedule {i + 1}"),
+                        medication=p.get("medication"),
+                        strength=p.get("strength"),
+                        dosage=p.get("dosage"),
+                        route=p.get("route"),
+                        frequency=p.get("frequency"),
+                        schedules=p.get("schedules", []),
+                        weekly_weekdays=getattr(parsed, 'weekly_weekdays', None),
+                        prn_max_doses_per_day=p.get("prn_max_doses_per_day"),
+                        prn_min_interval_minutes=p.get("prn_min_interval_minutes"),
+                        prn_repeat_hold_rules=p.get("prn_repeat_hold_rules"),
+                        max_24h_dose_amount=p.get("max_24h_dose_amount"),
+                        max_24h_dose_unit=p.get("max_24h_dose_unit"),
+                        hold_rules=p.get("hold_rules"),
+                        sliding_scale=p.get("sliding_scale"),
+                        part_instructions=p.get("part_instructions"),
+                        start_date=p.get("start_date"),
+                        end_date=p.get("end_date"),
+                    )
+                    for i, p in enumerate(parsed.parts or [])
+                ],
+                requires_clinician_signoff=parsed.requires_clinician_signoff,
+                provider_used="local",
+                raw_response=raw,
+                fallback_reason="LLM returned unparseable response — regex fallback used",
+                multi_medication=False,
+                vitals_hold_rules=None,
+                hold_match="any",
+                require_vitals=None,
+            )
+        return ParseOrderResponse(
+            provider_used="local",
+            raw_response=raw,
+            sliding_scale_ranges=None,
+            instructions=None,
+            fallback_reason="LLM returned unparseable response — regex fallback used",
+            weekly_weekdays=getattr(parsed, 'weekly_weekdays', None),
+            yearly_date=getattr(parsed, 'yearly_date', None),
+            sliding_scale=getattr(parsed, 'sliding_scale', None),
+            multi_medication=False,
+            vitals_hold_rules=None,
+            hold_match="any",
+            require_vitals=None,
+        )
+
+    parts_out = []
+    all_vital_rules: list[dict] = []
+    for i, p in enumerate(extracted.get("parts", [])):
+        # Coerce hold_rules: split vital criteria (SBP < 100) from free-text
+        # clinical holds (WBC < 3.5, active infection). Vital criteria feed the
+        # top-level vitals_hold_rules; free-text stays in part-level hold_rules.
+        hold_rules = _coerce_hold_rules(p.get("hold_rules"))
+        vital_rules, free_text_rules = _split_vital_rules(hold_rules)
+        if vital_rules:
+            all_vital_rules.extend(vital_rules)
+        parts_out.append(
+            ParsedOrderPartOut(
+                part_number=p.get("part_number", i + 1),
+                part_type=p.get("part_type", "scheduled"),
+                part_label=p.get("part_label", f"Schedule {i + 1}"),
+                medication=p.get("medication"),
+                strength=p.get("strength"),
+                dosage=p.get("dosage"),
+                route=p.get("route"),
+                frequency=p.get("frequency"),
+                schedules=p.get("schedules", []),
+                weekly_weekdays=p.get("weekly_weekdays"),
+                prn_max_doses_per_day=p.get("prn_max_doses_per_day"),
+                prn_min_interval_minutes=p.get("prn_min_interval_minutes"),
+                prn_repeat_hold_rules=p.get("prn_repeat_hold_rules"),
+                max_24h_dose_amount=p.get("max_24h_dose_amount"),
+                max_24h_dose_unit=p.get("max_24h_dose_unit"),
+                # Keep only free-text clinical holds at part level; vital criteria
+                # live in the top-level vitals_hold_rules.
+                hold_rules=free_text_rules,
+                sliding_scale=p.get("sliding_scale"),
+                part_instructions=p.get("part_instructions"),
+                start_date=p.get("start_date"),
+                end_date=p.get("end_date"),
+            )
+        )
+
+    # Aggregate vital hold criteria across all parts into top-level
+    # vitals_hold_rules (e.g. Lisinopril: SBP < 100 OR HR < 60).
+    # Merge with any top-level vitals_hold_rules from the LLM response.
+    top_level_vitals = _coerce_hold_rules(extracted.get("vitals_hold_rules"))
+    top_level_vital_rules, _ = _split_vital_rules(top_level_vitals)
+    if top_level_vital_rules:
+        all_vital_rules.extend(top_level_vital_rules)
+    # Deduplicate identical (metric, operator, threshold) criteria so the
+    # same hold threshold from multiple parts/top-level renders once.
+    seen_vital_rules: set[tuple[str, str, float | int]] = set()
+    deduped_vital_rules: list[dict] = []
+    for rule in all_vital_rules:
+        key = (str(rule.get("metric", "")), str(rule.get("operator", "")), rule.get("threshold"))
+        if key in seen_vital_rules:
+            continue
+        seen_vital_rules.add(key)
+        deduped_vital_rules.append(rule)
+    vitals_hold_rules = deduped_vital_rules or None
+
+    require_vitals = _coerce_require_vitals(extracted.get("require_vitals"))
+
+    return ParseOrderResponse(
+        medication=extracted.get("medication"),
+        strength=extracted.get("strength"),
+        dosage=extracted.get("dosage"),
+        route=extracted.get("route"),
+        frequency=extracted.get("frequency"),
+        schedules=extracted.get("schedules", []),
+        weekly_weekdays=extracted.get("weekly_weekdays"),
+        yearly_date=extracted.get("yearly_date"),
+        sliding_scale=extracted.get("sliding_scale"),
+        sliding_scale_ranges=extracted.get("sliding_scale_ranges"),
+        prn_repeat_hold_rules=extracted.get("prn_repeat_hold_rules"),
+        parts=parts_out,
+        requires_clinician_signoff=extracted.get("requires_clinician_signoff", False),
+        provider_used=org_provider or settings.LYRIC_PROVIDER or "local",
+        raw_response=raw,
+        instructions=_strip_prompt_wrapper(extracted.get("instructions")),
+        # Deterministic multi-medication flag: if more than one distinct drug
+        # appears across parts, never let a second drug hide as "Schedule 2"
+        # under the first. Trust the parts over the LLM's boolean.
+        multi_medication=bool(extracted.get("multi_medication", False)) or (
+            len({str(p.medication).lower() for p in parts_out if p.medication}) > 1
+        ),
+        vitals_hold_rules=vitals_hold_rules,
+        hold_match=extracted.get("hold_match", "any"),
+        require_vitals=require_vitals,
+    )
+
+
+@router.post(
+    "/parse-order", response_model=ParseOrderResponse, status_code=status.HTTP_200_OK
+)
+async def parse_order(
+    req: ParseOrderRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Parse plain-text medication order instructions into structured fields.
+    
+    Uses the configured LLM provider (Claude, Gemini, OpenAI, NVIDIA NIM, or local regex fallback).
+    Pre-populates the order form with extracted strength, route, frequency, PRN flags/intervals,
+    sliding scale toggle, and titration steps.
+    """
+    # Resolve org-scoped AI settings (DB first -> .env second -> local fallback)
+    org_provider = None
+    org_model = None
+    org_base_url = None
+    org_api_key = None
+    org_reasoning_effort = None
+    org_hitl_confidence_threshold = None
+    if req.use_llm and ctx.org_id:
+        result = await db.execute(
+            select(OrgAISettings).where(OrgAISettings.org_id == UUID(ctx.org_id))
+        )
+        row = result.scalar_one_or_none()
+        if row and row.is_enabled:
+            org_provider = row.provider
+            org_model = row.model
+            org_base_url = row.base_url
+            org_reasoning_effort = row.reasoning_effort
+            org_hitl_confidence_threshold = row.hitl_confidence_threshold
+            if row.api_key_encrypted:
+                try:
+                    org_api_key = decrypt_api_key(row.api_key_encrypted)
+                except InvalidToken:
+                    org_api_key = None  # key corrupt / secret rotated
+
+    if req.use_llm and (org_provider or settings.LYRIC_PROVIDER != "local"):
+        result = await _parse_order_with_llm(
+            req.instruction,
+            org_provider=org_provider,
+            org_model=org_model,
+            org_base_url=org_base_url,
+            org_api_key=org_api_key,
+            org_reasoning_effort=org_reasoning_effort,
+            screen_context=req.screen_context,
+            start_date=req.start_date,
+        )
+        # Attach org HITL threshold to the response
+        result.hitl_confidence_threshold = org_hitl_confidence_threshold
+        if result.provider_used == "local" and not result.raw_response:
+            result.fallback_reason = "LLM provider unavailable — regex fallback used"
+        return result
+
+    # Local regex-based parsing (no LLM)
+    parsed = _parse_medication_sig(req.instruction)
+    if parsed:
+        return ParseOrderResponse(
+            medication=parsed.medication,
+            strength=parsed.strength,
+            dosage=parsed.dosage,
+            route=parsed.route,
+            frequency=parsed.frequency,
+            schedules=parsed.schedules,
+            weekly_weekdays=getattr(parsed, 'weekly_weekdays', None),
+            yearly_date=getattr(parsed, 'yearly_date', None),
+            sliding_scale=getattr(parsed, 'sliding_scale', None),
+            sliding_scale_ranges=getattr(parsed, 'sliding_scale_ranges', None),
+            instructions=getattr(parsed, 'instructions', None),
+            prn_repeat_hold_rules=parsed.prn_repeat_hold_rules,
+            parts=[
+                ParsedOrderPartOut(
+                    part_number=p.get("part_number", i + 1),
+                    part_type=p.get("part_type", "scheduled"),
+                    part_label=p.get("part_label", f"Schedule {i + 1}"),
+                    medication=p.get("medication"),
+                    strength=p.get("strength"),
+                    dosage=p.get("dosage"),
+                    route=p.get("route"),
+                    frequency=p.get("frequency"),
+                    schedules=p.get("schedules", []),
+                    sliding_scale=p.get("sliding_scale"),
+                    part_instructions=p.get("part_instructions"),
+                )
+                for i, p in enumerate(parsed.parts or [])
+            ],
+            requires_clinician_signoff=parsed.requires_clinician_signoff,
+            provider_used="local",
+            hitl_confidence_threshold=org_hitl_confidence_threshold,
+            fallback_reason="LLM provider not configured — regex fallback used",
+        )
+    return ParseOrderResponse(
+        provider_used="local",
+        hitl_confidence_threshold=org_hitl_confidence_threshold,
+        fallback_reason="LLM provider not configured — no fields extracted",
+        weekly_weekdays=None,
+        yearly_date=None,
+    )
+
+
 @router.post("/chat", response_model=LyricChatRead, status_code=status.HTTP_200_OK)
 async def lyric_chat(
     chat: LyricChatRequest,
@@ -749,6 +2074,247 @@ async def lyric_chat(
         tokenized_prompt=tokenized_prompt,
         parsed_order=parsed_order,
         suggested_followups=suggested_followups,
-        model_route="lyric-local",
+        model_route=(parsed_order.provider_used if parsed_order else None) or "lyric-local",
         privacy_tier="hipaa_sox_airlock",
     )
+
+
+# --------------------------------------------------------------------------- #
+# New Schemas: Theme Compose + Ask Lyric                                      #
+# --------------------------------------------------------------------------- #
+
+class ThemeComposeRequest(BaseModel):
+    prompt: str = Field(..., description="Natural language theme description")
+    facility_id: Optional[UUID] = Field(None, description="Facility context for grounding")
+
+
+class ThemeComposeResponse(BaseModel):
+    theme: dict[str, Any]
+    provider_used: str
+    fallback: bool = False
+
+
+class LyricAskRequest(BaseModel):
+    question: str = Field(..., description="Free-form question about the app/workflow/med orders")
+    facility_id: Optional[UUID] = Field(None, description="Facility context")
+    screen_context: Optional[str] = Field(
+        None, description="JSON snapshot of current UI state (route, form values, etc.)"
+    )
+
+
+class LyricAskResponse(BaseModel):
+    answer: str
+    provider_used: str
+    fallback: bool = False
+    fallback_reason: Optional[str] = None
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint: AI Adaptive Theme Compose (real AI via LyricLLMClient)            #
+# --------------------------------------------------------------------------- #
+
+@router.post("/theme-compose", response_model=ThemeComposeResponse, status_code=status.HTTP_200_OK)
+async def theme_compose(
+    req: ThemeComposeRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Compose a custom Symphony theme using the org's configured AI provider.
+
+    Falls back to deterministic local synthesis if the provider is unreachable.
+    """
+    org_provider = None
+    org_model = None
+    org_base_url = None
+    org_api_key = None
+    if ctx.org_id:
+        result = await db.execute(
+            select(OrgAISettings).where(OrgAISettings.org_id == UUID(ctx.org_id))
+        )
+        row = result.scalar_one_or_none()
+        if row and row.is_enabled:
+            org_provider = row.provider
+            org_model = row.model
+            org_base_url = row.base_url
+            if row.api_key_encrypted:
+                try:
+                    org_api_key = decrypt_api_key(row.api_key_encrypted)
+                except InvalidToken:
+                    org_api_key = None
+
+    client = LyricLLMClient(
+        org_provider=org_provider,
+        org_model=org_model,
+        org_base_url=org_base_url,
+        org_api_key=org_api_key,
+    )
+
+    system_prompt = """You are a UI/UX theme designer for a senior living clinical
+    application (Symphony Care Platform). Convert the user's natural-language
+    theme prompt into a JSON theme object with these exact keys:
+
+    {
+      "name": "string",
+      "mode": "light" | "dark",
+      "description": "string",
+      "tokens": {
+        "bgCanvas": "#hex",
+        "bgElevated": "#hex",
+        "bgCard": "#hex",
+        "bgSubtle": "#hex",
+        "bgInput": "#hex",
+        "borderSubtle": "#hex",
+        "borderStrong": "#hex",
+        "textPrimary": "#hex",
+        "textSecondary": "#hex",
+        "textMuted": "#hex",
+        "accentPrimary": "#hex",
+        "accentPrimaryHover": "#hex",
+        "accentPrimarySoft": "rgba(...)",
+        "accentWarm": "#hex",
+        "accentWarmSoft": "rgba(...)",
+        "accentSuccess": "#hex",
+        "accentSuccessSoft": "rgba(...)",
+        "accentDanger": "#hex",
+        "accentDangerSoft": "rgba(...)"
+      }
+    }
+
+    Return ONLY the JSON object. No markdown, no explanation."""
+
+    try:
+        raw = await client.complete(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Theme prompt: {req.prompt}"},
+            ],
+            temperature=0.3,
+            max_tokens=1500,
+        )
+        import json as _json
+        theme = _json.loads(raw)
+        return ThemeComposeResponse(
+            theme=theme,
+            provider_used=org_provider or settings.LYRIC_PROVIDER or "local",
+            fallback=False,
+        )
+    except Exception:
+        # Deterministic local fallback
+        from frontend.src.data.themes import synthesizeThemeFromPrompt  # type: ignore
+        # Use local synthesis instead
+        theme = synthesizeThemeFromPrompt(req.prompt)
+        return ThemeComposeResponse(
+            theme=theme,
+            provider_used="local",
+            fallback=True,
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint: Ask Lyric (free-form Q&A)                                         #
+# --------------------------------------------------------------------------- #
+
+@router.post("/ask", response_model=LyricAskResponse, status_code=status.HTTP_200_OK)
+async def lyric_ask(
+    req: LyricAskRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Answer free-form questions about the app, workflow, or med orders.
+
+    Uses the org's configured AI provider via LyricLLMClient with safe fallback.
+    """
+    target_facility = req.facility_id or ctx.facility_id
+
+    org_provider = None
+    org_model = None
+    org_base_url = None
+    org_api_key = None
+    if ctx.org_id:
+        result = await db.execute(
+            select(OrgAISettings).where(OrgAISettings.org_id == UUID(ctx.org_id))
+        )
+        row = result.scalar_one_or_none()
+        if row and row.is_enabled:
+            org_provider = row.provider
+            org_model = row.model
+            org_base_url = row.base_url
+            if row.api_key_encrypted:
+                try:
+                    org_api_key = decrypt_api_key(row.api_key_encrypted)
+                except InvalidToken:
+                    org_api_key = None
+
+    client = LyricLLMClient(
+        org_provider=org_provider,
+        org_model=org_model,
+        org_base_url=org_base_url,
+        org_api_key=org_api_key,
+    )
+
+    system_prompt = """You are Lyric, the care platform assistant for Symphony.
+Answer the user's question about the app, clinical workflows, medication orders, or facility operations.
+Be concise, helpful, and professional. Do not fabricate medical advice. If you don't know, say so.
+
+SYMPHONY NAVIGATION MANIFEST (real routes only — never invent paths not listed here):
+- Dashboard: property/hub overview with census, holds, and billing cards
+- Lyric drawer (this chat): AI assistant for clinical & ops questions; includes a "Custom Reports" tab for ad-hoc resident/medication/billing reports
+- eMAR / Med Pass: medication administration records and pass workflow
+- Receive Meds: incoming pharmacy order queue (match/link residents, review & approve)
+- Residents / Census: resident roster, rooms, vitals, care levels
+- Admin: settings, AI models, users, roles, regulatory log
+- Custom Reports: inside the Lyric drawer, export resident/medication/billing data as CSV, XLSX, DOCX, FHIR, or PDF
+
+HARD RULE: Never invent menu paths, reports, or features not listed in the manifest above or in screen_context. If a capability isn't built yet, say so clearly. Do not hallucinate "Reports > Clinical Reports > Medication Census" or any other non-existent navigation path.
+
+CURRENT SCREEN CONTEXT (live UI snapshot):
+{screen_context}
+
+Use the screen context above to reference what the user is currently viewing, including active forms, field values, medication orders, and facility information. Reference specific data visible on screen when answering."""
+
+    screen_context_text = req.screen_context or "No screen context available."
+    full_system_prompt = system_prompt.replace("{screen_context}", screen_context_text)
+
+    try:
+        answer = await client.complete(
+            messages=[
+                {"role": "system", "content": full_system_prompt},
+                {"role": "user", "content": req.question},
+            ],
+            temperature=0.3,
+            max_tokens=800,
+        )
+        # If provider is local/no-op and returns empty, fall through to fallback
+        if not answer or not answer.strip():
+            print(
+                f"[LYRIC ASK] provider={client.provider} model={client.model} "
+                f"returned empty answer — using local fallback"
+            )
+            return LyricAskResponse(
+                answer="I'm unable to reach the AI provider right now. No LLM provider is configured in org AI settings. Please contact your administrator to configure a provider (e.g., Google Gemini) in Settings > AI Models.",
+                provider_used="local",
+                fallback=True,
+                fallback_reason="No LLM provider configured — local fallback only",
+            )
+        return LyricAskResponse(
+            answer=answer,
+            provider_used=org_provider or settings.LYRIC_PROVIDER or "local",
+            fallback=False,
+        )
+    except Exception as e:
+        provider = client.provider or settings.LYRIC_PROVIDER or "local"
+        model = client.model or settings.LYRIC_MODEL or "default"
+        error_detail = str(e)
+        print(
+            f"[LYRIC ASK] ERROR provider={provider} model={model} "
+            f"error={error_detail}"
+        )
+        return LyricAskResponse(
+            answer=f"I'm unable to reach the AI provider right now. "
+                   f"Provider: {provider}, Model: {model}. "
+                   f"Reason: {error_detail}. "
+                   f"Please try again later or contact your administrator.",
+            provider_used="local",
+            fallback=True,
+            fallback_reason=error_detail,
+        )

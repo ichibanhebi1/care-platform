@@ -19,21 +19,21 @@ export const SEEDED_DEV_PERSONAS = [
     shortTag: 'DON',
     roleHint: 'director_nursing',
     email: 'don@willowbrook.test',
-    password: 'DonShift2026!',
+    password: import.meta.env.VITE_DEV_DON_PASSWORD ?? '',
   },
   {
     key: 'rph' as const,
     shortTag: 'RPh',
     roleHint: 'rph',
     email: 'rph@willowbrook.test',
-    password: 'RxShift2026!',
+    password: import.meta.env.VITE_DEV_RPH_PASSWORD ?? '',
   },
   {
     key: 'rn' as const,
     shortTag: 'RN',
     roleHint: 'rn',
     email: 'rn@willowbrook.test',
-    password: 'NurseShift2026!',
+    password: import.meta.env.VITE_DEV_RN_PASSWORD ?? '',
   },
 ];
 
@@ -49,8 +49,9 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
   const { login } = useLiveAuth();
   const { syncLiveProfileToShell, pushToast, t } = useSymphony();
 
-  const [email, setEmail] = useState('don@willowbrook.test');
-  const [password, setPassword] = useState('DonShift2026!');
+  const isDevPrefill = import.meta.env.VITE_DEV_LOGIN_PREFILL === 'true';
+  const [email, setEmail] = useState<string>(() => (isDevPrefill ? 'peter@symphony.ai' : ''));
+  const [password, setPassword] = useState<string>(() => (isDevPrefill ? 'SymphonyDev2026!' : ''));
   const [facilityId, setFacilityId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<{ status: number; detail: string } | null>(null);

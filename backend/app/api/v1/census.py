@@ -535,6 +535,130 @@ async def get_resident(
         return resident
 
 
+@router.post("/residents", response_model=ResidentRead, status_code=status.HTTP_201_CREATED)
+async def create_resident(
+    create: ResidentCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CENSUS_ADMIN_ROLES + ["rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]),
+):
+    """Quick Admit: create a new resident record inline from the Link Resident flow.
+    Logs an A01 admit occupancy event when clinical_enabled, plus audit ledger entry.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id = UUID(user_id_raw)
+    org_id = UUID(org_id_raw)
+    facility_id = UUID(facility_id_raw)
+    role = ctx.get("role", "")
+
+    await _check_facility_access(db, user_id, org_id, role, facility_id)
+
+    # Enforce MRN uniqueness within the facility
+    existing = await db.execute(
+        select(CensusResident).where(
+            CensusResident.mrn == create.mrn,
+            CensusResident.facility_id == facility_id,
+        )
+    )
+    if existing.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A resident with MRN {create.mrn} already exists in this facility",
+        )
+
+    # Determine clinical_enabled for conditional HL7 ADT trigger
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one() or False
+
+    resident = CensusResident(
+        org_id=org_id,
+        facility_id=facility_id,
+        mrn=create.mrn,
+        first_name=create.first_name,
+        last_name=create.last_name,
+        preferred_name=create.preferred_name,
+        date_of_birth=create.date_of_birth,
+        gender=create.gender,
+        code_status=create.code_status,
+        care_level_tier=create.care_level_tier,
+        payer_type=create.payer_type,
+        lease_or_residency_type=create.lease_or_residency_type,
+        monthly_rate_cents=create.monthly_rate_cents,
+        responsible_party=create.responsible_party or {},
+        primary_physician=create.primary_physician,
+        pharmacy_name=create.pharmacy_name,
+        allergies=create.allergies or {},
+        diagnoses=create.diagnoses or {},
+        diet_consistency=create.diet_consistency,
+        fall_risk=create.fall_risk,
+        isolation_precaution=create.isolation_precaution,
+        status=create.status,
+        current_bed_id=create.current_bed_id,
+        admitted_at=datetime.now(timezone.utc) if create.status == "active" else None,
+        external_pharmacy_id=create.external_pharmacy_id,
+        account_number=create.account_number,
+    )
+    db.add(resident)
+    await db.flush()  # Get resident.id before creating occupancy event
+
+    # If a bed was assigned, mark it occupied
+    if create.current_bed_id:
+        bed_result = await db.execute(
+            select(Bed).where(Bed.id == create.current_bed_id, Bed.facility_id == facility_id)
+        )
+        bed = bed_result.scalar_one_or_none()
+        if bed:
+            bed.status = "occupied"
+            bed.updated_at = datetime.now(timezone.utc)
+
+    # Log A01 admit occupancy event when clinical_enabled
+    hl7_trigger = "A01" if clinical_enabled else None
+    occupancy_event = OccupancyEvent(
+        org_id=org_id,
+        facility_id=facility_id,
+        resident_id=resident.id,
+        event_category="move_in",
+        hl7_adt_trigger=hl7_trigger,
+        reason="Quick Admit via Link Resident flow",
+        performed_by=user_id,
+        effective_at=datetime.now(timezone.utc),
+    )
+    db.add(occupancy_event)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=role,
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        ledger_entry = LedgerEntry(
+            event_type="phi_write",
+            actor_id=user_id,
+            actor_role=role,
+            session_id=UUID(ctx.get("session_id", "00000000-0000-0000-0000-000000000000")),
+            org_id=org_id,
+            facility_id=facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_census.residents",
+            record_id=resident.id,
+            operation="INSERT",
+            new_values={
+                "action": "quick_admit",
+                "mrn": create.mrn,
+                "hl7_adt_trigger": hl7_trigger,
+                "bed_id": str(create.current_bed_id) if create.current_bed_id else None,
+            },
+        )
+        db.add(ledger_entry)
+        await db.commit()
+        await db.refresh(resident)
+        return resident
+
+
 @router.patch("/residents/{resident_id}", response_model=ResidentRead, status_code=status.HTTP_200_OK)
 async def update_resident(
     resident_id: UUID,

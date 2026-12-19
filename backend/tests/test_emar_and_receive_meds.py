@@ -3,6 +3,7 @@
 
 import httpx
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urljoin
 from uuid import UUID, uuid4
 
 BASE_URL = "http://172.28.0.1:8400/api/v1"
@@ -1035,7 +1036,7 @@ def test_resident_photo_upload_validation():
             assert photo_data["photo_content_type"] == "image/jpeg"
             assert created_resident_id in photo_data["photo_url"]
 
-            resp3 = httpx.get(photo_data["photo_url"], headers=headers)
+            resp3 = httpx.get(urljoin(BASE_URL, photo_data["photo_url"]), headers=headers)
             assert resp3.status_code == 200
             assert resp3.content == _make_fake_jpeg()
             assert "private" in resp3.headers.get("cache-control", "")

@@ -93,9 +93,16 @@ export interface ParsedOrderPart {
   frequency?: string | null;
   schedules?: string[];
   scheduled_times?: string[];
+  weekly_weekdays?: string[] | null;
   sliding_scale?: ParsedOrderSlidingTier[] | null;
   part_instructions?: string | null;
   prn_indication?: string | null;
+  prn_max_doses_per_day?: number | null;
+  prn_min_interval_minutes?: number | null;
+  prn_repeat_hold_rules?: string | null;
+  max_24h_dose_amount?: number | null;
+  max_24h_dose_unit?: string | null;
+  hold_rules?: Array<{metric?: string; operator?: string; threshold?: number; free_text?: string}> | null;
   start_date?: string | null;
   end_date?: string | null;
 }
@@ -108,8 +115,14 @@ export interface ParsedOrder {
   frequency?: string | null;
   schedules: string[];
   sliding_scale?: ParsedOrderSlidingTier[] | null;
+  sliding_scale_ranges?: Array<{ min_bg?: number; max_bg?: number; dose_units?: number; action?: string }> | null;
+  instructions?: string | null;
   parts?: ParsedOrderPart[] | null;
+  prn_repeat_hold_rules?: string | null;
   requires_clinician_signoff: boolean;
+  provider_used?: string | null;
+  fallback_reason?: string | null;
+  hitl_confidence_threshold?: number | null;
 }
 
 export interface LyricChatRead {
@@ -140,7 +153,8 @@ async function parseErrorDetail(res: Response): Promise<string> {
 async function requestLyricJson<T>(
   path: string,
   init: RequestInit,
-  ctx?: ApiClientContext
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  signal?: AbortSignal
 ): Promise<T> {
   const base = ctx?.baseUrl ?? DEFAULT_BASE_URL;
   const headers: Record<string, string> = {
@@ -154,8 +168,13 @@ async function requestLyricJson<T>(
     res = await fetch(`${base}${path}`, {
       ...init,
       headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
+      signal,
     });
   } catch (err) {
+    // Let AbortError pass through so callers can distinguish cancellation from network failure.
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
     throw new SymphonyApiError(
       0,
       err instanceof Error ? err.message : 'Backend API unreachable.',
@@ -179,7 +198,7 @@ function isNetworkOrNoAuth(err: unknown, ctx?: ApiClientContext): boolean {
   return false;
 }
 
-function maskFallbackPrompt(raw: string): string {
+export function maskFallbackPrompt(raw: string): string {
   return raw
     .replace(/\bSYNTH-\d{4}\b/gi, '[RESIDENT_A]')
     .replace(/\bRS-\d{4}\b/gi, '[TENANT_A]')
@@ -448,4 +467,240 @@ export async function sendLyricChat(
     }
     throw err;
   }
+}
+
+export async function askLyric(
+  payload: { question: string; facility_id?: string; screen_context?: string },
+  ctx?: ApiClientContext,
+  signal?: AbortSignal
+): Promise<{ data: { answer: string; provider_used: string; fallback: boolean }; source: 'live' | 'fallback' }> {
+  try {
+    const data = await requestLyricJson<{ answer: string; provider_used: string; fallback: boolean }>(
+      '/api/v1/lyric/ask',
+      { method: 'POST', body: JSON.stringify(payload) },
+      ctx,
+      signal
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    // Re-throw AbortError so callers can distinguish cancellation/timeout from other failures.
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    // Surface the real provider error instead of a generic dead-end message,
+    // while still never dead-ending on "Unable to reach Lyric".
+    const detail =
+      err instanceof SymphonyApiError
+        ? err.detail
+        : err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : String(err ?? '');
+    return {
+      data: {
+        answer:
+          "I'm unable to reach the AI provider right now." +
+          (detail ? ` Reason: ${detail}` : '') +
+          ' Please try again later or contact your administrator.',
+        provider_used: 'local',
+        fallback: true,
+      },
+      source: 'fallback',
+    };
+  }
+}
+
+export interface OrgAISettingsRead {
+  id: string;
+  org_id: string;
+  provider: string;
+  model: string;
+  base_url?: string | null;
+  has_api_key: boolean;
+  api_key_masked?: string | null;
+  is_enabled: boolean;
+  compliance_trust_tier: string;
+  reasoning_effort: string;
+  hitl_confidence_threshold: number;
+  intent_routing: Record<string, { provider?: string; model?: string }>;
+  updated_by?: string | null;
+  updated_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface OrgAISettingsUpdate {
+  provider?: string;
+  model?: string | null;
+  base_url?: string | null;
+  api_key?: string | null;
+  is_enabled?: boolean;
+  compliance_trust_tier?: string;
+  reasoning_effort?: string;
+  hitl_confidence_threshold?: number;
+  intent_routing?: Record<string, { provider?: string; model?: string }>;
+}
+
+export interface AITestRequest {
+  provider: string;
+  model?: string | null;
+  base_url?: string | null;
+  api_key?: string | null;
+}
+
+export interface AITestResponse {
+  success: boolean;
+  latency_ms?: number | null;
+  error?: string | null;
+  provider: string;
+}
+
+export async function fetchAISettings(
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    '/api/v1/settings/ai',
+    { method: 'GET' },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  return {
+    data: {
+      id: '',
+      org_id: ctx?.baseUrl ?? '',
+      provider: 'local',
+      model: '',
+      base_url: null,
+      has_api_key: false,
+      api_key_masked: null,
+      is_enabled: false,
+      compliance_trust_tier: 'tier_c_standard',
+      reasoning_effort: 'medium',
+      hitl_confidence_threshold: 0.85,
+      intent_routing: {},
+    },
+    source: 'fallback',
+  };
+}
+
+export async function updateAISettings(
+  payload: OrgAISettingsUpdate,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    '/api/v1/settings/ai',
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  throw new SymphonyApiError(500, 'AI settings update failed (offline mode unsupported).');
+}
+
+export async function testAISettingsConnection(
+  payload: AITestRequest,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ data: AITestResponse; source: 'live' | 'fallback' }> {
+  const live = await requestLyricJson<AITestResponse>(
+    '/api/v1/settings/ai/test',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  return {
+    data: {
+      success: false,
+      latency_ms: null,
+      error: 'Live API unreachable',
+      provider: payload.provider,
+    },
+    source: 'fallback',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Structured order parsing — hits /api/v1/lyric/parse-order which resolves
+// org-scoped LyricLLMClient (org_ai_settings DB -> .env -> local regex fallback)
+// ---------------------------------------------------------------------------
+
+export interface ParseOrderRequest {
+  instruction: string;
+  use_llm?: boolean;
+  screen_context?: string;
+}
+
+export interface ParseOrderPartOut {
+  part_number: number;
+  part_type: string;
+  part_label: string;
+  medication?: string | null;
+  strength?: string | null;
+  dosage?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  schedules: string[];
+  weekly_weekdays?: string[] | null;
+  prn_max_doses_per_day?: number | null;
+  prn_min_interval_minutes?: number | null;
+  prn_repeat_hold_rules?: string | null;
+  max_24h_dose_amount?: number | null;
+  max_24h_dose_unit?: string | null;
+  hold_rules?: Array<{metric?: string; operator?: string; threshold?: number; free_text?: string}> | null;
+  sliding_scale?: any[] | null;
+  part_instructions?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+}
+
+export interface ParseOrderResponse {
+  medication?: string | null;
+  strength?: string | null;
+  dosage?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  schedules: string[];
+  weekly_weekdays?: boolean[] | null;
+  sliding_scale?: any[] | null;
+  sliding_scale_ranges?: Array<{ min_bg?: number; max_bg?: number; dose_units?: number; action?: string }> | null;
+  instructions?: string | null;
+  parts: ParseOrderPartOut[];
+  prn_repeat_hold_rules?: string | null;
+  requires_clinician_signoff: boolean;
+  provider_used: string;
+  raw_response?: string | null;
+  fallback_reason?: string | null;
+  hitl_confidence_threshold?: number | null;
+  multi_medication?: boolean;
+  vitals_hold_rules?: Array<{metric: string; operator: string; threshold: number}> | null;
+  hold_match?: 'any' | 'all';
+  require_vitals?: Array<{metric: string; indication: string}> | null;
+}
+
+export async function parseOrder(
+  payload: ParseOrderRequest,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ data: ParseOrderResponse; source: 'live' | 'fallback' }> {
+  const live = await requestLyricJson<ParseOrderResponse>(
+    '/api/v1/lyric/parse-order',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  return {
+    data: {
+      medication: null,
+      strength: null,
+      dosage: null,
+      route: null,
+      frequency: null,
+      schedules: [],
+      sliding_scale: null,
+      parts: [],
+      prn_repeat_hold_rules: null,
+      requires_clinician_signoff: false,
+      provider_used: 'local',
+      raw_response: null,
+      fallback_reason: 'Live API unreachable — regex fallback only',
+    },
+    source: 'fallback',
+  };
 }

@@ -343,4 +343,18 @@ export type AdminSubTab =
   | 'appearance'
   | 'byoai';
 export type LyricVisualMode = 'wisp' | 'glyph';
-export type LyricAmbientState = 'calm' | 'insight' | 'hold';
+export type LyricAmbientState =
+  | 'calm'
+  | 'insight'
+  | 'hold'
+  | 'thinking'
+  | 'fallback'
+  | 'working'
+  | 'alert'
+  | 'urgent';
+export type LyricContextMode =
+  | 'idle'
+  | 'search'
+  | 'pharmacist'
+  | 'nurse'
+  | 'agent';

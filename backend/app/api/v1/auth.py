@@ -24,7 +24,7 @@ from backend.app.core.security import (
     TokenPayload,
 )
 from backend.app.db.session import get_db, apply_audit_context
-from backend.app.models import User, UserFacilityRole, SecurityPolicy
+from backend.app.models import User, UserFacilityRole, Facility, SecurityPolicy
 from backend.app.models.core_auth import Session as AuthSession
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.config import settings
@@ -57,6 +57,7 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 # Roles permitted to view the shift roster
 SHIFT_ROSTER_ROLES = [
+    "platform_super_admin",
     "super_admin", "org_admin", "facility_admin", "director_nursing",
     "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide",
     "maintenance", "caregiver", "pharmacy_tech",
@@ -231,6 +232,17 @@ async def auth_login(
                 detail="No facility specified and user has no active facility role",
             )
 
+    # Resolve the facility's owning org so org_id/facility_id can never be
+    # cross-joined across two different organizations.
+    fac_result = await db.execute(select(Facility.org_id).where(Facility.id == facility_id))
+    fac_row = fac_result.first()
+    if not fac_row:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Facility not found",
+        )
+    token_org_id = fac_row[0]
+
     # Get active role at facility
     user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)
     if not user_obj or not ufr:
@@ -249,12 +261,27 @@ async def auth_login(
 
     # Development seeded persona fallback
     if not password_valid and settings.APP_ENV == "development":
-        # Seeded persona login: allow well-known test credentials
-        if login.email == "don@willowbrook.test" and login.password == "DonShift2026!":
+        # Seeded persona login: allow well-known test credentials.
+        # Passwords are intentionally NOT hardcoded here — they come from
+        # DEV_DON_PASSWORD / DEV_RPH_PASSWORD / DEV_RN_PASSWORD (gitignored dev config).
+        # Empty settings mean the persona is disabled until configured.
+        if (
+            settings.DEV_DON_PASSWORD
+            and login.email == "don@willowbrook.test"
+            and login.password == settings.DEV_DON_PASSWORD
+        ):
             password_valid = True
-        elif login.email == "rph@willowbrook.test" and login.password == "RxShift2026!":
+        elif (
+            settings.DEV_RPH_PASSWORD
+            and login.email == "rph@willowbrook.test"
+            and login.password == settings.DEV_RPH_PASSWORD
+        ):
             password_valid = True
-        elif login.email == "rn@willowbrook.test" and login.password == "NurseShift2026!":
+        elif (
+            settings.DEV_RN_PASSWORD
+            and login.email == "rn@willowbrook.test"
+            and login.password == settings.DEV_RN_PASSWORD
+        ):
             password_valid = True
 
     if not password_valid:
@@ -271,7 +298,7 @@ async def auth_login(
     access_token = create_access_token(
         user_id=user.id,
         session_id=session_id,
-        org_id=user.org_id,
+        org_id=token_org_id,
         facility_id=facility_id,
         role=ufr.role,
         permissions=permissions,
@@ -289,7 +316,7 @@ async def auth_login(
         actor_id=str(user.id),
         actor_role=ufr.role,
         session_id=str(session_id),
-        org_id=str(user.org_id),
+        org_id=str(token_org_id),
         facility_id=str(facility_id),
         source_channel=login.source_channel,
     ):
@@ -309,7 +336,7 @@ async def auth_login(
             actor_id=user.id,
             actor_role=ufr.role,
             session_id=session_id,
-            org_id=user.org_id,
+            org_id=token_org_id,
             facility_id=facility_id,
             source_channel=login.source_channel,
             table_name="core_auth.users",
@@ -345,7 +372,7 @@ async def auth_login(
                     """
                 ),
                 {
-                    "org_id": user.org_id,
+                    "org_id": token_org_id,
                     "facility_id": facility_id,
                     "user_id": user.id,
                     "role": ufr.role,
@@ -360,11 +387,13 @@ async def auth_login(
         token_type="bearer",
         expires_in=settings.SESSION_IDLE_TIMEOUT_MINUTES * 60,
         user_id=user.id,
-        org_id=user.org_id,
+        org_id=token_org_id,
         facility_id=facility_id,
         role=ufr.role,
         permissions=permissions,
         phi_allowed=True,
+        is_platform_staff=user.is_platform_staff,
+        platform_role=user.platform_role,
     )
 
 
@@ -515,6 +544,8 @@ async def auth_me(
             geo_allowed_states=list(user.geo_allowed_states or []),
             geo_allowed_cidrs=list(user.geo_allowed_cidrs or []),
             geo_allow_private_lan=user.geo_allow_private_lan if user.geo_allow_private_lan is not None else True,
+            is_platform_staff=user.is_platform_staff,
+            platform_role=user.platform_role,
         )
 
     return AuthMeResponse(user=profile)
@@ -1011,15 +1042,23 @@ async def passkey_options(
 
     Returns clean 400/404 when no passkey credential is registered for the user.
     """
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
-    target_user_id = UUID(options.user_id) if options.user_id else UUID(user_id_raw)
+    try:
+        user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+        target_user_id = UUID(options.user_id) if options.user_id else UUID(user_id_raw)
 
-    # No passkey credential registry implemented in this milestone
-    # Return 404 to indicate no registered credentials
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="No passkey registered for this profile",
-    )
+        # No passkey credential registry implemented in this milestone
+        # Return 404 to indicate no registered credentials
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No passkey registered for this user",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No passkey registered for this user",
+        )
 
 
 @router.post("/passkey/verify", response_model=PasskeyVerifyResponse, status_code=status.HTTP_200_OK)
@@ -1032,13 +1071,21 @@ async def passkey_verify(
 
     Returns clean 400/404 when no passkey credential is registered for the user.
     """
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    try:
+        user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
 
-    # No passkey credential registry implemented in this milestone
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="No passkey registered for this profile",
-    )
+        # No passkey credential registry implemented in this milestone
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No passkey registered for this user",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No passkey registered for this user",
+        )
 
 
 # ---------------------------------------------------------------------------

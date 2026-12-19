@@ -36,6 +36,22 @@ class Settings(BaseSettings):
         description="Session idle timeout in minutes",
     )
 
+    # Development seeded persona passwords (gitignored dev config only — never commit real values).
+    # Empty by default; local dev must set DEV_DON_PASSWORD / DEV_RPH_PASSWORD / DEV_RN_PASSWORD
+    # via .env or container environment for seeded persona login to work.
+    DEV_DON_PASSWORD: str = Field(
+        default="",
+        description="Dev login password for don@willowbrook.test (development only)",
+    )
+    DEV_RPH_PASSWORD: str = Field(
+        default="",
+        description="Dev login password for rph@willowbrook.test (development only)",
+    )
+    DEV_RN_PASSWORD: str = Field(
+        default="",
+        description="Dev login password for rn@willowbrook.test (development only)",
+    )
+
     # NVIDIA NIM (AI Gateway)
     NVIDIA_NIM_BASE_URL: str | None = Field(
         default=None,
@@ -48,6 +64,34 @@ class Settings(BaseSettings):
     NVIDIA_NIM_MODEL: str | None = Field(
         default=None,
         description="Model name for NVIDIA NIM (e.g., meta/llama-3.1-70b-instruct)",
+    )
+
+    # LLM Provider API keys (provider-agnostic Lyric support)
+    ANTHROPIC_API_KEY: str | None = Field(
+        default=None,
+        description="API key for Anthropic Claude",
+    )
+    GOOGLE_API_KEY: str | None = Field(
+        default=None,
+        description="API key for Google Gemini",
+    )
+    OPENAI_API_KEY: str | None = Field(
+        default=None,
+        description="API key for OpenAI",
+    )
+
+    # Lyric model routing
+    LYRIC_PROVIDER: str = Field(
+        default="local",
+        description="Lyric LLM provider: local, anthropic, google, openai, nvidia-nim",
+    )
+    LYRIC_MODEL: str | None = Field(
+        default=None,
+        description="Lyric model name (provider-specific)",
+    )
+    LYRIC_REASONING_EFFORT: str = Field(
+        default="medium",
+        description="Lyric reasoning effort: low, medium, high",
     )
 
     # Channel restrictions - HIPAA compliance

@@ -169,6 +169,33 @@ export interface ResponsiblePartyInfo {
   [key: string]: unknown;
 }
 
+export interface ResidentCreate {
+  mrn: string;
+  first_name: string;
+  last_name: string;
+  preferred_name?: string | null;
+  date_of_birth: string | Date;
+  gender?: string | null;
+  code_status?: string | null;
+  care_level_tier?: string | null;
+  payer_type?: string | null;
+  lease_or_residency_type?: string | null;
+  monthly_rate_cents?: number;
+  responsible_party?: Record<string, unknown>;
+  primary_physician?: string | null;
+  pharmacy_name?: string | null;
+  allergies?: Record<string, unknown>;
+  diagnoses?: Record<string, unknown>;
+  diet_consistency?: string | null;
+  fall_risk?: boolean;
+  isolation_precaution?: boolean;
+  status?: string;
+  facility_id: string;
+  current_bed_id?: string | null;
+  external_pharmacy_id?: string | null;
+  account_number?: string | null;
+}
+
 export interface ResidentRead {
   id: string;
   org_id: string;
@@ -1380,6 +1407,61 @@ export async function updateCensusResident(
   });
 
   return { data: structuredClone(found), source: 'fallback' };
+}
+
+// ============================================================================
+// Quick Admit: Create Resident Endpoint (/api/v1/census/residents)
+// ============================================================================
+
+export async function createCensusResident(
+  payload: ResidentCreate,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ApiResult<ResidentRead>> {
+  const live = await requestLiveJson<ResidentRead>(
+    '/api/v1/census/residents',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) {
+    // Add to fallback store so the resident picker immediately reflects the new resident
+    fallbackCensusStore.residents.push(structuredClone(live));
+    return { data: live, source: 'live' };
+  }
+
+  // Fallback: synthesize a resident entry (dev / offline mode)
+  const now = new Date().toISOString();
+  const synthetic: ResidentRead = {
+    id: `synth-res-${Date.now().toString(36)}`,
+    org_id: payload.facility_id,
+    facility_id: payload.facility_id,
+    mrn: payload.mrn,
+    first_name: payload.first_name,
+    last_name: payload.last_name,
+    preferred_name: payload.preferred_name ?? null,
+    date_of_birth: typeof payload.date_of_birth === 'string' ? payload.date_of_birth : payload.date_of_birth.toISOString(),
+    gender: payload.gender ?? null,
+    code_status: payload.code_status ?? null,
+    care_level_tier: payload.care_level_tier ?? null,
+    payer_type: payload.payer_type ?? null,
+    lease_or_residency_type: payload.lease_or_residency_type ?? null,
+    monthly_rate_cents: payload.monthly_rate_cents ?? 0,
+    responsible_party: payload.responsible_party ?? {},
+    primary_physician: payload.primary_physician ?? null,
+    pharmacy_name: payload.pharmacy_name ?? null,
+    allergies: payload.allergies ?? {},
+    diagnoses: payload.diagnoses ?? {},
+    diet_consistency: payload.diet_consistency ?? null,
+    fall_risk: payload.fall_risk ?? false,
+    isolation_precaution: payload.isolation_precaution ?? false,
+    status: payload.status ?? 'active',
+    current_bed_id: payload.current_bed_id ?? null,
+    admitted_at: payload.status === 'active' ? now : null,
+    discharged_at: null,
+    created_at: now,
+    updated_at: now,
+  };
+  fallbackCensusStore.residents.push(synthetic);
+  return { data: synthetic, source: 'fallback' };
 }
 
 // ============================================================================

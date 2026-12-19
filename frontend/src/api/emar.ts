@@ -40,6 +40,9 @@ export interface MedicationOrderPartCreate {
   scheduled_times: string[];
   part_instructions: string;
   prn_indication?: string | null;
+  hold_rules?: Array<{free_text?: string; metric?: string; operator?: string; threshold?: number}> | null;
+  max_24h_dose_amount?: number | null;
+  max_24h_dose_unit?: string | null;
   start_date?: string | null;
   end_date?: string | null;
   status?: EmarPartStatus | string;
@@ -57,10 +60,15 @@ export interface MedicationOrderPartRead extends MedicationOrderPartCreate {
   due_bucket?: string | null;
 }
 
-export interface VitalsHoldRule {
+export interface VitalsHoldRuleCriterion {
   metric: 'sbp' | 'dbp' | 'hr' | 'bg' | string;
   operator: '<' | '>' | '<=' | '>=' | '==' | string;
   threshold: number;
+}
+
+export interface VitalsHoldRule {
+  match: 'any' | 'all';
+  rules: VitalsHoldRuleCriterion[];
 }
 
 export interface SlidingScaleTier {
@@ -101,6 +109,7 @@ export interface InboundPharmacyOrderRead {
   structured_schedules: string[];
   sliding_scale?: SlidingScaleTier[] | null;
   is_controlled: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   status: InboundOrderStatus | string;
   raw_hl7_payload?: string | null;
@@ -142,6 +151,7 @@ export interface LinkAndAcceptOrder {
   sliding_scale?: SlidingScaleTier[] | null;
   vitals_hold_rule?: VitalsHoldRule | null;
   is_controlled?: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   instructions?: string | null;
   prescriber_name?: string | null;
@@ -149,6 +159,8 @@ export interface LinkAndAcceptOrder {
   end_date?: string | null;
   parts?: MedicationOrderPartCreate[] | null;
   rx_number?: string | null;
+  lyric_assisted?: boolean;
+  required_vital_ids?: string[] | null;
 }
 
 export interface CreateMedicationOrder {
@@ -166,6 +178,7 @@ export interface CreateMedicationOrder {
   sliding_scale?: SlidingScaleTier[] | null;
   vitals_hold_rule?: VitalsHoldRule | null;
   is_controlled?: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   instructions?: string | null;
   prescriber_name?: string | null;
@@ -173,6 +186,8 @@ export interface CreateMedicationOrder {
   end_date?: string | null;
   parts?: MedicationOrderPartCreate[] | null;
   rx_number?: string | null;
+  lyric_assisted?: boolean;
+  required_vital_ids?: string[] | null;
 }
 
 export interface MedicationOrderRead {
@@ -193,6 +208,7 @@ export interface MedicationOrderRead {
   sliding_scale?: SlidingScaleTier[] | null;
   vitals_hold_rule?: VitalsHoldRule | null;
   is_controlled: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   instructions?: string | null;
   prescriber_name?: string | null;
@@ -203,6 +219,7 @@ export interface MedicationOrderRead {
   parts: MedicationOrderPartRead[];
   signed_off_by?: string | null;
   signed_off_at?: string | null;
+  lyric_assisted?: boolean;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -291,6 +308,7 @@ export interface MarBoardOrder {
   sliding_scale?: SlidingScaleTier[] | null;
   vitals_hold_rule?: VitalsHoldRule | null;
   is_controlled: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   status: string;
   rx_number?: string | null;
@@ -371,19 +389,41 @@ export function evaluateVitalsHoldRule(
   snapshot: VitalsSnapshot | null | undefined
 ): boolean {
   if (!rule || !snapshot) return false;
-  const actual = snapshot[rule.metric];
+  const criteria = rule.rules || [];
+  if (criteria.length === 0) {
+    // Backward compat: old single-rule shape {metric, operator, threshold}
+    const single = rule as unknown as VitalsHoldRuleCriterion & { match?: string };
+    if (
+      single.metric &&
+      single.operator !== undefined &&
+      single.threshold !== undefined
+    ) {
+      return evalCriterion(single, snapshot);
+    }
+    return false;
+  }
+  const results = criteria.map((c) => evalCriterion(c, snapshot));
+  if (rule.match === 'all') return results.every(Boolean);
+  return results.some(Boolean);
+}
+
+function evalCriterion(
+  c: VitalsHoldRuleCriterion,
+  snapshot: VitalsSnapshot
+): boolean {
+  const actual = snapshot[c.metric];
   if (typeof actual !== 'number' || Number.isNaN(actual)) return false;
-  switch (rule.operator) {
+  switch (c.operator) {
     case '<':
-      return actual < rule.threshold;
+      return actual < c.threshold;
     case '>':
-      return actual > rule.threshold;
+      return actual > c.threshold;
     case '<=':
-      return actual <= rule.threshold;
+      return actual <= c.threshold;
     case '>=':
-      return actual >= rule.threshold;
+      return actual >= c.threshold;
     case '==':
-      return actual === rule.threshold;
+      return actual === c.threshold;
     default:
       return false;
   }
@@ -391,25 +431,43 @@ export function evaluateVitalsHoldRule(
 
 export function formatVitalsHoldRule(rule: VitalsHoldRule | null | undefined): string {
   if (!rule) return '';
+  const criteria = rule.rules || [];
+  if (criteria.length === 0) {
+    // Backward compat: old single-rule shape
+    const single = rule as unknown as VitalsHoldRuleCriterion & { match?: string };
+    if (
+      single.metric &&
+      single.operator !== undefined &&
+      single.threshold !== undefined
+    ) {
+      return formatCriterion(single);
+    }
+    return '';
+  }
+  const conj = rule.match === 'all' ? ' AND ' : ' OR ';
+  return criteria.map(formatCriterion).join(conj);
+}
+
+function formatCriterion(c: VitalsHoldRuleCriterion): string {
   const metricLabel =
-    rule.metric === 'sbp'
+    c.metric === 'sbp'
       ? 'SBP'
-      : rule.metric === 'dbp'
+      : c.metric === 'dbp'
         ? 'DBP'
-        : rule.metric === 'hr'
+        : c.metric === 'hr'
           ? 'HR'
-          : rule.metric === 'bg'
+          : c.metric === 'bg'
             ? 'BG'
-            : rule.metric.toUpperCase();
+            : c.metric.toUpperCase();
   const unit =
-    rule.metric === 'sbp' || rule.metric === 'dbp'
+    c.metric === 'sbp' || c.metric === 'dbp'
       ? 'mmHg'
-      : rule.metric === 'hr'
+      : c.metric === 'hr'
         ? 'bpm'
-        : rule.metric === 'bg'
+        : c.metric === 'bg'
           ? 'mg/dL'
           : '';
-  return `Hold if ${metricLabel} ${rule.operator} ${rule.threshold}${unit ? ` ${unit}` : ''}`;
+  return `Hold if ${metricLabel} ${c.operator} ${c.threshold}${unit ? ` ${unit}` : ''}`;
 }
 
 export interface NdcBreakdown {
@@ -596,7 +654,7 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_type: 'scheduled',
     schedules: ['08:00', '20:00'],
     sliding_scale: null,
-    vitals_hold_rule: { metric: 'sbp', operator: '<', threshold: 90 },
+    vitals_hold_rule: { match: 'any', rules: [{ metric: 'sbp', operator: '<', threshold: 90 }] },
     is_controlled: true,
     dea_schedule: 'C-IV',
     status: 'active',
@@ -768,7 +826,7 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_type: 'scheduled',
     schedules: ['08:00', '20:00'],
     sliding_scale: null,
-    vitals_hold_rule: { metric: 'sbp', operator: '<', threshold: 100 },
+    vitals_hold_rule: { match: 'any', rules: [{ metric: 'sbp', operator: '<', threshold: 100 }] },
     is_controlled: false,
     dea_schedule: null,
     status: 'active',
@@ -1638,4 +1696,253 @@ export async function recordEmarPrnFollowup(
     }
     throw err;
   }
+}
+
+// ============================================================================
+// Step 10B: Related Medications + Vital Definitions / Vital Readings
+// Mirrors backend/app/api/v1/emar.py (related_medications, vital_definitions,
+// vital_readings)
+// ============================================================================
+
+export interface RelatedMedicationCreate {
+  resident_id: string;
+  primary_order_id: string;
+  related_order_id: string;
+  relationship_label?: 'Companion' | 'Co-therapy' | 'Combined Dose' | 'Other';
+  relationship_note?: string | null;
+}
+
+export interface RelatedMedicationRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  resident_id: string;
+  primary_order_id: string;
+  related_order_id: string;
+  relationship_label: string;
+  relationship_note?: string | null;
+  is_active: boolean;
+  unlinked_at?: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RelatedMedicationUpdate {
+  is_active?: boolean;
+  relationship_label?: string;
+  relationship_note?: string | null;
+}
+
+export interface VitalDefinitionCreate {
+  org_id?: string | null;
+  code: string;
+  name: string;
+  unit?: string;
+  input_type?: 'numeric' | 'boolean' | 'text' | 'select';
+  normal_range_low?: number | null;
+  normal_range_high?: number | null;
+  is_composite?: boolean;
+  is_active?: boolean;
+}
+
+export interface VitalDefinitionUpdate {
+  code?: string;
+  name?: string;
+  unit?: string;
+  input_type?: 'numeric' | 'boolean' | 'text' | 'select';
+  normal_range_low?: number | null;
+  normal_range_high?: number | null;
+  is_composite?: boolean;
+  is_active?: boolean;
+}
+
+export interface VitalDefinitionRead {
+  id: string;
+  org_id?: string | null;
+  code: string;
+  name: string;
+  unit: string;
+  input_type: string;
+  normal_range_low?: number | null;
+  normal_range_high?: number | null;
+  is_composite: boolean;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VitalReadingCreate {
+  resident_id: string;
+  vital_definition_id: string;
+  value_numeric?: number | null;
+  value_text?: string | null;
+  unit?: string | null;
+  order_id?: string | null;
+  order_part_id?: string | null;
+  notes?: string | null;
+}
+
+export interface VitalReadingRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  resident_id: string;
+  vital_definition_id: string;
+  value_numeric?: number | null;
+  value_text?: string | null;
+  unit?: string | null;
+  recorded_at: string;
+  recorded_by: string;
+  order_id?: string | null;
+  order_part_id?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
+export function vitalLabelForCode(code?: string | null): string {
+  if (!code) return '';
+  const labels: Record<string, string> = {
+    sbp: 'Systolic BP',
+    dbp: 'Diastolic BP',
+    hr: 'Heart Rate',
+    temp: 'Temperature',
+    SBP: 'Systolic BP',
+    DBP: 'Diastolic BP',
+    HR: 'Heart Rate',
+    TEMP: 'Temperature',
+    SPO2: 'Oxygen Saturation',
+    RR: 'Respiratory Rate',
+    BG: 'Blood Glucose',
+    WEIGHT: 'Weight',
+    PAIN: 'Pain Score',
+  };
+  return labels[code] || code;
+}
+
+export function vitalUnitForCode(code?: string | null): string {
+  if (!code) return '';
+  const units: Record<string, string> = {
+    sbp: 'mmHg',
+    dbp: 'mmHg',
+    hr: 'bpm',
+    temp: '°F',
+    SBP: 'mmHg',
+    DBP: 'mmHg',
+    HR: 'bpm',
+    TEMP: '°F',
+    SPO2: '%',
+    RR: 'breaths/min',
+    BG: 'mg/dL',
+    WEIGHT: 'lbs',
+    PAIN: '0-10',
+  };
+  return units[code] || '';
+}
+
+export async function fetchRelatedMedications(
+  residentId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<RelatedMedicationRead[]>> {
+  const qs = new URLSearchParams({ resident_id: residentId });
+  const data = await requestEmarJson<RelatedMedicationRead[]>(
+    `/api/v1/emar/related-medications?${qs.toString()}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createRelatedMedication(
+  payload: RelatedMedicationCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<RelatedMedicationRead>> {
+  const data = await requestEmarJson<RelatedMedicationRead>(
+    '/api/v1/emar/related-medications',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateRelatedMedication(
+  relatedId: string,
+  updateData: RelatedMedicationUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<RelatedMedicationRead>> {
+  const data = await requestEmarJson<RelatedMedicationRead>(
+    `/api/v1/emar/related-medications/${encodeURIComponent(relatedId)}`,
+    { method: 'PATCH', body: JSON.stringify(updateData) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function softUnlinkRelatedMedication(
+  relatedId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<RelatedMedicationRead>> {
+  return updateRelatedMedication(relatedId, { is_active: false }, ctx);
+}
+
+export async function fetchVitalDefinitions(
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalDefinitionRead[]>> {
+  const data = await requestEmarJson<VitalDefinitionRead[]>(
+    '/api/v1/emar/vital-definitions',
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createVitalDefinition(
+  payload: VitalDefinitionCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalDefinitionRead>> {
+  const data = await requestEmarJson<VitalDefinitionRead>(
+    '/api/v1/emar/vital-definitions',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateVitalDefinition(
+  vdId: string,
+  updateData: VitalDefinitionUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalDefinitionRead>> {
+  const data = await requestEmarJson<VitalDefinitionRead>(
+    `/api/v1/emar/vital-definitions/${encodeURIComponent(vdId)}`,
+    { method: 'PATCH', body: JSON.stringify(updateData) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchVitalReadings(
+  residentId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalReadingRead[]>> {
+  const qs = new URLSearchParams({ resident_id: residentId });
+  const data = await requestEmarJson<VitalReadingRead[]>(
+    `/api/v1/emar/vital-readings?${qs.toString()}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function recordVitalReading(
+  payload: VitalReadingCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalReadingRead>> {
+  const data = await requestEmarJson<VitalReadingRead>(
+    '/api/v1/emar/vital-readings',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
 }

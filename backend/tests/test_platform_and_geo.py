@@ -31,6 +31,10 @@ PETER_ID = UUID("77777777-7777-7777-7777-777777777777")
 CORP_WILLOW_ID = UUID("88888888-8888-8888-8888-888888888888")
 PM_RIVER_ID = UUID("66666666-6666-6666-6666-666666666666")
 
+# Dev persona passwords come from gitignored dev config (env var),
+# never hardcoded in source. Empty if not configured.
+DEV_DON_PASSWORD = os.environ.get("DEV_DON_PASSWORD", "")
+
 
 def _login(email: str, password: str, facility_id: UUID | None = None) -> dict:
     """Login via real API and return the JSON response."""
@@ -251,7 +255,7 @@ def test_pm_cannot_see_willowbrook():
 
 def test_director_nursing_403_on_create_property():
     """director_nursing gets 403 on POST /api/v1/census/properties."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     resp = httpx.post(
         f"{BASE_URL}/api/v1/census/properties",
         headers=headers,
@@ -446,14 +450,14 @@ def test_geo_security_blocked_when_outside_allowed_states():
         capture_output=True,
     )
 
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     # Try login with X-Symphony-Test-Geo: US-CA (outside ID)
     resp = httpx.post(
         f"{BASE_URL}/api/v1/auth/login",
         json={
             "email": "don@willowbrook.test",
-            "password": "DonShift2026!",
+            "password": DEV_DON_PASSWORD,
             "facility_id": str(WILLOWBROOK_FAC),
             "source_channel": "api",
         },
@@ -473,7 +477,7 @@ def test_geo_security_blocked_when_outside_allowed_states():
         f"{BASE_URL}/api/v1/auth/login",
         json={
             "email": "don@willowbrook.test",
-            "password": "DonShift2026!",
+            "password": DEV_DON_PASSWORD,
             "facility_id": str(WILLOWBROOK_FAC),
             "source_channel": "api",
         },
@@ -498,7 +502,7 @@ def test_geo_security_blocked_when_outside_allowed_states():
 # =============================================================================
 def test_summary_occupied_count_matches_wings():
     """Summary occupied_units matches occupied beds count in wings."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     # Get summary
     resp = httpx.get(
@@ -531,7 +535,7 @@ def test_summary_occupied_count_matches_wings():
 
 def test_active_shift_returned_on_login():
     """Active shift is returned immediately after login (Shift Pill)."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     resp = httpx.get(f"{BASE_URL}/api/v1/auth/me", headers=headers)
     assert resp.status_code == 200
     me = resp.json()["user"]
@@ -635,7 +639,7 @@ def test_lyric_context_residential_mode():
 
 def test_lyric_context_clinical_mode():
     """GET /api/v1/lyric/context returns mode='clinical' for Willowbrook."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     resp = httpx.get(
         f"{BASE_URL}/api/v1/lyric/context?facility_id={WILLOWBROOK_FAC}",
         headers=headers,
@@ -707,7 +711,7 @@ def test_lyric_chat_residential_mode():
 
 def test_lyric_chat_clinical_mode_medication_parsing():
     """POST /api/v1/lyric/chat parses medication Sig in clinical mode."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.post(
         f"{BASE_URL}/api/v1/lyric/chat",
@@ -1127,7 +1131,7 @@ def test_org_admin_cross_facility_access_no_per_facility_role():
 
 def test_don_403_on_riverstone():
     """don@willowbrook.test still gets 403 on Riverstone Flats (not assigned there)."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.get(
         f"{BASE_URL}/api/v1/census/summary?facility_id={RIVERSTONE_FAC}",
