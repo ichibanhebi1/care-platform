@@ -1,0 +1,332 @@
+# backend/app/api/v1/search.py
+# Symphony (care-platform) - RBAC-scoped global search backend for the
+# Command Palette (Cmd/Ctrl + K).
+#
+# All scope (org/facility/roles) is derived from the authenticated JWT
+# context. Client-supplied role filters are never trusted.
+
+import re
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
+from uuid import UUID
+from pydantic import BaseModel
+
+from backend.app.core.rbac import require_any_role
+from backend.app.db.session import get_db
+
+# Roles allowed to search medications (eMAR read rights).
+EMAR_READ_ROLES = [
+    "director_nursing",
+    "rph",
+    "rn",
+    "lpn",
+    "med_aide",
+    "org_admin",
+    "platform_super_admin",
+    "super_admin",
+]
+
+# Roles permitted to view controlled-substance / DEA-restricted orders.
+CONTROLLED_SUBSTANCE_ROLES = [
+    "director_nursing",
+    "rph",
+    "rn",
+    "lpn",
+    "np",
+    "pa",
+    "md",
+    "do",
+    "org_admin",
+    "platform_super_admin",
+    "super_admin",
+]
+
+router = APIRouter(prefix="/api/v1", tags=["search"])
+
+# ---------------------------------------------------------------------------
+# Schemas (mirroring the frontend search result shapes)
+# ---------------------------------------------------------------------------
+
+
+class SearchResident(BaseModel):
+    id: str
+    mrn: Optional[str] = None
+    name: str
+    preferred_name: Optional[str] = None
+    room: Optional[str] = None
+    wing: Optional[str] = None
+    facility: Optional[str] = None
+    facility_id: Optional[str] = None
+
+
+class SearchMedication(BaseModel):
+    order_id: str
+    medication_name: str
+    generic_name: Optional[str] = None  # not stored on medication_orders; reserved
+    rx_number: Optional[str] = None
+    dea_schedule: Optional[str] = None
+    is_controlled: bool = False
+    strength: Optional[str] = None
+    dosage: Optional[str] = None
+    route: Optional[str] = None
+    resident_id: Optional[str] = None
+    resident_name: Optional[str] = None
+    resident_mrn: Optional[str] = None
+    facility_name: Optional[str] = None
+
+
+class SearchModule(BaseModel):
+    id: str
+    label: str
+    description: str
+    workspace_id: str
+
+
+class SearchRead(BaseModel):
+    query: str
+    residents: list[SearchResident]
+    medications: list[SearchMedication]
+    modules: list[SearchModule]
+
+
+# ---------------------------------------------------------------------------
+# Static module/workspace catalog with the minimum permission needed to open it.
+# ---------------------------------------------------------------------------
+MODULE_CATALOG = [
+    {
+        "id": "emar",
+        "label": "eMAR — Medication Pass",
+        "description": "Receive Meds, Active Orders & MAR History Grid",
+        "workspace_id": "emar",
+        "required": ["medications.read"],
+    },
+    {
+        "id": "census",
+        "label": "Census — Resident Roster",
+        "description": "Unit board, roster, admissions & turns",
+        "workspace_id": "census",
+        "required": ["residents.read"],
+    },
+    {
+        "id": "vitals",
+        "label": "Vitals Reports",
+        "description": "Vital sign trends & capture",
+        "workspace_id": "vitals-reports",
+        "required": ["vitals.read"],
+    },
+    {
+        "id": "pharmacy",
+        "label": "Pharmacy Vault",
+        "description": "Stock, cycle-fill, narcotics counts & HL7/NCPDP feeds",
+        "workspace_id": "pharmacy",
+        "required": ["formulary.*"],
+    },
+    {
+        "id": "admin",
+        "label": "Admin Console",
+        "description": "Staff, RBAC Matrix, AI Theme Studio & BYOAI",
+        "workspace_id": "admin",
+        "required": ["users.*", "roles.*"],
+    },
+]
+
+
+def _facility_scope(ctx: dict) -> tuple[str, dict]:
+    """Return (SQL fragment, params) restricting to the caller's facilities.
+
+    Non-admins see only their JWT facility. org_admin / super_admin see their
+    whole org. Scope always comes from the session, never the client.
+    """
+    role = ctx.get("role", "")
+    org_id = ctx.get("org_id")
+    facility_id = ctx.get("facility_id")
+    if role in ("org_admin", "platform_super_admin", "super_admin") and org_id:
+        return "f.org_id = :org_id", {"org_id": org_id}
+    return "f.id = :facility_id", {"facility_id": facility_id}
+
+
+async def _search_residents(
+    db: AsyncSession, ctx: dict, q: str, limit: int
+) -> list[SearchResident]:
+    like = f"%{q}%"
+    facility_sql, facility_params = _facility_scope(ctx)
+    sql = f"""
+        WITH latest_occ AS (
+            SELECT DISTINCT ON (resident_id) resident_id,
+                   to_bed_id, from_bed_id
+            FROM core_census.occupancy_events
+            WHERE event_category IN ('move_in', 'transfer', 'loa_return')
+            ORDER BY resident_id, effective_at DESC
+        )
+        SELECT
+            r.id AS id,
+            r.mrn AS mrn,
+            r.first_name || ' ' || r.last_name AS name,
+            r.preferred_name AS preferred_name,
+            b.room_number AS room_number,
+            b.bed_label AS bed_label,
+            w.name AS wing_name,
+            f.name AS facility_name,
+            f.id AS facility_id
+        FROM core_census.residents r
+        JOIN core_org.facilities f ON f.id = r.facility_id
+        LEFT JOIN latest_occ lo ON lo.resident_id = r.id
+        LEFT JOIN core_census.beds b ON b.id = COALESCE(lo.to_bed_id, lo.from_bed_id)
+        LEFT JOIN core_census.wings w ON w.id = b.wing_id
+        WHERE r.status NOT IN ('discharged', 'archived')
+          AND {facility_sql}
+          AND (
+              r.mrn ILIKE :like
+              OR r.first_name ILIKE :like
+              OR r.last_name ILIKE :like
+              OR r.preferred_name ILIKE :like
+              OR b.room_number ILIKE :like
+              OR b.bed_label ILIKE :like
+              OR w.name ILIKE :like
+          )
+        ORDER BY r.last_name, r.first_name
+        LIMIT :limit
+    """
+    params = {"like": like, "limit": limit, **facility_params}
+    result = await db.execute(text(sql), params)
+    rows = result.mappings().all()
+    out: list[SearchResident] = []
+    for row in rows:
+        room_parts = [p for p in [row["room_number"], row["bed_label"]] if p]
+        out.append(
+            SearchResident(
+                id=str(row["id"]),
+                mrn=row["mrn"],
+                name=row["name"] or row["mrn"] or "Resident",
+                preferred_name=row["preferred_name"],
+                room=" · ".join(room_parts) if room_parts else None,
+                wing=row["wing_name"],
+                facility=row["facility_name"],
+                facility_id=str(row["facility_id"]) if row["facility_id"] else None,
+            )
+        )
+    return out
+
+
+async def _search_medications(
+    db: AsyncSession, ctx: dict, q: str, limit: int
+) -> list[SearchMedication]:
+    like = f"%{q}%"
+    facility_sql, facility_params = _facility_scope(ctx)
+    controlled_ok = ctx.get("role", "") in CONTROLLED_SUBSTANCE_ROLES
+    sql = f"""
+        SELECT DISTINCT ON (mo.medication_name, mo.rx_number)
+            mo.id AS order_id,
+            mo.medication_name AS medication_name,
+            NULL::text AS generic_name,
+            mo.rx_number AS rx_number,
+            mo.dea_schedule AS dea_schedule,
+            mo.is_controlled AS is_controlled,
+            mo.strength AS strength,
+            mo.dosage AS dosage,
+            mo.route AS route,
+            mo.resident_id AS resident_id,
+            r.first_name || ' ' || r.last_name AS resident_name,
+            r.mrn AS resident_mrn,
+            f.name AS facility_name
+        FROM core_emar.medication_orders mo
+        JOIN core_census.residents r ON r.id = mo.resident_id
+        JOIN core_org.facilities f ON f.id = mo.facility_id
+        WHERE mo.status = 'active'
+          AND {facility_sql}
+          AND (mo.medication_name ILIKE :like OR mo.rx_number ILIKE :like)
+          AND (NOT mo.is_controlled OR :controlled_ok)
+        ORDER BY mo.medication_name, mo.rx_number, mo.created_at DESC
+        LIMIT :limit
+    """
+    params = {
+        "like": like,
+        "limit": limit,
+        "controlled_ok": controlled_ok,
+        **facility_params,
+    }
+    result = await db.execute(text(sql), params)
+    rows = result.mappings().all()
+    out: list[SearchMedication] = []
+    for row in rows:
+        out.append(
+            SearchMedication(
+                order_id=str(row["order_id"]),
+                medication_name=row["medication_name"],
+                generic_name=row["generic_name"],
+                rx_number=row["rx_number"],
+                dea_schedule=row["dea_schedule"],
+                is_controlled=bool(row["is_controlled"]),
+                strength=row["strength"],
+                dosage=row["dosage"],
+                route=row["route"],
+                resident_id=str(row["resident_id"]) if row["resident_id"] else None,
+                resident_name=row["resident_name"],
+                resident_mrn=row["resident_mrn"],
+                facility_name=row["facility_name"],
+            )
+        )
+    return out
+
+
+def _search_modules(ctx: dict) -> list[SearchModule]:
+    permissions = ctx.get("permissions") or []
+
+    def has(perms: str | list[str]) -> bool:
+        required = [perms] if isinstance(perms, str) else perms
+        return any(p in permissions for p in required) or "*" in permissions
+
+    out: list[SearchModule] = []
+    for m in MODULE_CATALOG:
+        if has(m["required"]):
+            out.append(
+                SearchModule(
+                    id=m["id"],
+                    label=m["label"],
+                    description=m["description"],
+                    workspace_id=m["workspace_id"],
+                )
+            )
+    return out
+
+
+@router.get(
+    "/search",
+    response_model=SearchRead,
+    status_code=status.HTTP_200_OK,
+)
+async def global_search(
+    q: str = Query(..., min_length=1, description="Search query (resident, medication, module)."),
+    limit: int = Query(8, ge=1, le=50, description="Max results per section."),
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_READ_ROLES),
+):
+    """
+    RBAC-scoped global search for the Command Palette.
+
+    Residents and medications are limited to facilities the caller's JWT
+    context authorizes (own facility, or org-wide for org admin / super admin).
+    Medications are only returned when the caller holds eMAR read rights, and
+    controlled-substance / DEA-restricted orders are hidden unless the caller's
+    role permits controlled substances. All scope is derived from the session —
+    never from client-supplied filters.
+    """
+    query = q.strip()
+    if not query:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Query is required."
+        )
+
+    residents = await _search_residents(db, ctx, query, limit)
+    medications = await _search_medications(db, ctx, query, limit)
+    modules = _search_modules(ctx)
+
+    return SearchRead(
+        query=query,
+        residents=residents,
+        medications=medications,
+        modules=modules,
+    )

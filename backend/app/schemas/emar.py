@@ -276,6 +276,7 @@ class MedicationOrderRead(BaseModel):
     parts: list["MedicationOrderPartRead"] = []
     signed_off_by: Optional[UUID] = None
     signed_off_at: Optional[datetime] = None
+    weekly_weekdays: Optional[list[str]] = None
     lyric_assisted: bool = False
     reviewed_by: Optional[UUID] = None
     reviewed_at: Optional[datetime] = None
@@ -378,6 +379,7 @@ class MedicationOrderPartRead(MedicationOrderPartBase):
     order_id: UUID
     created_at: datetime
     updated_at: datetime
+    weekly_weekdays: Optional[list[str]] = None
     due_bucket: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
@@ -412,6 +414,7 @@ class MarBoardOrder(BaseModel):
     wing_id: Optional[UUID] = None
     wing_name: Optional[str] = None
     med_cart_name: Optional[str] = None
+    weekly_weekdays: Optional[list[str]] = None
     resident_has_photo: bool = False
     resident_photo_url: Optional[str] = None
     parts: list["MedicationOrderPartRead"] = []
@@ -527,5 +530,29 @@ class VitalReadingRead(BaseModel):
     order_part_id: Optional[UUID] = None
     notes: Optional[str] = None
     created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# =============================================================================
+# Step 10F: Order Schedule Update (PATCH /emar/orders/{order_id}/schedule)
+# =============================================================================
+
+class EmarScheduleUpdate(BaseModel):
+    scheduled_times: Optional[list[str]] = Field(
+        None,
+        description="HH:MM administration slots. Duplicates are normalized; invalid values are rejected.",
+    )
+    weekly_weekdays: Optional[list[str]] = Field(
+        None,
+        description="Weekday short names ['Mon'..'Sun'] for weekly recurring schedules.",
+    )
+    start_date: Optional[date] = Field(None, description="Order start date (ISO).")
+    end_date: Optional[date] = Field(None, description="Order end date (ISO).")
+    reason: str = Field(
+        ...,
+        min_length=1,
+        description="Required reason/note written to core_audit.ledger for the schedule change.",
+    )
 
     model_config = ConfigDict(from_attributes=True)

@@ -58,6 +58,7 @@ export interface MedicationOrderPartRead extends MedicationOrderPartCreate {
   updated_at: string;
   last_administration?: MedAdministrationRead | null;
   due_bucket?: string | null;
+  weekly_weekdays?: string[] | null;
 }
 
 export interface VitalsHoldRuleCriterion {
@@ -219,6 +220,7 @@ export interface MedicationOrderRead {
   parts: MedicationOrderPartRead[];
   signed_off_by?: string | null;
   signed_off_at?: string | null;
+  weekly_weekdays?: string[] | null;
   lyric_assisted?: boolean;
   created_by: string;
   created_at: string;
@@ -314,6 +316,7 @@ export interface MarBoardOrder {
   rx_number?: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  weekly_weekdays?: string[] | null;
   parts: MedicationOrderPartRead[];
   last_administered_at?: string | null;
   last_status?: string | null;
@@ -1052,6 +1055,61 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
         prn_indication: null,
         start_date: isoDayOffset(-20),
         end_date: null,
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+    ],
+    last_administered_at: null,
+    last_status: null,
+  },
+  {
+    order_id: '10000000-0000-0000-0000-000000000006',
+    resident_id: '33333333-3333-3333-3333-333333333331',
+    resident_mrn: 'SYNTH-0001',
+    wing_id: 'w-willow-maple',
+    wing_name: 'Maple Wing',
+    med_cart_name: 'Maple Med Cart',
+    resident_has_photo: false,
+    resident_photo_url: null,
+    rx_number: 'RX-440606',
+    medication_name: 'Methotrexate',
+    ndc: '00093-0058-02',
+    order_source: 'manual_entry',
+    strength: '2.5 mg',
+    dosage: '2.5 mg tablets',
+    route: 'PO',
+    frequency: 'once weekly',
+    order_type: 'scheduled',
+    schedules: ['08:00', '08:00', '08:00', '08:00'],
+    sliding_scale: null,
+    vitals_hold_rule: null,
+    is_controlled: false,
+    dea_schedule: null,
+    status: 'active',
+    start_date: isoDayOffset(-20),
+    end_date: null,
+    weekly_weekdays: ['Mon'],
+    parts: [
+      {
+        id: '11000000-0000-0000-0000-000000000016',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000006',
+        part_number: 1,
+        tq1_sequence: 1,
+        part_label: 'TQ1-1 Routine',
+        part_type: 'scheduled',
+        dose: '2.5 mg (2 tablets)',
+        frequency: 'once weekly',
+        scheduled_times: ['08:00', '08:00', '08:00', '08:00'],
+        part_instructions:
+          'Take 2.5 mg by mouth once weekly on Monday at 08:00 (same day each week).',
+        prn_indication: null,
+        start_date: isoDayOffset(-20),
+        end_date: null,
+        weekly_weekdays: ['Mon'],
         status: 'active',
         created_at: FALLBACK_NOW_ISO,
         updated_at: FALLBACK_NOW_ISO,
@@ -1949,4 +2007,208 @@ export async function recordVitalReading(
     ctx
   );
   return { data, source: 'live' };
+}
+
+// ============================================================================
+// Step 10F: Order Schedule Update (PATCH /emar/orders/{order_id}/schedule)
+// ============================================================================
+
+export interface EmarScheduleUpdatePayload {
+  scheduled_times?: string[];
+  weekly_weekdays?: string[];
+  start_date?: string | null;
+  end_date?: string | null;
+  reason: string; // required audit-trail reason (e.g. "Resident requested time change")
+}
+
+export async function updateEmarOrderSchedule(
+  orderId: string,
+  payload: EmarScheduleUpdatePayload,
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedicationOrderRead>> {
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const data = await requestEmarJson<MedicationOrderRead>(
+      `/api/v1/emar/orders/${encodeURIComponent(orderId)}/schedule`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      const order = FALLBACK_BOARD_ORDERS.find((o) => o.order_id === orderId);
+      if (!order) {
+        throw new SymphonyApiError(404, 'Medication order not found.');
+      }
+      const normalized = dedupeTimes(payload.scheduled_times ?? []);
+      order.schedules = normalized;
+      order.weekly_weekdays = payload.weekly_weekdays ?? null;
+      if (payload.start_date !== undefined) order.start_date = payload.start_date;
+      if (payload.end_date !== undefined) order.end_date = payload.end_date ?? null;
+      for (const p of order.parts ?? []) {
+        if (payload.scheduled_times !== undefined) p.scheduled_times = normalized;
+        if (payload.weekly_weekdays !== undefined)
+          p.weekly_weekdays = payload.weekly_weekdays ?? null;
+      }
+      const updated: MedicationOrderRead = {
+        id: order.order_id,
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        resident_id: order.resident_id,
+        inbound_order_id: null,
+        order_source: order.order_source ?? 'manual_entry',
+        medication_name: order.medication_name,
+        ndc: order.ndc ?? null,
+        strength: order.strength,
+        dosage: order.dosage,
+        route: order.route,
+        frequency: order.frequency,
+        order_type: order.order_type,
+        schedules: normalized,
+        sliding_scale: order.sliding_scale ?? null,
+        vitals_hold_rule: order.vitals_hold_rule ?? null,
+        is_controlled: Boolean(order.is_controlled),
+        dea_schedule: order.dea_schedule ?? null,
+        instructions: null,
+        prescriber_name: null,
+        start_date: order.start_date ?? new Date().toISOString().slice(0, 10),
+        end_date: order.end_date ?? null,
+        status: order.status,
+        rx_number: order.rx_number ?? null,
+        weekly_weekdays: order.weekly_weekdays ?? null,
+        parts: (order.parts ?? []).map((p) => ({
+          ...p,
+          scheduled_times: payload.scheduled_times !== undefined ? normalized : p.scheduled_times,
+          weekly_weekdays:
+            payload.weekly_weekdays !== undefined
+              ? (payload.weekly_weekdays ?? null)
+              : p.weekly_weekdays ?? null,
+        })),
+        signed_off_by: null,
+        signed_off_at: null,
+        lyric_assisted: false,
+        created_by: 'a1111111-2222-3333-4444-555555555555',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+// ============================================================================
+// Global Search (GET /api/v1/search) — Command Palette backend
+// ============================================================================
+
+export interface SearchResident {
+  id: string;
+  mrn?: string | null;
+  name: string;
+  preferred_name?: string | null;
+  room?: string | null;
+  wing?: string | null;
+  facility?: string | null;
+  facility_id?: string | null;
+}
+
+export interface SearchMedication {
+  order_id: string;
+  medication_name: string;
+  generic_name?: string | null;
+  rx_number?: string | null;
+  dea_schedule?: string | null;
+  is_controlled: boolean;
+  strength?: string | null;
+  dosage?: string | null;
+  route?: string | null;
+  resident_id?: string | null;
+  resident_name?: string | null;
+  resident_mrn?: string | null;
+  facility_name?: string | null;
+}
+
+export interface SearchModule {
+  id: string;
+  label: string;
+  description: string;
+  workspace_id: string;
+}
+
+export interface SearchRead {
+  query: string;
+  residents: SearchResident[];
+  medications: SearchMedication[];
+  modules: SearchModule[];
+}
+
+export async function fetchGlobalSearch(
+  q: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<SearchRead>> {
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const qs = new URLSearchParams({ q, limit: '8' });
+    const data = await requestEmarJson<SearchRead>(
+      `/api/v1/search?${qs.toString()}`,
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      const query = q.trim().toLowerCase();
+      const meds: SearchMedication[] = [];
+      const seenMed = new Set<string>();
+      for (const o of FALLBACK_BOARD_ORDERS) {
+        const hay = `${o.medication_name} ${o.rx_number ?? ''}`.toLowerCase();
+        if (!query || hay.includes(query)) {
+          const key = `${o.medication_name}|${o.rx_number ?? ''}`;
+          if (seenMed.has(key)) continue;
+          seenMed.add(key);
+          meds.push({
+            order_id: o.order_id,
+            medication_name: o.medication_name,
+            rx_number: o.rx_number ?? null,
+            dea_schedule: o.dea_schedule ?? null,
+            is_controlled: Boolean(o.is_controlled),
+            strength: o.strength,
+            dosage: o.dosage,
+            route: o.route,
+          });
+          if (meds.length >= 8) break;
+        }
+      }
+      const mods: SearchModule[] = [
+        {
+          id: 'emar',
+          label: 'eMAR — Medication Pass',
+          description: 'Active orders & MAR history',
+          workspace_id: 'emar',
+        },
+        {
+          id: 'census',
+          label: 'Census — Resident Roster',
+          description: 'Unit board & roster',
+          workspace_id: 'census',
+        },
+      ];
+      return {
+        data: { query, residents: [], medications: meds, modules: mods },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
+export function dedupeTimes(times: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of times) {
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return out.sort();
 }

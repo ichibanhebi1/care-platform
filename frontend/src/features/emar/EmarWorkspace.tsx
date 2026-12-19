@@ -29,11 +29,13 @@ import {
   formatVitalsHoldRule,
   ingestReceiveMedOrder,
   recordEmarPrnFollowup,
+  dedupeTimes,
   type InboundPharmacyOrderRead,
   type MarBoardOrder,
   type MarBoardRead,
   type MedAdministrationRead,
   type MedicationOrderPartRead,
+  type MedicationOrderRead,
   type RelatedMedicationRead,
   type ResidentRead,
   type WingWithBeds,
@@ -46,6 +48,7 @@ import {
   LinkAndAcceptDrawer,
   ManualOrderModal,
   MedNdcDeaMicroBadges,
+  OrderScheduleModal,
   QuickAdmitModal,
   TaperStepper,
 } from './EmarModals';
@@ -210,6 +213,12 @@ export const EmarWorkspace: React.FC = () => {
     emarActiveTab: activeTab,
     setEmarActiveTab: setActiveTab,
     getApiClientContext,
+    emarsTargetResidentId,
+    setEmarsTargetResidentId,
+    emarsSearchTerm,
+    setEmarsSearchTerm,
+    emarsScheduleOrderId,
+    setEmarsScheduleOrderId,
     pushToast,
     t,
   } = useSymphony();
@@ -298,6 +307,9 @@ export const EmarWorkspace: React.FC = () => {
   const [quickAdmitModalOpen, setQuickAdmitModalOpen] = useState(false);
   const [quickAdmitNewResident, setQuickAdmitNewResident] = useState<ResidentRead | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState<boolean>(false);
+  const [scheduleModalOpen, setScheduleModalOpen] = useState<boolean>(false);
+  const [scheduleModalOrder, setScheduleModalOrder] = useState<MarBoardOrder | null>(null);
+  const [scheduleModalResidentName, setScheduleModalResidentName] = useState<string>('');
   const [simulatingHl7, setSimulatingHl7] = useState<boolean>(false);
   const [simCounter, setSimCounter] = useState<number>(0);
 
@@ -652,6 +664,50 @@ export const EmarWorkspace: React.FC = () => {
       setSavingFollowupId(null);
     }
   };
+
+  const handleOpenScheduleEditor = (order: MarBoardOrder, residentName: string) => {
+    setScheduleModalOrder(order);
+    setScheduleModalResidentName(residentName);
+    setScheduleModalOpen(true);
+  };
+
+  const handleScheduleSave = async (updated: MedicationOrderRead) => {
+    pushToast({
+      title: eh.orderScheduleSavedToast,
+      detail: `${updated.medication_name} ${updated.strength}`,
+      tone: 'matcha',
+    });
+    setScheduleModalOpen(false);
+    setScheduleModalOrder(null);
+    void loadWorkspaceData();
+  };
+
+  // Command Palette: jump to a resident on the eMAR board
+  useEffect(() => {
+    if (emarsTargetResidentId) {
+      setSelectedResidentFilter(emarsTargetResidentId);
+      setEmarsTargetResidentId(null);
+    }
+  }, [emarsTargetResidentId, setEmarsTargetResidentId, setSelectedResidentFilter]);
+
+  // Command Palette: surface a medication by name on the board
+  useEffect(() => {
+    if (emarsSearchTerm && activeTab === 'orders') {
+      setSearchTerm(emarsSearchTerm);
+      setEmarsSearchTerm('');
+    }
+  }, [emarsSearchTerm, activeTab, setEmarsSearchTerm, setSearchTerm]);
+
+  // Command Palette: open an order's schedule drawer
+  useEffect(() => {
+    if (!emarsScheduleOrderId || !board) return;
+    const order = board.orders.find((o) => o.order_id === emarsScheduleOrderId);
+    if (!order) return;
+    const idInfo = resolveResidentIdentity(order.resident_id, order.resident_mrn);
+    setSelectedResidentFilter(order.resident_id);
+    handleOpenScheduleEditor(order, idInfo.formattedName);
+    setEmarsScheduleOrderId(null);
+  }, [emarsScheduleOrderId, board, handleOpenScheduleEditor, setEmarsScheduleOrderId, setSelectedResidentFilter]);
 
   const statusBadge = (st?: string | null) => {
     switch (st) {
@@ -1210,6 +1266,10 @@ export const EmarWorkspace: React.FC = () => {
                   <div className="divide-y divide-white/[0.08]">
                     {group.orders.map((order) => {
                       const overallDates = resolveOverallDateSpan(order);
+                      const orderResidentName = resolveResidentIdentity(
+                        order.resident_id,
+                        order.resident_mrn
+                      ).formattedName;
                       const hasParts = order.parts && order.parts.length > 0;
                       const displayParts: Array<{
                         part: MedicationOrderPartRead | null;
@@ -1237,7 +1297,7 @@ export const EmarWorkspace: React.FC = () => {
                               partType: p.part_type,
                               dose: p.dose,
                               frequency: p.frequency,
-                              times: p.scheduled_times ?? [],
+                              times: dedupeTimes(p.scheduled_times ?? []),
                               instructions: p.part_instructions,
                               startDate: p.start_date,
                               endDate: p.end_date,
@@ -1254,7 +1314,7 @@ export const EmarWorkspace: React.FC = () => {
                               partType: order.order_type,
                               dose: order.dosage,
                               frequency: order.frequency,
-                              times: order.schedules ?? [],
+                              times: dedupeTimes(order.schedules ?? []),
                               instructions: `${order.dosage} · ${order.route} · ${order.frequency}`,
                               startDate: overallDates.start,
                               endDate: overallDates.end,
@@ -1456,6 +1516,14 @@ export const EmarWorkspace: React.FC = () => {
 
                                     {/* Per-Part Status & Administer Action */}
                                     <div className="flex shrink-0 flex-wrap items-center gap-2.5 sm:justify-end">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenScheduleEditor(order, orderResidentName)}
+                                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-white/20 hover:text-white transition cursor-pointer"
+                                      >
+                                        <Clock className="h-3.5 w-3.5" />
+                                        {eh.editScheduleBtn}
+                                      </button>
                                       {latestBadge && (
                                         <div className="text-right">
                                           <span
@@ -1564,6 +1632,14 @@ export const EmarWorkspace: React.FC = () => {
                               </div>
                             </div>
                           </details>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenScheduleEditor(order, orderResidentName)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-white/20 hover:text-white transition cursor-pointer"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            {eh.editScheduleBtn}
+                          </button>
                         </div>
                       );
                     })}
@@ -1917,6 +1993,15 @@ export const EmarWorkspace: React.FC = () => {
             }}
           />
         </LyricErrorBoundary>
+      )}
+
+      {scheduleModalOpen && scheduleModalOrder && (
+        <OrderScheduleModal
+          order={scheduleModalOrder}
+          residentName={scheduleModalResidentName}
+          onClose={() => setScheduleModalOpen(false)}
+          onSaved={handleScheduleSave}
+        />
       )}
     </div>
   );

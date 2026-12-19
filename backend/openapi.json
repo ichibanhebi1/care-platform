@@ -630,6 +630,50 @@
         }
       }
     },
+    "/api/v1/auth/passkey-login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey Login",
+        "description": "Passkey / WebAuthn / PIN / SSO dev sign-in: issues a JWT session token\nwithout password verification. Intended for development / synthetic\npreview mode where the frontend has already established identity via\nWebAuthn or a lock-screen gesture.",
+        "operationId": "passkey_login_api_v1_auth_passkey_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthLoginResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/roles": {
       "post": {
         "tags": [
@@ -1809,6 +1853,76 @@
         }
       }
     },
+    "/api/v1/emar/orders/{order_id}/schedule": {
+      "patch": {
+        "tags": [
+          "emar"
+        ],
+        "summary": "Update Medication Order Schedule",
+        "description": "Update a medication order's schedule (HH:MM slots, weekly weekdays,\nstart_date, end_date). RBAC-scoped to EMAR_ORDER_ROLES and the caller's\norg/facility \u2014 the order must live at the caller's facility. A required\nreason is written to core_audit.ledger so the change persists across\nreloads and survives an audit walk of the hash chain.",
+        "operationId": "update_medication_order_schedule_api_v1_emar_orders__order_id__schedule_patch",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmarScheduleUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationOrderRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/emar/related-medications": {
       "get": {
         "tags": [
@@ -2469,6 +2583,82 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MedAdministrationRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Global Search",
+        "description": "RBAC-scoped global search for the Command Palette.\n\nResidents and medications are limited to facilities the caller's JWT\ncontext authorizes (own facility, or org-wide for org admin / super admin).\nMedications are only returned when the caller holds eMAR read rights, and\ncontrolled-substance / DEA-restricted orders are hidden unless the caller's\nrole permits controlled substances. All scope is derived from the session \u2014\nnever from client-supplied filters.",
+        "operationId": "global_search_api_v1_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Search query (resident, medication, module).",
+              "title": "Q"
+            },
+            "description": "Search query (resident, medication, module)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "description": "Max results per section.",
+              "default": 8,
+              "title": "Limit"
+            },
+            "description": "Max results per section."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchRead"
                 }
               }
             }
@@ -11545,6 +11735,77 @@
         "title": "DiversionTrendsRead",
         "description": "Chronological daily diversion trend buckets."
       },
+      "EmarScheduleUpdate": {
+        "properties": {
+          "scheduled_times": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Times",
+            "description": "HH:MM administration slots. Duplicates are normalized; invalid values are rejected."
+          },
+          "weekly_weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Weekdays",
+            "description": "Weekday short names ['Mon'..'Sun'] for weekly recurring schedules."
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date",
+            "description": "Order start date (ISO)."
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date",
+            "description": "Order end date (ISO)."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason",
+            "description": "Required reason/note written to core_audit.ledger for the schedule change."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "EmarScheduleUpdate"
+      },
       "EnterOrgResponse": {
         "properties": {
           "access_token": {
@@ -13425,6 +13686,20 @@
             ],
             "title": "Med Cart Name"
           },
+          "weekly_weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Weekdays"
+          },
           "resident_has_photo": {
             "type": "boolean",
             "title": "Resident Has Photo",
@@ -13471,6 +13746,15 @@
               }
             ],
             "title": "Last Status"
+          },
+          "required_vital_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Required Vital Ids",
+            "default": []
           }
         },
         "type": "object",
@@ -14149,6 +14433,20 @@
             "format": "date-time",
             "title": "Updated At"
           },
+          "weekly_weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Weekdays"
+          },
           "due_bucket": {
             "anyOf": [
               {
@@ -14385,6 +14683,20 @@
               }
             ],
             "title": "Signed Off At"
+          },
+          "weekly_weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Weekdays"
           },
           "lyric_assisted": {
             "type": "boolean",
@@ -18374,6 +18686,288 @@
           "updated_at"
         ],
         "title": "RulebookRead"
+      },
+      "SearchMedication": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "medication_name": {
+            "type": "string",
+            "title": "Medication Name"
+          },
+          "generic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generic Name"
+          },
+          "rx_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rx Number"
+          },
+          "dea_schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dea Schedule"
+          },
+          "is_controlled": {
+            "type": "boolean",
+            "title": "Is Controlled",
+            "default": false
+          },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strength"
+          },
+          "dosage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dosage"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          },
+          "resident_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resident Id"
+          },
+          "resident_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resident Name"
+          },
+          "resident_mrn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resident Mrn"
+          },
+          "facility_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facility Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "medication_name"
+        ],
+        "title": "SearchMedication"
+      },
+      "SearchModule": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "description",
+          "workspace_id"
+        ],
+        "title": "SearchModule"
+      },
+      "SearchRead": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "residents": {
+            "items": {
+              "$ref": "#/components/schemas/SearchResident"
+            },
+            "type": "array",
+            "title": "Residents"
+          },
+          "medications": {
+            "items": {
+              "$ref": "#/components/schemas/SearchMedication"
+            },
+            "type": "array",
+            "title": "Medications"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/SearchModule"
+            },
+            "type": "array",
+            "title": "Modules"
+          }
+        },
+        "type": "object",
+        "required": [
+          "query",
+          "residents",
+          "medications",
+          "modules"
+        ],
+        "title": "SearchRead"
+      },
+      "SearchResident": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "mrn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mrn"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "preferred_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Name"
+          },
+          "room": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room"
+          },
+          "wing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wing"
+          },
+          "facility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facility"
+          },
+          "facility_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facility Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SearchResident"
       },
       "SecurityPolicyRead": {
         "properties": {

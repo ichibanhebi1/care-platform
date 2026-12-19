@@ -7,7 +7,8 @@ from sqlalchemy import select, func, or_, and_, text
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
 from datetime import datetime, timezone, date
-from typing import Optional
+from typing import Optional, Iterable
+import re
 
 from backend.app.core.rbac import (
     require_emar_role,
@@ -74,6 +75,8 @@ from backend.app.schemas.emar import (
     VitalDefinitionUpdate,
     VitalReadingCreate,
     VitalReadingRead,
+    # Step 10F: order schedule update
+    EmarScheduleUpdate,
 )
 from backend.app.schemas.regulatory import ControlledOverrideCreate, ControlledOverrideRead
 
@@ -99,6 +102,36 @@ def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
             detail="facility_id missing from request context",
         )
     return user_id, org_id, facility_id
+
+
+_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def normalize_schedule_times(times: Optional[Iterable[str]]) -> list[str]:
+    """Validate HH:MM slots, dedupe preserving first-seen order, sort chronologically.
+
+    Invalid slots are dropped (never surfaced as chips). An empty/None input
+    yields an empty list.
+    """
+    if not times:
+        return []
+    seen: set[str] = set()
+    valid: list[str] = []
+    for t in times:
+        if not isinstance(t, str):
+            continue
+        t = t.strip()
+        if not t or not _TIME_RE.match(t):
+            continue
+        # Normalize to zero-padded HH:MM
+        h, m = t.split(":")
+        normalized = f"{int(h):02d}:{int(m):02d}"
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        valid.append(normalized)
+    valid.sort()
+    return valid
 
 
 async def _verify_witness_pin(
@@ -860,7 +893,7 @@ async def emar_board(
                         part_type=p.part_type,
                         dose=p.dose,
                         frequency=p.frequency,
-                        scheduled_times=p.scheduled_times or [],
+                        scheduled_times=normalize_schedule_times(p.scheduled_times),
                         part_instructions=p.part_instructions,
                         prn_indication=p.prn_indication,
                         hold_rules=p.hold_rules,
@@ -896,7 +929,7 @@ async def emar_board(
                     route=order.route,
                     frequency=order.frequency,
                     order_type=order.order_type,
-                    schedules=order.schedules or [],
+                    schedules=normalize_schedule_times(order.schedules),
                     sliding_scale=order.sliding_scale,
                     vitals_hold_rule=order.vitals_hold_rule,
                     is_controlled=order.is_controlled,
@@ -1757,6 +1790,226 @@ async def create_medication_order(
             created_at=new_order.created_at,
             updated_at=new_order.updated_at,
         )
+
+
+@router.patch(
+    "/orders/{order_id}/schedule",
+    response_model=MedicationOrderRead,
+    status_code=status.HTTP_200_OK,
+)
+async def update_medication_order_schedule(
+    order_id: UUID,
+    schedule_data: EmarScheduleUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """
+    Update a medication order's schedule (HH:MM slots, weekly weekdays,
+    start_date, end_date). RBAC-scoped to EMAR_ORDER_ROLES and the caller's
+    org/facility — the order must live at the caller's facility. A required
+    reason is written to core_audit.ledger so the change persists across
+    reloads and survives an audit walk of the hash chain.
+    """
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    # Verify facility is clinical
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+    )
+    clinical_enabled = fac_result.scalar_one_or_none()
+    if not clinical_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    # Fetch the order, scoped to the caller's facility (org bound by ctx)
+    order_result = await db.execute(
+        select(EmarMedicationOrder).where(
+            EmarMedicationOrder.id == order_id,
+            EmarMedicationOrder.facility_id == facility_id,
+        )
+    )
+    order = order_result.scalar_one_or_none()
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Medication order not found or not accessible at this facility",
+        )
+
+    before_values = {
+        "schedules": order.schedules or [],
+        "start_date": str(order.start_date) if order.start_date else None,
+        "end_date": str(order.end_date) if order.end_date else None,
+        "weekly_weekdays": order.weekly_weekdays,
+    }
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        changed_fields: list[str] = []
+
+        if schedule_data.scheduled_times is not None:
+            for raw in schedule_data.scheduled_times:
+                if not isinstance(raw, str) or not _TIME_RE.match(raw.strip()):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Invalid scheduled time: {raw!r}. Use HH:MM.",
+                    )
+            order.schedules = normalize_schedule_times(schedule_data.scheduled_times)
+            changed_fields.append("scheduled_times")
+
+        if schedule_data.weekly_weekdays is not None:
+            valid_days = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+            weekdays = [
+                w.strip()
+                for w in schedule_data.weekly_weekdays
+                if w and w.strip() in valid_days
+            ]
+            seen_w: set[str] = set()
+            weekdays = [
+                w
+                for w in weekdays
+                if not (w in seen_w or seen_w.add(w))
+            ]
+            order.weekly_weekdays = weekdays or None
+            changed_fields.append("weekly_weekdays")
+
+        if schedule_data.start_date is not None and order.start_date != schedule_data.start_date:
+            order.start_date = schedule_data.start_date
+            changed_fields.append("start_date")
+        if schedule_data.end_date is not None and order.end_date != schedule_data.end_date:
+            order.end_date = schedule_data.end_date
+            changed_fields.append("end_date")
+
+        # Push normalized slots/weekdays to every part of the order so
+        # part-level schedule rows render the same deduped schedule.
+        parts_result = await db.execute(
+            select(MedicationOrderPart).where(
+                MedicationOrderPart.order_id == order_id
+            ).order_by(MedicationOrderPart.part_number.asc())
+        )
+        parts = parts_result.scalars().all()
+        normalized_times = normalize_schedule_times(order.schedules or [])
+        for part in parts:
+            if schedule_data.scheduled_times is not None:
+                part.scheduled_times = normalized_times
+            if schedule_data.weekly_weekdays is not None:
+                part.weekly_weekdays = order.weekly_weekdays
+
+        await db.flush()
+
+        # Explicit audit ledger entry with the required reason
+        ledger_entry = LedgerEntry(
+            event_id=uuid4(),
+            event_type="emar_order_schedule_updated",
+            actor_id=UUID(user_id_raw),
+            actor_role=ctx.get("role", ""),
+            session_id=UUID(ctx.get("session_id", "00000000-0000-0000-0000-000000000000")),
+            org_id=UUID(org_id_raw),
+            facility_id=facility_id,
+            source_channel=ctx.get("source_channel", "api"),
+            table_name="core_emar.medication_orders",
+            record_id=order_id,
+            operation="UPDATE",
+            reason_code=schedule_data.reason.strip(),
+            old_values=before_values,
+            new_values={
+                "action": "update_order_schedule",
+                "order_id": str(order_id),
+                "resident_id": str(order.resident_id),
+                "changed_fields": changed_fields,
+                "schedules": order.schedules or [],
+                "weekly_weekdays": order.weekly_weekdays,
+                "start_date": str(order.start_date) if order.start_date else None,
+                "end_date": str(order.end_date) if order.end_date else None,
+                "reason": schedule_data.reason.strip(),
+            },
+        )
+        db.add(ledger_entry)
+
+        await db.commit()
+        await db.refresh(order)
+
+    # Re-fetch parts for the response
+    parts_result = await db.execute(
+        select(MedicationOrderPart).where(
+            MedicationOrderPart.order_id == order_id,
+        ).order_by(MedicationOrderPart.part_number.asc())
+    )
+    parts = parts_result.scalars().all()
+
+    return MedicationOrderRead(
+        id=order.id,
+        org_id=order.org_id,
+        facility_id=order.facility_id,
+        resident_id=order.resident_id,
+        inbound_order_id=order.inbound_order_id,
+        order_source=order.order_source,
+        medication_name=order.medication_name,
+        ndc=order.ndc,
+        strength=order.strength,
+        dosage=order.dosage,
+        route=order.route,
+        frequency=order.frequency,
+        order_type=order.order_type,
+        schedules=normalize_schedule_times(order.schedules),
+        sliding_scale=order.sliding_scale,
+        vitals_hold_rule=order.vitals_hold_rule,
+        is_controlled=order.is_controlled,
+        dea_schedule=order.dea_schedule,
+        instructions=order.instructions,
+        prescriber_name=order.prescriber_name,
+        start_date=order.start_date,
+        end_date=order.end_date,
+        status=order.status,
+        rx_number=order.rx_number,
+        weekly_weekdays=order.weekly_weekdays,
+        signed_off_by=order.signed_off_by,
+        signed_off_at=order.signed_off_at,
+        lyric_assisted=order.lyric_assisted,
+        reviewed_by=order.reviewed_by,
+        reviewed_at=order.reviewed_at,
+        parts=[
+            MedicationOrderPartRead(
+                id=p.id,
+                org_id=p.org_id,
+                facility_id=p.facility_id,
+                order_id=p.order_id,
+                part_number=p.part_number,
+                tq1_sequence=p.tq1_sequence,
+                part_label=p.part_label,
+                part_type=p.part_type,
+                dose=p.dose,
+                frequency=p.frequency,
+                scheduled_times=normalize_schedule_times(p.scheduled_times),
+                part_instructions=p.part_instructions,
+                prn_indication=p.prn_indication,
+                hold_rules=p.hold_rules,
+                max_24h_dose_amount=p.max_24h_dose_amount,
+                max_24h_dose_unit=p.max_24h_dose_unit,
+                start_date=p.start_date,
+                end_date=p.end_date,
+                weekly_weekdays=p.weekly_weekdays,
+                status=p.status,
+                created_at=p.created_at,
+                updated_at=p.updated_at,
+                due_bucket=None,
+            )
+            for p in parts
+        ],
+        required_vital_ids=list(order.required_vital_ids or []),
+        created_by=order.created_by,
+        created_at=order.created_at,
+        updated_at=order.updated_at,
+    )
 
 
 @router.get(

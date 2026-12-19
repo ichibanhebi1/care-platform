@@ -229,6 +229,12 @@ interface SymphonyContextValue {
   openAdminTab: (tab: AdminSubTab) => void;
   selectedResidentId: string;
   setSelectedResidentId: (id: string) => void;
+  emarsTargetResidentId: string | null;
+  setEmarsTargetResidentId: (id: string | null) => void;
+  emarsSearchTerm: string;
+  setEmarsSearchTerm: (term: string) => void;
+  emarsScheduleOrderId: string | null;
+  setEmarsScheduleOrderId: (id: string | null) => void;
   activeEhrTab: EhrSubTab;
   setActiveEhrTab: (tab: EhrSubTab) => void;
   openResidentChart: (residentId: string, tab?: EhrSubTab) => void;
@@ -460,6 +466,9 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
   const [adminActiveTab, setAdminActiveTab] = useState<AdminSubTab>('user-settings');
   const [selectedResidentId, setSelectedResidentId] = useState<string>('SYNTH-0001');
+  const [emarsTargetResidentId, setEmarsTargetResidentId] = useState<string | null>(null);
+  const [emarsSearchTerm, setEmarsSearchTerm] = useState<string>('');
+  const [emarsScheduleOrderId, setEmarsScheduleOrderId] = useState<string | null>(null);
   const [activeEhrTab, setActiveEhrTab] = useState<EhrSubTab>('assessments');
 
   // Shift clock
@@ -2467,6 +2476,12 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     openAdminTab,
     selectedResidentId,
     setSelectedResidentId,
+    emarsTargetResidentId,
+    setEmarsTargetResidentId,
+    emarsSearchTerm,
+    setEmarsSearchTerm,
+    emarsScheduleOrderId,
+    setEmarsScheduleOrderId,
     activeEhrTab,
     setActiveEhrTab,
     openResidentChart,

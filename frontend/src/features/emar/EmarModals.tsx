@@ -1,21 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
- Activity,
- AlertTriangle,
- Calendar,
- CheckCircle2,
- ChevronDown,
- Layers,
- Link2,
- Pill,
- Plus,
- ShieldAlert,
- Sparkles,
- Trash2,
- UserPlus,
- X,
- Zap,
+  Activity,
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Layers,
+  Link2,
+  Pill,
+  Plus,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  X,
+  Zap,
 } from 'lucide-react';
 import {
   createCensusResident,
@@ -34,6 +35,8 @@ import {
   recordEmarAdministration,
   resolveOrderNdc,
   softUnlinkRelatedMedication,
+  updateEmarOrderSchedule,
+  dedupeTimes,
   parseOrder,
   type EmarAdminStatus,
   type EmarOrderType,
@@ -5414,6 +5417,304 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
       )}
     </div>
     </>,
+    document.body
+  );
+};
+
+// ============================================================================
+// Order Schedule Drawer/Modal — view & edit an order's schedule (times,
+// weekly weekdays, start/end dates) with a required audit-trail reason.
+// ============================================================================
+
+export interface OrderScheduleModalProps {
+  order: MarBoardOrder;
+  residentName: string;
+  onClose: () => void;
+  onSaved: (updated: MedicationOrderRead) => void;
+}
+
+const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+
+const WEEKDAYS: Array<{key: string; label: string}> = [
+  {key: 'Sun', label: 'Sun'},
+  {key: 'Mon', label: 'Mon'},
+  {key: 'Tue', label: 'Tue'},
+  {key: 'Wed', label: 'Wed'},
+  {key: 'Thu', label: 'Thu'},
+  {key: 'Fri', label: 'Fri'},
+  {key: 'Sat', label: 'Sat'},
+];
+
+export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
+  order,
+  residentName,
+  onClose,
+  onSaved,
+}) => {
+  const { getApiClientContext, t, pushToast } = useSymphony();
+  const eh = t.emarHub;
+  const [saving, setSaving] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [timeInput, setTimeInput] = useState<string>('');
+  const [timeErr, setTimeErr] = useState<string | null>(null);
+
+  const initialTimes = dedupeTimes(order.schedules ?? []);
+  const initialWeekdays = dedupeTimes(
+    (order.weekly_weekdays ?? order.parts?.[0]?.weekly_weekdays ?? []).filter(
+      (d) => WEEKDAYS.some((w) => w.key === d)
+    )
+  );
+
+  const [times, setTimes] = useState<string[]>(initialTimes);
+  const [weekdays, setWeekdays] = useState<string[]>(initialWeekdays);
+  const [startDate, setStartDate] = useState<string>(order.start_date ?? '');
+  const [endDate, setEndDate] = useState<string>(order.end_date ?? '');
+  const [reason, setReason] = useState<string>('');
+
+  const addTime = () => {
+    setErrorMsg(null);
+    const t0 = timeInput.trim();
+    if (!t0) return;
+    if (!TIME_RE.test(t0)) {
+      setTimeErr(eh.scheduleInvalidTime);
+      return;
+    }
+    const [h, m] = t0.split(':').map(Number);
+    const normalized = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    if (times.includes(normalized)) {
+      setTimeErr('This time is already on the schedule.');
+      return;
+    }
+    setTimeErr(null);
+    setTimeInput('');
+    setTimes([...times, normalized].sort());
+  };
+
+  const removeTime = (t: string) => {
+    setTimes(times.filter((x) => x !== t));
+  };
+
+  const toggleWeekday = (key: string) => {
+    setWeekdays((prev) =>
+      prev.includes(key) ? prev.filter((d) => d !== key) : [...prev, key]
+    );
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    if (!reason.trim()) {
+      setErrorMsg(eh.scheduleReasonRequired);
+      return;
+    }
+    const ctx = getApiClientContext();
+    if (!ctx?.authToken) return;
+    setSaving(true);
+    try {
+      const res = await updateEmarOrderSchedule(order.order_id,
+        {
+          scheduled_times: times,
+          weekly_weekdays: weekdays.length > 0 ? weekdays : undefined,
+          start_date: startDate || null,
+          end_date: endDate || null,
+          reason: reason.trim(),
+        },
+        ctx
+      );
+      if (res.source === 'live') {
+        pushToast({
+          title: eh.orderScheduleSavedToast,
+          detail: `${order.medication_name} ${order.strength}`,
+          tone: 'matcha',
+        });
+        onSaved(res.data);
+        onClose();
+      }
+    } catch (err) {
+      setErrorMsg(formatFriendlyApiError(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0B0F17] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+          <div className="space-y-1">
+            <h3 className="text-base font-semibold text-white">{eh.orderScheduleDrawerTitle}</h3>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {residentName}{' '}
+              <span className="font-mono text-[var(--text-muted)]">({order.resident_mrn ?? '—'})</span>
+              {order.rx_number && (
+                <span className="ml-2 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                  {order.rx_number}
+                </span>
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-white/10 bg-white/[0.03] p-1.5 text-[var(--text-secondary)] hover:text-white cursor-pointer"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-2">
+              {order.medication_name} {order.strength} · {order.route} · {order.frequency}
+            </label>
+            <p className="text-xs text-[var(--text-muted)]">
+              {eh.scheduleTimesLabel} — HH:MM slots; changes write to the audit ledger
+            </p>
+            <div className="flex flex-wrap gap-2 mt-2">
+              {times.map((t) => (
+                <span key={t} className="flex items-center gap-1.5 rounded border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-xs font-mono text-[var(--text-primary)]">
+                  {t}
+                  <button
+                    type="button"
+                    onClick={() => removeTime(t)}
+                    className="rounded-lg p-0.5 text-[var(--text-muted)] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                    aria-label={`Remove ${t}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              ))}
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={timeInput}
+                  onChange={(e) => {
+                    setTimeInput(e.target.value);
+                    if (timeErr) setTimeErr(null);
+                  }}
+                  placeholder={eh.scheduleTimePlaceholder}
+                  maxLength={5}
+                  className="rounded-lg border border-white/10 bg-[#0B0F17] pl-2.5 pr-8 py-1.5 text-xs font-mono text-white focus:border-indigo-400 focus:outline-none w-20"
+                />
+                <button
+                  type="button"
+                  onClick={addTime}
+                  disabled={!timeInput.trim() || Boolean(timeErr)}
+                  className="rounded-lg border border-white/10 bg-indigo-500/15 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-indigo-500/25 transition cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                  {eh.scheduleAddTimeBtn}
+                </button>
+              </div>
+              {timeErr && <span className="text-[10px] text-rose-400 mt-1 flex">{timeErr}</span>}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-2">
+              {eh.scheduleRepeatsLabel}
+            </label>
+            <div className="grid grid-cols-7 gap-1">
+              {WEEKDAYS.map((d) => (
+                <button
+                  key={d.key}
+                  type="button"
+                  onClick={() => toggleWeekday(d.key)}
+                  aria-pressed={weekdays.includes(d.key)}
+                  className={`h-8 rounded-lg border transition flex flex-col items-center justify-center text-xs font-semibold ${
+                    weekdays.includes(d.key)
+                      ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
+                      : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[10px] text-[var(--text-muted)] mt-1">
+              {weekdays.length === 0 ? 'Any day' : `Weekly on ${weekdays.join(', ')}`}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
+                {eh.scheduleStartDateLabel}
+              </label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
+                {eh.scheduleEndDateLabel}
+              </label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
+              {eh.scheduleReasonLabel} <span className="text-rose-400">*</span>
+            </label>
+            <textarea
+              rows={3}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder={eh.scheduleReasonPlaceholder}
+              className="w-full rounded-lg border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+            />
+            {reason.trim() && (
+              <p className="mt-1 text-[10px] text-indigo-300/80">
+                Written to core_audit ledger with this reason.
+              </p>
+            )}
+          </div>
+        </div>
+
+        {errorMsg && (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+            {errorMsg}
+          </div>
+        )}
+
+        <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-white cursor-pointer"
+          >
+            {eh.cancelBtn}
+          </button>
+          <button
+            type="button"
+            disabled={saving || !reason.trim()}
+            onClick={(e) => { e.preventDefault(); void handleSave(e as unknown as React.FormEvent); }}
+            style={{ backgroundColor: 'var(--accent-primary)' }}
+            className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer disabled:opacity-50"
+          >
+            <Clock className="h-3.5 w-3.5" />
+            {saving ? eh.savingOrderBtn : 'Save Schedule'}
+          </button>
+        </div>
+      </div>
+    </div>,
     document.body
   );
 };

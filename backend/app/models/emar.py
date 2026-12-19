@@ -114,6 +114,9 @@ class EmarMedicationOrder(Base):
     prescriber_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     start_date: Mapped[date] = mapped_column(nullable=False, default=func.current_date())
     end_date: Mapped[date | None] = mapped_column(nullable=True)
+    weekly_weekdays: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text), nullable=True
+    )  # e.g. ['Mon'] for "once weekly on Monday"
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="active",
     )  # 'active', 'held', 'discontinued', 'completed'
@@ -205,6 +208,9 @@ class MedicationOrderPart(Base):
     hold_rules: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     start_date: Mapped[date] = mapped_column(nullable=False, default=func.current_date())
     end_date: Mapped[date | None] = mapped_column(nullable=True)
+    weekly_weekdays: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text), nullable=True
+    )  # e.g. ['Mon'] for "once weekly on Monday"
     status: Mapped[str] = mapped_column(Text, nullable=False, default='active')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())

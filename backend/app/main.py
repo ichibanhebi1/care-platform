@@ -13,6 +13,7 @@ from backend.app.api.v1.auth import router as auth_router
 from backend.app.api.v1.admin import router as admin_router
 from backend.app.api.v1.residents import router as residents_router
 from backend.app.api.v1.emar import router as emar_router
+from backend.app.api.v1.search import router as search_router
 from backend.app.api.v1.audit import router as audit_router
 from backend.app.api.v1.regulatory import router as regulatory_router
 from backend.app.api.v1.inventory import router as inventory_router
@@ -48,6 +49,7 @@ app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(residents_router)
 app.include_router(emar_router)
+app.include_router(search_router)
 app.include_router(audit_router)
 app.include_router(regulatory_router)
 app.include_router(inventory_router)
