@@ -3,8 +3,10 @@ import { Activity, Plus, RefreshCw } from 'lucide-react';
 import {
   fetchVitalDefinitions,
   recordVitalReading,
+  type AdminVitalReadingInput,
   type VitalDefinitionRead,
   type VitalReadingCreate,
+  type VitalsSnapshot,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import type { MarBoardOrder } from '../../api';
@@ -13,6 +15,10 @@ interface VitalsCaptureProps {
   order: MarBoardOrder;
   residentId: string;
   onRecorded?: () => void;
+  onReadingsChange?: (
+    readings: AdminVitalReadingInput[],
+    snapshotPatch: Partial<VitalsSnapshot>
+  ) => void;
 }
 
 /**
@@ -29,6 +35,7 @@ export function VitalsCapture({
   order,
   residentId,
   onRecorded,
+  onReadingsChange,
 }: VitalsCaptureProps) {
   const { getApiClientContext, pushToast } = useSymphony();
   const [definitions, setDefinitions] = useState<VitalDefinitionRead[]>([]);
@@ -96,6 +103,42 @@ export function VitalsCapture({
   const handleChange = (defId: string, value: string) => {
     setValues((prev) => ({ ...prev, [defId]: value }));
   };
+
+  // Propagate live vital readings + numeric snapshot patch to parent AdministerMedModal
+  // so vitals persist cleanly with vital_definition_id on Administer and feed live hold-rule checks.
+  useEffect(() => {
+    if (!onReadingsChange) return;
+    const readings: AdminVitalReadingInput[] = [];
+    const snapshotPatch: Partial<VitalsSnapshot> = {};
+    for (const def of requiredDefs) {
+      const raw = values[def.id];
+      if (raw === undefined || raw.trim() === '') continue;
+      const numeric = Number(raw);
+      const isNum = Number.isFinite(numeric);
+      readings.push({
+        vital_definition_id: def.id,
+        value_numeric: isNum ? numeric : null,
+        value_text: isNum ? null : raw.trim(),
+        unit: def.unit || null,
+        notes: `Captured during med pass for ${order.medication_name}`,
+      });
+      if (isNum) {
+        const code = def.code.toLowerCase();
+        if (code === 'sbp' || code === 'bp_systolic' || code === 'systolic') {
+          snapshotPatch.sbp = numeric;
+        } else if (code === 'dbp' || code === 'bp_diastolic' || code === 'diastolic') {
+          snapshotPatch.dbp = numeric;
+        } else if (code === 'hr' || code === 'pulse' || code === 'heart_rate') {
+          snapshotPatch.hr = numeric;
+        } else if (code === 'bg' || code === 'glucose' || code === 'blood_glucose') {
+          snapshotPatch.bg = numeric;
+        } else {
+          (snapshotPatch as Record<string, number>)[code] = numeric;
+        }
+      }
+    }
+    onReadingsChange(readings, snapshotPatch);
+  }, [values, requiredDefs, order.medication_name, onReadingsChange]);
 
   const handleSubmit = useCallback(async () => {
     const ctx = getApiClientContext();

@@ -29,6 +29,18 @@ EMAR_READ_ROLES = [
     "super_admin",
 ]
 
+# Roles permitted to view/review inbound pharmacy orders (matches EMAR_BOARD_ROLES in emar.py).
+INBOUND_ORDER_VIEW_ROLES = [
+    "director_nursing",
+    "rn",
+    "lpn",
+    "rph",
+    "med_aide",
+    "org_admin",
+    "platform_super_admin",
+    "super_admin",
+]
+
 # Roles permitted to view controlled-substance / DEA-restricted orders.
 CONTROLLED_SUBSTANCE_ROLES = [
     "director_nursing",
@@ -110,6 +122,24 @@ class SearchMedication(BaseModel):
     facility_name: Optional[str] = None
 
 
+class SearchPendingOrder(BaseModel):
+    id: str
+    rx_number: Optional[str] = None
+    medication_name: str
+    strength: Optional[str] = None
+    route: Optional[str] = None
+    resident_name: Optional[str] = None
+    mrn: Optional[str] = None
+    source_pharmacy: Optional[str] = None
+    received_at: Optional[str] = None
+    status: str  # "Unmatched" | "Pending Review"
+    raw_status: str  # "unmatched" | "pending_review"
+    instructions: Optional[str] = None
+    is_controlled: bool = False
+    dea_schedule: Optional[str] = None
+    facility_name: Optional[str] = None
+
+
 class SearchModule(BaseModel):
     id: str
     label: str
@@ -121,6 +151,7 @@ class SearchRead(BaseModel):
     query: str
     residents: list[SearchResident]
     medications: list[SearchMedication]
+    pending_orders: list[SearchPendingOrder] = []
     modules: list[SearchModule]
 
 
@@ -320,6 +351,92 @@ async def _search_medications(
     return out
 
 
+async def _search_pending_orders(
+    db: AsyncSession, ctx: dict, q: str, limit: int
+) -> list[SearchPendingOrder]:
+    """Search unreviewed / pending inbound pharmacy orders scoped to caller RBAC & facility."""
+    if ctx.get("role", "") not in INBOUND_ORDER_VIEW_ROLES:
+        return []
+    like = f"%{q}%"
+    facility_sql, facility_params = _facility_scope(ctx)
+    controlled_ok = ctx.get("role", "") in CONTROLLED_SUBSTANCE_ROLES
+    sql = f"""
+        SELECT
+            ipo.id AS id,
+            ipo.rx_number AS rx_number,
+            ipo.medication_name AS medication_name,
+            ipo.strength AS strength,
+            ipo.route AS route,
+            ipo.resident_id AS resident_id,
+            ipo.patient_name_raw AS patient_name_raw,
+            ipo.external_patient_id AS external_patient_id,
+            ipo.pharmacy_source AS source_pharmacy,
+            ipo.created_at AS received_at,
+            ipo.status AS raw_status,
+            ipo.raw_sig AS instructions,
+            ipo.is_controlled AS is_controlled,
+            ipo.dea_schedule AS dea_schedule,
+            r.first_name || ' ' || r.last_name AS matched_resident_name,
+            r.mrn AS matched_mrn,
+            f.name AS facility_name
+        FROM core_emar.inbound_pharmacy_orders ipo
+        JOIN core_org.facilities f ON f.id = ipo.facility_id
+        LEFT JOIN core_census.residents r ON r.id = ipo.resident_id
+        WHERE ipo.status IN ('unmatched', 'pending_review')
+          AND f.clinical_enabled = TRUE
+          AND {facility_sql}
+          AND (NOT ipo.is_controlled OR :controlled_ok)
+          AND (
+              ipo.rx_number ILIKE :like
+              OR ipo.medication_name ILIKE :like
+              OR ipo.patient_name_raw ILIKE :like
+              OR ipo.pharmacy_source ILIKE :like
+              OR ipo.external_order_id ILIKE :like
+              OR ipo.external_patient_id ILIKE :like
+              OR r.first_name ILIKE :like
+              OR r.last_name ILIKE :like
+              OR (r.first_name || ' ' || r.last_name) ILIKE :like
+              OR r.mrn ILIKE :like
+          )
+        ORDER BY ipo.created_at DESC
+        LIMIT :limit
+    """
+    params = {
+        "like": like,
+        "limit": limit,
+        "controlled_ok": controlled_ok,
+        **facility_params,
+    }
+    result = await db.execute(text(sql), params)
+    rows = result.mappings().all()
+    out: list[SearchPendingOrder] = []
+    for row in rows:
+        raw_st = row["raw_status"] or "unmatched"
+        is_unmatched = row["resident_id"] is None or raw_st == "unmatched"
+        display_status = "Unmatched" if is_unmatched else "Pending Review"
+        received_at = row["received_at"]
+        out.append(
+            SearchPendingOrder(
+                id=str(row["id"]),
+                rx_number=row["rx_number"],
+                medication_name=row["medication_name"],
+                strength=row["strength"],
+                route=row["route"],
+                resident_name=row["matched_resident_name"] or row["patient_name_raw"],
+                mrn=row["matched_mrn"] or row["external_patient_id"],
+                source_pharmacy=row["source_pharmacy"],
+                received_at=received_at.isoformat() if hasattr(received_at, "isoformat") else (str(received_at) if received_at else None),
+                status=display_status,
+                raw_status="unmatched" if is_unmatched else "pending_review",
+                instructions=row["instructions"],
+                is_controlled=bool(row["is_controlled"]),
+                dea_schedule=row["dea_schedule"],
+                facility_name=row["facility_name"],
+            )
+        )
+    return out
+
+
 def _search_modules(ctx: dict) -> list[SearchModule]:
     permissions = ctx.get("permissions") or []
 
@@ -370,11 +487,13 @@ async def global_search(
 
     residents = await _search_residents(db, ctx, query, limit)
     medications = await _search_medications(db, ctx, query, limit)
+    pending_orders = await _search_pending_orders(db, ctx, query, limit)
     modules = _search_modules(ctx)
 
     return SearchRead(
         query=query,
         residents=residents,
         medications=medications,
+        pending_orders=pending_orders,
         modules=modules,
     )

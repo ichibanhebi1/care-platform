@@ -227,6 +227,14 @@ export interface MedicationOrderRead {
   updated_at: string;
 }
 
+export interface AdminVitalReadingInput {
+  vital_definition_id: string;
+  value_numeric?: number | null;
+  value_text?: string | null;
+  unit?: string | null;
+  notes?: string | null;
+}
+
 export interface CreateMedAdministration {
   order_id: string;
   order_part_id?: string | null;
@@ -235,6 +243,7 @@ export interface CreateMedAdministration {
   status: EmarAdminStatus | string;
   dose_given?: string | null;
   vitals_snapshot?: VitalsSnapshot | null;
+  vital_readings?: AdminVitalReadingInput[] | null;
   hold_override_reason?: string | null;
   witness_user_id?: string | null;
   witness_name?: string | null;
@@ -2136,6 +2145,24 @@ export interface SearchMedication {
   facility_name?: string | null;
 }
 
+export interface SearchPendingOrder {
+  id: string;
+  rx_number?: string | null;
+  medication_name: string;
+  strength?: string | null;
+  route?: string | null;
+  resident_name?: string | null;
+  mrn?: string | null;
+  source_pharmacy?: string | null;
+  received_at?: string | null;
+  status: string; // "Unmatched" | "Pending Review"
+  raw_status: string; // "unmatched" | "pending_review"
+  instructions?: string | null;
+  is_controlled: boolean;
+  dea_schedule?: string | null;
+  facility_name?: string | null;
+}
+
 export interface SearchModule {
   id: string;
   label: string;
@@ -2147,6 +2174,7 @@ export interface SearchRead {
   query: string;
   residents: SearchResident[];
   medications: SearchMedication[];
+  pending_orders?: SearchPendingOrder[];
   modules: SearchModule[];
 }
 
@@ -2203,7 +2231,7 @@ export async function fetchGlobalSearch(
         },
       ];
       return {
-        data: { query, residents: [], medications: meds, modules: mods },
+        data: { query, residents: [], medications: meds, pending_orders: [], modules: mods },
         source: 'fallback',
       };
     }

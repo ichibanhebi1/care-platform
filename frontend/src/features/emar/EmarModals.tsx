@@ -38,6 +38,7 @@ import {
   updateEmarOrderSchedule,
   dedupeTimes,
   parseOrder,
+  type AdminVitalReadingInput,
   type EmarAdminStatus,
   type EmarOrderType,
   type EmarPartType,
@@ -1430,6 +1431,8 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   const [dbp, setDbp] = useState<string>('');
   const [hr, setHr] = useState<string>('');
   const [bg, setBg] = useState<string>('');
+  const [capturedVitalReadings, setCapturedVitalReadings] = useState<AdminVitalReadingInput[]>([]);
+  const [capturedSnapshotPatch, setCapturedSnapshotPatch] = useState<Partial<VitalsSnapshot>>({});
   const [holdOverrideReason, setHoldOverrideReason] = useState<string>('');
   const [witnessName, setWitnessName] = useState<string>('');
   const [prnReason, setPrnReason] = useState<string>('');
@@ -1437,6 +1440,16 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [idempotencyKey] = useState<string>(() => crypto.randomUUID());
+  const prevHoldViolatedRef = React.useRef<boolean>(false);
+  const autoFilledHoldNoteRef = React.useRef<string | null>(null);
+
+  const handleCapturedVitalsChange = useCallback(
+    (readings: AdminVitalReadingInput[], patch: Partial<VitalsSnapshot>) => {
+      setCapturedVitalReadings(readings);
+      setCapturedSnapshotPatch(patch);
+    },
+    []
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1474,7 +1487,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   }, [onClose]);
 
   const vitalsSnapshot = useMemo<VitalsSnapshot | null>(() => {
-    const snap: VitalsSnapshot = {};
+    const snap: VitalsSnapshot = { ...capturedSnapshotPatch };
     const nSbp = parseOptionalNumber(sbp);
     const nDbp = parseOptionalNumber(dbp);
     const nHr = parseOptionalNumber(hr);
@@ -1484,12 +1497,42 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
     if (nHr !== undefined) snap.hr = nHr;
     if (nBg !== undefined) snap.bg = nBg;
     return Object.keys(snap).length > 0 ? snap : null;
-  }, [sbp, dbp, hr, bg]);
+  }, [sbp, dbp, hr, bg, capturedSnapshotPatch]);
 
   const vitalsHoldViolated = useMemo(
     () => evaluateVitalsHoldRule(order.vitals_hold_rule, vitalsSnapshot),
     [order.vitals_hold_rule, vitalsSnapshot]
   );
+
+  // When a entered vital trips the order's hold rule, automatically recommend/default
+  // to Hold and pre-fill the triggered hold reason (without clobbering manual nurse notes).
+  useEffect(() => {
+    const wasViolated = prevHoldViolatedRef.current;
+    prevHoldViolatedRef.current = vitalsHoldViolated;
+    if (vitalsHoldViolated && !wasViolated) {
+      setStatus('held');
+      const ruleText = formatVitalsHoldRule(order.vitals_hold_rule);
+      const firstCriterion =
+        order.vitals_hold_rule?.rules?.[0] ??
+        (order.vitals_hold_rule as unknown as { metric?: string } | null);
+      const metricKey = firstCriterion?.metric?.toLowerCase();
+      const recordedVal =
+        metricKey && vitalsSnapshot
+          ? (vitalsSnapshot as Record<string, number | undefined>)[metricKey]
+          : undefined;
+      const autoReason =
+        recordedVal !== undefined
+          ? `Held per vitals hold rule: ${ruleText} (recorded ${recordedVal})`
+          : `Held per vitals hold rule: ${ruleText}`;
+      setNotes((prev) => {
+        if (!prev.trim() || prev === autoFilledHoldNoteRef.current) {
+          autoFilledHoldNoteRef.current = autoReason;
+          return autoReason;
+        }
+        return prev;
+      });
+    }
+  }, [vitalsHoldViolated, order.vitals_hold_rule, vitalsSnapshot]);
 
   const matchedTier = useMemo<SlidingScaleTier | null>(() => {
     if (!isSlidingPass || !order.sliding_scale?.length) return null;
@@ -1535,6 +1578,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
           status,
           dose_given: doseGiven.trim() || part?.dose || order.dosage,
           vitals_snapshot: vitalsSnapshot,
+          vital_readings: capturedVitalReadings.length > 0 ? capturedVitalReadings : null,
           hold_override_reason: holdOverrideReason.trim() || null,
           witness_name: witnessName.trim() || null,
           prn_reason: prnReason.trim() || null,
@@ -1709,6 +1753,11 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   {eh.vitalsHoldGuardTitle}: {formatVitalsHoldRule(order.vitals_hold_rule)}
                 </span>
+                {vitalsHoldViolated && status === 'held' && (
+                  <span className="rounded-md border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100">
+                    Hold Recommended
+                  </span>
+                )}
                 {vitalsHoldViolated && status === 'given' && (
                   <button
                     type="button"
@@ -1784,6 +1833,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                       <VitalsCapture
                           order={order}
                           residentId={order.resident_id}
+                          onReadingsChange={handleCapturedVitalsChange}
                       />
               )}
 

@@ -41,8 +41,8 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 
 ### Med Pass & Medication Reports
 - [ ] Shift-window Med Pass cards (due now, overdue, shift-scoped execution)
-- [ ] Live hold-rule enforcement during administration
-- [ ] `vital_definition_id` persistence on vitals-gated administrations and orders
+- [x] Live hold-rule enforcement during administration
+- [x] `vital_definition_id` persistence on vitals-gated administrations and orders
 - [ ] PRN follow-up scheduling, reminders, and effectiveness documentation
 - [ ] Controlled substance witness & Argon2id PIN SoD enforcement (`witness_id != clinician_id`)
 - [ ] Monthly MAR grid (full calendar administration history)
@@ -50,8 +50,8 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 
 ### Agent-Ready Hooks *(Built Inline During Med Pass & Reports)*
 - [ ] Shared domain events emitted cleanly on state transitions:
-  - [ ] `inbound_order.received`
-  - [ ] `med_pass.missed_or_held`
+  - [x] `inbound_order.received`
+  - [x] `med_pass.missed_or_held`
   - [ ] `prn.followup_overdue`
   - [ ] `resident.admitted`
   - [ ] `resident.discharged`

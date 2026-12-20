@@ -18,6 +18,11 @@ from backend.app.core.rbac import (
     require_any_role,
 )
 from backend.app.core.security import verify_password
+from backend.app.core.domain_events import (
+    EVENT_INBOUND_ORDER_RECEIVED,
+    EVENT_MED_PASS_MISSED_OR_HELD,
+    emit_domain_event,
+)
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import User, UserFacilityRole, Facility
 from backend.app.models.mod_org_census import Resident as ModOrgResident
@@ -102,6 +107,114 @@ def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
             detail="facility_id missing from request context",
         )
     return user_id, org_id, facility_id
+
+
+_VITAL_METRIC_ALIASES: dict[str, tuple[str, ...]] = {
+    "sbp": ("sbp", "systolic", "bp_systolic"),
+    "dbp": ("dbp", "diastolic", "bp_diastolic"),
+    "hr": ("hr", "pulse", "heart_rate"),
+    "bg": ("bg", "glucose", "blood_glucose"),
+    "spo2": ("spo2", "o2_sat", "oxygen_saturation"),
+    "temp": ("temp", "temperature"),
+    "rr": ("rr", "resp_rate", "respiratory_rate"),
+}
+
+
+def _resolve_vital_snapshot_value(
+    metric: str, vitals_snapshot: Optional[dict]
+) -> Optional[float]:
+    if not metric or not vitals_snapshot:
+        return None
+    lower_map = {str(k).lower(): v for k, v in vitals_snapshot.items()}
+    key = str(metric).lower().strip()
+    candidates = [key]
+    for canonical, aliases in _VITAL_METRIC_ALIASES.items():
+        if key == canonical or key in aliases:
+            candidates.extend(aliases)
+            break
+    for c in candidates:
+        val = lower_map.get(c)
+        if val is not None:
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _eval_single_hold_criterion(
+    criterion: dict, vitals_snapshot: dict
+) -> tuple[bool, Optional[str]]:
+    metric = criterion.get("metric")
+    operator = criterion.get("operator")
+    threshold_raw = criterion.get("threshold")
+    if not metric or not operator or threshold_raw is None:
+        return False, None
+    actual = _resolve_vital_snapshot_value(str(metric), vitals_snapshot)
+    if actual is None:
+        return False, None
+    try:
+        threshold = float(threshold_raw)
+    except (TypeError, ValueError):
+        return False, None
+
+    tripped = False
+    if operator == "<" and actual < threshold:
+        tripped = True
+    elif operator == ">" and actual > threshold:
+        tripped = True
+    elif operator == "<=" and actual <= threshold:
+        tripped = True
+    elif operator == ">=" and actual >= threshold:
+        tripped = True
+    elif operator == "==" and actual == threshold:
+        tripped = True
+    elif operator == "!=" and actual != threshold:
+        tripped = True
+
+    if not tripped:
+        return False, None
+    return True, f"{str(metric).upper()} {actual:g} ({str(metric).upper()} {operator} {threshold:g})"
+
+
+def _evaluate_vitals_hold_rule(
+    rule: Optional[dict], vitals_snapshot: Optional[dict]
+) -> tuple[bool, Optional[str]]:
+    """Evaluate a structured vitals_hold_rule (composite {match, rules} or legacy single) against captured vitals."""
+    if not rule or not vitals_snapshot:
+        return False, None
+
+    criteria = rule.get("rules")
+    if isinstance(criteria, list) and len(criteria) > 0:
+        match_mode = str(rule.get("match") or "any").lower()
+        results = [_eval_single_hold_criterion(c, vitals_snapshot) for c in criteria if isinstance(c, dict)]
+        tripped_reasons = [reason for ok, reason in results if ok and reason]
+        if match_mode == "all":
+            if results and all(ok for ok, _ in results):
+                return True, f"Triggered hold rule: {' AND '.join(tripped_reasons)}"
+            return False, None
+        if tripped_reasons:
+            return True, f"Triggered hold rule: {', '.join(tripped_reasons)}"
+        return False, None
+
+    ok, detail = _eval_single_hold_criterion(rule, vitals_snapshot)
+    if not ok or not detail:
+        return False, None
+    return True, f"Triggered hold rule: {detail}"
+
+
+def _match_vital_definition_for_key(
+    key: str, defs_by_code: dict[str, VitalDefinition]
+) -> Optional[VitalDefinition]:
+    k = str(key).lower().strip()
+    if k in defs_by_code:
+        return defs_by_code[k]
+    for canonical, aliases in _VITAL_METRIC_ALIASES.items():
+        if k == canonical or k in aliases:
+            for alias in (canonical, *aliases):
+                if alias in defs_by_code:
+                    return defs_by_code[alias]
+    return None
 
 
 _TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
@@ -1166,6 +1279,20 @@ async def ingest_pharmacy_order(
             raw_hl7_payload=ingest.raw_hl7_payload,
         )
         db.add(new_order)
+        await emit_domain_event(
+            db,
+            event_name=EVENT_INBOUND_ORDER_RECEIVED,
+            ctx=ctx,
+            table_name="core_emar.inbound_pharmacy_orders",
+            record_id=new_order.id,
+            payload={
+                "inbound_order_id": str(new_order.id),
+                "resident_id": str(resident_id) if resident_id else None,
+                "medication_name": new_order.medication_name,
+                "pharmacy_source": new_order.pharmacy_source,
+                "status": new_order.status,
+            },
+        )
         await db.flush()
         await db.refresh(new_order)
 
@@ -2421,29 +2548,100 @@ async def record_administration(
                     created_at=existing.created_at,
                 )
 
-        # Enforce vitals_hold_rule
-        hold_required = False
-        if order.vitals_hold_rule and admin_data.vitals_snapshot:
-            metric = order.vitals_hold_rule.get("metric")
-            operator = order.vitals_hold_rule.get("operator")
-            threshold = order.vitals_hold_rule.get("threshold")
-            actual = admin_data.vitals_snapshot.get(metric) if admin_data.vitals_snapshot else None
+        # Persist vital readings linked to their vital_definition_id (both explicit
+        # vital_readings payloads and numeric vitals_snapshot keys matched to catalog).
+        effective_vitals_snapshot: dict = dict(admin_data.vitals_snapshot or {})
+        persisted_vital_definition_ids: list[str] = []
+        persisted_def_id_set: set[UUID] = set()
 
-            if actual is not None and metric and operator and threshold is not None:
-                if operator == "<" and actual < threshold:
-                    hold_required = True
-                elif operator == ">" and actual > threshold:
-                    hold_required = True
-                elif operator == "<=" and actual <= threshold:
-                    hold_required = True
-                elif operator == ">=" and actual >= threshold:
-                    hold_required = True
-                elif operator == "==" and actual == threshold:
-                    hold_required = True
+        if admin_data.vital_readings or effective_vitals_snapshot:
+            vd_result = await db.execute(
+                select(VitalDefinition).where(
+                    VitalDefinition.is_active == True,  # noqa: E712
+                    or_(
+                        VitalDefinition.org_id == UUID(org_id_raw),
+                        VitalDefinition.org_id.is_(None),
+                    ),
+                )
+            )
+            vital_defs = list(vd_result.scalars().all())
+            defs_by_id: dict[UUID, VitalDefinition] = {vd.id: vd for vd in vital_defs}
+            defs_by_code: dict[str, VitalDefinition] = {}
+            for vd in vital_defs:
+                code_l = vd.code.lower()
+                # Prefer org-specific definition over global fallback if both exist
+                if code_l not in defs_by_code or vd.org_id is not None:
+                    defs_by_code[code_l] = vd
 
+            for vr in admin_data.vital_readings or []:
+                if vr.value_numeric is None and not (vr.value_text and vr.value_text.strip()):
+                    continue
+                matched_def = defs_by_id.get(vr.vital_definition_id)
+                db.add(
+                    VitalReading(
+                        org_id=UUID(org_id_raw),
+                        facility_id=facility_id,
+                        resident_id=order.resident_id,
+                        vital_definition_id=vr.vital_definition_id,
+                        value_numeric=vr.value_numeric,
+                        value_text=vr.value_text,
+                        unit=vr.unit or (matched_def.unit if matched_def else None),
+                        recorded_by=UUID(user_id_raw),
+                        order_id=order.id,
+                        order_part_id=admin_data.order_part_id,
+                        notes=vr.notes or f"Captured during med pass for {order.medication_name}",
+                    )
+                )
+                persisted_def_id_set.add(vr.vital_definition_id)
+                persisted_vital_definition_ids.append(str(vr.vital_definition_id))
+                if matched_def and vr.value_numeric is not None:
+                    code_l = matched_def.code.lower()
+                    if code_l not in effective_vitals_snapshot:
+                        effective_vitals_snapshot[code_l] = vr.value_numeric
+
+            for snap_key, snap_val in list(effective_vitals_snapshot.items()):
+                if snap_val is None:
+                    continue
+                try:
+                    num_val = float(snap_val)
+                except (TypeError, ValueError):
+                    continue
+                matched_def = _match_vital_definition_for_key(snap_key, defs_by_code)
+                if matched_def and matched_def.id not in persisted_def_id_set:
+                    db.add(
+                        VitalReading(
+                            org_id=UUID(org_id_raw),
+                            facility_id=facility_id,
+                            resident_id=order.resident_id,
+                            vital_definition_id=matched_def.id,
+                            value_numeric=num_val,
+                            value_text=None,
+                            unit=matched_def.unit or None,
+                            recorded_by=UUID(user_id_raw),
+                            order_id=order.id,
+                            order_part_id=admin_data.order_part_id,
+                            notes=f"Captured during med pass for {order.medication_name}",
+                        )
+                    )
+                    persisted_def_id_set.add(matched_def.id)
+                    persisted_vital_definition_ids.append(str(matched_def.id))
+
+        # Enforce live vitals_hold_rule
+        hold_required, hold_reason = _evaluate_vitals_hold_rule(
+            order.vitals_hold_rule, effective_vitals_snapshot
+        )
+
+        override_reason_clean = (admin_data.hold_override_reason or "").strip() or None
         effective_status = admin_data.status
-        if hold_required and admin_data.status == "given" and not admin_data.hold_override_reason:
-            effective_status = "held"
+        if hold_required and admin_data.status == "given" and not override_reason_clean:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"Vitals hold rule triggered ({hold_reason}). "
+                    "Switch to Hold or provide an explicit clinical override reason."
+                ),
+            )
+        hold_rule_overridden = bool(hold_required and effective_status == "given" and override_reason_clean)
 
         # Require witness_name for controlled substances when status='given'
         if order.is_controlled and effective_status == "given" and not admin_data.witness_name:
@@ -2473,8 +2671,8 @@ async def record_administration(
             idempotency_key=admin_data.idempotency_key or uuid4(),
             status=effective_status,
             dose_given=admin_data.dose_given,
-            vitals_snapshot=admin_data.vitals_snapshot,
-            hold_override_reason=admin_data.hold_override_reason,
+            vitals_snapshot=effective_vitals_snapshot or None,
+            hold_override_reason=override_reason_clean,
             witness_user_id=admin_data.witness_user_id,
             witness_name=admin_data.witness_name,
             prn_reason=admin_data.prn_reason,
@@ -2506,10 +2704,32 @@ async def record_administration(
                 "resident_id": str(order.resident_id),
                 "status": effective_status,
                 "hold_required": hold_required,
+                "hold_reason": hold_reason,
+                "hold_rule_overridden": hold_rule_overridden,
+                "hold_override_reason": override_reason_clean,
+                "persisted_vital_definition_ids": persisted_vital_definition_ids,
                 "is_controlled": order.is_controlled,
             },
         )
         db.add(ledger_entry)
+
+        if effective_status in ("missed", "held"):
+            await emit_domain_event(
+                db,
+                event_name=EVENT_MED_PASS_MISSED_OR_HELD,
+                ctx=ctx,
+                table_name="core_emar.med_administrations",
+                record_id=new_admin_id,
+                payload={
+                    "administration_id": str(new_admin_id),
+                    "order_id": str(order.id),
+                    "resident_id": str(order.resident_id),
+                    "status": effective_status,
+                    "hold_required": hold_required,
+                    "hold_reason": hold_reason,
+                    "vitals_snapshot": effective_vitals_snapshot or None,
+                },
+            )
 
         await db.commit()
         await db.refresh(new_admin)

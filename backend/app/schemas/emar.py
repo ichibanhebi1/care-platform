@@ -288,6 +288,14 @@ class MedicationOrderRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AdminVitalReadingInput(BaseModel):
+    vital_definition_id: UUID
+    value_numeric: Optional[float] = None
+    value_text: Optional[str] = None
+    unit: Optional[str] = None
+    notes: Optional[str] = None
+
+
 class CreateMedAdministration(BaseModel):
     order_id: UUID
     order_part_id: Optional[UUID] = None
@@ -296,6 +304,7 @@ class CreateMedAdministration(BaseModel):
     status: str
     dose_given: Optional[str] = None
     vitals_snapshot: Optional[dict[str, Any]] = None
+    vital_readings: Optional[list[AdminVitalReadingInput]] = None
     hold_override_reason: Optional[str] = None
     witness_user_id: Optional[UUID] = None
     witness_name: Optional[str] = None

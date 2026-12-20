@@ -19,14 +19,20 @@ import {
 } from 'lucide-react';
 import { useSymphony } from '../context/SymphonyContext';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
-import { fetchGlobalSearch, type SearchMedication, type SearchModule, type SearchResident } from '../api';
+import {
+  fetchGlobalSearch,
+  type SearchMedication,
+  type SearchModule,
+  type SearchPendingOrder,
+  type SearchResident,
+} from '../api';
 import type { WorkspaceId } from '../types';
 
 const DEBOUNCE_MS = 200;
 
 interface PaletteItem {
   id: string;
-  group: 'Residents' | 'Medications' | 'Modules' | 'Quick Actions';
+  group: 'Residents' | 'Medications' | 'Unreviewed / Pending Orders' | 'Modules' | 'Quick Actions';
   title: string;
   subtitle: string;
   line3?: string; // third truncated line (e.g. medication instructions preview)
@@ -46,6 +52,7 @@ export const CommandPalette: React.FC = () => {
     setEmarsTargetResidentId,
     setEmarsSearchTerm,
     setEmarsScheduleOrderId,
+    setEmarsPendingOrderId,
     activeRole,
     featureFlags,
     isActivePropertyClinical,
@@ -65,6 +72,7 @@ export const CommandPalette: React.FC = () => {
   const [results, setResults] = useState<{
     residents: SearchResident[];
     medications: SearchMedication[];
+    pending_orders?: SearchPendingOrder[];
     modules: SearchModule[];
   } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -207,6 +215,57 @@ export const CommandPalette: React.FC = () => {
           if (m.resident_id) setEmarsTargetResidentId(m.resident_id);
           if (m.medication_name) setEmarsSearchTerm(m.medication_name);
           if (m.order_id) setEmarsScheduleOrderId(m.order_id);
+        },
+      });
+    });
+
+    (results?.pending_orders ?? []).forEach((p) => {
+      const isUnmatched = p.raw_status === 'unmatched' || p.status === 'Unmatched';
+      const controlled = Boolean(p.is_controlled && p.dea_schedule);
+      const subtitle = [
+        p.resident_name ?? 'Unmatched Resident',
+        p.mrn,
+        p.source_pharmacy,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const line3 = p.instructions
+        ? `${p.instructions.slice(0, 65)}${p.instructions.length > 65 ? '…' : ''}`
+        : undefined;
+      const badges: Array<{ label: string; cls: string }> = [
+        {
+          label: isUnmatched ? 'Unmatched' : 'Pending Review',
+          cls: isUnmatched
+            ? 'border-rose-500/35 bg-rose-500/15 text-rose-200'
+            : 'border-amber-400/35 bg-amber-500/15 text-amber-200',
+        },
+      ];
+      if (p.rx_number) {
+        badges.push({
+          label: `Rx ${p.rx_number}`,
+          cls: 'border-indigo-400/30 bg-indigo-500/15 text-indigo-200',
+        });
+      }
+      if (controlled && p.dea_schedule) {
+        badges.push({
+          label: `DEA ${p.dea_schedule}`,
+          cls: 'border-rose-500/30 bg-rose-500/15 text-rose-200',
+        });
+      }
+      build.push({
+        id: `pending-${p.id}`,
+        group: 'Unreviewed / Pending Orders',
+        title: [p.medication_name, p.strength ?? '', p.route ?? ''].filter(Boolean).join(' '),
+        subtitle,
+        line3,
+        badges,
+        badge: p.rx_number ? `Rx ${p.rx_number}` : p.status,
+        icon: <ClipboardCheck className="h-4 w-4 text-amber-400" />,
+        run: () => {
+          setCommandPaletteOpen(false);
+          setActiveWorkspace('emar');
+          setEmarActiveTab('receive-meds');
+          setEmarsPendingOrderId(p.id);
         },
       });
     });
@@ -366,6 +425,7 @@ export const CommandPalette: React.FC = () => {
     setEmarActiveTab,
     setEmarsSearchTerm,
     setEmarsScheduleOrderId,
+    setEmarsPendingOrderId,
     setEmarsTargetResidentId,
     setAiDrawerOpen,
     openAdminTab,
@@ -380,12 +440,22 @@ export const CommandPalette: React.FC = () => {
     const list = items.filter(
       (a) =>
         !q ||
+        a.group === 'Residents' ||
+        a.group === 'Medications' ||
+        a.group === 'Unreviewed / Pending Orders' ||
         a.title.toLowerCase().includes(q) ||
         a.subtitle.toLowerCase().includes(q) ||
+        (a.line3 ?? '').toLowerCase().includes(q) ||
         a.group.toLowerCase().includes(q) ||
         (a.badge ?? '').toLowerCase().includes(q)
     );
-    const groupOrder: Record<string, number> = { Residents: 0, Medications: 1, Modules: 2, 'Quick Actions': 3 };
+    const groupOrder: Record<string, number> = {
+      Residents: 0,
+      Medications: 1,
+      'Unreviewed / Pending Orders': 2,
+      Modules: 3,
+      'Quick Actions': 4,
+    };
     return [...list].sort(
       (a, b) => groupOrder[a.group] - groupOrder[b.group] || a.title.localeCompare(b.title)
     );

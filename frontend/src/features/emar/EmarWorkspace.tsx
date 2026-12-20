@@ -219,6 +219,8 @@ export const EmarWorkspace: React.FC = () => {
     setEmarsSearchTerm,
     emarsScheduleOrderId,
     setEmarsScheduleOrderId,
+    emarsPendingOrderId,
+    setEmarsPendingOrderId,
     pushToast,
     t,
   } = useSymphony();
@@ -708,6 +710,18 @@ export const EmarWorkspace: React.FC = () => {
     handleOpenScheduleEditor(order, idInfo.formattedName);
     setEmarsScheduleOrderId(null);
   }, [emarsScheduleOrderId, board, handleOpenScheduleEditor, setEmarsScheduleOrderId, setSelectedResidentFilter]);
+
+  // Command Palette: deep-link to an unreviewed / pending inbound order and open LinkAndAcceptDrawer
+  useEffect(() => {
+    if (!emarsPendingOrderId) return;
+    if (activeTab !== 'receive-meds') {
+      setActiveTab('receive-meds');
+    }
+    const match = inboundQueue.find((o) => o.id === emarsPendingOrderId);
+    if (!match) return;
+    setLinkingInbound(match);
+    setEmarsPendingOrderId(null);
+  }, [emarsPendingOrderId, inboundQueue, activeTab, setActiveTab, setEmarsPendingOrderId]);
 
   const statusBadge = (st?: string | null) => {
     switch (st) {
