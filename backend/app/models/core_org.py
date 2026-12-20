@@ -31,6 +31,7 @@ class Organization(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     # Organization type & account number (Step 8F-A)
     org_type: Mapped[str] = mapped_column(Text, nullable=False, default="senior_living")
+    is_corporation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     account_number: Mapped[str] = mapped_column(
         Text,
         nullable=False,

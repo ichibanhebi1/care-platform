@@ -145,6 +145,7 @@ def test_onboard_new_customer_corporation():
 def test_scope_platform_employee():
     """Peter Admin scopes a Symphony employee to specific corporations."""
     headers = _auth_headers("peter@symphony.io", "Symphony2026!", WILLOWBROOK_FAC)
+    import subprocess
     import time
     unique_suffix = str(int(time.time() * 1000))[-6:]
 
@@ -156,27 +157,47 @@ def test_scope_platform_employee():
         "platform_role": "platform_support",
         "scope_org_ids": [str(WILLOWBROOK_ORG)],
     }
-    resp = httpx.post(
-        f"{BASE_URL}/api/v1/platform/staff",
-        headers=headers,
-        json=staff_data,
-    )
-    assert resp.status_code == 201, f"Create staff failed: {resp.status_code} {resp.text}"
-    staff = resp.json()
-    assert staff["is_platform_staff"] is True
-    assert staff["platform_role"] == "platform_support"
-    assert WILLOWBROOK_ORG in [UUID(s) for s in staff["scopes"]]
+    created_staff_id = None
+    try:
+        resp = httpx.post(
+            f"{BASE_URL}/api/v1/platform/staff",
+            headers=headers,
+            json=staff_data,
+        )
+        assert resp.status_code == 201, f"Create staff failed: {resp.status_code} {resp.text}"
+        staff = resp.json()
+        created_staff_id = staff["id"]
+        assert staff["is_platform_staff"] is True
+        assert staff["platform_role"] == "platform_support"
+        assert WILLOWBROOK_ORG in [UUID(s) for s in staff["scopes"]]
 
-    # Update scopes to add Riverstone
-    update_data = {"scope_org_ids": [str(WILLOWBROOK_ORG), str(RIVERSTONE_ORG)]}
-    resp2 = httpx.put(
-        f"{BASE_URL}/api/v1/platform/staff/{staff['id']}/scopes",
-        headers=headers,
-        json=update_data,
-    )
-    assert resp2.status_code == 200, f"Update scopes failed: {resp2.status_code} {resp2.text}"
-    updated = resp2.json()
-    assert set(UUID(s) for s in updated["scopes"]) == {WILLOWBROOK_ORG, RIVERSTONE_ORG}
+        # Update scopes to add Riverstone
+        update_data = {"scope_org_ids": [str(WILLOWBROOK_ORG), str(RIVERSTONE_ORG)]}
+        resp2 = httpx.put(
+            f"{BASE_URL}/api/v1/platform/staff/{staff['id']}/scopes",
+            headers=headers,
+            json=update_data,
+        )
+        assert resp2.status_code == 200, f"Update scopes failed: {resp2.status_code} {resp2.text}"
+        updated = resp2.json()
+        assert set(UUID(s) for s in updated["scopes"]) == {WILLOWBROOK_ORG, RIVERSTONE_ORG}
+    finally:
+        if created_staff_id:
+            cleanup_sql = (
+                f"DELETE FROM core_platform.platform_staff_scopes WHERE platform_user_id = '{created_staff_id}'; "
+                f"DELETE FROM core_auth.user_facility_roles WHERE user_id = '{created_staff_id}'; "
+                f"DELETE FROM core_auth.sessions WHERE user_id = '{created_staff_id}'; "
+                f"DO $$ BEGIN DELETE FROM core_auth.users WHERE id = '{created_staff_id}'; "
+                f"EXCEPTION WHEN foreign_key_violation THEN "
+                f"UPDATE core_auth.users SET is_active = FALSE WHERE id = '{created_staff_id}'; END $$;"
+            )
+            subprocess.run(
+                [
+                    "docker", "exec", "-i", "symphony-dev-db", "psql", "-U", "symphony", "-d", "symphony",
+                    "-c", cleanup_sql,
+                ],
+                capture_output=True,
+            )
 
 
 # =============================================================================

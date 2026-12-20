@@ -16,6 +16,7 @@ class PlatformOrganizationRead(BaseModel):
     name: str
     legal_name: Optional[str] = None
     org_type: str = "senior_living"
+    is_corporation: bool = True
     account_number: Optional[str] = None
     corp_code: Optional[str] = None
     facility_count: int = 0
@@ -41,10 +42,26 @@ class PlatformOrganizationCreate(BaseModel):
     email: Optional[str] = None
     timezone: str = "America/Denver"
 
-    # Initial property
-    property_name: str
+    # Initial property (completely optional so bare CORP IDs can be created with 0 communities)
+    property_name: Optional[str] = None
     property_type: str = "assisted_living"
-    clinical_enabled: bool = True
+    clinical_enabled: Optional[bool] = None
+
+    # Organization type (Step 8F-A)
+    org_type: str = "senior_living"
+
+    # Initial org_admin user (optional when creating a bare corporation)
+    admin_email: Optional[str] = None
+    admin_password: Optional[str] = None
+    admin_full_name: Optional[str] = None
+    admin_phone: Optional[str] = None
+    admin_pin: str = "2026"
+
+
+class StandaloneCommunityCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    property_type: str = "assisted_living"
+    org_type: Optional[str] = None
     address_line1: Optional[str] = None
     city: Optional[str] = None
     state: Optional[str] = None
@@ -53,15 +70,36 @@ class PlatformOrganizationCreate(BaseModel):
     email: Optional[str] = None
     timezone: str = "America/Denver"
 
-    # Organization type (Step 8F-A)
-    org_type: str = "senior_living"
-
-    # Initial org_admin user
-    admin_email: str
-    admin_password: str
-    admin_full_name: str
+    # Optional initial Community Admin
+    admin_email: Optional[str] = None
+    admin_password: Optional[str] = None
+    admin_full_name: Optional[str] = None
     admin_phone: Optional[str] = None
     admin_pin: str = "2026"
+
+
+class StandaloneCommunityRead(BaseModel):
+    facility_id: UUID
+    fac_code: Optional[str] = None
+    name: str
+    property_type: str = "assisted_living"
+    clinical_enabled: bool = True
+    org_id: UUID
+    org_name: Optional[str] = None
+    org_type: str = "senior_living"
+    corp_code: Optional[str] = None
+    is_corporation: bool = False
+    address_line1: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    zip_code: Optional[str] = None
+    timezone: str = "America/Denver"
+    sox_access_gate_enabled: bool = False
+    has_active_support_access: bool = True
+    is_active: bool = True
+    created_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ---------------------------------------------------------------------------

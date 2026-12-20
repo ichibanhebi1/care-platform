@@ -24,6 +24,7 @@ import {
   SYMPHONY_ROOT_ORG_NAME,
   SymphonyApiError,
   type PlatformOrganizationRead,
+  type StandaloneCommunityRead,
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
@@ -96,6 +97,7 @@ export const TopWhisperBar: React.FC = () => {
     refreshAssignedProperties,
     platformOrganizations,
     refreshPlatformOrganizations,
+    standaloneCommunities,
     getApiClientContext,
     pushToast,
     t,
@@ -171,6 +173,32 @@ export const TopWhisperBar: React.FC = () => {
           tone: 'coral',
         });
       }
+    } finally {
+      setSwitchingOrgId(null);
+    }
+  };
+
+  const handleSelectStandaloneCommunity = async (comm: StandaloneCommunityRead) => {
+    setSwitchingOrgId(comm.org_id);
+    try {
+      const res = await enterPlatformOrganization(comm.org_id, getApiClientContext());
+      await applyEnteredOrgSession(res.data, comm.name);
+      await refreshAssignedProperties();
+      if (activeWorkspace === 'platform') {
+        setActiveWorkspace('today');
+      }
+      setOpenMenu(null);
+      pushToast({
+        title: `Entered Community: ${comm.name}`,
+        detail: `${comm.fac_code ?? 'FAC ID'} · Standalone Community`,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Unable to enter community',
+        detail: formatFriendlyApiError(err, 'Switch failed.'),
+        tone: 'coral',
+      });
     } finally {
       setSwitchingOrgId(null);
     }
@@ -270,17 +298,30 @@ export const TopWhisperBar: React.FC = () => {
           {openMenu === 'facility' && (() => {
             const q = switcherQuery.trim().toLowerCase();
             const customerPlatformOrgs = platformOrganizations.filter(
-              (org) => org.org_type !== 'platform' && org.id !== SYMPHONY_ROOT_ORG_ID
+              (org) =>
+                org.org_type !== 'platform' &&
+                org.id !== SYMPHONY_ROOT_ORG_ID &&
+                org.is_corporation !== false
             );
             const filteredOrgs = q
               ? customerPlatformOrgs.filter((org) => {
-                  const hay = `${org.name} ${org.account_number ?? ''} ${org.org_type} ${orgTypeShortLabel(org.org_type)}`.toLowerCase();
+                  const hay = `${org.name} ${org.corp_code ?? ''} ${org.account_number ?? ''} ${org.org_type} ${orgTypeShortLabel(org.org_type)}`.toLowerCase();
                   return hay.includes(q);
                 })
               : customerPlatformOrgs;
             const MAX_ORGS = 6;
             const visibleOrgs = filteredOrgs.slice(0, MAX_ORGS);
             const hiddenOrgsCount = Math.max(0, filteredOrgs.length - visibleOrgs.length);
+
+            const filteredStandalone = q
+              ? standaloneCommunities.filter((comm) => {
+                  const hay = `${comm.name} ${comm.fac_code ?? ''} ${comm.property_type} ${comm.city ?? ''} ${comm.state ?? ''}`.toLowerCase();
+                  return hay.includes(q);
+                })
+              : standaloneCommunities;
+            const MAX_STANDALONE = 6;
+            const visibleStandalone = filteredStandalone.slice(0, MAX_STANDALONE);
+            const hiddenStandaloneCount = Math.max(0, filteredStandalone.length - visibleStandalone.length);
 
             const showAssignedPropertiesSection =
               !isInPlatformRootOrg && assignedProperties.length > 0;
@@ -455,6 +496,78 @@ export const TopWhisperBar: React.FC = () => {
                           className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-indigo-300 hover:bg-white/[0.04] cursor-pointer"
                         >
                           {t.emarHub.switcherMoreOrgsHint.replace('{n}', String(hiddenOrgsCount))}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Independent Communities (Standalone FAC IDs without CORP ID) */}
+                  {filteredStandalone.length > 0 && (
+                    <div className="pt-2 space-y-1 border-t border-[var(--border-subtle)]/60">
+                      <div className="flex items-center justify-between px-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          Independent Communities
+                        </span>
+                        <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                          {filteredStandalone.length}
+                        </span>
+                      </div>
+                      {visibleStandalone.map((comm) => {
+                        const isCurrentComm =
+                          activeWorkspace !== 'platform' &&
+                          (liveOrgId === comm.org_id || enteredOrgName === comm.name);
+                        const isBusy = switchingOrgId === comm.org_id;
+                        return (
+                          <button
+                            key={comm.facility_id}
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleSelectStandaloneCommunity(comm)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
+                              isCurrentComm
+                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                                : 'border-transparent hover:bg-[var(--bg-subtle)]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[var(--text-primary)] truncate">
+                                {comm.name}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                                {comm.fac_code && (
+                                  <span className="font-mono text-emerald-300">
+                                    {comm.fac_code}
+                                  </span>
+                                )}
+                                <span className="rounded bg-white/[0.04] px-1 py-px text-[9.5px] text-slate-400">
+                                  {comm.property_type.replace(/_/g, ' ')}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
+                              ) : isCurrentComm ? (
+                                <Check className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                              ) : (
+                                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
+                                  Enter Community
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {hiddenStandaloneCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveWorkspace('platform');
+                            setOpenMenu(null);
+                          }}
+                          className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-emerald-300 hover:bg-white/[0.04] cursor-pointer"
+                        >
+                          +{hiddenStandaloneCount} more independent communities in Platform Console
                         </button>
                       )}
                     </div>

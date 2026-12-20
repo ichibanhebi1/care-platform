@@ -15,6 +15,7 @@ export interface PlatformOrganizationRead {
   name: string;
   legal_name?: string | null;
   org_type: OrgType | string;
+  is_corporation?: boolean;
   account_number?: string | null;
   corp_code?: string | null;
   facility_count?: number;
@@ -38,16 +39,73 @@ export interface PlatformOrganizationCreate {
   phone?: string | null;
   email?: string | null;
   timezone?: string;
-  // Initial property
-  property_name: string;
-  property_type: string;
-  clinical_enabled: boolean;
-  // Initial corporate admin
-  admin_email: string;
-  admin_password: string;
-  admin_full_name: string;
+  // Initial property (optional — omit to create a bare CORP ID with 0 communities)
+  property_name?: string | null;
+  property_type?: string;
+  clinical_enabled?: boolean | null;
+  // Initial corporate admin (optional)
+  admin_email?: string | null;
+  admin_password?: string | null;
+  admin_full_name?: string | null;
   admin_phone?: string | null;
   admin_pin?: string;
+}
+
+export interface StandaloneCommunityCreate {
+  name: string;
+  property_type?: string;
+  org_type?: OrgType | string | null;
+  address_line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  timezone?: string;
+  admin_email?: string | null;
+  admin_password?: string | null;
+  admin_full_name?: string | null;
+  admin_phone?: string | null;
+  admin_pin?: string;
+}
+
+export interface StandaloneCommunityRead {
+  facility_id: string;
+  fac_code?: string | null;
+  name: string;
+  property_type: string;
+  clinical_enabled: boolean;
+  org_id: string;
+  org_name?: string | null;
+  org_type: string;
+  corp_code?: string | null;
+  is_corporation: boolean;
+  address_line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  timezone?: string;
+  sox_access_gate_enabled: boolean;
+  has_active_support_access: boolean;
+  is_active: boolean;
+  created_at?: string | null;
+}
+
+export interface AssignFacilityCorpRequest {
+  corp_id?: string | null;
+  corp_code?: string | null;
+}
+
+export interface AssignFacilityCorpResponse {
+  facility_id: string;
+  fac_code?: string | null;
+  name: string;
+  from_org_id: string;
+  org_id: string;
+  corp_code?: string | null;
+  target_corp_name: string;
+  old_org_deactivated: boolean;
+  reparented_tables: Record<string, number>;
 }
 
 export interface SoxGateUpdate {
@@ -1197,4 +1255,46 @@ export async function updateOrgUserGeoAndFacilities(
     }
     throw err;
   }
+}
+
+
+// ============================================================================
+// Priority 1C: Standalone ("Mom & Pop") Communities & Dynamic CORP Assignment
+// ============================================================================
+
+export async function fetchPlatformCommunities(
+  ctx?: ApiClientContext,
+  scope: 'standalone' | 'all' = 'standalone'
+): Promise<ApiResult<StandaloneCommunityRead[]>> {
+  const data = await requestPlatformJson<StandaloneCommunityRead[]>(
+    `/api/v1/platform/communities?scope=${encodeURIComponent(scope)}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createStandaloneCommunity(
+  payload: StandaloneCommunityCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<StandaloneCommunityRead>> {
+  const data = await requestPlatformJson<StandaloneCommunityRead>(
+    '/api/v1/platform/communities',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function assignFacilityToCorp(
+  facilityId: string,
+  payload: AssignFacilityCorpRequest,
+  ctx?: ApiClientContext
+): Promise<ApiResult<AssignFacilityCorpResponse>> {
+  const data = await requestPlatformJson<AssignFacilityCorpResponse>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/assign-corp`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
 }

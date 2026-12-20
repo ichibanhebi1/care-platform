@@ -3,6 +3,7 @@ import {
   adoptRegulatoryUpdate,
   appendFallbackOrderAudit,
   createControlledOverride,
+  fetchPlatformCommunities,
   fetchPlatformOrganizations,
   fetchProperties,
   fetchRegulatoryUpdates,
@@ -16,6 +17,7 @@ import {
   type PropertyRead,
   type RegulatoryUpdateRead,
   type RulebookRead,
+  type StandaloneCommunityRead,
   type UserProfileRead,
   type WatchdogRunResponse,
 } from '../api';
@@ -145,6 +147,9 @@ interface SymphonyContextValue {
   // Platform Staff Accessible Customer Corporations (/api/v1/platform/organizations)
   platformOrganizations: PlatformOrganizationRead[];
   refreshPlatformOrganizations: () => Promise<PlatformOrganizationRead[]>;
+  // Platform Staff Standalone ("Mom & Pop") Communities (/api/v1/platform/communities)
+  standaloneCommunities: StandaloneCommunityRead[];
+  refreshStandaloneCommunities: () => Promise<StandaloneCommunityRead[]>;
   syncCorporateTemplates: () => void;
   updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
   updateCommunityModules: (
@@ -409,6 +414,9 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [platformOrganizations, setPlatformOrganizations] = useState<PlatformOrganizationRead[]>(
     []
   );
+  const [standaloneCommunities, setStandaloneCommunities] = useState<StandaloneCommunityRead[]>(
+    []
+  );
 
   // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
   const [stateRulebooks, setStateRulebooks] =
@@ -668,20 +676,43 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [buildApiContext, liveIsPlatformStaff]);
 
+  const refreshStandaloneCommunities = useCallback(async (): Promise<
+    StandaloneCommunityRead[]
+  > => {
+    if (!liveIsPlatformStaff) {
+      setStandaloneCommunities([]);
+      return [];
+    }
+    try {
+      const res = await fetchPlatformCommunities(buildApiContext(), 'standalone');
+      setStandaloneCommunities(res.data);
+      return res.data;
+    } catch {
+      return [];
+    }
+  }, [buildApiContext, liveIsPlatformStaff]);
+
   // Re-fetch assigned properties whenever auth session or org changes
   useEffect(() => {
     if (!isAuthenticated && !liveAccessToken) return;
     void refreshAssignedProperties();
   }, [isAuthenticated, liveAccessToken, liveOrgId, liveFacilityId, refreshAssignedProperties]);
 
-  // Fetch accessible customer corporations for platform staff
+  // Fetch accessible customer corporations & standalone communities for platform staff
   useEffect(() => {
     if (!liveIsPlatformStaff) {
       setPlatformOrganizations([]);
+      setStandaloneCommunities([]);
       return;
     }
     void refreshPlatformOrganizations();
-  }, [liveIsPlatformStaff, liveAccessToken, refreshPlatformOrganizations]);
+    void refreshStandaloneCommunities();
+  }, [
+    liveIsPlatformStaff,
+    liveAccessToken,
+    refreshPlatformOrganizations,
+    refreshStandaloneCommunities,
+  ]);
 
   // If the active property switches to residential-only, ensure clinical workspaces redirect cleanly
   useEffect(() => {
@@ -2423,6 +2454,8 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     unregisterArchivedProperty,
     platformOrganizations,
     refreshPlatformOrganizations,
+    standaloneCommunities,
+    refreshStandaloneCommunities,
     syncCorporateTemplates,
     updateCommunityState,
     updateCommunityModules,

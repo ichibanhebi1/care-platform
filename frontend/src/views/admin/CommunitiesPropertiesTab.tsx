@@ -53,7 +53,6 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
   const [showAddForm, setShowAddForm] = useState(false);
   const [name, setName] = useState('');
   const [propertyType, setPropertyType] = useState('assisted_living');
-  const [clinicalEnabled, setClinicalEnabled] = useState(true);
   const [addressLine1, setAddressLine1] = useState('');
   const [city, setCity] = useState('');
   const [stateCode, setStateCode] = useState('');
@@ -92,12 +91,14 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
     if (!name.trim()) return;
     setCreating(true);
     try {
+      const derivedClinical =
+        PROPERTY_TYPES.find((p) => p.value === propertyType)?.clinical ?? true;
       const res = await createOrgFacility(
         orgId,
         {
           name: name.trim(),
           property_type: propertyType,
-          clinical_enabled: clinicalEnabled,
+          clinical_enabled: derivedClinical,
           address_line1: addressLine1.trim() || null,
           city: city.trim() || null,
           state: stateCode.trim().toUpperCase() || null,
@@ -258,7 +259,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                 Community / Property Name
@@ -278,12 +279,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
               </label>
               <select
                 value={propertyType}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setPropertyType(val);
-                  const found = PROPERTY_TYPES.find((p) => p.value === val);
-                  if (found) setClinicalEnabled(found.clinical);
-                }}
+                onChange={(e) => setPropertyType(e.target.value)}
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
               >
                 {PROPERTY_TYPES.map((pt) => (
@@ -292,17 +288,6 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
                   </option>
                 ))}
               </select>
-            </div>
-            <div className="flex items-end pb-2">
-              <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={clinicalEnabled}
-                  onChange={(e) => setClinicalEnabled(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
-                />
-                Clinical / eMAR Enabled
-              </label>
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">

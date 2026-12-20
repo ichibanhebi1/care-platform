@@ -31,6 +31,8 @@ from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.platform import (
     PlatformOrganizationRead,
     PlatformOrganizationCreate,
+    StandaloneCommunityCreate,
+    StandaloneCommunityRead,
     PlatformStaffRead,
     PlatformStaffCreate,
     PlatformStaffScopeUpdate,
@@ -93,13 +95,18 @@ async def list_platform_organizations(
             .where(
                 Organization.org_type != "platform",
                 Organization.id != SYMPHONY_ROOT_ORG_ID,
+                Organization.is_corporation == True,  # noqa: E712
+                Organization.is_active == True,  # noqa: E712
             )
             .order_by(Organization.name)
         )
         orgs = [
             o
             for o in result.scalars().all()
-            if getattr(o, "org_type", None) != "platform" and getattr(o, "id", None) != SYMPHONY_ROOT_ORG_ID
+            if getattr(o, "org_type", None) != "platform"
+            and getattr(o, "id", None) != SYMPHONY_ROOT_ORG_ID
+            and bool(getattr(o, "is_corporation", True))
+            and bool(getattr(o, "is_active", True))
         ]
 
         # Batch-load active facility counts per org (safe in unit test mocks)
@@ -153,6 +160,7 @@ async def list_platform_organizations(
                 name=org.name,
                 legal_name=org.legal_name,
                 org_type=org.org_type,
+                is_corporation=bool(getattr(org, "is_corporation", True)),
                 account_number=org.account_number,
                 corp_code=getattr(org, "corp_code", None) or org.account_number,
                 facility_count=fac_counts.get(org.id, 0),
@@ -172,7 +180,12 @@ async def create_platform_organization(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """Onboard a brand-new customer corporation (platform_super_admin only)."""
+    """Onboard a brand-new customer corporation (platform_super_admin only).
+
+    Initial property and initial Corporate Admin are both optional so Symphony
+    staff can create a bare Corporation (CORP ID) with 0 communities and add
+    or attach communities later.
+    """
     _require_platform_super_admin(ctx)
 
     if (org_data.org_type or "").strip().lower() == "platform":
@@ -182,8 +195,11 @@ async def create_platform_organization(
         )
 
     new_org_id = uuid4()
-    new_fac_id = uuid4()
-    new_admin_id = uuid4()
+    property_name = (org_data.property_name or "").strip()
+    admin_email = (org_data.admin_email or "").strip()
+    admin_password = org_data.admin_password or ""
+    created_fac_id: Optional[UUID] = None
+    now = datetime.now(timezone.utc)
 
     async with apply_audit_context(
         db,
@@ -194,11 +210,20 @@ async def create_platform_organization(
         facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
-        # Create organization
+        corp_code: Optional[str] = None
+        try:
+            seq_res = await db.execute(text("SELECT 'CORP-' || nextval('core_org.corp_code_seq')"))
+            seq_val = seq_res.scalar()
+            if seq_val:
+                corp_code = str(seq_val)
+        except Exception:
+            corp_code = f"CORP-{str(new_org_id.int)[:5]}"
+
+        # Create corporation (is_corporation = True)
         new_org = Organization(
             id=new_org_id,
-            name=org_data.name,
-            legal_name=org_data.legal_name,
+            name=org_data.name.strip(),
+            legal_name=(org_data.legal_name or "").strip() or None,
             ein=org_data.ein,
             address_line1=org_data.address_line1,
             city=org_data.city,
@@ -208,90 +233,133 @@ async def create_platform_organization(
             email=org_data.email,
             timezone=org_data.timezone,
             is_active=True,
+            is_corporation=True,
             org_type=org_data.org_type,
+            corp_code=corp_code,
+            created_at=now,
+            updated_at=now,
         )
         db.add(new_org)
         await db.flush()
 
-        # Create initial property/facility
-        # Default clinical_enabled=FALSE for property_management orgs
-        clinical_enabled = org_data.clinical_enabled
-        if org_data.org_type == "property_management":
-            clinical_enabled = False
-        new_fac = Facility(
-            id=new_fac_id,
-            org_id=new_org_id,
-            name=org_data.property_name,
-            property_type=org_data.property_type,
-            clinical_enabled=clinical_enabled,
-            address_line1=org_data.address_line1,
-            city=org_data.city,
-            state=org_data.state,
-            zip_code=org_data.zip_code,
-            phone=org_data.phone,
-            email=org_data.email,
-            timezone=org_data.timezone,
-            is_active=True,
-        )
-        db.add(new_fac)
-        await db.flush()
+        # Optional initial property/facility
+        if property_name:
+            created_fac_id = uuid4()
+            fac_code: Optional[str] = None
+            try:
+                fseq_res = await db.execute(text("SELECT 'FAC-' || nextval('core_org.fac_code_seq')"))
+                fseq_val = fseq_res.scalar()
+                if fseq_val:
+                    fac_code = str(fseq_val)
+            except Exception:
+                fac_code = f"FAC-{str(created_fac_id.int)[:5]}"
 
-        # Create initial org_admin user
-        password_hash = hash_password(org_data.admin_password)
-        new_admin = User(
-            id=new_admin_id,
-            org_id=new_org_id,
-            email=org_data.admin_email,
-            password_hash=password_hash,
-            full_name=org_data.admin_full_name,
-            phone=org_data.admin_phone,
-            is_active=True,
-            mfa_enabled=False,
-            pin_hash=None,
-        )
-        db.add(new_admin)
-        await db.flush()
+            if org_data.clinical_enabled is not None:
+                clinical_enabled = org_data.clinical_enabled
+            else:
+                clinical_enabled = org_data.property_type not in (
+                    "independent_living",
+                    "multifamily",
+                    "residential_portfolio",
+                )
+            if org_data.org_type == "property_management":
+                clinical_enabled = False
 
-        # Seed user_facility_roles so the new org_admin can log in
-        await db.execute(
-            text("""
-                INSERT INTO core_auth.user_facility_roles (id, user_id, facility_id, role, granted_by, granted_at, is_active, created_at, updated_at)
-                VALUES (:id, :uid, :fid, 'org_admin'::role_key, :gby, now(), TRUE, now(), now())
-            """),
-            {"id": uuid4(), "uid": new_admin_id, "fid": new_fac_id, "gby": ctx.user_id},
-        )
-        await db.flush()
+            new_fac = Facility(
+                id=created_fac_id,
+                org_id=new_org_id,
+                name=property_name,
+                fac_code=fac_code,
+                property_type=org_data.property_type,
+                clinical_enabled=clinical_enabled,
+                address_line1=org_data.address_line1,
+                city=org_data.city,
+                state=org_data.state,
+                zip_code=org_data.zip_code,
+                phone=org_data.phone,
+                email=org_data.email,
+                timezone=org_data.timezone,
+                is_active=True,
+            )
+            db.add(new_fac)
+            await db.flush()
+
+        # Optional initial org_admin user
+        if admin_email and admin_password:
+            new_admin_id = uuid4()
+            password_hash = hash_password(admin_password)
+            new_admin = User(
+                id=new_admin_id,
+                org_id=new_org_id,
+                email=admin_email,
+                password_hash=password_hash,
+                full_name=(org_data.admin_full_name or "").strip() or "Corporate Administrator",
+                phone=org_data.admin_phone,
+                is_active=True,
+                mfa_enabled=False,
+                pin_hash=None,
+            )
+            db.add(new_admin)
+            await db.flush()
+
+            # Only seed user_facility_roles when an initial facility was created
+            if created_fac_id is not None:
+                await db.execute(
+                    text("""
+                        INSERT INTO core_auth.user_facility_roles (id, user_id, facility_id, role, granted_by, granted_at, is_active, created_at, updated_at)
+                        VALUES (:id, :uid, :fid, 'org_admin'::role_key, :gby, now(), TRUE, now(), now())
+                    """),
+                    {"id": uuid4(), "uid": new_admin_id, "fid": created_fac_id, "gby": ctx.user_id},
+                )
+                await db.flush()
 
         # Seed default security policy for new org
         sec_policy = SecurityPolicy(org_id=new_org_id)
         db.add(sec_policy)
 
         await db.commit()
-        await db.refresh(new_org)
+        try:
+            await db.refresh(new_org)
+        except Exception:
+            pass
 
     return PlatformOrganizationRead(
         id=new_org.id,
         name=new_org.name,
         legal_name=new_org.legal_name,
         org_type=new_org.org_type,
-        account_number=new_org.account_number,
-        sox_access_gate_enabled=new_org.sox_access_gate_enabled,
-        sox_max_grant_days=new_org.sox_max_grant_days,
-        is_active=new_org.is_active,
-        created_at=new_org.created_at,
+        is_corporation=bool(getattr(new_org, "is_corporation", True)),
+        account_number=getattr(new_org, "account_number", None),
+        corp_code=getattr(new_org, "corp_code", None) or corp_code,
+        facility_count=1 if created_fac_id is not None else 0,
+        sox_access_gate_enabled=bool(getattr(new_org, "sox_access_gate_enabled", False)),
+        sox_max_grant_days=int(getattr(new_org, "sox_max_grant_days", 180) or 180),
+        is_active=bool(getattr(new_org, "is_active", True)),
+        created_at=getattr(new_org, "created_at", None) or now,
     )
 
 
 # ---------------------------------------------------------------------------
-# Platform Staff
+# Standalone ("Mom & Pop") Communities (FAC ID without CORP ID)
 # ---------------------------------------------------------------------------
-@router.get("/staff", response_model=List[PlatformStaffRead])
-async def list_platform_staff(
+RESIDENTIAL_PROPERTY_TYPES = {"independent_living", "multifamily", "residential_portfolio"}
+
+
+@router.get("/communities", response_model=List[StandaloneCommunityRead])
+async def list_platform_communities(
+    scope: str = Query(default="standalone", description="'standalone' (default) or 'all'"),
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """List internal Symphony employees (platform_super_admin only)."""
-    _require_platform_super_admin(ctx)
+    """List standalone ('mom & pop') communities without a CORP ID (or all active communities with ?scope=all)."""
+    _require_platform_staff(ctx)
+    scope_norm = (scope if isinstance(scope, str) else "standalone").strip().lower()
+    if scope_norm not in ("standalone", "all"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="scope must be 'standalone' or 'all'",
+        )
+
     async with apply_audit_context(
         db,
         actor_id=str(ctx.user_id),
@@ -301,10 +369,280 @@ async def list_platform_staff(
         facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
-        result = await db.execute(
-            select(User).where(User.is_platform_staff == True).order_by(User.email)  # noqa: E712
+        where_clause = """
+            o.org_type <> 'platform'
+            AND o.id <> :root_org_id
+            AND o.is_active = TRUE
+            AND f.is_active = TRUE
+        """
+        if scope_norm == "standalone":
+            where_clause += " AND o.is_corporation = FALSE"
+
+        res = await db.execute(
+            text(
+                f"""
+                SELECT f.id, f.fac_code, f.name, f.property_type, f.clinical_enabled,
+                       o.id AS org_id, o.name AS org_name, o.org_type, o.corp_code,
+                       o.is_corporation, f.address_line1, f.city, f.state, f.zip_code,
+                       f.timezone, o.sox_access_gate_enabled, f.is_active, f.created_at
+                FROM core_org.facilities f
+                JOIN core_org.organizations o ON o.id = f.org_id
+                WHERE {where_clause}
+                ORDER BY f.name ASC
+                """
+            ),
+            {"root_org_id": SYMPHONY_ROOT_ORG_ID},
         )
-        users = result.scalars().all()
+        rows = res.all()
+        communities: list[StandaloneCommunityRead] = []
+        for r in rows:
+            is_corp = bool(r[9])
+            sox_gate = bool(r[15])
+            has_active = not sox_gate
+            if sox_gate and ctx.user.is_platform_staff:
+                grant_res = await db.execute(
+                    text(
+                        """
+                        SELECT 1 FROM core_platform.support_access_requests
+                        WHERE platform_user_id = :uid
+                          AND target_org_id = :oid
+                          AND status = 'approved'
+                          AND expires_at > now()
+                        LIMIT 1
+                        """
+                    ),
+                    {"uid": ctx.user_id, "oid": r[5]},
+                )
+                has_active = bool(grant_res.first())
+
+            communities.append(
+                StandaloneCommunityRead(
+                    facility_id=UUID(str(r[0])),
+                    fac_code=r[1],
+                    name=r[2],
+                    property_type=r[3] or "assisted_living",
+                    clinical_enabled=bool(r[4]),
+                    org_id=UUID(str(r[5])),
+                    org_name=r[6],
+                    org_type=r[7] or "senior_living",
+                    corp_code=r[8] if is_corp else None,
+                    is_corporation=is_corp,
+                    address_line1=r[10],
+                    city=r[11],
+                    state=r[12],
+                    zip_code=r[13],
+                    timezone=r[14] or "America/Denver",
+                    sox_access_gate_enabled=sox_gate,
+                    has_active_support_access=has_active,
+                    is_active=bool(r[16]),
+                    created_at=r[17],
+                )
+            )
+        return communities
+
+
+@router.post("/communities", response_model=StandaloneCommunityRead, status_code=status.HTTP_201_CREATED)
+@router.post("/standalone-communities", response_model=StandaloneCommunityRead, status_code=status.HTTP_201_CREATED)
+async def create_standalone_community(
+    payload: StandaloneCommunityCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Create a standalone ('mom & pop') Community (FAC ID) without requiring a CORP ID.
+
+    Backed by an internal is_corporation = FALSE, corp_code = NULL tenant row in
+    core_org.organizations so RLS, security policies, and staff isolation work seamlessly.
+    """
+    if not ctx.user.is_platform_staff or ctx.user.platform_role not in (
+        "platform_super_admin",
+        "platform_impl",
+        "super_admin",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="platform_super_admin or platform_impl required",
+        )
+
+    prop_type = (payload.property_type or "assisted_living").strip().lower()
+    if payload.org_type and payload.org_type.strip().lower() != "platform":
+        resolved_org_type = payload.org_type.strip().lower()
+    elif prop_type in ("multifamily", "residential_portfolio"):
+        resolved_org_type = "property_management"
+    else:
+        resolved_org_type = "senior_living"
+
+    clinical_enabled = prop_type not in RESIDENTIAL_PROPERTY_TYPES and resolved_org_type != "property_management"
+
+    new_org_id = uuid4()
+    new_fac_id = uuid4()
+    now = datetime.now(timezone.utc)
+    clean_name = payload.name.strip()
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        fac_code: Optional[str] = None
+        try:
+            seq_res = await db.execute(text("SELECT 'FAC-' || nextval('core_org.fac_code_seq')"))
+            seq_val = seq_res.scalar()
+            if seq_val:
+                fac_code = str(seq_val)
+        except Exception:
+            fac_code = f"FAC-{str(new_fac_id.int)[:5]}"
+
+        backing_org = Organization(
+            id=new_org_id,
+            name=clean_name,
+            legal_name=clean_name,
+            address_line1=payload.address_line1,
+            city=payload.city,
+            state=payload.state,
+            zip_code=payload.zip_code,
+            phone=payload.phone,
+            email=payload.email,
+            timezone=payload.timezone,
+            is_active=True,
+            is_corporation=False,
+            org_type=resolved_org_type,
+            corp_code=None,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(backing_org)
+        await db.flush()
+
+        new_fac = Facility(
+            id=new_fac_id,
+            org_id=new_org_id,
+            name=clean_name,
+            fac_code=fac_code,
+            property_type=prop_type,
+            clinical_enabled=clinical_enabled,
+            address_line1=payload.address_line1,
+            city=payload.city,
+            state=payload.state,
+            zip_code=payload.zip_code,
+            phone=payload.phone,
+            email=payload.email,
+            timezone=payload.timezone,
+            is_active=True,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(new_fac)
+        await db.flush()
+
+        admin_email = (payload.admin_email or "").strip()
+        admin_password = payload.admin_password or ""
+        if admin_email and admin_password:
+            new_admin_id = uuid4()
+            new_admin = User(
+                id=new_admin_id,
+                org_id=new_org_id,
+                email=admin_email,
+                password_hash=hash_password(admin_password),
+                full_name=(payload.admin_full_name or "").strip() or "Community Administrator",
+                phone=payload.admin_phone,
+                is_active=True,
+                mfa_enabled=False,
+                pin_hash=None,
+            )
+            db.add(new_admin)
+            await db.flush()
+
+            await db.execute(
+                text("""
+                    INSERT INTO core_auth.user_facility_roles (id, user_id, facility_id, role, granted_by, granted_at, is_active, created_at, updated_at)
+                    VALUES (:id, :uid, :fid, 'facility_admin'::role_key, :gby, now(), TRUE, now(), now())
+                """),
+                {"id": uuid4(), "uid": new_admin_id, "fid": new_fac_id, "gby": ctx.user_id},
+            )
+            await db.flush()
+
+        db.add(SecurityPolicy(org_id=new_org_id))
+        db.add(
+            LedgerEntry(
+                event_type="standalone_community_created",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=new_org_id,
+                facility_id=new_fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.facilities",
+                record_id=new_fac_id,
+                operation="INSERT",
+                new_values={
+                    "facility_id": str(new_fac_id),
+                    "fac_code": fac_code,
+                    "name": clean_name,
+                    "property_type": prop_type,
+                    "org_id": str(new_org_id),
+                    "is_corporation": False,
+                },
+            )
+        )
+        await db.commit()
+
+    return StandaloneCommunityRead(
+        facility_id=new_fac_id,
+        fac_code=fac_code,
+        name=clean_name,
+        property_type=prop_type,
+        clinical_enabled=clinical_enabled,
+        org_id=new_org_id,
+        org_name=clean_name,
+        org_type=resolved_org_type,
+        corp_code=None,
+        is_corporation=False,
+        address_line1=payload.address_line1,
+        city=payload.city,
+        state=payload.state,
+        zip_code=payload.zip_code,
+        timezone=payload.timezone,
+        sox_access_gate_enabled=False,
+        has_active_support_access=True,
+        is_active=True,
+        created_at=now,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Platform Staff
+# ---------------------------------------------------------------------------
+@router.get("/staff", response_model=List[PlatformStaffRead])
+async def list_platform_staff(
+    include_inactive: bool = Query(default=False, description="Include deactivated Symphony platform staff"),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List internal Symphony employees (platform_super_admin only). Active-only by default."""
+    _require_platform_super_admin(ctx)
+    show_inactive = include_inactive if isinstance(include_inactive, bool) else False
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        stmt = select(User).where(User.is_platform_staff == True)  # noqa: E712
+        if not show_inactive:
+            stmt = stmt.where(User.is_active == True)  # noqa: E712
+        result = await db.execute(stmt.order_by(User.email))
+        users = [
+            u
+            for u in result.scalars().all()
+            if show_inactive or bool(getattr(u, "is_active", True))
+        ]
 
         staff = []
         for u in users:
@@ -1076,6 +1414,7 @@ async def get_platform_today_summary(
             LEFT JOIN core_org.facilities f ON f.org_id = o.id AND f.is_active = TRUE
             WHERE o.is_active = TRUE
               AND o.org_type <> 'platform'
+              AND o.is_corporation = TRUE
             GROUP BY o.id, o.name, o.account_number, o.org_type
             HAVING COUNT(f.id) = 0
             ORDER BY o.name
@@ -1339,8 +1678,8 @@ async def list_users_with_geo(
         include_org_wide = False
 
     if is_root_org:
-        # Symphony Sanctuary Root Org lists ONLY internal Symphony platform employees.
-        stmt = select(User).where(User.is_platform_staff == True)  # noqa: E712
+        # Symphony Sanctuary Root Org lists ONLY active internal Symphony platform employees.
+        stmt = select(User).where(User.is_platform_staff == True, User.is_active == True)  # noqa: E712
     else:
         stmt = select(User).where(
             User.org_id == org_id,
@@ -1355,7 +1694,12 @@ async def list_users_with_geo(
     result = await db.execute(stmt.order_by(User.email))
     raw_users = result.scalars().all()
     if is_root_org:
-        users = [u for u in raw_users if bool(getattr(u, "is_platform_staff", False))]
+        users = [
+            u
+            for u in raw_users
+            if bool(getattr(u, "is_platform_staff", False))
+            and bool(getattr(u, "is_active", True))
+        ]
     else:
         users = [
             u
