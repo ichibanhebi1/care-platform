@@ -15,6 +15,16 @@ import { useLiveAuth } from './LiveAuthContext';
 
 export const SEEDED_DEV_PERSONAS = [
   {
+    key: 'platform' as const,
+    shortTag: 'Platform',
+    roleHint: 'platform_super_admin',
+    email: 'peter@symphony.io',
+    password:
+      import.meta.env.VITE_DEV_PLATFORM_ADMIN_PASSWORD ??
+      import.meta.env.VITE_DEV_DON_PASSWORD ??
+      (import.meta.env.VITE_DEV_LOGIN_PREFILL === 'true' ? 'SymphonyDev2026!' : ''),
+  },
+  {
     key: 'don' as const,
     shortTag: 'DON',
     roleHint: 'director_nursing',
@@ -94,7 +104,8 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
     }
   };
 
-  const personaLabel = (key: 'don' | 'rph' | 'rn') => {
+  const personaLabel = (key: 'platform' | 'don' | 'rph' | 'rn') => {
+    if (key === 'platform') return 'Platform Admin';
     if (key === 'don') return t.authLive.personaDon;
     if (key === 'rph') return t.authLive.personaRph;
     return t.authLive.personaRn;
@@ -120,7 +131,7 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
           <Sparkles className="h-3 w-3" />
           {t.authLive.seededPersonasLabel}
         </div>
-        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
           {SEEDED_DEV_PERSONAS.map((p) => {
             const active = email.trim().toLowerCase() === p.email;
             return (

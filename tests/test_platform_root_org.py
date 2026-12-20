@@ -11,9 +11,9 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 
-from backend.app.api.v1.auth import auth_login
+from backend.app.api.v1.auth import SYMPHONY_ROOT_ORG_ID, auth_login, passkey_login
 from backend.app.api.v1.platform import (
-    enter_organization,
+    enter_org,
     get_platform_today_summary,
 )
 from backend.app.core.rbac import (
@@ -117,6 +117,42 @@ async def test_platform_staff_login_authenticates_into_root_org_with_platform_ro
     assert decoded.role == "platform_super_admin"
 
 
+@pytest.mark.asyncio
+async def test_passkey_login_and_symmetric_io_ai_lookup_resolve_root_org_for_platform_staff():
+    # User stored in DB as peter@symphony.ai (even with a legacy customer org_id on the row)
+    # logging in via passkey-login as peter@symphony.io MUST still land in SYMPHONY_ROOT_ORG_ID
+    # with facility_id=None and role="platform_super_admin".
+    peter_ai = SimpleNamespace(
+        id=PETER_ID,
+        org_id=CUSTOMER_ORG_ID,  # legacy customer org_id should never override Root Org
+        email="peter@symphony.ai",
+        full_name="Peter Admin",
+        password_hash=None,
+        pin_hash=None,
+        is_active=True,
+        is_platform_staff=True,
+        platform_role="platform_super_admin",
+        platform_scope_profile="full",
+    )
+
+    # First query for peter@symphony.io misses -> symmetric fallback finds peter@symphony.ai.
+    # No facility queries should even be needed because _resolve_login_scope short-circuits
+    # platform staff into SYMPHONY_ROOT_ORG_ID (even if legacy facility roles exist in DB).
+    db = FakeSession(execute_rows=[[], [peter_ai]])
+    resp = await passkey_login(body={"email": "peter@symphony.io"}, db=db)
+
+    assert resp.org_id == SYMPHONY_ROOT_ORG_ID == ROOT_ORG_ID
+    assert resp.facility_id is None
+    assert resp.role == "platform_super_admin"
+    assert resp.is_platform_staff is True
+    assert resp.platform_role == "platform_super_admin"
+
+    decoded = decode_token(resp.access_token)
+    assert decoded.org_id == str(ROOT_ORG_ID)
+    assert decoded.facility_id is None
+    assert decoded.role == "platform_super_admin"
+
+
 # ---------------------------------------------------------------------------
 # 2. Effective Permission Intersection (Property-Only Staff Blocked from PHI)
 # ---------------------------------------------------------------------------
@@ -175,13 +211,13 @@ async def test_sox_gate_blocks_without_grant_and_stamps_sox_grant_id_when_approv
     # Case A: No approved SOX grant -> 403 sox_access_required
     db_denied = FakeSession(execute_rows=[[sox_org], []])
     with pytest.raises(HTTPException) as exc_info:
-        await enter_organization(CUSTOMER_ORG_ID, db=db_denied, ctx=ctx)
+        await enter_org(CUSTOMER_ORG_ID, db=db_denied, ctx=ctx)
     assert exc_info.value.status_code == 403
     assert exc_info.value.detail == "sox_access_required"
 
     # Case B: Approved SOX grant exists -> succeeds and stamps sox_grant_id in JWT + LedgerEntry
     db_ok = FakeSession(execute_rows=[[sox_org], [(SOX_GRANT_ID,)], [fac]])
-    resp = await enter_organization(CUSTOMER_ORG_ID, db=db_ok, ctx=ctx)
+    resp = await enter_org(CUSTOMER_ORG_ID, db=db_ok, ctx=ctx)
     assert resp.sox_grant_id == SOX_GRANT_ID
     assert resp.org_id == CUSTOMER_ORG_ID
     assert resp.facility_id == CUSTOMER_FAC_ID

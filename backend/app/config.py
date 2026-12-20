@@ -37,8 +37,12 @@ class Settings(BaseSettings):
     )
 
     # Development seeded persona passwords (gitignored dev config only — never commit real values).
-    # Empty by default; local dev must set DEV_DON_PASSWORD / DEV_RPH_PASSWORD / DEV_RN_PASSWORD
-    # via .env or container environment for seeded persona login to work.
+    # Empty by default; local dev must set DEV_PLATFORM_ADMIN_PASSWORD / DEV_DON_PASSWORD /
+    # DEV_RPH_PASSWORD / DEV_RN_PASSWORD via .env or container environment for seeded persona login.
+    DEV_PLATFORM_ADMIN_PASSWORD: str = Field(
+        default="",
+        description="Dev login password for peter@symphony.io / peter@symphony.ai (development only)",
+    )
     DEV_DON_PASSWORD: str = Field(
         default="",
         description="Dev login password for don@willowbrook.test (development only)",

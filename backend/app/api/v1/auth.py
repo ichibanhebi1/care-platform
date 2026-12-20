@@ -55,6 +55,9 @@ from backend.app.schemas.platform import ChangePasswordRequest, UserGeoPolicy
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
+# Symphony Root Organization (org_type = 'platform')
+SYMPHONY_ROOT_ORG_ID = UUID("00000000-0000-0000-0000-000000000001")
+
 # Roles permitted to view the shift roster
 SHIFT_ROSTER_ROLES = [
     "platform_super_admin",
@@ -196,6 +199,75 @@ async def _get_user_facility_role(
     return row[0], row[1]
 
 
+async def _resolve_user_by_email(db: AsyncSession, email: str) -> Optional[User]:
+    """Fetch user by email (case-insensitive) with symmetric @symphony.io <-> @symphony.ai fallback."""
+    normalized = email.strip()
+    user_result = await db.execute(select(User).where(User.email.ilike(normalized)))
+    user = user_result.scalar_one_or_none()
+    if user:
+        return user
+
+    lower = normalized.lower()
+    alt_email: Optional[str] = None
+    if lower.endswith("@symphony.io"):
+        alt_email = normalized[:-3] + ".ai"
+    elif lower.endswith("@symphony.ai"):
+        alt_email = normalized[:-3] + ".io"
+
+    if alt_email:
+        alias_result = await db.execute(select(User).where(User.email.ilike(alt_email)))
+        user = alias_result.scalar_one_or_none()
+    return user
+
+
+async def _resolve_login_scope(
+    db: AsyncSession,
+    user: User,
+    requested_facility_id: Optional[UUID] = None,
+) -> tuple[UUID, Optional[UUID], str, Optional[UserFacilityRole], bool]:
+    """Resolve (org_id, facility_id, role, ufr, is_platform_login) for auth_login and passkey_login.
+
+    Platform staff without an explicit customer facility_id ALWAYS authenticate into the
+    Symphony Root Organization (SYMPHONY_ROOT_ORG_ID) with facility_id=None and their
+    true platform_role — never falling back to a customer facility org_admin role.
+    """
+    is_platform_login = bool(user.is_platform_staff and user.platform_role)
+    facility_id = requested_facility_id
+    ufr: Optional[UserFacilityRole] = None
+
+    if is_platform_login and not facility_id:
+        return SYMPHONY_ROOT_ORG_ID, None, user.platform_role, None, True
+
+    if not facility_id:
+        facility_id = await _get_primary_facility_for_user(db, user.id)
+        if not facility_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No facility specified and user has no active facility role",
+            )
+
+    # Resolve the facility's owning org so org_id/facility_id can never be
+    # cross-joined across two different organizations.
+    fac_result = await db.execute(select(Facility.org_id).where(Facility.id == facility_id))
+    fac_row = fac_result.first()
+    if not fac_row:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Facility not found",
+        )
+    token_org_id = fac_row[0]
+
+    # Get active role at facility (platform staff carry their true platform_role)
+    user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)
+    if not is_platform_login and (not user_obj or not ufr):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No active role assignment at facility",
+        )
+    effective_role = user.platform_role if is_platform_login else ufr.role
+    return token_org_id, facility_id, effective_role, ufr, is_platform_login
+
+
 # ---------------------------------------------------------------------------
 # Login
 # ---------------------------------------------------------------------------
@@ -210,18 +282,7 @@ async def auth_login(
     Supports password verification plus APP_ENV=development seeded persona login
     when enabled. Logs auth_login to core_audit.ledger.
     """
-    # Fetch user by email (case-insensitive via CITEXT)
-    user_result = await db.execute(
-        select(User).where(User.email.ilike(login.email))
-    )
-    user = user_result.scalar_one_or_none()
-
-    # Unify dev alias peter@symphony.ai -> peter@symphony.io so platform login is seamless
-    if not user and login.email.strip().lower() == "peter@symphony.ai":
-        alias_result = await db.execute(
-            select(User).where(User.email.ilike("peter@symphony.io"))
-        )
-        user = alias_result.scalar_one_or_none()
+    user = await _resolve_user_by_email(db, login.email)
 
     if not user or not user.is_active:
         raise HTTPException(
@@ -229,44 +290,9 @@ async def auth_login(
             detail="Invalid credentials",
         )
 
-    is_platform_login = bool(user.is_platform_staff and user.platform_role)
-
-    # Determine target facility & org.
-    # Platform staff without an explicit facility_id authenticate directly into the
-    # Symphony Root Organization (org_type='platform') carrying their true platform_role.
-    facility_id = login.facility_id
-    ufr = None
-    if is_platform_login and not facility_id:
-        token_org_id = user.org_id
-        effective_role = user.platform_role
-    else:
-        if not facility_id:
-            facility_id = await _get_primary_facility_for_user(db, user.id)
-            if not facility_id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="No facility specified and user has no active facility role",
-                )
-
-        # Resolve the facility's owning org so org_id/facility_id can never be
-        # cross-joined across two different organizations.
-        fac_result = await db.execute(select(Facility.org_id).where(Facility.id == facility_id))
-        fac_row = fac_result.first()
-        if not fac_row:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Facility not found",
-            )
-        token_org_id = fac_row[0]
-
-        # Get active role at facility (platform staff carry their true platform_role)
-        user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)
-        if not is_platform_login and (not user_obj or not ufr):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="No active role assignment at facility",
-            )
-        effective_role = user.platform_role if is_platform_login else ufr.role
+    token_org_id, facility_id, effective_role, ufr, is_platform_login = await _resolve_login_scope(
+        db, user, login.facility_id
+    )
 
     # Verify password (Argon2id)
     password_valid = False
@@ -298,6 +324,15 @@ async def auth_login(
             settings.DEV_RN_PASSWORD
             and login.email == "rn@willowbrook.test"
             and login.password == settings.DEV_RN_PASSWORD
+        ):
+            password_valid = True
+        elif (
+            is_platform_login
+            and login.email.strip().lower() in ("peter@symphony.io", "peter@symphony.ai")
+            and (
+                (settings.DEV_PLATFORM_ADMIN_PASSWORD and login.password == settings.DEV_PLATFORM_ADMIN_PASSWORD)
+                or (settings.DEV_DON_PASSWORD and login.password == settings.DEV_DON_PASSWORD)
+            )
         ):
             password_valid = True
 
@@ -1265,37 +1300,26 @@ async def passkey_login(
     if not email:
         raise HTTPException(status_code=400, detail="email is required")
 
-    # Find user by email (case-insensitive)
-    user_result = await db.execute(
-        select(User).where(User.email.ilike(email))
-    )
-    user = user_result.scalar_one_or_none()
+    user = await _resolve_user_by_email(db, str(email))
     if not user or not user.is_active:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # Resolve primary facility + role
-    facility_id = await _get_primary_facility_for_user(db, user.id)
-    if not facility_id:
-        raise HTTPException(status_code=403, detail="No active facility role")
+    raw_facility_id = body.get("facility_id")
+    requested_facility_id: Optional[UUID] = None
+    if raw_facility_id:
+        try:
+            requested_facility_id = UUID(str(raw_facility_id))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid facility_id")
 
-    user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)
-    if not user_obj or not ufr:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No active role assignment at facility",
-        )
-
-    # Resolve owning org
-    fac_result = await db.execute(
-        select(Facility.org_id).where(Facility.id == facility_id)
+    token_org_id, facility_id, effective_role, ufr, is_platform_login = await _resolve_login_scope(
+        db, user, requested_facility_id
     )
-    fac_row = fac_result.first()
-    if not fac_row:
-        raise HTTPException(status_code=403, detail="Facility not found")
-    token_org_id = fac_row[0]
 
-    # Build permissions
-    permissions = _build_permissions(ufr.role, ufr, db)
+    # Build permissions & scope profile
+    permissions = _build_permissions(effective_role, ufr, db)
+    scope_profile = getattr(user, "platform_scope_profile", None) if is_platform_login else None
+    phi_allowed = scope_profile != "property_only"
 
     # Create session
     session_id = uuid4()
@@ -1304,10 +1328,11 @@ async def passkey_login(
         session_id=session_id,
         org_id=token_org_id,
         facility_id=facility_id,
-        role=ufr.role,
+        role=effective_role,
         permissions=permissions,
         source_channel="passkey",
-        phi_allowed=True,
+        phi_allowed=phi_allowed,
+        platform_scope_profile=scope_profile,
     )
     refresh_token = create_refresh_token(
         user_id=user.id,
@@ -1318,17 +1343,17 @@ async def passkey_login(
     async with apply_audit_context(
         db,
         actor_id=str(user.id),
-        actor_role=ufr.role,
+        actor_role=effective_role,
         session_id=str(session_id),
         org_id=str(token_org_id),
-        facility_id=str(facility_id),
+        facility_id=str(facility_id) if facility_id else None,
         source_channel="passkey",
     ):
         ledger_entry = LedgerEntry(
             event_id=uuid4(),
             event_type="auth_passkey_login",
             actor_id=str(user.id),
-            actor_role=ufr.role,
+            actor_role=effective_role,
             session_id=session_id,
             org_id=token_org_id,
             facility_id=facility_id,
@@ -1336,7 +1361,10 @@ async def passkey_login(
             table_name="core_auth.users",
             record_id=user.id,
             operation="INSERT",
-            new_values={"action": "passkey_login"},
+            new_values={
+                "action": "passkey_login",
+                "facility_id": str(facility_id) if facility_id else None,
+            },
         )
         db.add(ledger_entry)
         await db.commit()
@@ -1349,7 +1377,9 @@ async def passkey_login(
         user_id=user.id,
         org_id=token_org_id,
         facility_id=facility_id,
-        role=ufr.role,
+        role=effective_role,
         permissions=permissions,
-        phi_allowed=True,
+        phi_allowed=phi_allowed,
+        is_platform_staff=user.is_platform_staff,
+        platform_role=user.platform_role,
     )
