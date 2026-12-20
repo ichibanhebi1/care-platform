@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Check,
+  Clock,
   Cpu,
   Eye,
   FileCheck2,
@@ -54,12 +55,14 @@ import { ModulesAndPharmacyTab } from './admin/ModulesAndPharmacyTab';
 import { AISettingsTab } from './admin/AISettingsTab';
 import { SanctuaryStaffRolesPanel } from './admin/SanctuaryStaffRolesPanel';
 import { CommunitiesPropertiesTab } from './admin/CommunitiesPropertiesTab';
+import { ShiftsPassWindowsTab } from './admin/ShiftsPassWindowsTab';
 
 type PrimaryAdminTab =
   | 'user-settings'
   | 'audit-ledger'
   | 'staff-roles'
   | 'communities-properties'
+  | 'shifts-pass-windows'
   | 'modules-integrations'
   | 'ai-models'
   | 'regulatory-log'
@@ -207,6 +210,7 @@ export const AdminRolesView: React.FC = () => {
     activeProperty,
     activePropertyId,
     isActivePropertyClinical,
+    isActiveOrgCorporation,
     getApiClientContext,
     pushToast,
     themes,
@@ -302,6 +306,7 @@ export const AdminRolesView: React.FC = () => {
     }
     const canManageCommunities =
       !isInPlatformRootOrg &&
+      isActiveOrgCorporation &&
       (isPlatformStaff ||
         ['corp_admin', 'org_admin', 'super_admin', 'platform_super_admin'].includes(canonicalRole));
     if (canFacilityOrSec) {
@@ -319,6 +324,11 @@ export const AdminRolesView: React.FC = () => {
       }
       if (!isInPlatformRootOrg) {
         list.push({
+          id: 'shifts-pass-windows',
+          label: 'Shifts & Pass Windows',
+          icon: Clock,
+        });
+        list.push({
           id: 'facility-settings',
           label: t.adminHub.tabFacilitySettings,
           icon: Building2,
@@ -326,7 +336,7 @@ export const AdminRolesView: React.FC = () => {
       }
     }
     return list;
-  }, [canonicalRole, isInPlatformRootOrg, isPlatformStaff, t.adminHub]);
+  }, [canonicalRole, isActiveOrgCorporation, isInPlatformRootOrg, isPlatformStaff, t.adminHub]);
 
   // Normalize legacy deep-links & enforce role-based tab fallback
   const activePrimaryTab: PrimaryAdminTab = useMemo(() => {
@@ -348,7 +358,8 @@ export const AdminRolesView: React.FC = () => {
       adminActiveTab === 'audit-ledger' ||
       adminActiveTab === 'regulatory-log' ||
       adminActiveTab === 'security-policies' ||
-      (adminActiveTab as string) === 'communities-properties'
+      (adminActiveTab as string) === 'communities-properties' ||
+      (adminActiveTab as string) === 'shifts-pass-windows'
     ) {
       mapped = adminActiveTab as PrimaryAdminTab;
     }
@@ -826,12 +837,17 @@ export const AdminRolesView: React.FC = () => {
       {/* SUB-TAB: Security & Access Policies (facility_admin, org_admin, super_admin) */}
       {activePrimaryTab === 'security-policies' && <SecurityPoliciesPreviewTab />}
 
-      {/* SUB-TAB: Communities & Properties (Corporate Admins & Symphony Staff inside customer orgs only) */}
-      {activePrimaryTab === 'communities-properties' && !isInPlatformRootOrg && (
+      {/* SUB-TAB: Communities & Properties (Corporate Admins & Symphony Staff inside true Corporations only) */}
+      {activePrimaryTab === 'communities-properties' && !isInPlatformRootOrg && isActiveOrgCorporation && (
         <CommunitiesPropertiesTab
           orgId={liveOrgId ?? liveProfile?.org_id ?? ''}
           orgName={enteredOrgName ?? activeCommunity.name}
         />
+      )}
+
+      {/* SUB-TAB: Shifts & Pass Windows (Customer Organizations & Standalone Communities) */}
+      {activePrimaryTab === 'shifts-pass-windows' && !isInPlatformRootOrg && (
+        <ShiftsPassWindowsTab />
       )}
 
       {/* SUB-TAB: Staff & Roles — Isolated Symphony Sanctuary vs Customer Community */}

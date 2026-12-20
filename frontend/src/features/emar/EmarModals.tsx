@@ -5708,14 +5708,27 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
   onClose,
   onSaved,
 }) => {
-  const { getApiClientContext, t, pushToast } = useSymphony();
+  const { getApiClientContext, facilityShiftConfig, t, pushToast } = useSymphony();
   const eh = t.emarHub;
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [timeInput, setTimeInput] = useState<string>('');
   const [timeErr, setTimeErr] = useState<string | null>(null);
 
-  const initialTimes = dedupeTimes(order.schedules ?? []);
+  const freqDefaultTimes = (() => {
+    const map = facilityShiftConfig?.default_frequency_times;
+    if (!map) return [];
+    const freqUp = (order.frequency || '').trim().toUpperCase();
+    for (const [k, v] of Object.entries(map)) {
+      if (freqUp === k || freqUp.startsWith(`${k} `) || freqUp.includes(` ${k}`)) {
+        return Array.isArray(v) ? v : [];
+      }
+    }
+    return [];
+  })();
+
+  const rawInitialTimes = dedupeTimes(order.schedules ?? []);
+  const initialTimes = rawInitialTimes.length > 0 ? rawInitialTimes : freqDefaultTimes;
   const initialWeekdays = dedupeTimes(
     (order.weekly_weekdays ?? order.parts?.[0]?.weekly_weekdays ?? []).filter(
       (d) => WEEKDAYS.some((w) => w.key === d)
@@ -5732,6 +5745,20 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
   );
   const [endDate, setEndDate] = useState<string>(
     normalizeDate(order.end_date ?? order.parts?.[0]?.end_date ?? null)
+  );
+  const [minIntervalMinutes, setMinIntervalMinutes] = useState<string>(
+    order.min_interval_minutes != null
+      ? String(order.min_interval_minutes)
+      : order.parts?.[0]?.min_interval_minutes != null
+        ? String(order.parts[0].min_interval_minutes)
+        : ''
+  );
+  const [maxDosesPer24h, setMaxDosesPer24h] = useState<string>(
+    order.max_doses_per_24h != null
+      ? String(order.max_doses_per_24h)
+      : order.parts?.[0]?.max_doses_per_24h != null
+        ? String(order.parts[0].max_doses_per_24h)
+        : ''
   );
   const [reason, setReason] = useState<string>('');
 
@@ -5775,12 +5802,18 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
     if (!ctx?.authToken) return;
     setSaving(true);
     try {
+      const parsedMinInt = minIntervalMinutes.trim() ? Number(minIntervalMinutes.trim()) : null;
+      const parsedMax24h = maxDosesPer24h.trim() ? Number(maxDosesPer24h.trim()) : null;
       const res = await updateEmarOrderSchedule(order.order_id,
         {
           scheduled_times: times,
           weekly_weekdays: weekdays.length > 0 ? weekdays : undefined,
           start_date: startDate || null,
           end_date: endDate || null,
+          min_interval_minutes:
+            parsedMinInt && Number.isFinite(parsedMinInt) && parsedMinInt > 0 ? parsedMinInt : null,
+          max_doses_per_24h:
+            parsedMax24h && Number.isFinite(parsedMax24h) && parsedMax24h > 0 ? parsedMax24h : null,
           reason: reason.trim(),
         },
         ctx
@@ -5929,6 +5962,35 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
+                Min Interval (mins) — Cooldown
+              </label>
+              <input
+                type="number"
+                min={1}
+                placeholder="e.g., 240 for q4h"
+                value={minIntervalMinutes}
+                onChange={(e) => setMinIntervalMinutes(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
+                Max Doses / 24h (Optional)
+              </label>
+              <input
+                type="number"
+                min={1}
+                placeholder="e.g., 4"
+                value={maxDosesPer24h}
+                onChange={(e) => setMaxDosesPer24h(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
               />
             </div>
           </div>

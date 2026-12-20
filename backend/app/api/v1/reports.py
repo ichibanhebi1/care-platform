@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.v1.emar import _evaluate_vitals_hold_rule, _require_ctx_fields
 from backend.app.core.rbac import require_any_role
+from backend.app.core.shifts_and_cooldowns import resolve_facility_shift_config
 from backend.app.db.session import apply_audit_context, get_db
 from backend.app.models import Facility
 from backend.app.models.census import CensusResident
@@ -1059,7 +1060,7 @@ async def get_missed_variances_report(
     end_date: Optional[date] = Query(None),
     resident_id: Optional[UUID] = Query(None),
     variance_type: str = Query("all", pattern="^(all|hole|missed|timing_variance)$"),
-    grace_minutes: int = Query(60, ge=0, le=240),
+    grace_minutes: Optional[int] = Query(None, ge=0, le=240),
     facility_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
     ctx: dict = require_any_role(CLINICAL_REPORT_ROLES),
@@ -1071,6 +1072,16 @@ async def get_missed_variances_report(
     )
     start_d, end_d, start_dt, end_dt = _date_bounds(start_date, end_date)
     now = datetime.now(timezone.utc)
+
+    # Resolve active FAC ID's pass-window grace minutes (early / late)
+    explicit_grace = grace_minutes if isinstance(grace_minutes, int) else None
+    if explicit_grace is not None:
+        early_grace_minutes = explicit_grace
+        late_grace_minutes = explicit_grace
+    else:
+        shift_cfg = await resolve_facility_shift_config(db, org_id, target_facility_id)
+        early_grace_minutes = int(shift_cfg.get("early_grace_minutes", 60))
+        late_grace_minutes = int(shift_cfg.get("late_grace_minutes", 60))
 
     async with apply_audit_context(
         db,
@@ -1192,8 +1203,8 @@ async def get_missed_variances_report(
                         slot_dt = datetime(
                             cur_day.year, cur_day.month, cur_day.day, hm[0], hm[1], tzinfo=timezone.utc
                         )
-                        # Exclude future slots and slots still within the pass grace window
-                        if slot_dt + timedelta(minutes=grace_minutes) > now:
+                        # Exclude future slots and slots still within the late pass grace window
+                        if slot_dt + timedelta(minutes=late_grace_minutes) > now:
                             continue
 
                         expected_slots += 1
@@ -1268,11 +1279,14 @@ async def get_missed_variances_report(
                                         is_late_entry=bool(getattr(matched_admin, "is_late_entry", False)),
                                     )
                                 )
-                            elif abs(diff_min) > grace_minutes and not getattr(matched_admin, "is_late_entry", False):
+                            elif (
+                                (diff_min > late_grace_minutes or diff_min < -early_grace_minutes)
+                                and not getattr(matched_admin, "is_late_entry", False)
+                            ):
                                 timing_variances += 1
                                 all_rows.append(
                                     MissedVarianceRow(
-                                        variance_type="late" if diff_min > grace_minutes else "early",
+                                        variance_type="late" if diff_min > late_grace_minutes else "early",
                                         resident_id=str(resident.id),
                                         resident_name=f"{resident.first_name} {resident.last_name}",
                                         mrn=resident.mrn,

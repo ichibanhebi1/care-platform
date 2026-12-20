@@ -18,6 +18,12 @@ from backend.app.core.rbac import (
     require_any_role,
 )
 from backend.app.core.security import verify_password
+from backend.app.core.shifts_and_cooldowns import (
+    compute_order_cooldown,
+    is_slot_in_shift,
+    parse_interval_minutes,
+    resolve_facility_shift_config,
+)
 from backend.app.core.domain_events import (
     EVENT_INBOUND_ORDER_RECEIVED,
     EVENT_MED_PASS_MISSED_OR_HELD,
@@ -931,17 +937,16 @@ EMAR_ORDER_ROLES = ["director_nursing", "rph", "rn", "lpn", "org_admin", "platfo
 EMAR_ADMIN_ROLES = ["rn", "lpn", "np", "pa", "md", "do", "rph", "med_aide", "director_nursing", "org_admin", "platform_super_admin", "super_admin"]
 
 
-def _part_due_bucket(part, local_hour: int, now: datetime, administered_part_ids_today: set) -> str:
-    """Compute the due bucket for a single medication order part.
-
-    Buckets:
-      due_now      - within +/-60 min of a scheduled time and not administered today
-      overdue      - scheduled earlier today, not administered
-      upcoming_today - scheduled later today, not administered
-      prn          - part_type == 'prn' (no fixed schedule)
-      future_step  - start_date > today (titration step not yet begun)
-      completed_today - already administered for that slot today
-    """
+def _part_due_bucket(
+    part,
+    local_hour: int,
+    now: datetime,
+    administered_part_ids_today: set,
+    *,
+    early_grace_minutes: int = 60,
+    late_grace_minutes: int = 60,
+) -> str:
+    """Compute the due bucket for a single medication order part using facility pass-window grace."""
     today = now.date()
     if part.start_date and part.start_date > today:
         return "future_step"
@@ -962,14 +967,17 @@ def _part_due_bucket(part, local_hour: int, now: datetime, administered_part_ids
             sched_minute = int(sh) * 60 + int(sm)
         except Exception:
             continue
-        diff = abs(sched_minute - now_minute)
-        # wrap-around: treat near-midnight as close
-        diff = min(diff, 1440 - diff)
+        # Signed delta: positive = past scheduled time (late), negative = before scheduled time (early)
+        raw_delta = now_minute - sched_minute
+        if raw_delta > 720:
+            raw_delta -= 1440
+        elif raw_delta < -720:
+            raw_delta += 1440
         administered = part.id in administered_part_ids_today
-        if diff <= 60 and not administered:
+        if -early_grace_minutes <= raw_delta <= late_grace_minutes and not administered:
             return "due_now"  # most urgent; short-circuit
         if not administered:
-            if sched_minute < now_minute:
+            if raw_delta > late_grace_minutes:
                 best_bucket = "overdue"
             else:
                 best_bucket = "upcoming_today"
@@ -1035,6 +1043,17 @@ async def emar_board(
     local_hour = max(0, min(23, int(local_hour)))
     now = datetime.now(timezone.utc)
 
+    # Resolve active FAC ID's custom shifts and early/late pass grace windows
+    shift_cfg = await resolve_facility_shift_config(db, org_id, target_facility_id)
+    early_grace_minutes = int(shift_cfg.get("early_grace_minutes", 60))
+    late_grace_minutes = int(shift_cfg.get("late_grace_minutes", 60))
+    shift_by_code = {
+        str(s.get("code", "")).strip().lower(): s
+        for s in (shift_cfg.get("shifts") or [])
+        if s.get("code")
+    }
+    matched_custom_shift = shift_by_code.get((shift_window or "").strip().lower())
+
     async with apply_audit_context(
         db,
         actor_id=user_id_raw,
@@ -1093,23 +1112,70 @@ async def emar_board(
             )
             latest_admin = latest_admin_result.scalar_one_or_none()
 
-            # Administrations today for this order (for due_bucket)
+            # Administrations in last 48h for this order (for due_bucket + server-authoritative cooldowns)
             today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            admin_today_result = await db.execute(
+            cooldown_lookback = now - timedelta(hours=48)
+            admin_recent_result = await db.execute(
                 select(MedAdministration).where(
                     MedAdministration.order_id == order.id,
-                    MedAdministration.administered_at >= today_start,
-                )
+                    MedAdministration.administered_at >= cooldown_lookback,
+                ).order_by(MedAdministration.administered_at.desc())
             )
+            recent_admins = list(admin_recent_result.scalars().all())
             administered_part_ids_today = {
-                a.order_part_id for a in admin_today_result.scalars().all() if a.order_part_id
+                a.order_part_id
+                for a in recent_admins
+                if a.order_part_id and a.administered_at >= today_start
             }
+            recent_given_all = [a for a in recent_admins if (a.status or "").lower() == "given"]
 
-            # Compute per-part due_bucket
+            # Order-level cooldown metadata
+            order_min_interval = (
+                getattr(order, "min_interval_minutes", None)
+                or parse_interval_minutes(order.frequency)
+                or parse_interval_minutes(order.instructions)
+            )
+            order_max_24h = getattr(order, "max_doses_per_24h", None)
+            order_cd = compute_order_cooldown(
+                min_interval_minutes=order_min_interval,
+                max_doses_per_24h=order_max_24h,
+                recent_given_admins=recent_given_all,
+                now=now,
+            )
+
+            # Compute per-part due_bucket & cooldown metadata
             part_reads = []
             order_due_bucket = "future_step"
             for p in parts:
-                bucket = _part_due_bucket(p, local_hour, now, administered_part_ids_today)
+                bucket = _part_due_bucket(
+                    p,
+                    local_hour,
+                    now,
+                    administered_part_ids_today,
+                    early_grace_minutes=early_grace_minutes,
+                    late_grace_minutes=late_grace_minutes,
+                )
+                part_min_interval = (
+                    getattr(p, "min_interval_minutes", None)
+                    or getattr(p, "prn_min_interval_minutes", None)
+                    or parse_interval_minutes(p.frequency)
+                    or order_min_interval
+                )
+                part_max_24h = (
+                    getattr(p, "max_doses_per_24h", None)
+                    or getattr(p, "prn_max_doses_per_day", None)
+                    or order_max_24h
+                )
+                part_given = [
+                    a for a in recent_given_all
+                    if a.order_part_id is None or a.order_part_id == p.id
+                ]
+                part_cd = compute_order_cooldown(
+                    min_interval_minutes=part_min_interval,
+                    max_doses_per_24h=part_max_24h,
+                    recent_given_admins=part_given,
+                    now=now,
+                )
                 part_reads.append(
                     MedicationOrderPartRead(
                         id=p.id,
@@ -1125,6 +1191,10 @@ async def emar_board(
                         scheduled_times=normalize_schedule_times(p.scheduled_times),
                         part_instructions=p.part_instructions,
                         prn_indication=p.prn_indication,
+                        prn_max_doses_per_day=getattr(p, "prn_max_doses_per_day", None),
+                        prn_min_interval_minutes=getattr(p, "prn_min_interval_minutes", None),
+                        min_interval_minutes=part_cd["min_interval_minutes"],
+                        max_doses_per_24h=part_cd["max_doses_per_24h"],
                         hold_rules=p.hold_rules,
                         start_date=p.start_date,
                         end_date=p.end_date,
@@ -1133,6 +1203,14 @@ async def emar_board(
                         created_at=p.created_at,
                         updated_at=p.updated_at,
                         due_bucket=bucket,
+                        last_given_at=part_cd["last_given_at"],
+                        last_given_by=part_cd["last_given_by"],
+                        next_eligible_at=part_cd["next_eligible_at"],
+                        cooldown_total_seconds=part_cd["cooldown_total_seconds"],
+                        cooldown_remaining_seconds=part_cd["cooldown_remaining_seconds"],
+                        cooldown_active=part_cd["cooldown_active"],
+                        doses_given_24h=part_cd["doses_given_24h"],
+                        cooldown_reason=part_cd["cooldown_reason"],
                     )
                 )
                 if bucket == "due_now":
@@ -1143,9 +1221,27 @@ async def emar_board(
                 elif order_due_bucket not in ("due_now", "overdue") and bucket in ("upcoming_today", "prn"):
                     order_due_bucket = bucket
 
-            # Shift-window filter
-            if shift_window != "all" and order_due_bucket != shift_window:
-                # Still count pending/receive meds separately; skip this order for display
+            # Shift-window filter (supports dynamic facility shifts with midnight rollover)
+            if matched_custom_shift is not None:
+                all_order_slots = list(normalize_schedule_times(order.schedules))
+                for pr in part_reads:
+                    all_order_slots.extend(pr.scheduled_times or [])
+                in_shift = any(
+                    is_slot_in_shift(
+                        slot,
+                        matched_custom_shift["start_time"],
+                        matched_custom_shift["end_time"],
+                        matched_custom_shift.get("crosses_midnight"),
+                    )
+                    for slot in all_order_slots
+                )
+                include_order = in_shift or order.order_type == "prn"
+            elif shift_window == "all":
+                include_order = True
+            else:
+                include_order = order_due_bucket == shift_window
+
+            if not include_order:
                 pass
             else:
                 resident_has_photo = bool(resident.photo_storage_key)
@@ -1179,6 +1275,16 @@ async def emar_board(
                     last_administered_at=latest_admin.administered_at if latest_admin else None,
                     last_status=latest_admin.status if latest_admin else None,
                     required_vital_ids=list(order.required_vital_ids or []),
+                    min_interval_minutes=order_cd["min_interval_minutes"],
+                    max_doses_per_24h=order_cd["max_doses_per_24h"],
+                    last_given_at=order_cd["last_given_at"],
+                    last_given_by=order_cd["last_given_by"],
+                    next_eligible_at=order_cd["next_eligible_at"],
+                    cooldown_total_seconds=order_cd["cooldown_total_seconds"],
+                    cooldown_remaining_seconds=order_cd["cooldown_remaining_seconds"],
+                    cooldown_active=order_cd["cooldown_active"],
+                    doses_given_24h=order_cd["doses_given_24h"],
+                    cooldown_reason=order_cd["cooldown_reason"],
                 ))
             if order.is_controlled:
                 controlled_count += 1
@@ -1602,6 +1708,12 @@ async def link_and_accept_order(
             reviewed_by=link_data.linked_by if link_data.lyric_assisted else None,
             reviewed_at=datetime.now(timezone.utc) if link_data.lyric_assisted else None,
             required_vital_ids=list(link_data.required_vital_ids or []),
+            min_interval_minutes=(
+                link_data.min_interval_minutes
+                or parse_interval_minutes(link_data.frequency or inbound.frequency)
+                or parse_interval_minutes(link_data.instructions or inbound.raw_sig)
+            ),
+            max_doses_per_24h=link_data.max_doses_per_24h,
             created_by=link_data.linked_by,
         )
         db.add(promoted_order)
@@ -1939,6 +2051,12 @@ async def create_medication_order(
             # order is created — never trusted from the client payload.
             reviewed_by=UUID(user_id_raw) if order_data.lyric_assisted else None,
             reviewed_at=datetime.now(timezone.utc) if order_data.lyric_assisted else None,
+            min_interval_minutes=(
+                order_data.min_interval_minutes
+                or parse_interval_minutes(order_data.frequency)
+                or parse_interval_minutes(order_data.instructions)
+            ),
+            max_doses_per_24h=order_data.max_doses_per_24h,
             created_by=UUID(user_id_raw),
         )
         db.add(new_order)
@@ -2186,8 +2304,14 @@ async def update_medication_order_schedule(
         if schedule_data.end_date is not None and order.end_date != schedule_data.end_date:
             order.end_date = schedule_data.end_date
             changed_fields.append("end_date")
+        if schedule_data.min_interval_minutes is not None:
+            order.min_interval_minutes = schedule_data.min_interval_minutes
+            changed_fields.append("min_interval_minutes")
+        if schedule_data.max_doses_per_24h is not None:
+            order.max_doses_per_24h = schedule_data.max_doses_per_24h
+            changed_fields.append("max_doses_per_24h")
 
-        # Push normalized slots/weekdays to every part of the order so
+        # Push normalized slots/weekdays/cooldowns to every part of the order so
         # part-level schedule rows render the same deduped schedule.
         parts_result = await db.execute(
             select(MedicationOrderPart).where(
@@ -2201,6 +2325,10 @@ async def update_medication_order_schedule(
                 part.scheduled_times = normalized_times
             if schedule_data.weekly_weekdays is not None:
                 part.weekly_weekdays = order.weekly_weekdays
+            if schedule_data.min_interval_minutes is not None:
+                part.min_interval_minutes = schedule_data.min_interval_minutes
+            if schedule_data.max_doses_per_24h is not None:
+                part.max_doses_per_24h = schedule_data.max_doses_per_24h
 
         await db.flush()
 
@@ -2795,6 +2923,107 @@ async def record_administration(
                     persisted_def_id_set.add(matched_def.id)
                     persisted_vital_definition_ids.append(str(matched_def.id))
 
+        # Enforce medication cooldown (min_interval_minutes & rolling max_doses_per_24h)
+        # when status == 'given' and not a retrospective late entry.
+        cooldown_override_applied = False
+        cooldown_override_reason_clean: Optional[str] = None
+        if (admin_data.status or "").strip().lower() == "given" and not admin_data.is_late_entry:
+            target_part = None
+            if admin_data.order_part_id:
+                tp_res = await db.execute(
+                    select(MedicationOrderPart).where(
+                        MedicationOrderPart.id == admin_data.order_part_id
+                    )
+                )
+                target_part = tp_res.scalar_one_or_none()
+
+            eff_min_interval = (
+                (getattr(target_part, "min_interval_minutes", None) if target_part else None)
+                or (getattr(target_part, "prn_min_interval_minutes", None) if target_part else None)
+                or getattr(order, "min_interval_minutes", None)
+                or parse_interval_minutes(getattr(target_part, "frequency", None) if target_part else None)
+                or parse_interval_minutes(order.frequency)
+            )
+            eff_max_24h = (
+                (getattr(target_part, "max_doses_per_24h", None) if target_part else None)
+                or (getattr(target_part, "prn_max_doses_per_day", None) if target_part else None)
+                or getattr(order, "max_doses_per_24h", None)
+            )
+
+            if eff_min_interval or eff_max_24h:
+                now_cd = datetime.now(timezone.utc)
+                cd_query = select(MedAdministration).where(
+                    MedAdministration.order_id == order.id,
+                    MedAdministration.status == "given",
+                    MedAdministration.administered_at >= now_cd - timedelta(hours=48),
+                )
+                if admin_data.order_part_id:
+                    cd_query = cd_query.where(
+                        or_(
+                            MedAdministration.order_part_id == admin_data.order_part_id,
+                            MedAdministration.order_part_id.is_(None),
+                        )
+                    )
+                cd_res = await db.execute(cd_query.order_by(MedAdministration.administered_at.desc()))
+                cd_state = compute_order_cooldown(
+                    min_interval_minutes=eff_min_interval,
+                    max_doses_per_24h=eff_max_24h,
+                    recent_given_admins=list(cd_res.scalars().all()),
+                    now=now_cd,
+                )
+
+                if cd_state["cooldown_active"]:
+                    if not admin_data.cooldown_override:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail={
+                                "code": "MEDICATION_COOLDOWN_ACTIVE",
+                                "message": "Medication is currently on cooldown and cannot be administered yet.",
+                                "cooldown_reason": cd_state["cooldown_reason"],
+                                "cooldown_remaining_seconds": cd_state["cooldown_remaining_seconds"],
+                                "next_eligible_at": (
+                                    cd_state["next_eligible_at"].isoformat()
+                                    if cd_state["next_eligible_at"]
+                                    else None
+                                ),
+                                "doses_given_24h": cd_state["doses_given_24h"],
+                                "max_doses_per_24h": cd_state["max_doses_per_24h"],
+                            },
+                        )
+
+                    caller_role = str(ctx.get("role") or "").strip().lower()
+                    if caller_role in ("med_aide", "qma", "caregiver"):
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Med Aides / QMAs cannot override active medication cooldowns. Escalate to a licensed nurse.",
+                        )
+                    if caller_role not in (
+                        "rn",
+                        "lpn",
+                        "director_nursing",
+                        "don",
+                        "np",
+                        "pa",
+                        "md",
+                        "do",
+                        "rph",
+                        "org_admin",
+                        "platform_super_admin",
+                        "super_admin",
+                    ):
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Licensed clinical role required to override medication cooldowns.",
+                        )
+
+                    cooldown_override_reason_clean = (admin_data.cooldown_override_reason or "").strip()
+                    if not cooldown_override_reason_clean:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="cooldown_override_reason is required when overriding an active medication cooldown.",
+                        )
+                    cooldown_override_applied = True
+
         # Enforce live vitals_hold_rule
         hold_required, hold_reason = _evaluate_vitals_hold_rule(
             order.vitals_hold_rule, effective_vitals_snapshot
@@ -2901,6 +3130,8 @@ async def record_administration(
             notes=admin_data.notes,
             is_late_entry=bool(admin_data.is_late_entry),
             late_entry_reason=(admin_data.late_entry_reason or "").strip() or None,
+            cooldown_override=cooldown_override_applied,
+            cooldown_override_reason=cooldown_override_reason_clean,
             administered_by=UUID(user_id_raw),
             administered_by_name=admin_data.administered_by_name,
         )
@@ -2942,6 +3173,8 @@ async def record_administration(
                 "prn_followup_due_at": prn_followup_due_at.isoformat() if prn_followup_due_at else None,
                 "is_late_entry": bool(admin_data.is_late_entry),
                 "late_entry_reason": (admin_data.late_entry_reason or "").strip() or None,
+                "cooldown_override": cooldown_override_applied,
+                "cooldown_override_reason": cooldown_override_reason_clean,
             },
         )
         db.add(ledger_entry)
@@ -2999,6 +3232,8 @@ async def record_administration(
             notes=new_admin.notes,
             is_late_entry=bool(getattr(new_admin, "is_late_entry", False)),
             late_entry_reason=getattr(new_admin, "late_entry_reason", None),
+            cooldown_override=bool(getattr(new_admin, "cooldown_override", False)),
+            cooldown_override_reason=getattr(new_admin, "cooldown_override_reason", None),
             administered_by=new_admin.administered_by,
             administered_by_name=new_admin.administered_by_name,
             created_at=new_admin.created_at,

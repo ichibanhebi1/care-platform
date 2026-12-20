@@ -444,7 +444,12 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                       <td className="px-3 py-2 text-[var(--text-secondary)]">{a.administered_by_name}</td>
                       <td className="px-3 py-2 text-[11px] text-[var(--text-secondary)] space-y-0.5">
                         {a.hold_override_reason && (
-                          <div className="text-rose-200">Override: {a.hold_override_reason}</div>
+                          <div className="text-rose-200">Hold Override: {a.hold_override_reason}</div>
+                        )}
+                        {a.cooldown_override && (
+                          <div className="text-amber-200">
+                            Cooldown Override: {a.cooldown_override_reason || 'Licensed nurse early override'}
+                          </div>
                         )}
                         {a.prn_reason && (
                           <div>

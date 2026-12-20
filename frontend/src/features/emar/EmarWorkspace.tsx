@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EmarReportsPanel } from './EmarReportsPanel';
 import { OrderDetailModal } from './OrderDetailModal';
+import { MedCooldownButton } from './MedCooldownButton';
 import {
   Activity,
   AlertTriangle,
@@ -31,6 +32,7 @@ import {
   formatFriendlyApiError,
   formatVitalsHoldRule,
   ingestReceiveMedOrder,
+  recordEmarAdministration,
   recordEmarPrnFollowup,
   dedupeTimes,
   type DuePrnFollowupRead,
@@ -213,6 +215,7 @@ export const EmarWorkspace: React.FC = () => {
     activeProperty,
     activePropertyId,
     isActivePropertyClinical,
+    facilityShiftConfig,
     activeStaff,
     setActiveWorkspace,
     emarActiveTab: activeTab,
@@ -328,9 +331,20 @@ export const EmarWorkspace: React.FC = () => {
   const [sessionPartAdmins, setSessionPartAdmins] = useState<
     Record<string, MedAdministrationRead>
   >({});
-  const [shiftWindow, setShiftWindow] = useState<
-    'all' | 'due_now' | 'overdue' | 'am' | 'midday' | 'pm' | 'hs'
-  >('all');
+  const [shiftWindow, setShiftWindow] = useState<string>('all');
+  const [administeringKey, setAdministeringKey] = useState<string | null>(null);
+
+  const configuredShifts = useMemo(
+    () =>
+      facilityShiftConfig?.shifts?.length
+        ? facilityShiftConfig.shifts
+        : [
+            { code: 'DAY', name: 'Day', start_time: '06:00', end_time: '14:00', crosses_midnight: false, display_order: 1 },
+            { code: 'EVENING', name: 'Evening', start_time: '14:00', end_time: '22:00', crosses_midnight: false, display_order: 2 },
+            { code: 'NIGHT', name: 'Night', start_time: '22:00', end_time: '06:00', crosses_midnight: true, display_order: 3 },
+          ],
+    [facilityShiftConfig?.shifts]
+  );
   const [duePrnFollowups, setDuePrnFollowups] = useState<DuePrnFollowupRead[]>([]);
   const [prnFollowupNotes, setPrnFollowupNotes] = useState<Record<string, string>>({});
   const [prnFollowupOutcomes, setPrnFollowupOutcomes] = useState<Record<string, PrnFollowupOutcome>>({});
@@ -373,6 +387,54 @@ export const EmarWorkspace: React.FC = () => {
   useEffect(() => {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
+
+  const handleQuickAdminister = useCallback(
+    async (
+      order: MarBoardOrder,
+      part: MedicationOrderPartRead | null | undefined,
+      rowKey: string,
+      override?: { cooldown_override: boolean; cooldown_override_reason: string }
+    ) => {
+      setAdministeringKey(rowKey);
+      try {
+        const res = await recordEmarAdministration(
+          {
+            order_id: order.order_id,
+            order_part_id: part?.id ?? null,
+            status: 'given',
+            dose_given: part?.dose ?? order.dosage,
+            administered_by: liveProfile?.id ?? activeStaff.id ?? '00000000-0000-0000-0000-000000000000',
+            administered_by_name: liveProfile?.full_name ?? activeStaff.name ?? 'Clinician',
+            ...(override
+              ? {
+                  cooldown_override: override.cooldown_override,
+                  cooldown_override_reason: override.cooldown_override_reason,
+                }
+              : {}),
+          },
+          getApiClientContext()
+        );
+        setSessionPartAdmins((prev) => ({ ...prev, [rowKey]: res.data }));
+        pushToast({
+          title: override
+            ? `Administered with Early Override: ${order.medication_name}`
+            : `Administered: ${order.medication_name}`,
+          detail: `${part?.dose ?? order.dosage}${override ? ` · ${override.cooldown_override_reason}` : ''}`,
+          tone: override ? 'amber' : 'matcha',
+        });
+        void loadWorkspaceData();
+      } catch (err) {
+        pushToast({
+          title: 'Administration blocked',
+          detail: formatFriendlyApiError(err, 'Unable to record administration.'),
+          tone: 'coral',
+        });
+      } finally {
+        setAdministeringKey(null);
+      }
+    },
+    [activeStaff.id, activeStaff.name, getApiClientContext, liveProfile?.full_name, liveProfile?.id, loadWorkspaceData, pushToast]
+  );
 
   const residentMap = useMemo(() => {
     const map = new Map<string, ResidentRead>();
@@ -544,18 +606,36 @@ export const EmarWorkspace: React.FC = () => {
           ...parts.flatMap((p) => p.scheduled_times ?? []),
         ];
         const buckets = parts.map((p) => p.due_bucket).filter(Boolean);
-        const matchesTimeRange = (minH: number, maxH: number, wrap = false) =>
-          allTimes.some((tm) => {
-            const h = parseInt(String(tm).split(':')[0] ?? '', 10);
-            if (!Number.isFinite(h)) return false;
-            return wrap ? h >= minH || h < maxH : h >= minH && h < maxH;
+        const toMin = (tm: string): number | null => {
+          const [h, m] = String(tm).split(':').map(Number);
+          if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+          return h * 60 + m;
+        };
+        const matchesShift = (startStr: string, endStr: string, crossesMidnight: boolean) => {
+          const sMin = toMin(startStr);
+          const eMin = toMin(endStr);
+          if (sMin === null || eMin === null) return true;
+          const overnight = crossesMidnight || eMin <= sMin;
+          return allTimes.some((tm) => {
+            const slotMin = toMin(tm);
+            if (slotMin === null) return false;
+            return overnight ? slotMin >= sMin || slotMin < eMin : slotMin >= sMin && slotMin < eMin;
           });
-        if (shiftWindow === 'due_now' && !buckets.includes('due_now')) return false;
-        if (shiftWindow === 'overdue' && !buckets.includes('overdue')) return false;
-        if (shiftWindow === 'am' && !matchesTimeRange(5, 11)) return false;
-        if (shiftWindow === 'midday' && !matchesTimeRange(11, 16)) return false;
-        if (shiftWindow === 'pm' && !matchesTimeRange(16, 20)) return false;
-        if (shiftWindow === 'hs' && !matchesTimeRange(20, 5, true)) return false;
+        };
+        if (shiftWindow === 'due_now') {
+          if (!buckets.includes('due_now')) return false;
+        } else if (shiftWindow === 'overdue') {
+          if (!buckets.includes('overdue')) return false;
+        } else {
+          const matchedShift = configuredShifts.find(
+            (s) => s.code.toLowerCase() === shiftWindow.toLowerCase()
+          );
+          if (matchedShift) {
+            if (o.order_type !== 'prn' && !matchesShift(matchedShift.start_time, matchedShift.end_time, matchedShift.crosses_midnight)) {
+              return false;
+            }
+          }
+        }
       }
       if (q) {
         const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
@@ -575,6 +655,7 @@ export const EmarWorkspace: React.FC = () => {
     selectedResidentFilter,
     sessionPartAdmins,
     shiftWindow,
+    configuredShifts,
   ]);
 
   const groupedByResident = useMemo(() => {
@@ -1311,22 +1392,20 @@ export const EmarWorkspace: React.FC = () => {
               )}
             </div>
 
-            {/* Shift-Window Filter Bar */}
+            {/* Dynamic Shift-Window Filter Bar (resolved from active FAC ID shift config) */}
             <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-1">
                 Shift Window:
               </span>
-              {(
-                [
-                  { id: 'all', label: 'All Shifts' },
-                  { id: 'due_now', label: 'Due Now' },
-                  { id: 'overdue', label: 'Late / Overdue' },
-                  { id: 'am', label: 'Morning (AM)' },
-                  { id: 'midday', label: 'Afternoon (Midday)' },
-                  { id: 'pm', label: 'Evening (PM)' },
-                  { id: 'hs', label: 'Night (HS)' },
-                ] as const
-              ).map((win) => (
+              {[
+                { id: 'all', label: 'All Shifts' },
+                { id: 'due_now', label: 'Due Now' },
+                { id: 'overdue', label: 'Late / Overdue' },
+                ...configuredShifts.map((s) => ({
+                  id: s.code.toLowerCase(),
+                  label: `${s.name} (${s.start_time}–${s.end_time})`,
+                })),
+              ].map((win) => (
                 <button
                   key={win.id}
                   type="button"
@@ -1803,7 +1882,53 @@ export const EmarWorkspace: React.FC = () => {
                                         <span className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-300">
                                           {eh.partCompletedBadge}
                                         </span>
-                                      ) : null}
+                                      ) : (
+                                        <MedCooldownButton
+                                          label={administeringKey === row.key ? 'Saving…' : 'Give Dose'}
+                                          cooldownActive={Boolean(
+                                            row.part?.cooldown_active ?? order.cooldown_active
+                                          )}
+                                          nextEligibleAt={
+                                            row.part?.next_eligible_at ?? order.next_eligible_at
+                                          }
+                                          cooldownTotalSeconds={
+                                            row.part?.cooldown_total_seconds ??
+                                            order.cooldown_total_seconds ??
+                                            0
+                                          }
+                                          cooldownRemainingSeconds={
+                                            row.part?.cooldown_remaining_seconds ??
+                                            order.cooldown_remaining_seconds ??
+                                            0
+                                          }
+                                          lastGivenAt={
+                                            row.part?.last_given_at ?? order.last_given_at
+                                          }
+                                          lastGivenBy={
+                                            row.part?.last_given_by ?? order.last_given_by
+                                          }
+                                          dosesGiven24h={
+                                            row.part?.doses_given_24h ?? order.doses_given_24h ?? 0
+                                          }
+                                          maxDosesPer24h={
+                                            row.part?.max_doses_per_24h ?? order.max_doses_per_24h
+                                          }
+                                          cooldownReason={
+                                            row.part?.cooldown_reason ?? order.cooldown_reason
+                                          }
+                                          callerRole={liveProfile?.active_role ?? ''}
+                                          disabled={administeringKey === row.key}
+                                          onAdminister={() =>
+                                            void handleQuickAdminister(order, row.part, row.key)
+                                          }
+                                          onEarlyOverride={(reason) =>
+                                            void handleQuickAdminister(order, row.part, row.key, {
+                                              cooldown_override: true,
+                                              cooldown_override_reason: reason,
+                                            })
+                                          }
+                                        />
+                                      )}
                                     </div>
                                   </div>
 

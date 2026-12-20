@@ -1298,3 +1298,96 @@ export async function assignFacilityToCorp(
   );
   return { data, source: 'live' };
 }
+
+
+// ============================================================================
+// Priority 2: Custom Facility Shifts & Pass Windows (/api/v1/settings/shifts)
+// ============================================================================
+
+export interface ShiftTemplateInput {
+  name: string;
+  code?: string | null;
+  start_time: string;
+  end_time: string;
+  display_order?: number;
+}
+
+export interface ShiftTemplateRead {
+  id?: string | null;
+  name: string;
+  code: string;
+  start_time: string;
+  end_time: string;
+  crosses_midnight: boolean;
+  display_order: number;
+}
+
+export interface FacilityShiftConfigRead {
+  org_id: string;
+  facility_id?: string | null;
+  source: 'facility_override' | 'org_default' | string;
+  is_corporation: boolean;
+  shifts: ShiftTemplateRead[];
+  early_grace_minutes: number;
+  late_grace_minutes: number;
+  default_frequency_times: Record<string, string[]>;
+}
+
+export interface ShiftConfigUpdateRequest {
+  shifts: ShiftTemplateInput[];
+  early_grace_minutes: number;
+  late_grace_minutes: number;
+  default_frequency_times?: Record<string, string[]>;
+}
+
+export async function fetchFacilityShifts(
+  ctx?: ApiClientContext,
+  facilityId?: string | null
+): Promise<ApiResult<FacilityShiftConfigRead>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestPlatformJson<FacilityShiftConfigRead>(
+    `/api/v1/settings/shifts${qs}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function putOrgDefaultShifts(
+  payload: ShiftConfigUpdateRequest,
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityShiftConfigRead>> {
+  const data = await requestPlatformJson<FacilityShiftConfigRead>(
+    '/api/v1/settings/shifts/org-defaults',
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function putFacilityOverrideShifts(
+  payload: ShiftConfigUpdateRequest,
+  ctx?: ApiClientContext,
+  facilityId?: string | null
+): Promise<ApiResult<FacilityShiftConfigRead>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestPlatformJson<FacilityShiftConfigRead>(
+    `/api/v1/settings/shifts/facility-override${qs}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function deleteFacilityOverrideShifts(
+  ctx?: ApiClientContext,
+  facilityId?: string | null
+): Promise<ApiResult<FacilityShiftConfigRead>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestPlatformJson<FacilityShiftConfigRead>(
+    `/api/v1/settings/shifts/facility-override${qs}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}

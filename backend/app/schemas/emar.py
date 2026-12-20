@@ -214,6 +214,8 @@ class LinkAndAcceptOrder(BaseModel):
     rx_number: Optional[str] = None
     lyric_assisted: bool = False
     required_vital_ids: list[UUID] = []
+    min_interval_minutes: Optional[int] = Field(None, ge=1)
+    max_doses_per_24h: Optional[int] = Field(None, ge=1)
 
 
 class RejectInboundOrder(BaseModel):
@@ -247,6 +249,8 @@ class CreateMedicationOrder(BaseModel):
     reviewed_by: Optional[UUID] = None
     reviewed_at: Optional[datetime] = None
     required_vital_ids: list[UUID] = []
+    min_interval_minutes: Optional[int] = Field(None, ge=1)
+    max_doses_per_24h: Optional[int] = Field(None, ge=1)
 
 
 class MedicationOrderRead(BaseModel):
@@ -283,6 +287,8 @@ class MedicationOrderRead(BaseModel):
     reviewed_by: Optional[UUID] = None
     reviewed_at: Optional[datetime] = None
     required_vital_ids: list[UUID] = []
+    min_interval_minutes: Optional[int] = None
+    max_doses_per_24h: Optional[int] = None
     created_by: UUID
     created_at: datetime
     updated_at: datetime
@@ -320,6 +326,8 @@ class CreateMedAdministration(BaseModel):
     notes: Optional[str] = None
     is_late_entry: bool = False
     late_entry_reason: Optional[str] = None
+    cooldown_override: bool = False
+    cooldown_override_reason: Optional[str] = None
     administered_by: UUID
     administered_by_name: str
     client_recorded_at: Optional[datetime] = None
@@ -358,6 +366,8 @@ class MedAdministrationRead(BaseModel):
     notes: Optional[str] = None
     is_late_entry: bool = False
     late_entry_reason: Optional[str] = None
+    cooldown_override: bool = False
+    cooldown_override_reason: Optional[str] = None
     administered_by: UUID
     administered_by_name: str
     created_at: datetime
@@ -407,6 +417,8 @@ class MedicationOrderPartBase(BaseModel):
     prn_indication: Optional[str] = Field(None, description="PRN indication if part_type is prn")
     prn_max_doses_per_day: Optional[int] = Field(None, description="Max PRN doses per 24-hour period")
     prn_min_interval_minutes: Optional[int] = Field(None, description="Minimum minutes between PRN doses")
+    min_interval_minutes: Optional[int] = Field(None, ge=1, description="Minimum minutes between doses (cooldown)")
+    max_doses_per_24h: Optional[int] = Field(None, ge=1, description="Rolling 24-hour dose cap")
     prn_repeat_hold_rules: Optional[dict] = Field(None, description="Optional structured repeat/hold rules for PRN")
     max_24h_dose_amount: Optional[float] = Field(None, description="PRN max dose amount per 24 hours")
     max_24h_dose_unit: Optional[str] = Field(None, description="PRN max dose unit per 24 hours")
@@ -429,6 +441,14 @@ class MedicationOrderPartRead(MedicationOrderPartBase):
     updated_at: datetime
     weekly_weekdays: Optional[list[str]] = None
     due_bucket: Optional[str] = None
+    last_given_at: Optional[datetime] = None
+    last_given_by: Optional[str] = None
+    next_eligible_at: Optional[datetime] = None
+    cooldown_total_seconds: int = 0
+    cooldown_remaining_seconds: int = 0
+    cooldown_active: bool = False
+    doses_given_24h: int = 0
+    cooldown_reason: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -469,6 +489,16 @@ class MarBoardOrder(BaseModel):
     last_administered_at: Optional[datetime] = None
     last_status: Optional[str] = None
     required_vital_ids: list[UUID] = []
+    min_interval_minutes: Optional[int] = None
+    max_doses_per_24h: Optional[int] = None
+    last_given_at: Optional[datetime] = None
+    last_given_by: Optional[str] = None
+    next_eligible_at: Optional[datetime] = None
+    cooldown_total_seconds: int = 0
+    cooldown_remaining_seconds: int = 0
+    cooldown_active: bool = False
+    doses_given_24h: int = 0
+    cooldown_reason: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -597,6 +627,8 @@ class EmarScheduleUpdate(BaseModel):
     )
     start_date: Optional[date] = Field(None, description="Order start date (ISO).")
     end_date: Optional[date] = Field(None, description="Order end date (ISO).")
+    min_interval_minutes: Optional[int] = Field(None, ge=1, description="Minimum interval between doses in minutes.")
+    max_doses_per_24h: Optional[int] = Field(None, ge=1, description="Maximum doses allowed in any rolling 24-hour window.")
     reason: str = Field(
         ...,
         min_length=1,

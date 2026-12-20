@@ -5,15 +5,24 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config import settings
+from backend.app.core.shifts_and_cooldowns import (
+    DEFAULT_FREQUENCY_TIMES,
+    compute_crosses_midnight,
+    format_hhmm,
+    hhmm_to_minutes,
+    resolve_facility_shift_config,
+)
 from backend.app.core.ai_crypto import (
     decrypt_api_key,
     encrypt_api_key,
@@ -405,3 +414,418 @@ async def debug_ai_settings(
         "is_enabled": row.is_enabled,
         "masked": row.api_key_masked,
     }
+
+
+# =============================================================================
+# Priority 2: Custom Facility Shifts & Pass Windows
+# =============================================================================
+
+CORP_SHIFT_ADMIN_ROLES = {
+    "corp_admin",
+    "org_admin",
+    "super_admin",
+    "platform_super_admin",
+    "platform_impl",
+}
+FACILITY_SHIFT_ADMIN_ROLES = CORP_SHIFT_ADMIN_ROLES | {
+    "facility_admin",
+    "executive_director",
+    "director_nursing",
+    "don",
+}
+
+
+class ShiftTemplateInput(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    code: Optional[str] = Field(default=None, max_length=32)
+    start_time: str = Field(..., description="HH:MM (24-hour)")
+    end_time: str = Field(..., description="HH:MM (24-hour)")
+    display_order: Optional[int] = None
+
+
+class ShiftTemplateRead(BaseModel):
+    id: Optional[str] = None
+    name: str
+    code: str
+    start_time: str
+    end_time: str
+    crosses_midnight: bool
+    display_order: int = 0
+
+
+class FacilityShiftConfigRead(BaseModel):
+    org_id: UUID
+    facility_id: Optional[UUID] = None
+    source: str  # 'facility_override' | 'org_default'
+    is_corporation: bool = True
+    shifts: list[ShiftTemplateRead]
+    early_grace_minutes: int = 60
+    late_grace_minutes: int = 60
+    default_frequency_times: dict[str, list[str]] = Field(
+        default_factory=lambda: {k: list(v) for k, v in DEFAULT_FREQUENCY_TIMES.items()}
+    )
+
+
+class ShiftConfigUpdateRequest(BaseModel):
+    shifts: list[ShiftTemplateInput] = Field(..., min_length=1)
+    early_grace_minutes: int = Field(default=60, ge=0, le=240)
+    late_grace_minutes: int = Field(default=60, ge=0, le=240)
+    default_frequency_times: Optional[dict[str, list[str]]] = None
+
+
+def _is_platform_shift_admin(ctx: AuthContext) -> bool:
+    u = getattr(ctx, "user", None)
+    if u is not None and bool(getattr(u, "is_platform_staff", False)):
+        pr = str(getattr(u, "platform_role", "") or "").strip().lower()
+        if pr in ("platform_super_admin", "platform_impl", "super_admin"):
+            return True
+    return str(ctx.role or "").strip().lower() in ("platform_super_admin", "platform_impl", "super_admin")
+
+
+def _require_corp_shift_admin(ctx: AuthContext) -> None:
+    role = str(ctx.role or "").strip().lower()
+    if _is_platform_shift_admin(ctx) or role in CORP_SHIFT_ADMIN_ROLES:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Corporate Admin or Symphony Platform Staff role required to modify organization shift defaults",
+    )
+
+
+def _require_facility_shift_admin(ctx: AuthContext) -> None:
+    role = str(ctx.role or "").strip().lower()
+    if _is_platform_shift_admin(ctx) or role in FACILITY_SHIFT_ADMIN_ROLES:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Facility or Corporate Admin role required to modify facility shift settings",
+    )
+
+
+def _normalize_shift_inputs(shifts: list[ShiftTemplateInput]) -> list[dict]:
+    normalized: list[dict] = []
+    seen_codes: set[str] = set()
+    for idx, s in enumerate(shifts, start=1):
+        st = format_hhmm(s.start_time)
+        et = format_hhmm(s.end_time)
+        if hhmm_to_minutes(st) is None or hhmm_to_minutes(et) is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid HH:MM time in shift '{s.name}'",
+            )
+        raw_code = (s.code or s.name).strip().upper()
+        code = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in raw_code)[:32].strip("_") or f"SHIFT_{idx}"
+        if code.lower() in seen_codes:
+            code = f"{code[:26]}_{idx}"
+        seen_codes.add(code.lower())
+        normalized.append(
+            {
+                "id": uuid4(),
+                "name": s.name.strip(),
+                "code": code,
+                "start_time": st,
+                "end_time": et,
+                "crosses_midnight": compute_crosses_midnight(st, et),
+                "display_order": s.display_order if s.display_order is not None else idx,
+            }
+        )
+    return normalized
+
+
+def _normalize_freq_times(freq: Optional[dict[str, list[str]]]) -> dict[str, list[str]]:
+    if not freq:
+        return {k: list(v) for k, v in DEFAULT_FREQUENCY_TIMES.items()}
+    out: dict[str, list[str]] = {}
+    for k, vals in freq.items():
+        key = str(k).strip().upper()
+        if not key or not isinstance(vals, list):
+            continue
+        cleaned = []
+        for v in vals:
+            t = format_hhmm(v)
+            if hhmm_to_minutes(t) is not None and t not in cleaned:
+                cleaned.append(t)
+        if cleaned:
+            out[key] = sorted(cleaned)
+    return out or {k: list(v) for k, v in DEFAULT_FREQUENCY_TIMES.items()}
+
+
+async def _write_shift_config(
+    db: AsyncSession,
+    *,
+    org_id: UUID,
+    facility_id: Optional[UUID],
+    payload: ShiftConfigUpdateRequest,
+    ctx: AuthContext,
+) -> FacilityShiftConfigRead:
+    import json
+
+    normalized_shifts = _normalize_shift_inputs(payload.shifts)
+    freq_times = _normalize_freq_times(payload.default_frequency_times)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(org_id),
+        facility_id=str(facility_id) if facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        if facility_id is None:
+            await db.execute(
+                text(
+                    "DELETE FROM core_org.shift_templates "
+                    "WHERE org_id = :oid AND facility_id IS NULL"
+                ),
+                {"oid": org_id},
+            )
+            await db.execute(
+                text(
+                    "DELETE FROM core_org.pass_window_settings "
+                    "WHERE org_id = :oid AND facility_id IS NULL"
+                ),
+                {"oid": org_id},
+            )
+        else:
+            await db.execute(
+                text(
+                    "DELETE FROM core_org.shift_templates "
+                    "WHERE facility_id = :fid"
+                ),
+                {"fid": facility_id},
+            )
+            await db.execute(
+                text(
+                    "DELETE FROM core_org.pass_window_settings "
+                    "WHERE facility_id = :fid"
+                ),
+                {"fid": facility_id},
+            )
+
+        for sh in normalized_shifts:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO core_org.shift_templates (
+                        id, org_id, facility_id, name, code, start_time, end_time,
+                        crosses_midnight, display_order, is_active, created_at, updated_at
+                    )
+                    VALUES (
+                        :id, :oid, :fid, :name, :code, CAST(:st AS TIME), CAST(:et AS TIME),
+                        :cm, :ord, TRUE, now(), now()
+                    )
+                    """
+                ),
+                {
+                    "id": sh["id"],
+                    "oid": org_id,
+                    "fid": facility_id,
+                    "name": sh["name"],
+                    "code": sh["code"],
+                    "st": sh["start_time"],
+                    "et": sh["end_time"],
+                    "cm": sh["crosses_midnight"],
+                    "ord": sh["display_order"],
+                },
+            )
+
+        await db.execute(
+            text(
+                """
+                INSERT INTO core_org.pass_window_settings (
+                    id, org_id, facility_id, early_grace_minutes, late_grace_minutes,
+                    default_frequency_times, created_at, updated_at
+                )
+                VALUES (
+                    :id, :oid, :fid, :early, :late, CAST(:freq AS JSONB), now(), now()
+                )
+                """
+            ),
+            {
+                "id": uuid4(),
+                "oid": org_id,
+                "fid": facility_id,
+                "early": payload.early_grace_minutes,
+                "late": payload.late_grace_minutes,
+                "freq": json.dumps(freq_times),
+            },
+        )
+        await db.commit()
+
+    is_corp = True
+    try:
+        res = await db.execute(
+            text("SELECT is_corporation FROM core_org.organizations WHERE id = :oid"),
+            {"oid": org_id},
+        )
+        row = res.first()
+        if row is not None and row[0] is not None:
+            is_corp = bool(row[0])
+    except Exception:
+        is_corp = True
+
+    return FacilityShiftConfigRead(
+        org_id=org_id,
+        facility_id=facility_id,
+        source="facility_override" if facility_id is not None else "org_default",
+        is_corporation=is_corp,
+        shifts=[
+            ShiftTemplateRead(
+                id=str(sh["id"]),
+                name=sh["name"],
+                code=sh["code"],
+                start_time=sh["start_time"],
+                end_time=sh["end_time"],
+                crosses_midnight=sh["crosses_midnight"],
+                display_order=sh["display_order"],
+            )
+            for sh in normalized_shifts
+        ],
+        early_grace_minutes=payload.early_grace_minutes,
+        late_grace_minutes=payload.late_grace_minutes,
+        default_frequency_times=freq_times,
+    )
+
+
+@router.get("/shifts", response_model=FacilityShiftConfigRead)
+async def get_facility_shifts(
+    facility_id: Optional[UUID] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Return effective shifts and pass-window settings for the active FAC ID."""
+    org_id = UUID(str(ctx.org_id)) if ctx.org_id else None
+    if not org_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No org in context")
+
+    requested_fid = facility_id if isinstance(facility_id, UUID) else None
+    target_fid = requested_fid or (UUID(str(ctx.facility_id)) if ctx.facility_id else None)
+
+    cfg = await resolve_facility_shift_config(db, org_id, target_fid)
+    return FacilityShiftConfigRead(
+        org_id=cfg["org_id"],
+        facility_id=cfg["facility_id"],
+        source=cfg["source"],
+        is_corporation=cfg["is_corporation"],
+        shifts=[ShiftTemplateRead(**s) for s in cfg["shifts"]],
+        early_grace_minutes=cfg["early_grace_minutes"],
+        late_grace_minutes=cfg["late_grace_minutes"],
+        default_frequency_times=cfg["default_frequency_times"],
+    )
+
+
+@router.put("/shifts/org-defaults", response_model=FacilityShiftConfigRead)
+async def put_org_default_shifts(
+    payload: ShiftConfigUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Update organization-wide default shifts & pass windows (Corporations only; Corp Admin / Platform Staff)."""
+    _require_corp_shift_admin(ctx)
+    org_id = UUID(str(ctx.org_id)) if ctx.org_id else None
+    if not org_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No org in context")
+
+    # Enforce is_corporation = TRUE for org-level defaults
+    org_res = await db.execute(
+        text("SELECT is_corporation FROM core_org.organizations WHERE id = :oid"),
+        {"oid": org_id},
+    )
+    org_row = org_res.first()
+    if org_row is not None and org_row[0] is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Standalone communities manage shifts directly via /shifts/facility-override.",
+        )
+
+    return await _write_shift_config(db, org_id=org_id, facility_id=None, payload=payload, ctx=ctx)
+
+
+@router.put("/shifts/facility-override", response_model=FacilityShiftConfigRead)
+async def put_facility_override_shifts(
+    payload: ShiftConfigUpdateRequest,
+    facility_id: Optional[UUID] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Set facility-specific shifts & pass windows (Corp Admin, Platform Staff, or Community Admin for own FAC ID)."""
+    _require_facility_shift_admin(ctx)
+    org_id = UUID(str(ctx.org_id)) if ctx.org_id else None
+    if not org_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No org in context")
+
+    requested_fid = facility_id if isinstance(facility_id, UUID) else None
+    ctx_fid = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+    target_fid = requested_fid or ctx_fid
+    if not target_fid:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Active facility_id required")
+
+    # Community-level admins are strictly scoped to their own FAC ID
+    role = str(ctx.role or "").strip().lower()
+    if not _is_platform_shift_admin(ctx) and role not in CORP_SHIFT_ADMIN_ROLES:
+        if ctx_fid is None or str(target_fid) != str(ctx_fid):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Community admins may only configure shifts for their active facility",
+            )
+
+    return await _write_shift_config(db, org_id=org_id, facility_id=target_fid, payload=payload, ctx=ctx)
+
+
+@router.delete("/shifts/facility-override", response_model=FacilityShiftConfigRead)
+async def delete_facility_override_shifts(
+    facility_id: Optional[UUID] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Remove facility override and revert to organization default shifts & pass windows."""
+    _require_facility_shift_admin(ctx)
+    org_id = UUID(str(ctx.org_id)) if ctx.org_id else None
+    if not org_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No org in context")
+
+    requested_fid = facility_id if isinstance(facility_id, UUID) else None
+    ctx_fid = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+    target_fid = requested_fid or ctx_fid
+    if not target_fid:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Active facility_id required")
+
+    role = str(ctx.role or "").strip().lower()
+    if not _is_platform_shift_admin(ctx) and role not in CORP_SHIFT_ADMIN_ROLES:
+        if ctx_fid is None or str(target_fid) != str(ctx_fid):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Community admins may only reset shifts for their active facility",
+            )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(org_id),
+        facility_id=str(target_fid),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text("DELETE FROM core_org.shift_templates WHERE facility_id = :fid"),
+            {"fid": target_fid},
+        )
+        await db.execute(
+            text("DELETE FROM core_org.pass_window_settings WHERE facility_id = :fid"),
+            {"fid": target_fid},
+        )
+        await db.commit()
+
+    cfg = await resolve_facility_shift_config(db, org_id, target_fid)
+    return FacilityShiftConfigRead(
+        org_id=cfg["org_id"],
+        facility_id=cfg["facility_id"],
+        source=cfg["source"],
+        is_corporation=cfg["is_corporation"],
+        shifts=[ShiftTemplateRead(**s) for s in cfg["shifts"]],
+        early_grace_minutes=cfg["early_grace_minutes"],
+        late_grace_minutes=cfg["late_grace_minutes"],
+        default_frequency_times=cfg["default_frequency_times"],
+    )

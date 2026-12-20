@@ -1,17 +1,30 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
   Cpu,
   CreditCard,
   Globe2,
+  Link2,
+  Loader2,
   Pill,
+  Plus,
   Radio,
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Wrench,
 } from 'lucide-react';
+import {
+  fetchFacilityPharmacies,
+  fetchPlatformOrganizations,
+  formatFriendlyApiError,
+  linkPharmacyToFacility,
+  unlinkPharmacyFromFacility,
+  type FacilityPharmacyLinkRead,
+  type PlatformOrganizationRead,
+} from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import {
   PHARMACY_TRANSPORTS,
@@ -59,6 +72,9 @@ const MODULE_CARDS: Array<{
 export const ModulesAndPharmacyTab: React.FC = () => {
   const {
     activeCommunity,
+    activeProperty,
+    activePropertyId,
+    getApiClientContext,
     featureFlags,
     toggleFeatureFlag,
     updateCommunityModules,
@@ -67,6 +83,100 @@ export const ModulesAndPharmacyTab: React.FC = () => {
     auditLedger,
     pushToast,
   } = useSymphony();
+
+  const resolvedFacilityId =
+    activePropertyId && activePropertyId !== 'all' ? activePropertyId : activeProperty?.id ?? '';
+
+  const [linkedPharmacies, setLinkedPharmacies] = useState<FacilityPharmacyLinkRead[]>([]);
+  const [availablePharmacies, setAvailablePharmacies] = useState<PlatformOrganizationRead[]>([]);
+  const [selectedPharmOrgId, setSelectedPharmOrgId] = useState('');
+  const [pharmacySourceCode, setPharmacySourceCode] = useState('');
+  const [loadingPharmLinks, setLoadingPharmLinks] = useState(false);
+  const [savingPharmLink, setSavingPharmLink] = useState(false);
+
+  const loadFacilityPharmacies = useCallback(async () => {
+    if (!resolvedFacilityId) {
+      setLinkedPharmacies([]);
+      return;
+    }
+    setLoadingPharmLinks(true);
+    try {
+      const ctx = getApiClientContext();
+      const [linksRes, orgsRes] = await Promise.all([
+        fetchFacilityPharmacies(resolvedFacilityId, ctx),
+        fetchPlatformOrganizations(ctx).catch(() => ({
+          data: [] as PlatformOrganizationRead[],
+          source: 'fallback' as const,
+        })),
+      ]);
+      setLinkedPharmacies(linksRes.data);
+      setAvailablePharmacies(
+        orgsRes.data.filter((o) => o.org_type === 'pharmacy' || o.org_type === 'ltc_pharmacy')
+      );
+    } catch {
+      setLinkedPharmacies([]);
+    } finally {
+      setLoadingPharmLinks(false);
+    }
+  }, [resolvedFacilityId, getApiClientContext]);
+
+  useEffect(() => {
+    void loadFacilityPharmacies();
+  }, [loadFacilityPharmacies]);
+
+  const handleLinkPharmacy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resolvedFacilityId || !selectedPharmOrgId) return;
+    setSavingPharmLink(true);
+    try {
+      const res = await linkPharmacyToFacility(
+        resolvedFacilityId,
+        {
+          pharmacy_org_id: selectedPharmOrgId,
+          pharmacy_source_code: pharmacySourceCode.trim() || null,
+        },
+        getApiClientContext()
+      );
+      setLinkedPharmacies((prev) => [
+        ...prev.filter((l) => l.pharmacy_org_id !== res.data.pharmacy_org_id),
+        res.data,
+      ]);
+      setSelectedPharmOrgId('');
+      setPharmacySourceCode('');
+      pushToast({
+        title: `Linked ${res.data.pharmacy_name}`,
+        detail: `Bound to ${activeProperty?.name ?? activeCommunity.name} (FAC-scoped)`,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Unable to link pharmacy',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setSavingPharmLink(false);
+    }
+  };
+
+  const handleUnlinkPharmacy = async (pharmacyOrgId: string) => {
+    if (!resolvedFacilityId) return;
+    try {
+      await unlinkPharmacyFromFacility(resolvedFacilityId, pharmacyOrgId, getApiClientContext());
+      setLinkedPharmacies((prev) => prev.filter((l) => l.pharmacy_org_id !== pharmacyOrgId));
+      pushToast({
+        title: 'Pharmacy unlinked',
+        detail: `Removed from ${activeProperty?.name ?? activeCommunity.name}.`,
+        tone: 'amber',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Unable to unlink pharmacy',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    }
+  };
 
   const [connectorState, setConnectorState] = useState<Record<string, boolean>>({
     frameworkLtc: true,
@@ -444,6 +554,117 @@ export const ModulesAndPharmacyTab: React.FC = () => {
           )}
         </div>
       </section>
+
+      {/* FAC-Scoped Pharmacy Links Manager (available to standalone communities & single-facility admins) */}
+      {resolvedFacilityId && (
+        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                <Link2 className="h-4 w-4 text-[var(--accent-primary)]" />
+                Bound Pharmacies (FAC-Scoped) · {activeProperty?.name ?? activeCommunity.name}
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Bind or unbind LTC pharmacy accounts directly to this community&apos;s FAC ID.
+                Pharmacies only see residents explicitly assigned to them at this facility.
+              </p>
+            </div>
+            <span className="rounded-md border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-300">
+              {linkedPharmacies.length} linked
+            </span>
+          </div>
+
+          {loadingPharmLinks ? (
+            <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Loading bound pharmacies…
+            </div>
+          ) : linkedPharmacies.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-muted)]">
+              No pharmacy accounts bound to this facility yet.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {linkedPharmacies.map((link) => (
+                <div
+                  key={link.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3.5 py-2.5 text-xs"
+                >
+                  <div>
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      {link.pharmacy_name}
+                      {link.corp_code && (
+                        <span className="ml-2 font-mono text-[10.5px] text-[var(--text-muted)]">
+                          {link.corp_code}
+                        </span>
+                      )}
+                    </div>
+                    {link.pharmacy_source_code && (
+                      <div className="mt-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
+                        HL7 Source: {link.pharmacy_source_code}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleUnlinkPharmacy(link.pharmacy_org_id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Unlink
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {availablePharmacies.length > 0 && (
+            <form
+              onSubmit={(e) => void handleLinkPharmacy(e)}
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 pt-1"
+            >
+              <div className="sm:col-span-6">
+                <select
+                  value={selectedPharmOrgId}
+                  onChange={(e) => setSelectedPharmOrgId(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                >
+                  <option value="">Select pharmacy account to bind…</option>
+                  {availablePharmacies.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.corp_code || p.account_number})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-4">
+                <input
+                  type="text"
+                  value={pharmacySourceCode}
+                  onChange={(e) => setPharmacySourceCode(e.target.value)}
+                  placeholder="HL7 source code (optional)"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <button
+                  type="submit"
+                  disabled={!selectedPharmOrgId || savingPharmLink}
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingPharmLink ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  Bind
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
     </div>
   );
 };

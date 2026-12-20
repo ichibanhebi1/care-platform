@@ -3,6 +3,7 @@ import {
   adoptRegulatoryUpdate,
   appendFallbackOrderAudit,
   createControlledOverride,
+  fetchFacilityShifts,
   fetchPlatformCommunities,
   fetchPlatformOrganizations,
   fetchProperties,
@@ -13,6 +14,7 @@ import {
   type ApiClientContext,
   type ControlledOverrideCreate,
   type ControlledOverrideRead,
+  type FacilityShiftConfigRead,
   type PlatformOrganizationRead,
   type PropertyRead,
   type RegulatoryUpdateRead,
@@ -150,6 +152,10 @@ interface SymphonyContextValue {
   // Platform Staff Standalone ("Mom & Pop") Communities (/api/v1/platform/communities)
   standaloneCommunities: StandaloneCommunityRead[];
   refreshStandaloneCommunities: () => Promise<StandaloneCommunityRead[]>;
+  // Active Facility Shifts & Pass Windows + Corporation Guardrail (/api/v1/settings/shifts)
+  facilityShiftConfig: FacilityShiftConfigRead | null;
+  refreshFacilityShiftConfig: () => Promise<FacilityShiftConfigRead | null>;
+  isActiveOrgCorporation: boolean;
   syncCorporateTemplates: () => void;
   updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
   updateCommunityModules: (
@@ -416,6 +422,9 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
   const [standaloneCommunities, setStandaloneCommunities] = useState<StandaloneCommunityRead[]>(
     []
+  );
+  const [facilityShiftConfig, setFacilityShiftConfig] = useState<FacilityShiftConfigRead | null>(
+    null
   );
 
   // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
@@ -691,6 +700,49 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return [];
     }
   }, [buildApiContext, liveIsPlatformStaff]);
+
+  const refreshFacilityShiftConfig = useCallback(async (): Promise<
+    FacilityShiftConfigRead | null
+  > => {
+    if (!liveAccessToken) {
+      setFacilityShiftConfig(null);
+      return null;
+    }
+    try {
+      const fid =
+        activePropertyIdState && activePropertyIdState !== 'all'
+          ? activePropertyIdState
+          : liveFacilityId ?? null;
+      const res = await fetchFacilityShifts(buildApiContext(), fid);
+      setFacilityShiftConfig(res.data);
+      return res.data;
+    } catch {
+      return null;
+    }
+  }, [buildApiContext, liveAccessToken, activePropertyIdState, liveFacilityId]);
+
+  const isActiveOrgCorporation = useMemo(() => {
+    if (liveOrgId && standaloneCommunities.some((c) => c.org_id === liveOrgId)) {
+      return false;
+    }
+    if (facilityShiftConfig && typeof facilityShiftConfig.is_corporation === 'boolean') {
+      return facilityShiftConfig.is_corporation;
+    }
+    if (liveOrgId) {
+      const matchedCorp = platformOrganizations.find((o) => o.id === liveOrgId);
+      if (matchedCorp) return matchedCorp.is_corporation !== false;
+    }
+    return true;
+  }, [liveOrgId, standaloneCommunities, facilityShiftConfig, platformOrganizations]);
+
+  // Re-fetch shift config whenever org, facility, or auth token changes
+  useEffect(() => {
+    if (!liveAccessToken) {
+      setFacilityShiftConfig(null);
+      return;
+    }
+    void refreshFacilityShiftConfig();
+  }, [liveAccessToken, liveOrgId, liveFacilityId, activePropertyIdState, refreshFacilityShiftConfig]);
 
   // Re-fetch assigned properties whenever auth session or org changes
   useEffect(() => {
@@ -2456,6 +2508,9 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     refreshPlatformOrganizations,
     standaloneCommunities,
     refreshStandaloneCommunities,
+    facilityShiftConfig,
+    refreshFacilityShiftConfig,
+    isActiveOrgCorporation,
     syncCorporateTemplates,
     updateCommunityState,
     updateCommunityModules,

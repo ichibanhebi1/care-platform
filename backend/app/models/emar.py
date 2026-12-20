@@ -118,6 +118,8 @@ class EmarMedicationOrder(Base):
     weekly_weekdays: Mapped[list[str] | None] = mapped_column(
         ARRAY(Text), nullable=True
     )  # e.g. ['Mon'] for "once weekly on Monday"
+    min_interval_minutes: Mapped[int | None] = mapped_column(nullable=True)
+    max_doses_per_24h: Mapped[int | None] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="active",
     )  # 'active', 'held', 'discontinued', 'completed'
@@ -183,6 +185,8 @@ class MedAdministration(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_late_entry: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     late_entry_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cooldown_override: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cooldown_override_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     administered_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     administered_by_name: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
@@ -214,6 +218,8 @@ class MedicationOrderPart(Base):
     prn_indication: Mapped[str | None] = mapped_column(Text, nullable=True)
     prn_max_doses_per_day: Mapped[int | None] = mapped_column(nullable=True)
     prn_min_interval_minutes: Mapped[int | None] = mapped_column(nullable=True)
+    min_interval_minutes: Mapped[int | None] = mapped_column(nullable=True)
+    max_doses_per_24h: Mapped[int | None] = mapped_column(nullable=True)
     prn_repeat_hold_rules: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default={})
     max_24h_dose_amount: Mapped[float | None] = mapped_column(nullable=True)
     max_24h_dose_unit: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -223,6 +229,8 @@ class MedicationOrderPart(Base):
     weekly_weekdays: Mapped[list[str] | None] = mapped_column(
         ARRAY(Text), nullable=True
     )  # e.g. ['Mon'] for "once weekly on Monday"
+    min_interval_minutes: Mapped[int | None] = mapped_column(nullable=True)
+    max_doses_per_24h: Mapped[int | None] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False, default='active')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())

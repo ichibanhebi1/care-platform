@@ -59,6 +59,16 @@ export interface MedicationOrderPartRead extends MedicationOrderPartCreate {
   last_administration?: MedAdministrationRead | null;
   due_bucket?: string | null;
   weekly_weekdays?: string[] | null;
+  min_interval_minutes?: number | null;
+  max_doses_per_24h?: number | null;
+  last_given_at?: string | null;
+  last_given_by?: string | null;
+  next_eligible_at?: string | null;
+  cooldown_total_seconds?: number;
+  cooldown_remaining_seconds?: number;
+  cooldown_active?: boolean;
+  doses_given_24h?: number;
+  cooldown_reason?: 'min_interval' | 'max_24h_reached' | string | null;
 }
 
 export interface VitalsHoldRuleCriterion {
@@ -258,6 +268,8 @@ export interface CreateMedAdministration {
   notes?: string | null;
   is_late_entry?: boolean;
   late_entry_reason?: string | null;
+  cooldown_override?: boolean;
+  cooldown_override_reason?: string | null;
   administered_by: string;
   administered_by_name: string;
   client_recorded_at?: string | null;
@@ -296,6 +308,8 @@ export interface MedAdministrationRead {
   notes?: string | null;
   is_late_entry?: boolean;
   late_entry_reason?: string | null;
+  cooldown_override?: boolean;
+  cooldown_override_reason?: string | null;
   administered_by: string;
   administered_by_name: string;
   created_at: string;
@@ -367,6 +381,16 @@ export interface MarBoardOrder {
   last_administered_at?: string | null;
   last_status?: string | null;
   required_vital_ids?: string[];
+  min_interval_minutes?: number | null;
+  max_doses_per_24h?: number | null;
+  last_given_at?: string | null;
+  last_given_by?: string | null;
+  next_eligible_at?: string | null;
+  cooldown_total_seconds?: number;
+  cooldown_remaining_seconds?: number;
+  cooldown_active?: boolean;
+  doses_given_24h?: number;
+  cooldown_reason?: 'min_interval' | 'max_24h_reached' | string | null;
 }
 
 export interface MarBoardRead {
@@ -2085,6 +2109,8 @@ export interface EmarScheduleUpdatePayload {
   weekly_weekdays?: string[];
   start_date?: string | null;
   end_date?: string | null;
+  min_interval_minutes?: number | null;
+  max_doses_per_24h?: number | null;
   reason: string; // required audit-trail reason (e.g. "Resident requested time change")
 }
 

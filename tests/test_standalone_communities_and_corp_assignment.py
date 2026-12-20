@@ -402,3 +402,34 @@ async def test_list_platform_staff_filters_inactive_by_default():
     all_staff = await list_platform_staff(include_inactive=True, db=db_all, ctx=ctx)
     assert len(all_staff) == 2
     assert {u.email for u in all_staff} == {"peter@symphony.io", "support009968@symphony.io"}
+
+
+# ---------------------------------------------------------------------------
+# 5. Standalone Community Guardrail: Block child property creation (HTTP 403)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_standalone_community_cannot_create_child_facility():
+    from backend.app.api.v1.hierarchy import OrgFacilityCreate, create_org_facility
+
+    ctx = _peter_ctx()
+    standalone_org = SimpleNamespace(
+        id=STANDALONE_ORG_ID,
+        name="Willowbrook Community",
+        org_type="senior_living",
+        is_corporation=False,
+        corp_code=None,
+        is_active=True,
+    )
+    db = FakeSession(execute_results=[[standalone_org]])
+
+    with pytest.raises(HTTPException) as exc:
+        await create_org_facility(
+            org_id=STANDALONE_ORG_ID,
+            payload=OrgFacilityCreate(name="Illegal Child Wing"),
+            db=db,
+            ctx=ctx,
+        )
+    assert exc.value.status_code == 403
+    assert "Standalone communities cannot spawn child properties" in str(exc.value.detail)

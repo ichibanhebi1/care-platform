@@ -396,6 +396,12 @@ async def create_org_facility(
             detail="Customer organization not found",
         )
 
+    if not bool(getattr(org, "is_corporation", True)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Standalone communities cannot spawn child properties. Assign this community to a Corporation (CORP ID) first.",
+        )
+
     clinical_enabled = payload.clinical_enabled
     if getattr(org, "org_type", None) == "property_management":
         clinical_enabled = False

@@ -98,6 +98,7 @@ export const TopWhisperBar: React.FC = () => {
     platformOrganizations,
     refreshPlatformOrganizations,
     standaloneCommunities,
+    isActiveOrgCorporation,
     getApiClientContext,
     pushToast,
     t,
@@ -324,7 +325,7 @@ export const TopWhisperBar: React.FC = () => {
             const hiddenStandaloneCount = Math.max(0, filteredStandalone.length - visibleStandalone.length);
 
             const showAssignedPropertiesSection =
-              !isInPlatformRootOrg && assignedProperties.length > 0;
+              !isInPlatformRootOrg && isActiveOrgCorporation && assignedProperties.length >= 2;
             const filteredProps = q
               ? assignedProperties.filter((prop) => {
                   const hay = `${prop.name} ${prop.city ?? ''} ${prop.state ?? ''} ${prop.property_type}`.toLowerCase();
