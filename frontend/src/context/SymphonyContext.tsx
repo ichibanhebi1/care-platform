@@ -237,6 +237,8 @@ interface SymphonyContextValue {
   setEmarsScheduleOrderId: (id: string | null) => void;
   emarsPendingOrderId: string | null;
   setEmarsPendingOrderId: (id: string | null) => void;
+  censusTargetResidentId: string | null;
+  setCensusTargetResidentId: (id: string | null) => void;
   activeEhrTab: EhrSubTab;
   setActiveEhrTab: (tab: EhrSubTab) => void;
   openResidentChart: (residentId: string, tab?: EhrSubTab) => void;
@@ -472,6 +474,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [emarsSearchTerm, setEmarsSearchTerm] = useState<string>('');
   const [emarsScheduleOrderId, setEmarsScheduleOrderId] = useState<string | null>(null);
   const [emarsPendingOrderId, setEmarsPendingOrderId] = useState<string | null>(null);
+  const [censusTargetResidentId, setCensusTargetResidentId] = useState<string | null>(null);
   const [activeEhrTab, setActiveEhrTab] = useState<EhrSubTab>('assessments');
 
   // Shift clock
@@ -2487,6 +2490,8 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setEmarsScheduleOrderId,
     emarsPendingOrderId,
     setEmarsPendingOrderId,
+    censusTargetResidentId,
+    setCensusTargetResidentId,
     activeEhrTab,
     setActiveEhrTab,
     openResidentChart,

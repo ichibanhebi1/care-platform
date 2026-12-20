@@ -272,6 +272,96 @@ async def test_search_pending_orders_controlled_visible_to_org_admin_and_platfor
         assert params["controlled_ok"] is True
 
 
+@pytest.mark.asyncio
+async def test_search_resident_last_name_and_nickname_returns_resident_meds_and_matched_pending():
+    resident_row = {
+        "id": RES_ID,
+        "mrn": "SYNTH-0001",
+        "name": "Eleanor Vance",
+        "preferred_name": "Ellie",
+        "status": "active",
+        "room_number": None,
+        "bed_label": None,
+        "wing_name": None,
+        "facility_name": "Willowbrook Main Campus",
+        "facility_id": FAC_ID,
+    }
+    med_row = {
+        "order_id": ORDER_ID,
+        "medication_name": "Metoprolol Succinate",
+        "generic_name": None,
+        "rx_number": "RX-990123",
+        "dea_schedule": None,
+        "is_controlled": False,
+        "status": "active",
+        "order_type": "scheduled",
+        "frequency": "daily",
+        "schedules": ["08:00"],
+        "weekly_weekdays": None,
+        "vitals_hold_rule": None,
+        "instructions": "Hold if SBP < 100",
+        "prescriber_name": "Dr. Patel",
+        "strength": "50 mg",
+        "dosage": "1 tablet",
+        "route": "PO",
+        "resident_id": RES_ID,
+        "resident_name": "Eleanor Vance",
+        "resident_mrn": "SYNTH-0001",
+        "facility_name": "Willowbrook Main Campus",
+    }
+    pending_row = {
+        "id": INBOUND_ID,
+        "rx_number": "RX-990555",
+        "medication_name": "Lisinopril",
+        "strength": "10 mg",
+        "route": "PO",
+        "resident_id": RES_ID,
+        "patient_name_raw": "Test, Patient",  # raw pharmacy string differs from resident name!
+        "external_patient_id": "EXT-999",
+        "source_pharmacy": "FrameworkLTC",
+        "received_at": datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc),
+        "raw_status": "pending_review",
+        "instructions": "Take 1 tablet daily",
+        "is_controlled": False,
+        "dea_schedule": None,
+        "matched_resident_name": "Eleanor Vance",
+        "matched_mrn": "SYNTH-0001",
+        "facility_name": "Willowbrook Main Campus",
+    }
+
+    for q in ("vance", "ellie"):
+        db = FakeSession(execute_rows=[[resident_row], [med_row], [pending_row]])
+        res = await global_search(q, 8, db, _ctx(role="rn"))
+
+        assert len(res.residents) == 1
+        assert res.residents[0].name == "Eleanor Vance"
+        assert res.residents[0].preferred_name == "Ellie"
+        assert res.residents[0].room is None  # no stale room when bed isn't occupied
+
+        assert len(res.medications) == 1
+        assert res.medications[0].resident_name == "Eleanor Vance"
+
+        assert len(res.pending_orders) == 1
+        assert res.pending_orders[0].resident_name == "Eleanor Vance"
+        assert res.pending_orders[0].status == "Pending Review"
+
+        # Verify SQL invariants across all 3 queries
+        res_sql = str(db.executed[0][0])
+        med_sql = str(db.executed[1][0])
+        pend_sql = str(db.executed[2][0])
+
+        # Resident query joins current_bed_id + occupied status (never stale occupancy_events)
+        assert "r.current_bed_id" in res_sql
+        assert "b.status = 'occupied'" in res_sql
+        assert "occupancy_events" not in res_sql
+
+        # Medications and pending orders both match resident last_name & preferred_name
+        assert "r.last_name ILIKE :like" in med_sql
+        assert "r.preferred_name ILIKE :like" in med_sql
+        assert "r.last_name ILIKE :like" in pend_sql
+        assert "r.preferred_name ILIKE :like" in pend_sql
+
+
 # ---------------------------------------------------------------------------
 # 1B. Zero-Facility Organization Switch & Platform Staff Separation
 # ---------------------------------------------------------------------------

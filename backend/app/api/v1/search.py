@@ -92,6 +92,7 @@ class SearchResident(BaseModel):
     mrn: Optional[str] = None
     name: str
     preferred_name: Optional[str] = None
+    status: Optional[str] = None
     room: Optional[str] = None
     wing: Optional[str] = None
     facility: Optional[str] = None
@@ -239,19 +240,17 @@ async def _search_residents(
 ) -> list[SearchResident]:
     like = f"%{q}%"
     facility_sql, facility_params = _facility_scope(ctx)
+    if "facility_id" in facility_params and not facility_params["facility_id"]:
+        return []
+    # Use r.current_bed_id joined to occupied beds — the exact same source of truth
+    # as the Unit Board — so discharged/unassigned residents never show a stale room.
     sql = f"""
-        WITH latest_occ AS (
-            SELECT DISTINCT ON (resident_id) resident_id,
-                   to_bed_id, from_bed_id
-            FROM core_census.occupancy_events
-            WHERE event_category IN ('move_in', 'transfer', 'loa_return')
-            ORDER BY resident_id, effective_at DESC
-        )
         SELECT
             r.id AS id,
             r.mrn AS mrn,
             r.first_name || ' ' || r.last_name AS name,
             r.preferred_name AS preferred_name,
+            r.status AS status,
             b.room_number AS room_number,
             b.bed_label AS bed_label,
             w.name AS wing_name,
@@ -259,8 +258,8 @@ async def _search_residents(
             f.id AS facility_id
         FROM core_census.residents r
         JOIN core_org.facilities f ON f.id = r.facility_id
-        LEFT JOIN latest_occ lo ON lo.resident_id = r.id
-        LEFT JOIN core_census.beds b ON b.id = COALESCE(lo.to_bed_id, lo.from_bed_id)
+        LEFT JOIN core_census.beds b
+               ON b.id = r.current_bed_id AND b.status = 'occupied'
         LEFT JOIN core_census.wings w ON w.id = b.wing_id
         WHERE r.status NOT IN ('discharged', 'archived')
           AND {facility_sql}
@@ -268,6 +267,7 @@ async def _search_residents(
               r.mrn ILIKE :like
               OR r.first_name ILIKE :like
               OR r.last_name ILIKE :like
+              OR (r.first_name || ' ' || r.last_name) ILIKE :like
               OR r.preferred_name ILIKE :like
               OR b.room_number ILIKE :like
               OR b.bed_label ILIKE :like
@@ -288,6 +288,7 @@ async def _search_residents(
                 mrn=row["mrn"],
                 name=row["name"] or row["mrn"] or "Resident",
                 preferred_name=row["preferred_name"],
+                status=row.get("status"),
                 room=" · ".join(room_parts) if room_parts else None,
                 wing=row["wing_name"],
                 facility=row["facility_name"],
@@ -334,7 +335,15 @@ async def _search_medications(
         WHERE mo.status = 'active'
           AND f.clinical_enabled = TRUE
           AND {facility_sql}
-          AND (mo.medication_name ILIKE :like OR mo.rx_number ILIKE :like)
+          AND (
+              mo.medication_name ILIKE :like
+              OR mo.rx_number ILIKE :like
+              OR r.first_name ILIKE :like
+              OR r.last_name ILIKE :like
+              OR (r.first_name || ' ' || r.last_name) ILIKE :like
+              OR r.preferred_name ILIKE :like
+              OR r.mrn ILIKE :like
+          )
           AND (NOT mo.is_controlled OR :controlled_ok)
         ORDER BY mo.medication_name, mo.rx_number, mo.created_at DESC
         LIMIT :limit
@@ -426,6 +435,7 @@ async def _search_pending_orders(
               OR r.first_name ILIKE :like
               OR r.last_name ILIKE :like
               OR (r.first_name || ' ' || r.last_name) ILIKE :like
+              OR r.preferred_name ILIKE :like
               OR r.mrn ILIKE :like
           )
         ORDER BY ipo.created_at DESC

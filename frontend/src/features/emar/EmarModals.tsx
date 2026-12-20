@@ -3472,17 +3472,19 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 <Link2 className="h-3.5 w-3.5" />
                 {eh.selectResidentLabel}
               </label>
-              <button
-                type="button"
-                onClick={onAdmitResident}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 transition cursor-pointer"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                <div className="flex flex-col leading-none">
-                  <span>Admit (A01)</span>
-                  <span className="text-[9px] opacity-80">{eh.newAdmissionSubtitle}</span>
-                </div>
-              </button>
+              {(isUnmatched || !matchedResident || showResidentCombobox) && (
+                <button
+                  type="button"
+                  onClick={onAdmitResident}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20 hover:border-emerald-400/60 transition cursor-pointer"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <div className="flex flex-col leading-none text-left">
+                    <span>Admit (A01)</span>
+                    <span className="text-[9px] opacity-80">{eh.newAdmissionSubtitle}</span>
+                  </div>
+                </button>
+              )}
             </div>
             {/* Searchable Resident Combobox */}
             {isMatched && matchedResident && !showResidentCombobox ? (
@@ -3589,7 +3591,9 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
               </>
             )}
             <p className="text-[11px] leading-relaxed text-indigo-200/80">
-              {eh.pid3PermanentLinkNote.replace('{source}', inbound.pharmacy_source)}
+              {isMatched && matchedResident && !showResidentCombobox
+                ? `Linked to ${inbound.pharmacy_source} — future orders attach automatically.`
+                : eh.pid3PermanentLinkNote.replace('{source}', inbound.pharmacy_source)}
             </p>
           </div>
 

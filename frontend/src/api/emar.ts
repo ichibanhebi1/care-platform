@@ -2168,6 +2168,7 @@ export interface SearchResident {
   mrn?: string | null;
   name: string;
   preferred_name?: string | null;
+  status?: string | null;
   room?: string | null;
   wing?: string | null;
   facility?: string | null;

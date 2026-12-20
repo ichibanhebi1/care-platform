@@ -69,6 +69,8 @@ export const CensusWorkspace: React.FC = () => {
     registerCreatedProperty,
     unregisterArchivedProperty,
     refreshAssignedProperties,
+    censusTargetResidentId,
+    setCensusTargetResidentId,
     t,
   } = useSymphony();
   const { profile: liveProfile, isPlatformSuperAdmin } = useLiveAuth();
@@ -115,6 +117,15 @@ export const CensusWorkspace: React.FC = () => {
   const [selectedOccupant, setSelectedOccupant] = useState<ResidentRead | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [addPropertyOpen, setAddPropertyOpen] = useState(false);
+
+  // Command Palette: deep-link directly to a resident's Profile / Face Sheet drawer
+  useEffect(() => {
+    if (!censusTargetResidentId || residents.length === 0) return;
+    const match = residents.find((r) => r.id === censusTargetResidentId);
+    if (!match) return;
+    setSelectedOccupant(match);
+    setCensusTargetResidentId(null);
+  }, [censusTargetResidentId, residents, setCensusTargetResidentId]);
 
   const handleCopyId = (value: string, e: React.MouseEvent, customLabel?: string) => {
     e.stopPropagation();

@@ -53,6 +53,7 @@ export const CommandPalette: React.FC = () => {
     setEmarsSearchTerm,
     setEmarsScheduleOrderId,
     setEmarsPendingOrderId,
+    setCensusTargetResidentId,
     activeRole,
     featureFlags,
     isActivePropertyClinical,
@@ -115,6 +116,7 @@ export const CommandPalette: React.FC = () => {
         setResults({
           residents: r.data.residents,
           medications: r.data.medications,
+          pending_orders: r.data.pending_orders ?? [],
           modules: r.data.modules,
         });
         setLoading(false);
@@ -133,19 +135,41 @@ export const CommandPalette: React.FC = () => {
     const build: PaletteItem[] = [];
 
     (results?.residents ?? []).forEach((r) => {
-      const subtitle = [r.mrn, r.room, r.wing].filter(Boolean).join(' · ') || 'Resident';
+      const hasOccupiedRoom = Boolean(r.room);
+      const statusLabel =
+        !hasOccupiedRoom
+          ? r.status && r.status !== 'active'
+            ? r.status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+            : 'Unassigned Unit'
+          : null;
+      const subtitle =
+        [r.mrn, r.room, r.wing, !hasOccupiedRoom ? r.facility : null].filter(Boolean).join(' · ') ||
+        'Resident';
+      const badges: Array<{ label: string; cls: string }> = [];
+      if (statusLabel) {
+        badges.push({
+          label: statusLabel,
+          cls: 'border-amber-400/35 bg-amber-500/15 text-amber-200',
+        });
+      }
+      if (r.mrn) {
+        badges.push({
+          label: r.mrn,
+          cls: 'border-white/10 bg-white/[0.04] text-[var(--text-primary)]',
+        });
+      }
       build.push({
         id: `res-${r.id}`,
         group: 'Residents',
         title: r.preferred_name ? `"${r.preferred_name}" ${r.name}` : r.name,
         subtitle,
+        badges: badges.length > 0 ? badges : undefined,
         badge: r.mrn ?? undefined,
         icon: <Activity className="h-4 w-4 text-[var(--accent-primary)]" />,
         run: () => {
           setCommandPaletteOpen(false);
-          setActiveWorkspace('emar');
-          setEmarActiveTab('orders');
-          setEmarsTargetResidentId(r.id);
+          setActiveWorkspace('census');
+          setCensusTargetResidentId(r.id);
         },
       });
     });
@@ -426,6 +450,7 @@ export const CommandPalette: React.FC = () => {
     setEmarsSearchTerm,
     setEmarsScheduleOrderId,
     setEmarsPendingOrderId,
+    setCensusTargetResidentId,
     setEmarsTargetResidentId,
     setAiDrawerOpen,
     openAdminTab,
