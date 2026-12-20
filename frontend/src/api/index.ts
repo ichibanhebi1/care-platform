@@ -8,4 +8,5 @@ export * from './platformClient';
 export * from './lyric';
 export * from './compliance';
 export * from './emar';
+export * from './reports';
 export { appendFallbackOrderAudit } from './inventoryNarcoticsMockStore';

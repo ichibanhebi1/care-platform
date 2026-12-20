@@ -45,8 +45,8 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 - [x] `vital_definition_id` persistence on vitals-gated administrations and orders
 - [x] PRN follow-up scheduling, reminders, and effectiveness documentation
 - [x] Controlled substance witness & Argon2id PIN SoD enforcement (`witness_id != clinician_id`)
-- [ ] Monthly MAR grid (full calendar administration history)
-- [ ] Governed medication reports via `core_reports`: Exception, PRN, Controlled Substance, and Vitals reports (with `SET TRANSACTION READ ONLY`, RLS, role masking, and `PHI_READ` + `REPORT_EXPORT` ledger entries)
+- [x] Monthly MAR grid (full calendar administration history)
+- [x] Governed medication reports via `core_reports`: Exception, PRN, Controlled Substance, and Vitals reports (with `SET TRANSACTION READ ONLY`, RLS, role masking, and `PHI_READ` + `REPORT_EXPORT` ledger entries)
 
 ### Agent-Ready Hooks *(Built Inline During Med Pass & Reports)*
 - [ ] Shared domain events emitted cleanly on state transitions:
@@ -79,6 +79,11 @@ Wire all five competitive differentiators into the shared domain-event bus (`mod
 - [ ] **Platform Today Hub:** When operating in the Symphony root org, the left-hand **Today** workspace surfaces operator action items (pending SOX access requests, zero-facility orgs needing onboarding, failed pharmacy feeds, and drift/audit alerts)
 - [ ] **Strict Tenant Isolation & Effective Permissions:** Symphony staff live exclusively under **Symphony Teams & Scopes** (never in customer Staff Accounts). When switching into a customer org within their **Customer Corporation Scopes**, effective access is the intersection of their Symphony Role Matrix and the target org's enabled modules (preventing property-only Symphony staff from accessing clinical/eMAR PHI)
 - [ ] **SOX / Break-Glass Gate:** Orgs with SOX protection enabled display a `SOX` indicator and require a formal Request Access / approval grant before switching in, stamping `sox_grant_id` on every `core_audit` ledger entry made during the session
+
+### Facility Operations, Med Carts & Multi-Language Localization (`i18n`)
+- [ ] **Custom Facility Shifts & Pass Windows:** Org-level default shift templates with per-facility overrides, midnight rollover handling (e.g., Night 22:00–06:00), configurable late/early grace windows, and facility default administration times for `BID`/`TID`/`QID`/`QHS`
+- [ ] **Nursing Stations / Med Carts:** Decoupled from shifts so Night nurses can select multiple carts in one pass; residents auto-assigned by Unit/Wing/Room with optional per-resident cart override; controlled-substance counts anchored per cart at shift handoff
+- [ ] **Full Multi-Language Localization (`i18n`) Per Supported Language:** Audit every language exposed in **Admin & Security > User Settings** (`en-US`, `en-GB`, `es`, `fr`, `ja`, `de`, `pt-BR`, `ko`), maintain a per-locale clinical/property terminology glossary (e.g., `en-US` *Med Cart / Community / Narcotic Count* vs. `en-GB` *Med Trolley / Care Home / CD Register* plus all other supported languages), keep facility regional units (`°F`/`°C`, `mg/dL`/`mmol/L`, date/24h format) tied to the facility profile, and enforce an automated CI key-parity check (`verify-locales.cjs`) so no language ships with missing translations
 
 ---
 

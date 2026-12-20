@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { EmarReportsPanel } from './EmarReportsPanel';
 import {
   Activity,
   AlertTriangle,
@@ -1896,62 +1897,9 @@ export const EmarWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: MAR HISTORY GRID */}
+      {/* TAB 3: MAR HISTORY GRID & MEDICATION REPORTS */}
       {activeTab === 'mar-grid' && (
-        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-3">
-          <p className="text-xs text-[var(--text-secondary)]">{t.medPass.marGridHint}</p>
-          {(board?.orders ?? []).length === 0 ? (
-            <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-              {t.medPass.marGridEmpty}
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-white/10 text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-                    <th className="py-2 pr-3 font-medium">{eh.sortResidentName}</th>
-                    <th className="py-2 pr-3 font-medium">{eh.title}</th>
-                    <th className="py-2 pr-3 font-medium">{eh.schedulePrefix}</th>
-                    <th className="py-2 pr-3 font-medium">{eh.adminStatusLabel}</th>
-                    <th className="py-2 font-medium">{eh.sortDueTime}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.06]">
-                  {(board?.orders ?? []).flatMap((o) => {
-                    const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
-                    const rows = o.parts && o.parts.length > 0 ? o.parts : [null];
-                    return rows.map((p, i) => {
-                      const adm = p ? (sessionPartAdmins[p.id] ?? p.last_administration) : null;
-                      const st = statusBadge(adm?.status ?? (rows.length === 1 ? o.last_status : null));
-                      const at = adm?.administered_at ?? (rows.length === 1 ? o.last_administered_at : null);
-                      return (
-                        <tr key={`${o.order_id}-${p?.id ?? i}`}>
-                          <td className="py-2 pr-3 text-white">{idInfo.formattedName}</td>
-                          <td className="py-2 pr-3 text-[var(--text-secondary)]">
-                            {o.medication_name} {o.strength}
-                          </td>
-                          <td className="py-2 pr-3 tabular-nums text-[var(--text-secondary)]">
-                            {p ? `${eh.schedulePrefix} ${p.tq1_sequence || p.part_number}` : '—'}
-                          </td>
-                          <td className="py-2 pr-3">
-                            {st ? (
-                              <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${st.cls}`}>
-                                {st.label}
-                              </span>
-                            ) : (
-                              '—'
-                            )}
-                          </td>
-                          <td className="py-2 tabular-nums text-[var(--text-muted)]">{formatShortTime(at)}</td>
-                        </tr>
-                      );
-                    });
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+        <EmarReportsPanel facilityId={resolvedFacilityId} residents={residents} />
       )}
 
       {/* TAB 2: RECEIVE MEDS STAGING QUEUE */}

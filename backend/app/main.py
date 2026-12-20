@@ -27,6 +27,7 @@ from backend.app.api.v1.compliance import router as compliance_router
 from backend.app.api.v1.lyric import router as lyric_router
 from backend.app.api.v1.medication_library import router as medication_library_router
 from backend.app.api.v1.settings import router as settings_router
+from backend.app.api.v1.reports import router as reports_router
 
 
 @asynccontextmanager
@@ -63,6 +64,7 @@ app.include_router(compliance_router)
 app.include_router(lyric_router)
 app.include_router(medication_library_router)
 app.include_router(settings_router)
+app.include_router(reports_router)
 
 
 @app.get("/api/v1/healthz", tags=["health"])
