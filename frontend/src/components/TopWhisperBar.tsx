@@ -410,9 +410,9 @@ export const TopWhisperBar: React.FC = () => {
                                 {org.name}
                               </div>
                               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
-                                {org.account_number && (
+                                {(org.corp_code || org.account_number) && (
                                   <span className="font-mono text-slate-300">
-                                    {org.account_number}
+                                    {org.corp_code || org.account_number}
                                   </span>
                                 )}
                                 <span className="rounded bg-white/[0.04] px-1 py-px text-[9.5px] text-slate-400">
@@ -525,8 +525,13 @@ export const TopWhisperBar: React.FC = () => {
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="font-semibold text-[var(--text-primary)] truncate">
-                            {prop.name}
+                          <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)] truncate">
+                            <span className="truncate">{prop.name}</span>
+                            {prop.fac_code && (
+                              <span className="shrink-0 rounded bg-white/[0.06] px-1 py-px font-mono text-[9.5px] text-emerald-300">
+                                {prop.fac_code}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
                             {locationLabel || prop.property_type}

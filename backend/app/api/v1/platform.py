@@ -102,6 +102,26 @@ async def list_platform_organizations(
             if getattr(o, "org_type", None) != "platform" and getattr(o, "id", None) != SYMPHONY_ROOT_ORG_ID
         ]
 
+        # Batch-load active facility counts per org (safe in unit test mocks)
+        fac_counts: dict[UUID, int] = {}
+        if orgs:
+            try:
+                cnt_res = await db.execute(
+                    text(
+                        """
+                        SELECT org_id, COUNT(*)
+                        FROM core_org.facilities
+                        WHERE is_active = TRUE
+                        GROUP BY org_id
+                        """
+                    )
+                )
+                for row in cnt_res.all():
+                    if row and len(row) >= 2 and row[0] is not None:
+                        fac_counts[UUID(str(row[0]))] = int(row[1] or 0)
+            except Exception:
+                fac_counts = {}
+
         # Build response with support access info for each org
         org_reads = []
         for org in orgs:
@@ -134,6 +154,8 @@ async def list_platform_organizations(
                 legal_name=org.legal_name,
                 org_type=org.org_type,
                 account_number=org.account_number,
+                corp_code=getattr(org, "corp_code", None) or org.account_number,
+                facility_count=fac_counts.get(org.id, 0),
                 sox_access_gate_enabled=org.sox_access_gate_enabled,
                 sox_max_grant_days=org.sox_max_grant_days,
                 is_active=org.is_active,
@@ -286,13 +308,15 @@ async def list_platform_staff(
 
         staff = []
         for u in users:
-            # Get scope orgs
+            # Get scope orgs (pass bind params to db.execute, never as 2nd arg to .where())
             scope_result = await db.execute(
-                select(text("target_org_id")).select_from(
-                    text("core_platform.platform_staff_scopes")
-                ).where(text("platform_user_id = :uid"), {"uid": u.id})
+                text(
+                    "SELECT target_org_id FROM core_platform.platform_staff_scopes "
+                    "WHERE platform_user_id = :uid"
+                ),
+                {"uid": u.id},
             )
-            scopes = [row[0] for row in scope_result.all()]
+            scopes = [UUID(str(row[0])) for row in scope_result.all() if row[0] is not None]
             staff.append(PlatformStaffRead(
                 id=u.id,
                 email=u.email,
@@ -1281,10 +1305,16 @@ async def patch_sox_gate(
 @router.get("/users/{org_id}", response_model=List[UserWithGeo])
 async def list_users_with_geo(
     org_id: UUID,
+    facility_id: Optional[UUID] = Query(default=None, description="Strict FAC ID filter for per-property staff isolation"),
+    include_org_wide: bool = Query(default=False, description="Corporate Admin toggle to include all facilities in CORP"),
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """List users in an org with geo-security fields (org_admin or platform_super_admin)."""
+    """List users in an org with geo-security fields (strictly scoped by FAC ID for customer communities)."""
+    is_corp_or_platform = bool(
+        (ctx.user.is_platform_staff and ctx.user.platform_role in ("platform_super_admin", "platform_impl", "super_admin"))
+        or str(ctx.role or "").lower() in ("corp_admin", "org_admin", "super_admin", "platform_super_admin")
+    )
     if not (ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"):
         if str(ctx.org_id) != str(org_id):
             raise HTTPException(
@@ -1301,6 +1331,12 @@ async def list_users_with_geo(
     target_org_type = org_type_res.scalar_one_or_none()
 
     is_root_org = target_org_type == "platform" or org_id == SYMPHONY_ROOT_ORG_ID
+
+    # Community-level admins can ONLY inspect their own FAC ID — never org-wide or another FAC ID.
+    effective_facility_id = facility_id
+    if not is_root_org and not is_corp_or_platform:
+        effective_facility_id = ctx.facility_id
+        include_org_wide = False
 
     if is_root_org:
         # Symphony Sanctuary Root Org lists ONLY internal Symphony platform employees.
@@ -1336,7 +1372,13 @@ async def list_users_with_geo(
             text("SELECT facility_id FROM core_auth.user_facility_roles WHERE user_id = :uid AND is_active"),
             {"uid": u.id},
         )
-        facility_ids = [row[0] for row in fac_result.all()]
+        facility_ids = [UUID(str(row[0])) for row in fac_result.all() if row and row[0] is not None]
+
+        # Strict per-property isolation: when scoped to a FAC ID (unless Corp Admin opted into org-wide),
+        # only include users actively assigned to that exact FAC ID.
+        if not is_root_org and effective_facility_id is not None and not include_org_wide:
+            if effective_facility_id not in facility_ids:
+                continue
 
         user_list.append(UserWithGeo(
             id=u.id,

@@ -17,6 +17,8 @@ class PlatformOrganizationRead(BaseModel):
     legal_name: Optional[str] = None
     org_type: str = "senior_living"
     account_number: Optional[str] = None
+    corp_code: Optional[str] = None
+    facility_count: int = 0
     sox_access_gate_enabled: bool = False
     sox_max_grant_days: int = 180
     is_active: bool

@@ -16,6 +16,8 @@ export interface PlatformOrganizationRead {
   legal_name?: string | null;
   org_type: OrgType | string;
   account_number?: string | null;
+  corp_code?: string | null;
+  facility_count?: number;
   sox_access_gate_enabled: boolean;
   sox_max_grant_days: number;
   is_active: boolean;
@@ -951,26 +953,196 @@ export async function updateSecurityPolicy(
 
 export async function fetchOrgUsersWithGeo(
   orgId: string | null | undefined,
-  ctx?: ApiClientContext
+  ctx?: ApiClientContext,
+  opts?: { facilityId?: string | null; includeOrgWide?: boolean }
 ): Promise<ApiResult<UserWithGeo[]>> {
   const effectiveOrgId = orgId || WILLOW_ORG_ID;
+  const params = new URLSearchParams();
+  if (opts?.facilityId) params.set('facility_id', opts.facilityId);
+  if (opts?.includeOrgWide) params.set('include_org_wide', 'true');
+  const qs = params.toString() ? `?${params.toString()}` : '';
   try {
     const data = await requestPlatformJson<UserWithGeo[]>(
-      `/api/v1/platform/users/${encodeURIComponent(effectiveOrgId)}`,
+      `/api/v1/platform/users/${encodeURIComponent(effectiveOrgId)}${qs}`,
       { method: 'GET' },
       ctx
     );
     return { data, source: 'live' };
   } catch (err) {
     if (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404)) {
-      const matched = fallbackOrgUsers.filter((u) => u.org_id === effectiveOrgId);
+      let matched = fallbackOrgUsers.filter((u) => u.org_id === effectiveOrgId && !u.is_platform_staff);
+      if (opts?.facilityId && !opts?.includeOrgWide) {
+        matched = matched.filter((u) => u.facility_ids.includes(opts.facilityId!));
+      }
       return {
-        data: matched.length > 0 ? matched : [...fallbackOrgUsers],
+        data: matched,
         source: 'fallback',
       };
     }
     throw err;
   }
+}
+
+// ============================================================================
+// Enterprise Multi-Tenant Hierarchy (CORP ID -> FAC ID) & Pharmacy Scoping APIs
+// ============================================================================
+
+export interface OrgFacilityRead {
+  id: string;
+  org_id: string;
+  name: string;
+  fac_code?: string | null;
+  property_type: string;
+  clinical_enabled: boolean;
+  address_line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  timezone: string;
+  is_active: boolean;
+  created_at?: string | null;
+}
+
+export interface OrgFacilityCreate {
+  name: string;
+  property_type: string;
+  clinical_enabled: boolean;
+  address_line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  timezone?: string;
+}
+
+export interface FacilityPharmacyLinkRead {
+  id: string;
+  pharmacy_org_id: string;
+  pharmacy_name: string;
+  corp_code?: string | null;
+  facility_id: string;
+  fac_code?: string | null;
+  pharmacy_source_code?: string | null;
+  is_active: boolean;
+  created_at?: string | null;
+}
+
+export interface ResidentPharmacyLinkRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  resident_id: string;
+  pharmacy_org_id: string;
+  pharmacy_name: string;
+  corp_code?: string | null;
+  is_primary: boolean;
+  assignment_source: 'manual' | 'auto_order_match' | string;
+  is_active: boolean;
+  created_at?: string | null;
+}
+
+export async function fetchOrgFacilities(
+  orgId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<OrgFacilityRead[]>> {
+  const data = await requestPlatformJson<OrgFacilityRead[]>(
+    `/api/v1/orgs/${encodeURIComponent(orgId)}/facilities`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createOrgFacility(
+  orgId: string,
+  payload: OrgFacilityCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<OrgFacilityRead>> {
+  const data = await requestPlatformJson<OrgFacilityRead>(
+    `/api/v1/orgs/${encodeURIComponent(orgId)}/facilities`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchFacilityPharmacies(
+  facilityId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityPharmacyLinkRead[]>> {
+  const data = await requestPlatformJson<FacilityPharmacyLinkRead[]>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/pharmacies`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function linkPharmacyToFacility(
+  facilityId: string,
+  payload: { pharmacy_org_id: string; pharmacy_source_code?: string | null },
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityPharmacyLinkRead>> {
+  const data = await requestPlatformJson<FacilityPharmacyLinkRead>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/pharmacies`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function unlinkPharmacyFromFacility(
+  facilityId: string,
+  pharmacyOrgId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ facility_id: string; pharmacy_org_id: string; is_active: boolean }>> {
+  const data = await requestPlatformJson<{ facility_id: string; pharmacy_org_id: string; is_active: boolean }>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/pharmacies/${encodeURIComponent(pharmacyOrgId)}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchResidentPharmacies(
+  residentId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<ResidentPharmacyLinkRead[]>> {
+  const data = await requestPlatformJson<ResidentPharmacyLinkRead[]>(
+    `/api/v1/residents/${encodeURIComponent(residentId)}/pharmacies`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function assignPharmacyToResident(
+  residentId: string,
+  payload: { pharmacy_org_id: string; is_primary?: boolean },
+  ctx?: ApiClientContext
+): Promise<ApiResult<ResidentPharmacyLinkRead>> {
+  const data = await requestPlatformJson<ResidentPharmacyLinkRead>(
+    `/api/v1/residents/${encodeURIComponent(residentId)}/pharmacies`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function removePharmacyFromResident(
+  residentId: string,
+  pharmacyOrgId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ resident_id: string; pharmacy_org_id: string; is_active: boolean }>> {
+  const data = await requestPlatformJson<{ resident_id: string; pharmacy_org_id: string; is_active: boolean }>(
+    `/api/v1/residents/${encodeURIComponent(residentId)}/pharmacies/${encodeURIComponent(pharmacyOrgId)}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
 }
 
 export async function updateOrgUserGeoAndFacilities(

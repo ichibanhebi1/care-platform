@@ -9,6 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from backend.app.core.rbac import require_any_role, require_clinical_role
+from backend.app.api.v1.hierarchy import (
+    assert_pharmacy_resident_access,
+    get_pharmacy_assigned_resident_ids,
+    get_pharmacy_linked_facility_ids,
+    is_pharmacy_context,
+)
 from backend.app.db.session import get_db
 from backend.app.models import User
 from backend.app.models.mod_org_census import Resident, Unit, RoomBed
@@ -29,18 +35,44 @@ async def list_residents(
     """
     List residents with optional facility/unit filtering.
     RBAC-enforced: only clinical/admin staff see residents.
+    Pharmacy users (rph / pharm_tech / org_type='pharmacy') are strictly scoped
+    to residents actively linked to their pharmacy_org_id in resident_pharmacy_links.
     """
     org_id = ctx.get("org_id", "")
-    
-    query = select(Resident).where(Resident.org_id == org_id, Resident.is_active == True)
-    
-    if facility_id:
-        query = query.where(Resident.facility_id == facility_id)
-    if unit_id:
-        query = query.where(Resident.unit_id == unit_id)
-    
-    result = await db.execute(query)
-    residents = result.scalars().all()
+
+    if is_pharmacy_context(ctx):
+        pharmacy_org_id = UUID(str(org_id))
+        linked_facs = await get_pharmacy_linked_facility_ids(db, pharmacy_org_id)
+        if facility_id and facility_id not in linked_facs:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Pharmacy is not linked to this facility (FAC ID)",
+            )
+        assigned_ids = await get_pharmacy_assigned_resident_ids(
+            db, pharmacy_org_id, facility_id=facility_id
+        )
+        if not assigned_ids:
+            return []
+        query = select(Resident).where(
+            Resident.id.in_(assigned_ids),
+            Resident.is_active == True,  # noqa: E712
+        )
+        if facility_id:
+            query = query.where(Resident.facility_id == facility_id)
+        if unit_id:
+            query = query.where(Resident.unit_id == unit_id)
+        result = await db.execute(query)
+        residents = [r for r in result.scalars().all() if r.id in assigned_ids]
+    else:
+        query = select(Resident).where(Resident.org_id == org_id, Resident.is_active == True)
+
+        if facility_id:
+            query = query.where(Resident.facility_id == facility_id)
+        if unit_id:
+            query = query.where(Resident.unit_id == unit_id)
+
+        result = await db.execute(query)
+        residents = result.scalars().all()
     
     return [
         ResidentRead(
@@ -70,17 +102,27 @@ async def get_resident(
 ):
     """
     Get a specific resident by ID.
-    RBAC-enforced access control.
+    RBAC-enforced access control (including strict pharmacy resident-level scoping).
     """
     org_id = ctx.get("org_id", "")
-    
-    result = await db.execute(
-        select(Resident).where(
-            Resident.id == resident_id,
-            Resident.org_id == org_id,
-            Resident.is_active == True,
+
+    if is_pharmacy_context(ctx):
+        pharmacy_org_id = UUID(str(org_id))
+        await assert_pharmacy_resident_access(db, pharmacy_org_id, resident_id)
+        result = await db.execute(
+            select(Resident).where(
+                Resident.id == resident_id,
+                Resident.is_active == True,  # noqa: E712
+            )
         )
-    )
+    else:
+        result = await db.execute(
+            select(Resident).where(
+                Resident.id == resident_id,
+                Resident.org_id == org_id,
+                Resident.is_active == True,
+            )
+        )
     resident = result.scalar_one_or_none()
     
     if not resident:

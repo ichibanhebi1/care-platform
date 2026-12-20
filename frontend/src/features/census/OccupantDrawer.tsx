@@ -32,6 +32,7 @@ import { ResidentAvatar } from '../../components/ResidentAvatar';
 import { useSymphony } from '../../context/SymphonyContext';
 import { formatClinicalDate } from '../../i18n';
 import { ManualOrderModal } from '../emar/EmarModals';
+import { ResidentPharmaciesSection } from './ResidentPharmaciesSection';
 
 type DrawerTab = 'overview' | 'stay' | 'medications' | 'assessments';
 
@@ -752,6 +753,7 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
 
           {/* Room & Stay / Unit & Lease summary */}
           {tab === 'stay' && (
+            <>
             <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 grid grid-cols-2 gap-4 text-xs">
               <div>
                 <div className="text-[11px] text-slate-500">
@@ -780,6 +782,13 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
                 </div>
               </div>
             </section>
+            {clinicalEnabled && (
+              <ResidentPharmaciesSection
+                residentId={occupant.id}
+                facilityId={occupant.facility_id}
+              />
+            )}
+            </>
           )}
 
           {/* Medications (clinical only) */}

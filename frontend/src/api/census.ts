@@ -24,6 +24,7 @@ export interface PropertyRead {
   id: string;
   org_id: string;
   name: string;
+  fac_code?: string | null;
   property_type: string;
   clinical_enabled: boolean;
   license_number?: string | null;

@@ -90,6 +90,24 @@ async def _get_accessible_facility_ids(
         )
         return {row[0] for row in result.all()}
 
+    # Pharmacy users see all FAC IDs actively bound via core_org.pharmacy_facility_links
+    # (strictly FAC-scoped — never CORP-wide)
+    if role in ("rph", "pharm_tech", "pharmacy_tech"):
+        pharm_res = await db.execute(
+            text(
+                """
+                SELECT facility_id
+                FROM core_org.pharmacy_facility_links
+                WHERE pharmacy_org_id = :pid
+                  AND is_active = TRUE
+                """
+            ),
+            {"pid": org_id},
+        )
+        linked = {UUID(str(row[0])) for row in pharm_res.all() if row and row[0] is not None}
+        if linked:
+            return linked
+
     # Facility-scoped roles: only facilities they're assigned to via user_facility_roles
     result = await db.execute(
         select(UserFacilityRole.facility_id).where(
@@ -170,13 +188,15 @@ async def list_properties(
         source_channel=ctx.get("source_channel", "api"),
     ):
         accessible = await _get_accessible_facility_ids(db, user_id, org_id, role)
-        result = await db.execute(
-            select(Facility).where(
-                Facility.org_id == org_id,
-                Facility.id.in_(accessible),
-                Facility.is_active == True,  # noqa: E712
-            ).order_by(Facility.name)
+        if not accessible:
+            return []
+        stmt = select(Facility).where(
+            Facility.id.in_(accessible),
+            Facility.is_active == True,  # noqa: E712
         )
+        if role not in ("rph", "pharm_tech", "pharmacy_tech"):
+            stmt = stmt.where(Facility.org_id == org_id)
+        result = await db.execute(stmt.order_by(Facility.name))
         return result.scalars().all()
 
 

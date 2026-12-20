@@ -41,6 +41,7 @@ import {
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
 import { RequestSoxAccessModal } from './RequestSoxAccessModal';
+import { CommunitiesPropertiesTab } from '../../views/admin/CommunitiesPropertiesTab';
 
 type OrgFilter = 'all' | 'senior_living' | 'property_management' | 'ltc_pharmacy' | 'sox_locked';
 const ORG_PAGE_SIZE = 10;
@@ -116,6 +117,7 @@ export const PlatformConsoleView: React.FC = () => {
   const [enteringOrgId, setEnteringOrgId] = useState<string | null>(null);
   const [savingGateOrgId, setSavingGateOrgId] = useState<string | null>(null);
   const [maxDaysDrafts, setMaxDaysDrafts] = useState<Record<string, number>>({});
+  const [managingPropsOrg, setManagingPropsOrg] = useState<PlatformOrganizationRead | null>(null);
 
   // Modals
   const [onboardOpen, setOnboardOpen] = useState(false);
@@ -509,11 +511,16 @@ export const PlatformConsoleView: React.FC = () => {
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        {org.account_number && (
-                          <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-slate-200">
-                            {org.account_number}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(org.corp_code || org.account_number) && (
+                            <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-slate-200">
+                              {org.corp_code || org.account_number}
+                            </span>
+                          )}
+                          <span className="rounded-md border border-emerald-400/20 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                            {org.facility_count ?? 0} FAC
                           </span>
-                        )}
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <span className="rounded-md border border-indigo-400/20 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-200">
@@ -589,26 +596,37 @@ export const PlatformConsoleView: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {!isLocked ? (
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            disabled={enteringOrgId === org.id}
-                            onClick={() => void handleEnterOrg(org)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50 cursor-pointer"
+                            onClick={() => setManagingPropsOrg(org)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
+                            title="Manage Communities / Properties (FAC IDs)"
                           >
-                            <LogIn className="h-3.5 w-3.5" />
-                            {enteringOrgId === org.id ? t.common.loading : t.platformHud.enterOrgBtn}
+                            <Building2 className="h-3.5 w-3.5 text-emerald-300" />
+                            Properties
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setSoxModalOrg(org)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 cursor-pointer"
-                          >
-                            <KeyRound className="h-3.5 w-3.5 text-amber-300" />
-                            {t.platformHud.requestSoxAccessBtn}
-                          </button>
-                        )}
+                          {!isLocked ? (
+                            <button
+                              type="button"
+                              disabled={enteringOrgId === org.id}
+                              onClick={() => void handleEnterOrg(org)}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50 cursor-pointer"
+                            >
+                              <LogIn className="h-3.5 w-3.5" />
+                              {enteringOrgId === org.id ? t.common.loading : t.platformHud.enterOrgBtn}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setSoxModalOrg(org)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 cursor-pointer"
+                            >
+                              <KeyRound className="h-3.5 w-3.5 text-amber-300" />
+                              {t.platformHud.requestSoxAccessBtn}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -759,6 +777,47 @@ export const PlatformConsoleView: React.FC = () => {
           void refreshPlatformOrganizations();
         }}
       />
+
+      {/* Modal 4: Manage Communities & Properties (FAC IDs) for a Corporation */}
+      {managingPropsOrg && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-white/10 bg-[#0B0F17] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-emerald-300" />
+                <span className="text-sm font-semibold text-slate-100">
+                  Manage Properties — {managingPropsOrg.name}
+                </span>
+                <span className="rounded bg-white/[0.06] px-2 py-0.5 font-mono text-[10.5px] text-indigo-200">
+                  {managingPropsOrg.corp_code || managingPropsOrg.account_number}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManagingPropsOrg(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <CommunitiesPropertiesTab
+              orgId={managingPropsOrg.id}
+              orgName={managingPropsOrg.name}
+              corpCode={managingPropsOrg.corp_code || managingPropsOrg.account_number}
+              onFacilityCreated={() => {
+                setOrgs((prev) =>
+                  prev.map((o) =>
+                    o.id === managingPropsOrg.id
+                      ? { ...o, facility_count: (o.facility_count ?? 0) + 1 }
+                      : o
+                  )
+                );
+                void refreshPlatformOrganizations();
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

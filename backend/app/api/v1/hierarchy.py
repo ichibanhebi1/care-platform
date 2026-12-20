@@ -1,0 +1,847 @@
+# backend/app/api/v1/hierarchy.py
+# Symphony (care-platform) — Enterprise Multi-Tenant Hierarchy (CORP ID -> FAC ID)
+# & FAC-Scoped + Resident-Scoped Many-to-Many Pharmacy Access
+
+from datetime import datetime, timezone
+from typing import Any, List, Optional
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core.rbac import AuthContext, get_current_context
+from backend.app.db.session import apply_audit_context, get_db
+from backend.app.models import Facility, Organization
+from backend.app.models.core_audit import LedgerEntry
+
+router = APIRouter(prefix="/api/v1", tags=["hierarchy"])
+
+SYMPHONY_ROOT_ORG_ID = UUID("00000000-0000-0000-0000-000000000001")
+
+# Roles permitted to create new facilities/communities under a CORP ID
+CORP_FACILITY_CREATE_ROLES = {"corp_admin", "org_admin", "super_admin", "platform_super_admin", "platform_impl"}
+# Roles explicitly restricted to a single Community (FAC ID) — NEVER allowed to create facilities
+COMMUNITY_ONLY_ROLES = {
+    "facility_admin",
+    "executive_director",
+    "director_nursing",
+    "rn",
+    "lpn",
+    "np",
+    "pa",
+    "md",
+    "do",
+    "cna",
+    "med_aide",
+    "caregiver",
+    "maintenance",
+}
+PHARMACY_ROLES = {"rph", "pharm_tech", "pharmacy_tech"}
+PHARMACY_ORG_TYPES = {"pharmacy", "ltc_pharmacy"}
+
+
+# ---------------------------------------------------------------------------
+# Shared Pharmacy Scope Helpers (used by residents.py, census.py, search.py, emar.py)
+# ---------------------------------------------------------------------------
+
+def is_pharmacy_context(ctx: Any) -> bool:
+    """Return True when the authenticated caller operates as a pharmacy user/org."""
+    if ctx is None:
+        return False
+    if isinstance(ctx, dict):
+        role = str(ctx.get("role") or "").strip().lower()
+        org_type = str(ctx.get("org_type") or "").strip().lower()
+        if ctx.get("is_pharmacy_org") or org_type in PHARMACY_ORG_TYPES:
+            return True
+        return role in PHARMACY_ROLES
+    role = str(getattr(ctx, "role", "") or "").strip().lower()
+    org_type = str(getattr(ctx, "org_type", "") or "").strip().lower()
+    if getattr(ctx, "is_pharmacy_org", False) or org_type in PHARMACY_ORG_TYPES:
+        return True
+    return role in PHARMACY_ROLES
+
+
+async def get_pharmacy_linked_facility_ids(
+    db: AsyncSession,
+    pharmacy_org_id: UUID,
+) -> set[UUID]:
+    """Return all FAC IDs actively bound to pharmacy_org_id (never CORP-wide)."""
+    res = await db.execute(
+        text(
+            """
+            SELECT facility_id
+            FROM core_org.pharmacy_facility_links
+            WHERE pharmacy_org_id = :pid
+              AND is_active = TRUE
+            """
+        ),
+        {"pid": pharmacy_org_id},
+    )
+    return {UUID(str(r[0])) for r in res.all() if r[0] is not None}
+
+
+async def get_pharmacy_assigned_resident_ids(
+    db: AsyncSession,
+    pharmacy_org_id: UUID,
+    facility_id: Optional[UUID] = None,
+) -> set[UUID]:
+    """Return resident IDs actively assigned to pharmacy_org_id (optionally filtered by FAC ID)."""
+    if facility_id is not None:
+        res = await db.execute(
+            text(
+                """
+                SELECT resident_id
+                FROM core_census.resident_pharmacy_links
+                WHERE pharmacy_org_id = :pid
+                  AND facility_id = :fid
+                  AND is_active = TRUE
+                """
+            ),
+            {"pid": pharmacy_org_id, "fid": facility_id},
+        )
+    else:
+        res = await db.execute(
+            text(
+                """
+                SELECT resident_id
+                FROM core_census.resident_pharmacy_links
+                WHERE pharmacy_org_id = :pid
+                  AND is_active = TRUE
+                """
+            ),
+            {"pid": pharmacy_org_id},
+        )
+    return {UUID(str(r[0])) for r in res.all() if r[0] is not None}
+
+
+async def assert_pharmacy_resident_access(
+    db: AsyncSession,
+    pharmacy_org_id: UUID,
+    resident_id: UUID,
+    facility_id: Optional[UUID] = None,
+) -> None:
+    """Enforce strict resident-level pharmacy visibility. Raises HTTP 403 if unassigned."""
+    assigned = await get_pharmacy_assigned_resident_ids(db, pharmacy_org_id, facility_id=facility_id)
+    if resident_id not in assigned:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Pharmacy is not assigned to this resident",
+        )
+
+
+async def auto_link_resident_pharmacy(
+    db: AsyncSession,
+    *,
+    org_id: UUID,
+    facility_id: UUID,
+    resident_id: UUID,
+    pharmacy_org_id: Optional[UUID] = None,
+    pharmacy_source_code: Optional[str] = None,
+    assigned_by: Optional[UUID] = None,
+) -> Optional[UUID]:
+    """Automatically bind (resident_id, pharmacy_org_id) on inbound order match/approval.
+
+    If pharmacy_org_id is not directly provided, resolves it from
+    core_org.pharmacy_facility_links via (facility_id, pharmacy_source_code).
+    Uses ON CONFLICT (resident_id, pharmacy_org_id) DO NOTHING so existing
+    manual or primary assignments are preserved.
+    """
+    resolved_pharmacy_org_id = pharmacy_org_id
+    if resolved_pharmacy_org_id is None and pharmacy_source_code:
+        lookup = await db.execute(
+            text(
+                """
+                SELECT pharmacy_org_id
+                FROM core_org.pharmacy_facility_links
+                WHERE facility_id = :fid
+                  AND is_active = TRUE
+                  AND LOWER(COALESCE(pharmacy_source_code, '')) = LOWER(:src)
+                LIMIT 1
+                """
+            ),
+            {"fid": facility_id, "src": pharmacy_source_code.strip()},
+        )
+        row = lookup.first()
+        if row and row[0]:
+            resolved_pharmacy_org_id = UUID(str(row[0]))
+
+    if resolved_pharmacy_org_id is None:
+        return None
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO core_census.resident_pharmacy_links (
+                id, org_id, facility_id, resident_id, pharmacy_org_id,
+                is_primary, assignment_source, assigned_by, is_active,
+                created_at, updated_at
+            )
+            VALUES (
+                :id, :org_id, :facility_id, :resident_id, :pharmacy_org_id,
+                FALSE, 'auto_order_match', :assigned_by, TRUE,
+                now(), now()
+            )
+            ON CONFLICT (resident_id, pharmacy_org_id) DO NOTHING
+            """
+        ),
+        {
+            "id": uuid4(),
+            "org_id": org_id,
+            "facility_id": facility_id,
+            "resident_id": resident_id,
+            "pharmacy_org_id": resolved_pharmacy_org_id,
+            "assigned_by": assigned_by,
+        },
+    )
+    return resolved_pharmacy_org_id
+
+
+# ---------------------------------------------------------------------------
+# Schemas
+# ---------------------------------------------------------------------------
+
+class OrgFacilityCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    property_type: str = Field(default="assisted_living")
+    clinical_enabled: bool = True
+    address_line1: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    zip_code: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    timezone: str = "America/Denver"
+
+
+class OrgFacilityRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    name: str
+    fac_code: Optional[str] = None
+    property_type: str = "assisted_living"
+    clinical_enabled: bool = True
+    address_line1: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    zip_code: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    timezone: str = "America/Denver"
+    is_active: bool = True
+    created_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class FacilityPharmacyLinkCreate(BaseModel):
+    pharmacy_org_id: UUID
+    pharmacy_source_code: Optional[str] = None
+
+
+class FacilityPharmacyLinkRead(BaseModel):
+    id: UUID
+    pharmacy_org_id: UUID
+    pharmacy_name: str
+    corp_code: Optional[str] = None
+    facility_id: UUID
+    fac_code: Optional[str] = None
+    pharmacy_source_code: Optional[str] = None
+    is_active: bool = True
+    created_at: Optional[datetime] = None
+
+
+class ResidentPharmacyLinkCreate(BaseModel):
+    pharmacy_org_id: UUID
+    is_primary: bool = False
+
+
+class ResidentPharmacyLinkRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    resident_id: UUID
+    pharmacy_org_id: UUID
+    pharmacy_name: str
+    corp_code: Optional[str] = None
+    is_primary: bool = False
+    assignment_source: str = "manual"
+    is_active: bool = True
+    created_at: Optional[datetime] = None
+
+
+# ---------------------------------------------------------------------------
+# Helpers for Role Authorization
+# ---------------------------------------------------------------------------
+
+def _is_platform_staff(ctx: AuthContext) -> bool:
+    return bool(getattr(ctx.user, "is_platform_staff", False)) or str(ctx.role or "").lower() in (
+        "platform_super_admin",
+        "platform_impl",
+        "platform_support",
+        "super_admin",
+    )
+
+
+def _can_create_facility_in_org(ctx: AuthContext, org_id: UUID) -> bool:
+    role = str(ctx.role or "").strip().lower()
+    platform_role = str(getattr(ctx.user, "platform_role", "") or "").strip().lower()
+    if getattr(ctx.user, "is_platform_staff", False) and platform_role in ("platform_super_admin", "platform_impl", "super_admin"):
+        return True
+    if role in ("platform_super_admin", "super_admin"):
+        return True
+    if role in COMMUNITY_ONLY_ROLES:
+        return False
+    if role in ("corp_admin", "org_admin") and str(ctx.org_id) == str(org_id):
+        return True
+    return False
+
+
+def _can_manage_facility_pharmacies(ctx: AuthContext, facility_org_id: UUID, facility_id: UUID) -> bool:
+    if _is_platform_staff(ctx):
+        return True
+    role = str(ctx.role or "").strip().lower()
+    if role in ("corp_admin", "org_admin", "super_admin") and str(ctx.org_id) == str(facility_org_id):
+        return True
+    if role in ("facility_admin", "executive_director", "director_nursing") and str(ctx.facility_id) == str(facility_id):
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Multi-Property Endpoints (CORP ID -> FAC ID)
+# ---------------------------------------------------------------------------
+
+@router.get("/orgs/{org_id}/facilities", response_model=List[OrgFacilityRead])
+async def list_org_facilities(
+    org_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List Communities/Properties (FAC IDs) under a Corporation (CORP ID).
+
+    - Symphony Platform Staff: can list facilities for any customer CORP ID.
+    - Corporate Admins (corp_admin / org_admin): can list all FAC IDs in their own CORP ID.
+    - Community Admins / facility staff: scoped strictly to their own FAC ID.
+    """
+    is_platform = _is_platform_staff(ctx)
+    role = str(ctx.role or "").strip().lower()
+
+    if not is_platform and str(ctx.org_id) != str(org_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to view facilities for this organization",
+        )
+
+    stmt = select(Facility).where(Facility.org_id == org_id, Facility.is_active == True)  # noqa: E712
+    if not is_platform and role not in ("corp_admin", "org_admin", "super_admin"):
+        if not ctx.facility_id:
+            return []
+        stmt = stmt.where(Facility.id == ctx.facility_id)
+
+    result = await db.execute(stmt.order_by(Facility.name))
+    facs = result.scalars().all()
+    return [OrgFacilityRead.model_validate(f) for f in facs]
+
+
+@router.post("/orgs/{org_id}/facilities", response_model=OrgFacilityRead, status_code=status.HTTP_201_CREATED)
+async def create_org_facility(
+    org_id: UUID,
+    payload: OrgFacilityCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Create a new Community/Property (FAC ID) under a Corporation (CORP ID).
+
+    Strictly enforces Corp vs. Community role boundaries:
+    - Allowed: Symphony Platform Staff (any customer org) & Corporate Admins (own org).
+    - Denied (HTTP 403): Community-level roles (facility_admin, executive_director, director_nursing, etc.).
+    """
+    if org_id == SYMPHONY_ROOT_ORG_ID:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Symphony Sanctuary (SYM-00000) is a permanent platform org and cannot contain facilities.",
+        )
+
+    if not _can_create_facility_in_org(ctx, org_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Community-level roles cannot create new facilities; contact your Corporate Admin or Symphony Platform support.",
+        )
+
+    org_res = await db.execute(select(Organization).where(Organization.id == org_id))
+    org = org_res.scalar_one_or_none()
+    if not org or getattr(org, "org_type", None) == "platform":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Customer organization not found",
+        )
+
+    clinical_enabled = payload.clinical_enabled
+    if getattr(org, "org_type", None) == "property_management":
+        clinical_enabled = False
+
+    new_fac_id = uuid4()
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(org_id),
+        facility_id=str(new_fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        # Generate deterministic FAC ID via sequence if DB doesn't populate server_default in mocks
+        fac_code: Optional[str] = None
+        try:
+            seq_res = await db.execute(text("SELECT 'FAC-' || nextval('core_org.fac_code_seq')"))
+            seq_val = seq_res.scalar()
+            if seq_val:
+                fac_code = str(seq_val)
+        except Exception:
+            fac_code = f"FAC-{str(new_fac_id.int)[:5]}"
+
+        new_fac = Facility(
+            id=new_fac_id,
+            org_id=org_id,
+            name=payload.name.strip(),
+            fac_code=fac_code,
+            property_type=payload.property_type,
+            clinical_enabled=clinical_enabled,
+            address_line1=payload.address_line1,
+            city=payload.city,
+            state=payload.state,
+            zip_code=payload.zip_code,
+            phone=payload.phone,
+            email=payload.email,
+            timezone=payload.timezone,
+            is_active=True,
+        )
+        db.add(new_fac)
+        db.add(
+            LedgerEntry(
+                event_type="facility_created",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=org_id,
+                facility_id=new_fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.facilities",
+                record_id=new_fac_id,
+                operation="INSERT",
+                new_values={
+                    "name": new_fac.name,
+                    "fac_code": fac_code,
+                    "property_type": new_fac.property_type,
+                    "clinical_enabled": new_fac.clinical_enabled,
+                },
+            )
+        )
+        await db.commit()
+        try:
+            await db.refresh(new_fac)
+        except Exception:
+            pass
+
+    return OrgFacilityRead.model_validate(new_fac)
+
+
+# ---------------------------------------------------------------------------
+# Pharmacy <-> Facility (FAC ID) Binding Endpoints
+# ---------------------------------------------------------------------------
+
+@router.get("/pharmacies/my-facilities", response_model=List[OrgFacilityRead])
+async def list_pharmacy_linked_facilities(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Return all FAC IDs actively linked to the caller's pharmacy org (never CORP-wide)."""
+    if not is_pharmacy_context(ctx) and not _is_platform_staff(ctx):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Pharmacy context required",
+        )
+    linked_ids = await get_pharmacy_linked_facility_ids(db, ctx.org_id)
+    if not linked_ids:
+        return []
+    res = await db.execute(
+        select(Facility).where(Facility.id.in_(linked_ids), Facility.is_active == True).order_by(Facility.name)  # noqa: E712
+    )
+    return [OrgFacilityRead.model_validate(f) for f in res.scalars().all()]
+
+
+@router.get("/facilities/{facility_id}/pharmacies", response_model=List[FacilityPharmacyLinkRead])
+async def list_facility_pharmacies(
+    facility_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List pharmacy accounts linked to a specific FAC ID."""
+    fac_res = await db.execute(select(Facility).where(Facility.id == facility_id))
+    fac = fac_res.scalar_one_or_none()
+    if not fac:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+
+    if not _is_platform_staff(ctx) and str(ctx.org_id) != str(fac.org_id):
+        # Allow a linked pharmacy to inspect its own link
+        if not is_pharmacy_context(ctx):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized for this facility")
+
+    res = await db.execute(
+        text(
+            """
+            SELECT l.id, l.pharmacy_org_id, o.name, o.corp_code, l.facility_id,
+                   f.fac_code, l.pharmacy_source_code, l.is_active, l.created_at
+            FROM core_org.pharmacy_facility_links l
+            JOIN core_org.organizations o ON o.id = l.pharmacy_org_id
+            JOIN core_org.facilities f ON f.id = l.facility_id
+            WHERE l.facility_id = :fid
+              AND l.is_active = TRUE
+            ORDER BY o.name
+            """
+        ),
+        {"fid": facility_id},
+    )
+    return [
+        FacilityPharmacyLinkRead(
+            id=UUID(str(r[0])),
+            pharmacy_org_id=UUID(str(r[1])),
+            pharmacy_name=r[2],
+            corp_code=r[3],
+            facility_id=UUID(str(r[4])),
+            fac_code=r[5],
+            pharmacy_source_code=r[6],
+            is_active=bool(r[7]),
+            created_at=r[8],
+        )
+        for r in res.all()
+    ]
+
+
+@router.post("/facilities/{facility_id}/pharmacies", response_model=FacilityPharmacyLinkRead, status_code=status.HTTP_201_CREATED)
+async def link_pharmacy_to_facility(
+    facility_id: UUID,
+    payload: FacilityPharmacyLinkCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Bind a Pharmacy Account (org_type in ('pharmacy', 'ltc_pharmacy')) to a specific FAC ID."""
+    fac_res = await db.execute(select(Facility).where(Facility.id == facility_id))
+    fac = fac_res.scalar_one_or_none()
+    if not fac:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+
+    if not _can_manage_facility_pharmacies(ctx, fac.org_id, fac.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to link pharmacies to this facility")
+
+    pharm_res = await db.execute(select(Organization).where(Organization.id == payload.pharmacy_org_id))
+    pharm_org = pharm_res.scalar_one_or_none()
+    if not pharm_org or getattr(pharm_org, "org_type", None) not in PHARMACY_ORG_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Target organization must be a pharmacy account (org_type = 'pharmacy' or 'ltc_pharmacy')",
+        )
+
+    link_id = uuid4()
+    now = datetime.now(timezone.utc)
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(fac.org_id),
+        facility_id=str(fac.id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                INSERT INTO core_org.pharmacy_facility_links (
+                    id, pharmacy_org_id, facility_id, pharmacy_source_code,
+                    is_active, linked_by, created_at, updated_at
+                )
+                VALUES (
+                    :id, :pid, :fid, :src, TRUE, :uid, now(), now()
+                )
+                ON CONFLICT (pharmacy_org_id, facility_id) DO UPDATE SET
+                    is_active = TRUE,
+                    pharmacy_source_code = COALESCE(EXCLUDED.pharmacy_source_code, core_org.pharmacy_facility_links.pharmacy_source_code),
+                    linked_by = EXCLUDED.linked_by,
+                    updated_at = now()
+                """
+            ),
+            {
+                "id": link_id,
+                "pid": pharm_org.id,
+                "fid": fac.id,
+                "src": payload.pharmacy_source_code,
+                "uid": ctx.user_id,
+            },
+        )
+        await db.commit()
+
+    return FacilityPharmacyLinkRead(
+        id=link_id,
+        pharmacy_org_id=pharm_org.id,
+        pharmacy_name=pharm_org.name,
+        corp_code=getattr(pharm_org, "corp_code", None) or getattr(pharm_org, "account_number", None),
+        facility_id=fac.id,
+        fac_code=getattr(fac, "fac_code", None),
+        pharmacy_source_code=payload.pharmacy_source_code,
+        is_active=True,
+        created_at=now,
+    )
+
+
+@router.delete("/facilities/{facility_id}/pharmacies/{pharmacy_org_id}", status_code=status.HTTP_200_OK)
+async def unlink_pharmacy_from_facility(
+    facility_id: UUID,
+    pharmacy_org_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Unlink a Pharmacy Account from a specific FAC ID."""
+    fac_res = await db.execute(select(Facility).where(Facility.id == facility_id))
+    fac = fac_res.scalar_one_or_none()
+    if not fac:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+
+    if not _can_manage_facility_pharmacies(ctx, fac.org_id, fac.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to unlink pharmacies from this facility")
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(fac.org_id),
+        facility_id=str(fac.id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                UPDATE core_org.pharmacy_facility_links
+                SET is_active = FALSE, updated_at = now()
+                WHERE facility_id = :fid AND pharmacy_org_id = :pid
+                """
+            ),
+            {"fid": facility_id, "pid": pharmacy_org_id},
+        )
+        await db.commit()
+
+    return {"facility_id": str(facility_id), "pharmacy_org_id": str(pharmacy_org_id), "is_active": False}
+
+
+# ---------------------------------------------------------------------------
+# Many-to-Many Resident <-> Pharmacy Assignment Endpoints
+# ---------------------------------------------------------------------------
+
+@router.get("/residents/{resident_id}/pharmacies", response_model=List[ResidentPharmacyLinkRead])
+async def list_resident_pharmacies(
+    resident_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List all active pharmacies assigned to a resident."""
+    if is_pharmacy_context(ctx):
+        await assert_pharmacy_resident_access(db, ctx.org_id, resident_id)
+
+    res = await db.execute(
+        text(
+            """
+            SELECT rpl.id, rpl.org_id, rpl.facility_id, rpl.resident_id,
+                   rpl.pharmacy_org_id, o.name, o.corp_code,
+                   rpl.is_primary, rpl.assignment_source, rpl.is_active, rpl.created_at
+            FROM core_census.resident_pharmacy_links rpl
+            JOIN core_org.organizations o ON o.id = rpl.pharmacy_org_id
+            WHERE rpl.resident_id = :rid
+              AND rpl.is_active = TRUE
+            ORDER BY rpl.is_primary DESC, o.name ASC
+            """
+        ),
+        {"rid": resident_id},
+    )
+    return [
+        ResidentPharmacyLinkRead(
+            id=UUID(str(r[0])),
+            org_id=UUID(str(r[1])),
+            facility_id=UUID(str(r[2])),
+            resident_id=UUID(str(r[3])),
+            pharmacy_org_id=UUID(str(r[4])),
+            pharmacy_name=r[5],
+            corp_code=r[6],
+            is_primary=bool(r[7]),
+            assignment_source=r[8],
+            is_active=bool(r[9]),
+            created_at=r[10],
+        )
+        for r in res.all()
+    ]
+
+
+@router.post("/residents/{resident_id}/pharmacies", response_model=ResidentPharmacyLinkRead, status_code=status.HTTP_201_CREATED)
+async def assign_pharmacy_to_resident(
+    resident_id: UUID,
+    payload: ResidentPharmacyLinkCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Manually assign a facility-linked pharmacy to a resident (supports multiple pharmacies per resident)."""
+    res_row = await db.execute(
+        text("SELECT id, org_id, facility_id FROM core_census.residents WHERE id = :rid"),
+        {"rid": resident_id},
+    )
+    resident = res_row.first()
+    if not resident:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resident not found")
+
+    res_org_id = UUID(str(resident[1]))
+    res_fac_id = UUID(str(resident[2]))
+
+    if not _can_manage_facility_pharmacies(ctx, res_org_id, res_fac_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to manage resident pharmacy assignments",
+        )
+
+    # Verify pharmacy is actively linked to this resident's FAC ID
+    fac_link = await db.execute(
+        text(
+            """
+            SELECT o.name, o.corp_code
+            FROM core_org.pharmacy_facility_links pfl
+            JOIN core_org.organizations o ON o.id = pfl.pharmacy_org_id
+            WHERE pfl.facility_id = :fid
+              AND pfl.pharmacy_org_id = :pid
+              AND pfl.is_active = TRUE
+            """
+        ),
+        {"fid": res_fac_id, "pid": payload.pharmacy_org_id},
+    )
+    pharm_row = fac_link.first()
+    if not pharm_row:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Pharmacy must be actively linked to this resident's facility (FAC ID) before assignment",
+        )
+
+    link_id = uuid4()
+    now = datetime.now(timezone.utc)
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(res_org_id),
+        facility_id=str(res_fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        if payload.is_primary:
+            await db.execute(
+                text(
+                    """
+                    UPDATE core_census.resident_pharmacy_links
+                    SET is_primary = FALSE, updated_at = now()
+                    WHERE resident_id = :rid AND pharmacy_org_id <> :pid
+                    """
+                ),
+                {"rid": resident_id, "pid": payload.pharmacy_org_id},
+            )
+
+        await db.execute(
+            text(
+                """
+                INSERT INTO core_census.resident_pharmacy_links (
+                    id, org_id, facility_id, resident_id, pharmacy_org_id,
+                    is_primary, assignment_source, assigned_by, is_active,
+                    created_at, updated_at
+                )
+                VALUES (
+                    :id, :org_id, :fid, :rid, :pid,
+                    :is_primary, 'manual', :uid, TRUE,
+                    now(), now()
+                )
+                ON CONFLICT (resident_id, pharmacy_org_id) DO UPDATE SET
+                    is_active = TRUE,
+                    is_primary = EXCLUDED.is_primary,
+                    assignment_source = 'manual',
+                    assigned_by = EXCLUDED.assigned_by,
+                    updated_at = now()
+                """
+            ),
+            {
+                "id": link_id,
+                "org_id": res_org_id,
+                "fid": res_fac_id,
+                "rid": resident_id,
+                "pid": payload.pharmacy_org_id,
+                "is_primary": payload.is_primary,
+                "uid": ctx.user_id,
+            },
+        )
+        await db.commit()
+
+    return ResidentPharmacyLinkRead(
+        id=link_id,
+        org_id=res_org_id,
+        facility_id=res_fac_id,
+        resident_id=resident_id,
+        pharmacy_org_id=payload.pharmacy_org_id,
+        pharmacy_name=pharm_row[0],
+        corp_code=pharm_row[1],
+        is_primary=payload.is_primary,
+        assignment_source="manual",
+        is_active=True,
+        created_at=now,
+    )
+
+
+@router.delete("/residents/{resident_id}/pharmacies/{pharmacy_org_id}", status_code=status.HTTP_200_OK)
+async def remove_pharmacy_from_resident(
+    resident_id: UUID,
+    pharmacy_org_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Remove a pharmacy assignment from a resident."""
+    res_row = await db.execute(
+        text("SELECT id, org_id, facility_id FROM core_census.residents WHERE id = :rid"),
+        {"rid": resident_id},
+    )
+    resident = res_row.first()
+    if not resident:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resident not found")
+
+    res_org_id = UUID(str(resident[1]))
+    res_fac_id = UUID(str(resident[2]))
+    if not _can_manage_facility_pharmacies(ctx, res_org_id, res_fac_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to manage resident pharmacy assignments",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(res_org_id),
+        facility_id=str(res_fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                UPDATE core_census.resident_pharmacy_links
+                SET is_active = FALSE, is_primary = FALSE, updated_at = now()
+                WHERE resident_id = :rid AND pharmacy_org_id = :pid
+                """
+            ),
+            {"rid": resident_id, "pid": pharmacy_org_id},
+        )
+        await db.commit()
+
+    return {"resident_id": str(resident_id), "pharmacy_org_id": str(pharmacy_org_id), "is_active": False}

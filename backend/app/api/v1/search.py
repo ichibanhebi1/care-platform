@@ -15,6 +15,7 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from backend.app.core.rbac import require_any_role
+from backend.app.api.v1.hierarchy import is_pharmacy_context
 from backend.app.db.session import get_db
 
 # Roles allowed to search medications (eMAR read rights).
@@ -216,17 +217,49 @@ def _can_view_controlled(ctx: dict) -> bool:
     return False
 
 
+def _pharmacy_resident_scope(ctx: dict, resident_alias: str = "r") -> tuple[str, dict]:
+    """Enforce strict resident-level pharmacy visibility in search queries."""
+    if not is_pharmacy_context(ctx):
+        return "TRUE", {}
+    pharmacy_org_id = ctx.get("org_id")
+    if not pharmacy_org_id:
+        return "FALSE", {}
+    return (
+        f"{resident_alias}.id IN ("
+        "SELECT resident_id FROM core_census.resident_pharmacy_links "
+        "WHERE pharmacy_org_id = :pharmacy_org_id AND is_active = TRUE"
+        ")",
+        {"pharmacy_org_id": pharmacy_org_id},
+    )
+
+
 def _facility_scope(ctx: dict) -> tuple[str, dict]:
     """Return (SQL fragment, params) restricting to the caller's facilities.
 
     Non-admins see only their JWT facility. org_admin / super_admin /
-    platform_super_admin see their whole org. Scope always comes from the
-    session, never the client.
+    platform_super_admin see their whole org. Pharmacy users see only FAC IDs
+    actively bound via core_org.pharmacy_facility_links (never CORP-wide).
     """
     role = _normalized_role(ctx)
     platform_role = str(ctx.get("platform_role") or "").strip().lower()
     org_id = ctx.get("org_id")
     facility_id = ctx.get("facility_id")
+    if is_pharmacy_context(ctx) and org_id:
+        if facility_id:
+            return (
+                "f.id = :facility_id AND f.id IN ("
+                "SELECT facility_id FROM core_org.pharmacy_facility_links "
+                "WHERE pharmacy_org_id = :pharmacy_org_id AND is_active = TRUE"
+                ")",
+                {"facility_id": facility_id, "pharmacy_org_id": org_id},
+            )
+        return (
+            "f.id IN ("
+            "SELECT facility_id FROM core_org.pharmacy_facility_links "
+            "WHERE pharmacy_org_id = :pharmacy_org_id AND is_active = TRUE"
+            ")",
+            {"pharmacy_org_id": org_id},
+        )
     if (
         role in ("org_admin", "platform_super_admin", "super_admin")
         or platform_role in ("platform_super_admin", "super_admin")
@@ -240,6 +273,7 @@ async def _search_residents(
 ) -> list[SearchResident]:
     like = f"%{q}%"
     facility_sql, facility_params = _facility_scope(ctx)
+    pharm_sql, pharm_params = _pharmacy_resident_scope(ctx, "r")
     if "facility_id" in facility_params and not facility_params["facility_id"]:
         return []
     # Use r.current_bed_id joined to occupied beds — the exact same source of truth
@@ -263,6 +297,7 @@ async def _search_residents(
         LEFT JOIN core_census.wings w ON w.id = b.wing_id
         WHERE r.status NOT IN ('discharged', 'archived')
           AND {facility_sql}
+          AND {pharm_sql}
           AND (
               r.mrn ILIKE :like
               OR r.first_name ILIKE :like
@@ -276,7 +311,7 @@ async def _search_residents(
         ORDER BY r.last_name, r.first_name
         LIMIT :limit
     """
-    params = {"like": like, "limit": limit, **facility_params}
+    params = {"like": like, "limit": limit, **facility_params, **pharm_params}
     result = await db.execute(text(sql), params)
     rows = result.mappings().all()
     out: list[SearchResident] = []
@@ -312,6 +347,7 @@ async def _search_medications(
     like = f"%{q}%"
     rx_like = _rx_search_like(q)
     facility_sql, facility_params = _facility_scope(ctx)
+    pharm_sql, pharm_params = _pharmacy_resident_scope(ctx, "r")
     if "facility_id" in facility_params and not facility_params["facility_id"]:
         return []
     controlled_ok = _can_view_controlled(ctx)
@@ -344,6 +380,7 @@ async def _search_medications(
         WHERE mo.status IN ('active', 'held')
           AND f.clinical_enabled = TRUE
           AND {facility_sql}
+          AND {pharm_sql}
           AND (
               mo.medication_name ILIKE :like
               OR mo.rx_number ILIKE :like
@@ -366,6 +403,7 @@ async def _search_medications(
         "limit": limit,
         "controlled_ok": controlled_ok,
         **facility_params,
+        **pharm_params,
     }
     result = await db.execute(text(sql), params)
     rows = result.mappings().all()
@@ -410,6 +448,7 @@ async def _search_pending_orders(
     like = f"%{q}%"
     rx_like = _rx_search_like(q)
     facility_sql, facility_params = _facility_scope(ctx)
+    pharm_sql, pharm_params = _pharmacy_resident_scope(ctx, "r")
     if "facility_id" in facility_params and not facility_params["facility_id"]:
         return []
     controlled_ok = _can_view_controlled(ctx)
@@ -438,6 +477,7 @@ async def _search_pending_orders(
         WHERE ipo.status IN ('unmatched', 'pending_review')
           AND f.clinical_enabled = TRUE
           AND {facility_sql}
+          AND ({pharm_sql})
           AND (NOT COALESCE(ipo.is_controlled, FALSE) OR :controlled_ok)
           AND (
               ipo.rx_number ILIKE :like
@@ -464,6 +504,7 @@ async def _search_pending_orders(
         "limit": limit,
         "controlled_ok": controlled_ok,
         **facility_params,
+        **pharm_params,
     }
     result = await db.execute(text(sql), params)
     rows = result.mappings().all()

@@ -55,6 +55,7 @@ class PropertyUpdate(BaseModel):
 class PropertyRead(PropertyBase):
     id: UUID
     org_id: UUID
+    fac_code: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

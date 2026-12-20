@@ -37,6 +37,12 @@ class Organization(Base):
         unique=True,
         server_default=text("'SYM-' || nextval('core_org.org_account_number_seq')"),
     )
+    corp_code: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        unique=True,
+        server_default=text("'CORP-' || nextval('core_org.corp_code_seq')"),
+    )
     # Opt-in SOX access gate
     sox_access_gate_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sox_max_grant_days: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
@@ -55,6 +61,12 @@ class Facility(Base):
         nullable=False,
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    fac_code: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        unique=True,
+        server_default=text("'FAC-' || nextval('core_org.fac_code_seq')"),
+    )
     license_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     cms_certification_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     address_line1: Mapped[str | None] = mapped_column(Text, nullable=True)

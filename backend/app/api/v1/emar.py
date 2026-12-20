@@ -24,6 +24,7 @@ from backend.app.core.domain_events import (
     EVENT_PRN_FOLLOWUP_OVERDUE,
     emit_domain_event,
 )
+from backend.app.api.v1.hierarchy import auto_link_resident_pharmacy
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import User, UserFacilityRole, Facility
 from backend.app.models.mod_org_census import Resident as ModOrgResident
@@ -1420,6 +1421,19 @@ async def ingest_pharmacy_order(
             raw_hl7_payload=ingest.raw_hl7_payload,
         )
         db.add(new_order)
+        if resident_id is not None:
+            try:
+                await auto_link_resident_pharmacy(
+                    db,
+                    org_id=UUID(org_id_raw),
+                    facility_id=facility_id,
+                    resident_id=resident_id,
+                    pharmacy_source_code=ingest.pharmacy_source,
+                    assigned_by=UUID(user_id_raw),
+                )
+            except Exception:
+                # Non-fatal if pharmacy_facility_links table/source has no matching pharmacy org
+                pass
         await emit_domain_event(
             db,
             event_name=EVENT_INBOUND_ORDER_RECEIVED,
@@ -1592,6 +1606,19 @@ async def link_and_accept_order(
         )
         db.add(promoted_order)
         await db.flush()  # Flush to get new_order.id for parts
+
+        # Auto-assign pharmacy to resident on manual link/approval (ON CONFLICT DO NOTHING)
+        try:
+            await auto_link_resident_pharmacy(
+                db,
+                org_id=UUID(org_id_raw),
+                facility_id=facility_id,
+                resident_id=link_data.resident_id,
+                pharmacy_source_code=inbound.pharmacy_source,
+                assigned_by=link_data.linked_by or UUID(user_id_raw),
+            )
+        except Exception:
+            pass
 
         # Create order parts if provided, otherwise auto-create Part 1 from inbound order
         if link_data.parts:
