@@ -512,18 +512,30 @@ export async function askLyric(
 }
 
 export interface OrgAISettingsRead {
-  id: string;
+  id?: string | null;
   org_id: string;
+  facility_id?: string | null;
+  source?: 'org_default' | 'facility_override' | string;
+  is_corporation?: boolean;
+  org_type?: string;
+  clinical_enabled?: boolean;
+  resident_scoped_only?: boolean;
   provider: string;
   model: string;
   base_url?: string | null;
   has_api_key: boolean;
   api_key_masked?: string | null;
   is_enabled: boolean;
+  allow_facility_ai_override?: boolean;
+  baa_verified?: boolean;
+  allowed_region?: string | null;
+  feature_toggles?: Record<string, boolean>;
   compliance_trust_tier: string;
   reasoning_effort: string;
   hitl_confidence_threshold: number;
   intent_routing: Record<string, { provider?: string; model?: string }>;
+  can_edit_credentials?: boolean;
+  can_edit_corp_defaults?: boolean;
   updated_by?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
@@ -535,10 +547,37 @@ export interface OrgAISettingsUpdate {
   base_url?: string | null;
   api_key?: string | null;
   is_enabled?: boolean;
+  allow_facility_ai_override?: boolean;
+  baa_verified?: boolean;
+  allowed_region?: string | null;
+  feature_toggles?: Record<string, boolean>;
   compliance_trust_tier?: string;
   reasoning_effort?: string;
   hitl_confidence_threshold?: number;
   intent_routing?: Record<string, { provider?: string; model?: string }>;
+}
+
+export interface AIUsageRowRead {
+  facility_id?: string | null;
+  fac_code?: string | null;
+  facility_name?: string | null;
+  model: string;
+  feature_key: string;
+  call_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+}
+
+export interface AIUsageSummaryRead {
+  org_id: string;
+  scoped_facility_id?: string | null;
+  days: number;
+  total_calls: number;
+  total_tokens: number;
+  total_estimated_cost_usd: number;
+  rows: AIUsageRowRead[];
 }
 
 export interface AITestRequest {
@@ -556,10 +595,12 @@ export interface AITestResponse {
 }
 
 export async function fetchAISettings(
-  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  facilityId?: string | null
 ): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
   const live = await requestLyricJson<OrgAISettingsRead>(
-    '/api/v1/settings/ai',
+    `/api/v1/settings/ai${qs}`,
     { method: 'GET' },
     ctx
   );
@@ -568,6 +609,17 @@ export async function fetchAISettings(
     data: {
       id: '',
       org_id: ctx?.baseUrl ?? '',
+      source: 'org_default',
+      is_corporation: true,
+      allow_facility_ai_override: false,
+      baa_verified: false,
+      allowed_region: null,
+      feature_toggles: {
+        lyric_staging: true,
+        voice_scribing: true,
+        ai_reports: true,
+        emar_copilot: true,
+      },
       provider: 'local',
       model: '',
       base_url: null,
@@ -578,6 +630,75 @@ export async function fetchAISettings(
       reasoning_effort: 'medium',
       hitl_confidence_threshold: 0.85,
       intent_routing: {},
+    },
+    source: 'fallback',
+  };
+}
+
+export async function updateAIOrgDefaults(
+  payload: OrgAISettingsUpdate,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    '/api/v1/settings/ai/org-defaults',
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  throw new SymphonyApiError(500, 'Corporate AI settings update failed.');
+}
+
+export async function updateAIFacilityOverride(
+  payload: OrgAISettingsUpdate,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  facilityId?: string | null
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    `/api/v1/settings/ai/facility-override${qs}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  throw new SymphonyApiError(500, 'Facility AI settings update failed.');
+}
+
+export async function deleteAIFacilityOverride(
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  facilityId?: string | null
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    `/api/v1/settings/ai/facility-override${qs}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  throw new SymphonyApiError(500, 'Revert to Corporate AI defaults failed.');
+}
+
+export async function fetchAIUsageAttribution(
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  days = 30,
+  facilityId?: string | null
+): Promise<{ data: AIUsageSummaryRead; source: 'live' | 'fallback' }> {
+  const params = new URLSearchParams({ days: String(days) });
+  if (facilityId) params.set('facility_id', facilityId);
+  const live = await requestLyricJson<AIUsageSummaryRead>(
+    `/api/v1/settings/ai/usage?${params.toString()}`,
+    { method: 'GET' },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  return {
+    data: {
+      org_id: '',
+      scoped_facility_id: facilityId ?? null,
+      days,
+      total_calls: 0,
+      total_tokens: 0,
+      total_estimated_cost_usd: 0,
+      rows: [],
     },
     source: 'fallback',
   };

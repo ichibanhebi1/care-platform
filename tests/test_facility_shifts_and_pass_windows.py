@@ -83,7 +83,8 @@ class FakeSession:
         self.committed = True
 
     async def refresh(self, obj):
-        pass
+        if getattr(obj, "created_at", None) is None:
+            obj.created_at = datetime.now(timezone.utc)
 
 
 def _make_ctx(role: str, facility_id: UUID = FAC_1_ID, is_platform: bool = False):
@@ -274,7 +275,7 @@ async def test_missed_variances_uses_custom_facility_grace_windows():
 
     db = FakeSession(
         execute_results=[
-            [(True,)],  # _resolve_clinical_facility: Facility.clinical_enabled
+            [(True, CORP_ORG_ID)],  # _resolve_clinical_facility: (clinical_enabled, org_id)
             [(True,)],  # resolve_facility_shift_config: is_corporation
             [],  # facility shifts
             [],  # org shifts

@@ -60,13 +60,23 @@ class OrgAISettingsUpdate(BaseModel):
     reasoning_effort: Optional[str] = None
     hitl_confidence_threshold: Optional[float] = None
     intent_routing: Optional[dict[str, Any]] = None
+    allow_facility_ai_override: Optional[bool] = None
+    baa_verified: Optional[bool] = None
+    allowed_region: Optional[str] = None
+    feature_toggles: Optional[dict[str, bool]] = None
 
 
 class OrgAISettingsRead(BaseModel):
     """Public read view. Raw API key is NEVER returned."""
 
-    id: UUID
+    id: Optional[UUID] = None
     org_id: UUID
+    facility_id: Optional[UUID] = None
+    source: str = "org_default"  # 'org_default' | 'facility_override'
+    is_corporation: bool = True
+    org_type: str = "senior_living"
+    clinical_enabled: bool = True
+    resident_scoped_only: bool = False
     provider: str
     model: str
     base_url: Optional[str] = None
@@ -78,15 +88,44 @@ class OrgAISettingsRead(BaseModel):
         description="UI hint: last 4 characters of configured key, else None",
     )
     is_enabled: bool
+    allow_facility_ai_override: bool = False
+    baa_verified: bool = False
+    allowed_region: Optional[str] = None
+    feature_toggles: dict[str, bool] = Field(default_factory=dict)
     compliance_trust_tier: str
     reasoning_effort: str
     hitl_confidence_threshold: float
     intent_routing: dict[str, Any]
+    can_edit_credentials: bool = False
+    can_edit_corp_defaults: bool = False
     updated_by: Optional[UUID] = None
     updated_at: Optional[str] = None
     created_at: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AIUsageRowRead(BaseModel):
+    facility_id: Optional[UUID] = None
+    fac_code: Optional[str] = None
+    facility_name: Optional[str] = None
+    model: str
+    feature_key: str
+    call_count: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+
+
+class AIUsageSummaryRead(BaseModel):
+    org_id: UUID
+    scoped_facility_id: Optional[UUID] = None
+    days: int = 30
+    total_calls: int = 0
+    total_tokens: int = 0
+    total_estimated_cost_usd: float = 0.0
+    rows: list[AIUsageRowRead] = Field(default_factory=list)
 
 
 class AITestRequest(BaseModel):

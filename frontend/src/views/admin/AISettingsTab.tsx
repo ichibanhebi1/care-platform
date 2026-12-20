@@ -1,21 +1,30 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
+  Building2,
   CheckCircle2,
   Lock,
+  RotateCcw,
   Save,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Zap,
 } from 'lucide-react';
 import {
+  deleteAIFacilityOverride,
   fetchAISettings,
+  fetchAIUsageAttribution,
   testAISettingsConnection,
+  updateAIFacilityOverride,
+  updateAIOrgDefaults,
   updateAISettings,
   type AITestRequest,
+  type AITestResponse,
+  type AIUsageSummaryRead,
   type OrgAISettingsRead,
   type OrgAISettingsUpdate,
-  type AITestResponse,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { formatFriendlyApiError } from '../../api';
@@ -102,21 +111,76 @@ interface AISettingsForm {
   base_url: string;
   api_key: string;
   is_enabled: boolean;
+  allow_facility_ai_override: boolean;
+  baa_verified: boolean;
+  allowed_region: string;
   compliance_trust_tier: string;
   reasoning_effort: string;
   hitl_confidence_threshold: number;
   intent_routing: string; // JSON string for the routing editor
 }
 
+const FEATURE_TOGGLE_DEFS: Array<{
+  key: string;
+  label: string;
+  desc: string;
+  clinicalOnly?: boolean;
+}> = [
+  {
+    key: 'lyric_staging',
+    label: 'Lyric Staging & Order Parsing',
+    desc: 'Stage AI-parsed prescriptions and documents for human-in-the-loop review.',
+  },
+  {
+    key: 'ai_reports',
+    label: 'AI Reports & Summaries',
+    desc: 'Governed read-only natural language reporting and compliance summaries.',
+  },
+  {
+    key: 'voice_scribing',
+    label: 'Voice Scribing & Ambient Charting',
+    desc: 'Multilingual voice-to-chart drafts staged in core_ai.staging_queue.',
+    clinicalOnly: true,
+  },
+  {
+    key: 'emar_copilot',
+    label: 'eMAR Copilot & Clinical Guards',
+    desc: 'RxNorm/openFDA grounding, duplicate therapy checks, and hold-rule suggestions.',
+    clinicalOnly: true,
+  },
+];
+
 export const AISettingsTab: React.FC = () => {
-  const { getApiClientContext, pushToast, t } = useSymphony();
+  const {
+    activeCommunity,
+    activeProperty,
+    activePropertyId,
+    isActiveOrgCorporation,
+    isActivePropertyClinical,
+    getApiClientContext,
+    pushToast,
+    t,
+  } = useSymphony();
+
+  const resolvedFacilityId =
+    activePropertyId && activePropertyId !== 'all' ? activePropertyId : activeProperty?.id ?? null;
 
   const [settings, setSettings] = useState<OrgAISettingsRead | null>(null);
+  const [usageSummary, setUsageSummary] = useState<AIUsageSummaryRead | null>(null);
+  const [editScope, setEditScope] = useState<'org_default' | 'facility_override'>('org_default');
+  const [featureToggles, setFeatureToggles] = useState<Record<string, boolean>>({
+    lyric_staging: true,
+    voice_scribing: true,
+    ai_reports: true,
+    emar_copilot: true,
+  });
+  const [savingToggles, setSavingToggles] = useState(false);
+  const [reverting, setReverting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<AITestResponse | null>(null);
-const [sampleText, setSampleText] = useState('');
+  const [sampleText, setSampleText] = useState('');
 
   const [form, setForm] = useState<AISettingsForm>({
     provider: 'local',
@@ -124,6 +188,9 @@ const [sampleText, setSampleText] = useState('');
     base_url: '',
     api_key: '',
     is_enabled: false,
+    allow_facility_ai_override: false,
+    baa_verified: false,
+    allowed_region: '',
     compliance_trust_tier: 'tier_c_standard',
     reasoning_effort: 'medium',
     hitl_confidence_threshold: 0.85,
@@ -147,16 +214,27 @@ const [customModelValue, setCustomModelValue] = useState('');
 
   useEffect(() => {
     let cancelled = false;
-    void fetchAISettings(getApiClientContext())
+    const ctx = getApiClientContext();
+    void fetchAISettings(ctx, resolvedFacilityId)
       .then((res) => {
         if (!cancelled) {
           setSettings(res.data);
+          setFeatureToggles({
+            lyric_staging: true,
+            voice_scribing: true,
+            ai_reports: true,
+            emar_copilot: true,
+            ...(res.data.feature_toggles ?? {}),
+          });
           setForm({
             provider: res.data.provider,
             model: res.data.model ?? '',
             base_url: res.data.base_url ?? '',
             api_key: '',
             is_enabled: res.data.is_enabled,
+            allow_facility_ai_override: Boolean(res.data.allow_facility_ai_override),
+            baa_verified: Boolean(res.data.baa_verified),
+            allowed_region: res.data.allowed_region ?? '',
             compliance_trust_tier: res.data.compliance_trust_tier ?? 'tier_c_standard',
             reasoning_effort: res.data.reasoning_effort ?? 'medium',
             hitl_confidence_threshold: res.data.hitl_confidence_threshold ?? 0.85,
@@ -165,19 +243,32 @@ const [customModelValue, setCustomModelValue] = useState('');
                 ? res.data.intent_routing
                 : JSON.stringify(res.data.intent_routing ?? {}),
           });
-          // Pre-fill the custom model input when the saved model is "custom"
+          if (res.data.is_corporation === false) {
+            setEditScope('facility_override');
+          } else {
+            setEditScope(res.data.source === 'facility_override' ? 'facility_override' : 'org_default');
+          }
           if (res.data.model === 'custom') {
             setCustomModelValue('');
           }
         }
       })
       .catch((err) => {
-        setError(formatFriendlyApiError(err, 'Unable to load AI settings.'));
+        if (!cancelled) setError(formatFriendlyApiError(err, 'Unable to load AI settings.'));
       });
+
+    void fetchAIUsageAttribution(ctx, 30, null)
+      .then((res) => {
+        if (!cancelled) setUsageSummary(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setUsageSummary(null);
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [getApiClientContext]);
+  }, [getApiClientContext, resolvedFacilityId]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,6 +281,8 @@ const [customModelValue, setCustomModelValue] = useState('');
         base_url: isBaseUrlProvider ? (form.base_url.trim() || undefined) : undefined,
         api_key: form.api_key.trim() || undefined,
         is_enabled: form.is_enabled,
+        baa_verified: form.baa_verified,
+        allowed_region: form.allowed_region.trim() || null,
         compliance_trust_tier: form.compliance_trust_tier || 'tier_c_standard',
         reasoning_effort: form.reasoning_effort || 'medium',
         hitl_confidence_threshold: form.hitl_confidence_threshold,
@@ -200,8 +293,18 @@ const [customModelValue, setCustomModelValue] = useState('');
             return {};
           }
         })(),
+        ...(editScope === 'org_default'
+          ? { allow_facility_ai_override: form.allow_facility_ai_override }
+          : {}),
       };
-      const res = await updateAISettings(payload, getApiClientContext());
+      const isCorp = settings?.is_corporation ?? isActiveOrgCorporation;
+      const ctx = getApiClientContext();
+      const res =
+        isCorp && editScope === 'org_default'
+          ? await updateAIOrgDefaults(payload, ctx)
+          : resolvedFacilityId
+            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
+            : await updateAISettings(payload, ctx);
       setSettings(res.data);
       setForm((prev) => ({
         ...prev,
@@ -209,6 +312,9 @@ const [customModelValue, setCustomModelValue] = useState('');
         model: res.data.model ?? '',
         base_url: res.data.base_url ?? '',
         api_key: '',
+        allow_facility_ai_override: Boolean(res.data.allow_facility_ai_override),
+        baa_verified: Boolean(res.data.baa_verified),
+        allowed_region: res.data.allowed_region ?? '',
         compliance_trust_tier: res.data.compliance_trust_tier,
         reasoning_effort: res.data.reasoning_effort,
         hitl_confidence_threshold: res.data.hitl_confidence_threshold,
@@ -220,13 +326,60 @@ const [customModelValue, setCustomModelValue] = useState('');
       setTestResult(null);
       pushToast({
         title: t.adminHub.aiSettingsSavedToast ?? 'AI settings saved',
-        detail: 'Provider configuration updated. Audit entry recorded.',
+        detail:
+          isCorp && editScope === 'org_default'
+            ? 'Corporate AI defaults & BAA policy updated.'
+            : 'Community AI configuration updated.',
         tone: 'matcha',
       });
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to save AI settings.'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleFeature = async (key: string, nextVal: boolean) => {
+    const updated = { ...featureToggles, [key]: nextVal };
+    setFeatureToggles(updated);
+    if (!resolvedFacilityId) return;
+    setSavingToggles(true);
+    try {
+      const res = await updateAIFacilityOverride(
+        { feature_toggles: { [key]: nextVal } },
+        getApiClientContext(),
+        resolvedFacilityId
+      );
+      setSettings(res.data);
+      pushToast({
+        title: 'Community AI feature updated',
+        detail: `${key.replace(/_/g, ' ')} ${nextVal ? 'enabled' : 'disabled'} for ${activeProperty?.name ?? activeCommunity.name}`,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to update feature toggle.'));
+    } finally {
+      setSavingToggles(false);
+    }
+  };
+
+  const handleRevertFacilityOverride = async () => {
+    if (!resolvedFacilityId) return;
+    setReverting(true);
+    setError(null);
+    try {
+      const res = await deleteAIFacilityOverride(getApiClientContext(), resolvedFacilityId);
+      setSettings(res.data);
+      setEditScope('org_default');
+      pushToast({
+        title: 'Reverted to Corporate AI Defaults',
+        detail: `${activeProperty?.name ?? activeCommunity.name} now inherits the Corporate gateway & BAA.`,
+        tone: 'amber',
+      });
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to revert facility override.'));
+    } finally {
+      setReverting(false);
     }
   };
 
@@ -275,29 +428,119 @@ const [customModelValue, setCustomModelValue] = useState('');
           <div>
             <div className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-primary)]">
               <Sparkles className="h-3.5 w-3.5" />
-              BYO-Model Configuration
+              {settings.is_corporation ?? isActiveOrgCorporation
+                ? 'Corporate AI Defaults & BAA Governance'
+                : 'BYO-Model Configuration'}
             </div>
             <h2 className="mt-0.5 font-serif text-2xl text-[var(--text-primary)]">
               {t.adminHub.aiSettingsTitle ?? 'AI / Lyric Model Settings'}
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              {t.adminHub.aiSettingsDesc ?? 'Configure the Lyric AI provider for structured order parsing. API keys are encrypted at rest and never exposed in responses.'}
+              {settings.is_corporation ?? isActiveOrgCorporation
+                ? 'Healthcare corporations inherit one BAA-covered AI gateway & model by default. Corporate Admins may optionally unlock per-community overrides.'
+                : t.adminHub.aiSettingsDesc ??
+                  'Configure the Lyric AI provider for structured order parsing. API keys are encrypted at rest and never exposed in responses.'}
             </p>
           </div>
-          <span
-            style={{
-              backgroundColor: settings.is_enabled
-                ? 'var(--accent-success-soft)'
-                : 'var(--accent-warm-soft)',
-              color: settings.is_enabled
-                ? 'var(--accent-success)'
-                : 'var(--accent-warm)',
-            }}
-            className="rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 font-mono text-[10px] font-semibold"
-          >
-            {settings.is_enabled ? 'ENABLED' : 'DISABLED'}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {settings.resident_scoped_only && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                <ShieldCheck className="h-3 w-3" />
+                Resident-Scoped AI (FAC + Assigned Residents Only)
+              </span>
+            )}
+            {(settings.is_corporation ?? isActiveOrgCorporation) && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-300">
+                <Building2 className="h-3 w-3" />
+                {settings.source === 'facility_override'
+                  ? 'Facility Override Active'
+                  : 'Inheriting Corporate Model & BAA'}
+              </span>
+            )}
+            <span
+              style={{
+                backgroundColor: settings.is_enabled
+                  ? 'var(--accent-success-soft)'
+                  : 'var(--accent-warm-soft)',
+                color: settings.is_enabled
+                  ? 'var(--accent-success)'
+                  : 'var(--accent-warm)',
+              }}
+              className="rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 font-mono text-[10px] font-semibold"
+            >
+              {settings.is_enabled ? 'ENABLED' : 'DISABLED'}
+            </span>
+          </div>
         </div>
+
+        {/* Corporate Scope Switcher + allow_facility_ai_override policy toggle */}
+        {(settings.is_corporation ?? isActiveOrgCorporation) && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
+            <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setEditScope('org_default')}
+                className={`rounded-lg px-3 py-1 font-medium cursor-pointer ${
+                  editScope === 'org_default'
+                    ? 'bg-[var(--accent-primary)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Corporate Defaults {!settings.can_edit_corp_defaults && '(Read-Only)'}
+              </button>
+              <button
+                type="button"
+                disabled={!settings.allow_facility_ai_override}
+                onClick={() => setEditScope('facility_override')}
+                title={
+                  settings.allow_facility_ai_override
+                    ? 'Configure custom provider/key for this facility'
+                    : 'Locked by Corporate policy (enable per-community overrides in Corporate Defaults)'
+                }
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 font-medium ${
+                  editScope === 'facility_override'
+                    ? 'bg-[var(--accent-primary)] text-white cursor-pointer'
+                    : settings.allow_facility_ai_override
+                      ? 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer'
+                      : 'text-[var(--text-muted)] opacity-50 cursor-not-allowed'
+                }`}
+              >
+                {!settings.allow_facility_ai_override && <Lock className="h-3 w-3" />}
+                Facility Override
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {settings.can_edit_corp_defaults && editScope === 'org_default' && (
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.allow_facility_ai_override}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        allow_facility_ai_override: e.target.checked,
+                      }))
+                    }
+                    className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+                  />
+                  Allow per-community AI model/key overrides
+                </label>
+              )}
+              {settings.source === 'facility_override' && (
+                <button
+                  type="button"
+                  disabled={reverting}
+                  onClick={() => void handleRevertFacilityOverride()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Revert to Corporate Defaults
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -716,6 +959,121 @@ const [customModelValue, setCustomModelValue] = useState('');
           </div>
         </div>
       </div>
+
+      {/* Safe Per-Community AI Feature Toggles (always editable per FAC ID without altering BAA credentials) */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+              Per-Community AI Feature Toggles · {activeProperty?.name ?? activeCommunity.name}
+            </h3>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Toggle individual AI workflows for this facility without changing Corporate BAA credentials.
+            </p>
+          </div>
+          {savingToggles && (
+            <span className="font-mono text-[10.5px] text-[var(--text-muted)]">Saving…</span>
+          )}
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {FEATURE_TOGGLE_DEFS.filter(
+            (def) => !def.clinicalOnly || (settings.clinical_enabled ?? isActivePropertyClinical)
+          ).map((def) => {
+            const enabled = Boolean(featureToggles[def.key]);
+            return (
+              <label
+                key={def.key}
+                className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 cursor-pointer"
+              >
+                <div>
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">{def.label}</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">{def.desc}</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  disabled={savingToggles}
+                  onChange={(e) => void handleToggleFeature(def.key, e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[var(--accent-primary)]"
+                />
+              </label>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Per-Property AI Usage & Cost Attribution (30-day rollup) */}
+      {usageSummary && (
+        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                <BarChart3 className="h-4 w-4 text-[var(--accent-primary)]" />
+                Per-Property AI Usage &amp; Cost Attribution (Last {usageSummary.days}d)
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Attributed by FAC ID in <span className="font-mono">core_ai.usage_ledger</span> for
+                HIPAA § 164.312(b) auditability and property chargebacks.
+              </p>
+            </div>
+            <div className="flex items-center gap-3 font-mono text-xs text-[var(--text-primary)]">
+              <span>{usageSummary.total_calls} calls</span>
+              <span>{usageSummary.total_tokens.toLocaleString()} tok</span>
+              <span className="text-emerald-400">
+                ${usageSummary.total_estimated_cost_usd.toFixed(4)}
+              </span>
+            </div>
+          </div>
+
+          {usageSummary.rows.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-muted)]">
+              No AI inference calls recorded in the last {usageSummary.days} days.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                  <tr>
+                    <th className="px-3 py-2">FAC ID / Property</th>
+                    <th className="px-3 py-2">Model</th>
+                    <th className="px-3 py-2">Feature</th>
+                    <th className="px-3 py-2 text-right">Calls</th>
+                    <th className="px-3 py-2 text-right">Tokens</th>
+                    <th className="px-3 py-2 text-right">Est. Cost</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {usageSummary.rows.map((r, idx) => (
+                    <tr key={`${r.facility_id ?? 'corp'}-${r.model}-${r.feature_key}-${idx}`}>
+                      <td className="px-3 py-2 font-medium text-[var(--text-primary)]">
+                        {r.facility_name || 'Corporate / Org-Wide'}
+                        {r.fac_code && (
+                          <span className="ml-1.5 font-mono text-[10px] text-emerald-300">
+                            {r.fac_code}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                        {r.model || 'local'}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                        {r.feature_key}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{r.call_count}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">
+                        {r.total_tokens.toLocaleString()}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-400">
+                        ${r.estimated_cost_usd.toFixed(4)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

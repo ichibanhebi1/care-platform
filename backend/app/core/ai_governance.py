@@ -1,0 +1,287 @@
+# backend/app/core/ai_governance.py
+# Corporate-First AI Inheritance, allow_facility_ai_override, Pharmacy AI Scoping,
+# and Per-FAC ID AI Usage Ledger (Migration 036)
+
+from __future__ import annotations
+
+from typing import Any, Optional
+from uuid import UUID, uuid4
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core.ai_crypto import has_encrypted_key
+from backend.app.models.core_settings import OrgAISettings
+
+DEFAULT_FEATURE_TOGGLES: dict[str, bool] = {
+    "lyric_staging": True,
+    "voice_scribing": True,
+    "ai_reports": True,
+    "emar_copilot": True,
+}
+CLINICAL_AI_FEATURES = {"emar_copilot", "voice_scribing"}
+PHARMACY_ORG_TYPES = {"pharmacy", "ltc_pharmacy"}
+
+
+def _merge_feature_toggles(
+    org_toggles: Optional[dict],
+    fac_toggles: Optional[dict],
+    *,
+    clinical_enabled: bool,
+) -> dict[str, bool]:
+    merged = dict(DEFAULT_FEATURE_TOGGLES)
+    if isinstance(org_toggles, dict):
+        for k, v in org_toggles.items():
+            merged[str(k)] = bool(v)
+    if isinstance(fac_toggles, dict):
+        for k, v in fac_toggles.items():
+            merged[str(k)] = bool(v)
+    if not clinical_enabled:
+        for ck in CLINICAL_AI_FEATURES:
+            merged[ck] = False
+    return merged
+
+
+async def resolve_facility_ai_config(
+    db: AsyncSession,
+    org_id: UUID,
+    facility_id: Optional[UUID] = None,
+) -> dict[str, Any]:
+    """Resolve effective AI configuration for a facility with Corporate-first inheritance.
+
+    Rules:
+    - Corporations (is_corporation = TRUE): start from Corporate default (facility_id IS NULL).
+      Apply FAC ID credential/model override ONLY when allow_facility_ai_override is TRUE
+      AND a facility override row has credential/model settings. Always merge safe per-FAC
+      feature_toggles. Disable clinical AI features on non-clinical facilities.
+    - Standalone Communities (is_corporation = FALSE) & Pharmacies: resolve directly from
+      the org's settings; Pharmacies always set resident_scoped_only = True.
+    """
+    is_corporation = True
+    org_type = "senior_living"
+    clinical_enabled = True
+
+    try:
+        org_res = await db.execute(
+            text("SELECT is_corporation, org_type FROM core_org.organizations WHERE id = :oid"),
+            {"oid": org_id},
+        )
+        org_row = org_res.first()
+        if org_row is not None:
+            if org_row[0] is not None:
+                is_corporation = bool(org_row[0])
+            if org_row[1]:
+                org_type = str(org_row[1])
+    except Exception:
+        pass
+
+    if facility_id is not None:
+        try:
+            fac_res = await db.execute(
+                text("SELECT clinical_enabled FROM core_org.facilities WHERE id = :fid"),
+                {"fid": facility_id},
+            )
+            fac_row = fac_res.first()
+            if fac_row is not None and fac_row[0] is not None:
+                clinical_enabled = bool(fac_row[0])
+        except Exception:
+            pass
+
+    if org_type == "property_management":
+        clinical_enabled = False
+
+    # Load org-level default (facility_id IS NULL)
+    org_row_res = await db.execute(
+        select(OrgAISettings).where(
+            OrgAISettings.org_id == org_id,
+            OrgAISettings.facility_id.is_(None),
+        )
+    )
+    org_default = org_row_res.scalar_one_or_none()
+
+    # Load optional facility-level row
+    fac_override = None
+    if facility_id is not None:
+        fac_row_res = await db.execute(
+            select(OrgAISettings).where(
+                OrgAISettings.org_id == org_id,
+                OrgAISettings.facility_id == facility_id,
+            )
+        )
+        fac_override = fac_row_res.scalar_one_or_none()
+
+    allow_override = bool(getattr(org_default, "allow_facility_ai_override", False)) if org_default else False
+    resident_scoped_only = org_type.lower() in PHARMACY_ORG_TYPES
+
+    # Determine whether facility credential/model override is active
+    has_fac_creds_or_model = bool(
+        fac_override is not None
+        and (
+            (getattr(fac_override, "provider", None) and getattr(fac_override, "provider", "local") != "local")
+            or bool(getattr(fac_override, "model", ""))
+            or has_encrypted_key(getattr(fac_override, "api_key_encrypted", None))
+            or bool(getattr(fac_override, "base_url", None))
+        )
+    )
+
+    if is_corporation:
+        use_fac_override = allow_override and has_fac_creds_or_model
+    else:
+        use_fac_override = fac_override is not None and has_fac_creds_or_model
+
+    effective_row = fac_override if use_fac_override else org_default
+    source = "facility_override" if use_fac_override else "org_default"
+
+    merged_toggles = _merge_feature_toggles(
+        getattr(org_default, "feature_toggles", None) if org_default else None,
+        getattr(fac_override, "feature_toggles", None) if fac_override else None,
+        clinical_enabled=clinical_enabled,
+    )
+
+    return {
+        "effective_row": effective_row,
+        "org_default": org_default,
+        "fac_override": fac_override,
+        "org_id": org_id,
+        "facility_id": facility_id,
+        "source": source,
+        "is_corporation": is_corporation,
+        "org_type": org_type,
+        "clinical_enabled": clinical_enabled,
+        "resident_scoped_only": resident_scoped_only,
+        "allow_facility_ai_override": allow_override,
+        "provider": getattr(effective_row, "provider", "local") if effective_row else "local",
+        "model": getattr(effective_row, "model", "") if effective_row else "",
+        "base_url": getattr(effective_row, "base_url", None) if effective_row else None,
+        "api_key_encrypted": getattr(effective_row, "api_key_encrypted", None) if effective_row else None,
+        "has_api_key": has_encrypted_key(getattr(effective_row, "api_key_encrypted", None)) if effective_row else False,
+        "api_key_masked": getattr(effective_row, "api_key_masked", None) if effective_row else None,
+        "is_enabled": bool(getattr(effective_row, "is_enabled", False)) if effective_row else False,
+        "baa_verified": bool(getattr(effective_row, "baa_verified", False)) if effective_row else False,
+        "allowed_region": getattr(effective_row, "allowed_region", None) if effective_row else None,
+        "compliance_trust_tier": (
+            getattr(effective_row, "compliance_trust_tier", "tier_c_standard")
+            if effective_row
+            else "tier_c_standard"
+        ),
+        "reasoning_effort": getattr(effective_row, "reasoning_effort", "medium") if effective_row else "medium",
+        "hitl_confidence_threshold": (
+            float(getattr(effective_row, "hitl_confidence_threshold", 0.85))
+            if effective_row
+            else 0.85
+        ),
+        "intent_routing": dict(getattr(effective_row, "intent_routing", None) or {}) if effective_row else {},
+        "feature_toggles": merged_toggles,
+    }
+
+
+async def get_pharmacy_ai_scoped_resident_ids(
+    db: AsyncSession,
+    pharmacy_org_id: UUID,
+    facility_id: Optional[UUID] = None,
+) -> set[UUID]:
+    """Return resident IDs actively linked to a pharmacy org via core_census.resident_pharmacy_links."""
+    if facility_id is not None:
+        res = await db.execute(
+            text(
+                """
+                SELECT resident_id
+                FROM core_census.resident_pharmacy_links
+                WHERE pharmacy_org_id = :pid
+                  AND facility_id = :fid
+                  AND is_active = TRUE
+                """
+            ),
+            {"pid": pharmacy_org_id, "fid": facility_id},
+        )
+    else:
+        res = await db.execute(
+            text(
+                """
+                SELECT resident_id
+                FROM core_census.resident_pharmacy_links
+                WHERE pharmacy_org_id = :pid
+                  AND is_active = TRUE
+                """
+            ),
+            {"pid": pharmacy_org_id},
+        )
+    return {UUID(str(r[0])) for r in res.all() if r and r[0] is not None}
+
+
+def estimate_ai_cost_usd(provider: str, model: str, prompt_tokens: int, completion_tokens: int) -> float:
+    """Lightweight per-1M-token cost estimator for property chargeback rollups."""
+    p = (provider or "").lower()
+    m = (model or "").lower()
+    if p == "local":
+        return 0.0
+    if "flash-lite" in m or "mini" in m or "haiku" in m:
+        in_rate, out_rate = 0.15, 0.60
+    elif "flash" in m:
+        in_rate, out_rate = 0.30, 1.20
+    elif "sonnet" in m or "gpt-4o" in m:
+        in_rate, out_rate = 3.00, 12.00
+    else:
+        in_rate, out_rate = 1.00, 3.00
+    return round((prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000.0, 6)
+
+
+async def record_ai_usage(
+    db: AsyncSession,
+    *,
+    org_id: UUID,
+    facility_id: Optional[UUID],
+    user_id: Optional[UUID],
+    provider: str,
+    model: str,
+    feature_key: str = "lyric_chat",
+    resource_type: Optional[str] = None,
+    resource_id: Optional[UUID] = None,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    estimated_cost_usd: Optional[float] = None,
+    baa_verified: bool = False,
+    region: Optional[str] = None,
+) -> None:
+    """Stamp an AI inference event into core_ai.usage_ledger for per-FAC ID attribution & HIPAA audit."""
+    cost = (
+        float(estimated_cost_usd)
+        if estimated_cost_usd is not None
+        else estimate_ai_cost_usd(provider, model, prompt_tokens, completion_tokens)
+    )
+    try:
+        await db.execute(
+            text(
+                """
+                INSERT INTO core_ai.usage_ledger (
+                    id, org_id, facility_id, user_id, provider, model, feature_key,
+                    resource_type, resource_id, prompt_tokens, completion_tokens,
+                    estimated_cost_usd, baa_verified, region, created_at
+                )
+                VALUES (
+                    :id, :org_id, :facility_id, :user_id, :provider, :model, :feature_key,
+                    :resource_type, :resource_id, :prompt_tokens, :completion_tokens,
+                    :estimated_cost_usd, :baa_verified, :region, now()
+                )
+                """
+            ),
+            {
+                "id": uuid4(),
+                "org_id": org_id,
+                "facility_id": facility_id,
+                "user_id": user_id,
+                "provider": provider or "local",
+                "model": model or "",
+                "feature_key": feature_key or "lyric_chat",
+                "resource_type": resource_type,
+                "resource_id": resource_id,
+                "prompt_tokens": max(0, int(prompt_tokens or 0)),
+                "completion_tokens": max(0, int(completion_tokens or 0)),
+                "estimated_cost_usd": cost,
+                "baa_verified": bool(baa_verified),
+                "region": region,
+            },
+        )
+    except Exception:
+        # Never fail a clinical workflow if usage telemetry write is mocked or unavailable
+        pass

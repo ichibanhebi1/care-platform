@@ -28,6 +28,7 @@ class OrgAISettings(Base):
         PG_UUID(as_uuid=True), primary_key=True, default=func.gen_random_uuid()
     )
     org_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
+    facility_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True, index=True)
     provider: Mapped[str] = mapped_column(
         Text, nullable=False, default="local"
     )  # 'local' | 'anthropic' | 'google' | 'openai' | 'nvidia-nim'
@@ -36,6 +37,10 @@ class OrgAISettings(Base):
     api_key_encrypted: Mapped[bytes | None] = mapped_column(BYTEA, nullable=True)
     api_key_masked: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    allow_facility_ai_override: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    baa_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    allowed_region: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feature_toggles: Mapped[dict] = mapped_column(JSONB, nullable=False, default={})
     compliance_trust_tier: Mapped[str] = mapped_column(
         Text, nullable=False, default="tier_c_standard"
     )  # 'tier_a_local' | 'tier_b_baa' | 'tier_c_standard'

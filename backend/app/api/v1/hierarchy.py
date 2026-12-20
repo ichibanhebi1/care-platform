@@ -690,6 +690,19 @@ async def assign_facility_to_corp(
                 old_org.updated_at = datetime.now(timezone.utc)
                 old_org_deactivated = True
 
+                # Clear standalone wrapper AI credentials so the community inherits
+                # the target Corporation's AI gateway & BAA by default.
+                await db.execute(
+                    text(
+                        """
+                        DELETE FROM core_settings.org_ai_settings
+                        WHERE org_id = :from_org_id
+                           OR facility_id = :fid
+                        """
+                    ),
+                    {"from_org_id": old_org_id, "fid": fac.id},
+                )
+
                 await db.execute(
                     text(
                         """

@@ -22,6 +22,7 @@ from backend.app.config import settings
 from backend.app.core.ai_crypto import (
     decrypt_api_key,
 )
+from backend.app.core.ai_governance import record_ai_usage, resolve_facility_ai_config
 from cryptography.fernet import InvalidToken
 from backend.app.core.rbac import get_current_context, AuthContext, require_any_role
 from backend.app.db.session import get_db, apply_audit_context
@@ -1846,20 +1847,26 @@ async def parse_order(
     org_api_key = None
     org_reasoning_effort = None
     org_hitl_confidence_threshold = None
+    org_baa_verified = False
+    org_allowed_region = None
     if req.use_llm and ctx.org_id:
-        result = await db.execute(
-            select(OrgAISettings).where(OrgAISettings.org_id == UUID(ctx.org_id))
+        ai_cfg = await resolve_facility_ai_config(
+            db,
+            UUID(str(ctx.org_id)),
+            UUID(str(ctx.facility_id)) if ctx.facility_id else None,
         )
-        row = result.scalar_one_or_none()
-        if row and row.is_enabled:
-            org_provider = row.provider
-            org_model = row.model
-            org_base_url = row.base_url
-            org_reasoning_effort = row.reasoning_effort
-            org_hitl_confidence_threshold = row.hitl_confidence_threshold
-            if row.api_key_encrypted:
+        if ai_cfg.get("is_enabled"):
+            org_provider = ai_cfg.get("provider")
+            org_model = ai_cfg.get("model")
+            org_base_url = ai_cfg.get("base_url")
+            org_reasoning_effort = ai_cfg.get("reasoning_effort")
+            org_hitl_confidence_threshold = ai_cfg.get("hitl_confidence_threshold")
+            org_baa_verified = bool(ai_cfg.get("baa_verified", False))
+            org_allowed_region = ai_cfg.get("allowed_region")
+            enc_key = ai_cfg.get("api_key_encrypted")
+            if enc_key:
                 try:
-                    org_api_key = decrypt_api_key(row.api_key_encrypted)
+                    org_api_key = decrypt_api_key(enc_key)
                 except InvalidToken:
                     org_api_key = None  # key corrupt / secret rotated
 
@@ -1874,6 +1881,25 @@ async def parse_order(
             screen_context=req.screen_context,
             start_date=req.start_date,
         )
+        if ctx.org_id:
+            await record_ai_usage(
+                db,
+                org_id=UUID(str(ctx.org_id)),
+                facility_id=UUID(str(ctx.facility_id)) if ctx.facility_id else None,
+                user_id=UUID(str(ctx.user_id)) if ctx.user_id else None,
+                provider=result.provider_used or org_provider or "local",
+                model=org_model or "",
+                feature_key="lyric_staging",
+                resource_type="medication_order_parse",
+                prompt_tokens=max(1, len(req.instruction or "") // 4),
+                completion_tokens=max(1, len(str(result.raw_response or "")) // 4),
+                baa_verified=org_baa_verified,
+                region=org_allowed_region,
+            )
+            try:
+                await db.commit()
+            except Exception:
+                pass
         # Attach org HITL threshold to the response
         result.hitl_confidence_threshold = org_hitl_confidence_threshold
         if result.provider_used == "local" and not result.raw_response:
