@@ -247,7 +247,12 @@ export interface CreateMedAdministration {
   hold_override_reason?: string | null;
   witness_user_id?: string | null;
   witness_name?: string | null;
+  witness_pin?: string | null;
+  waste_quantity?: string | null;
+  waste_reason?: string | null;
   prn_reason?: string | null;
+  prn_baseline_score?: number | null;
+  prn_followup_minutes?: number | null;
   prn_followup_note?: string | null;
   notes?: string | null;
   administered_by: string;
@@ -274,9 +279,16 @@ export interface MedAdministrationRead {
   hold_override_reason?: string | null;
   witness_user_id?: string | null;
   witness_name?: string | null;
+  witnessed_at?: string | null;
+  waste_quantity?: string | null;
+  waste_reason?: string | null;
   prn_reason?: string | null;
+  prn_baseline_score?: number | null;
   prn_followup_due_at?: string | null;
+  prn_followup_outcome?: 'effective' | 'partially_effective' | 'ineffective' | string | null;
+  prn_followup_score?: number | null;
   prn_followup_note?: string | null;
+  prn_followup_by?: string | null;
   prn_followup_at?: string | null;
   notes?: string | null;
   administered_by: string;
@@ -284,9 +296,29 @@ export interface MedAdministrationRead {
   created_at: string;
 }
 
+export type PrnFollowupOutcome = 'effective' | 'partially_effective' | 'ineffective';
+
 export interface PrnFollowupPayload {
+  prn_followup_outcome?: PrnFollowupOutcome;
+  prn_followup_score?: number | null;
   prn_followup_note: string;
   prn_followup_at?: string | null;
+}
+
+export interface DuePrnFollowupRead {
+  administration_id: string;
+  order_id: string;
+  resident_id: string;
+  resident_name: string;
+  resident_mrn?: string | null;
+  medication_name: string;
+  dose_given?: string | null;
+  prn_reason?: string | null;
+  prn_baseline_score?: number | null;
+  administered_at: string;
+  prn_followup_due_at: string;
+  is_overdue: boolean;
+  overdue_minutes: number;
 }
 
 export interface MarBoardSummary {
@@ -1729,6 +1761,27 @@ export async function recordEmarAdministration(
           : o
       );
       return { data: rec, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function fetchDuePrnFollowups(
+  facilityId?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<DuePrnFollowupRead[]>> {
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+    const data = await requestEmarJson<DuePrnFollowupRead[]>(
+      `/api/v1/emar/prn-followups/due${qs}`,
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      return { data: [], source: 'fallback' };
     }
     throw err;
   }

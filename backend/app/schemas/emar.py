@@ -308,7 +308,12 @@ class CreateMedAdministration(BaseModel):
     hold_override_reason: Optional[str] = None
     witness_user_id: Optional[UUID] = None
     witness_name: Optional[str] = None
+    witness_pin: Optional[str] = None
+    waste_quantity: Optional[str] = None
+    waste_reason: Optional[str] = None
     prn_reason: Optional[str] = None
+    prn_baseline_score: Optional[int] = Field(None, ge=0, le=10)
+    prn_followup_minutes: int = Field(60, ge=15, le=240)
     prn_followup_note: Optional[str] = None
     notes: Optional[str] = None
     administered_by: UUID
@@ -335,9 +340,16 @@ class MedAdministrationRead(BaseModel):
     hold_override_reason: Optional[str] = None
     witness_user_id: Optional[UUID] = None
     witness_name: Optional[str] = None
+    witnessed_at: Optional[datetime] = None
+    waste_quantity: Optional[str] = None
+    waste_reason: Optional[str] = None
     prn_reason: Optional[str] = None
+    prn_baseline_score: Optional[int] = None
     prn_followup_due_at: Optional[datetime] = None
+    prn_followup_outcome: Optional[str] = None
+    prn_followup_score: Optional[int] = None
     prn_followup_note: Optional[str] = None
+    prn_followup_by: Optional[UUID] = None
     prn_followup_at: Optional[datetime] = None
     notes: Optional[str] = None
     administered_by: UUID
@@ -348,8 +360,29 @@ class MedAdministrationRead(BaseModel):
 
 
 class PrnFollowup(BaseModel):
+    prn_followup_outcome: Optional[str] = Field(
+        "effective",
+        pattern="^(effective|partially_effective|ineffective)$",
+    )
+    prn_followup_score: Optional[int] = Field(None, ge=0, le=10)
     prn_followup_note: str
     prn_followup_at: Optional[datetime] = None
+
+
+class DuePrnFollowupRead(BaseModel):
+    administration_id: UUID
+    order_id: UUID
+    resident_id: UUID
+    resident_name: str
+    resident_mrn: Optional[str] = None
+    medication_name: str
+    dose_given: Optional[str] = None
+    prn_reason: Optional[str] = None
+    prn_baseline_score: Optional[int] = None
+    administered_at: datetime
+    prn_followup_due_at: datetime
+    is_overdue: bool
+    overdue_minutes: int = 0
 
 
 # =============================================================================

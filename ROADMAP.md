@@ -40,11 +40,11 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 - [ ] Add automated CI checks for audit trigger coverage on new tables, credential hygiene, and `core_*` / `mod_*` import boundaries
 
 ### Med Pass & Medication Reports
-- [ ] Shift-window Med Pass cards (due now, overdue, shift-scoped execution)
+- [x] Shift-window Med Pass cards (due now, overdue, shift-scoped execution)
 - [x] Live hold-rule enforcement during administration
 - [x] `vital_definition_id` persistence on vitals-gated administrations and orders
-- [ ] PRN follow-up scheduling, reminders, and effectiveness documentation
-- [ ] Controlled substance witness & Argon2id PIN SoD enforcement (`witness_id != clinician_id`)
+- [x] PRN follow-up scheduling, reminders, and effectiveness documentation
+- [x] Controlled substance witness & Argon2id PIN SoD enforcement (`witness_id != clinician_id`)
 - [ ] Monthly MAR grid (full calendar administration history)
 - [ ] Governed medication reports via `core_reports`: Exception, PRN, Controlled Substance, and Vitals reports (with `SET TRANSACTION READ ONLY`, RLS, role masking, and `PHI_READ` + `REPORT_EXPORT` ledger entries)
 
@@ -52,7 +52,7 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 - [ ] Shared domain events emitted cleanly on state transitions:
   - [x] `inbound_order.received`
   - [x] `med_pass.missed_or_held`
-  - [ ] `prn.followup_overdue`
+  - [x] `prn.followup_overdue`
   - [ ] `resident.admitted`
   - [ ] `resident.discharged`
 - [ ] First-class `Staged Drafts` model (building on `core_ai.staging_queue`):

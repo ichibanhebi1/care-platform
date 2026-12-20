@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, and_, text
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
-from datetime import datetime, timezone, date
+from datetime import datetime, timedelta, timezone, date
 from typing import Optional, Iterable
 import re
 
@@ -21,6 +21,7 @@ from backend.app.core.security import verify_password
 from backend.app.core.domain_events import (
     EVENT_INBOUND_ORDER_RECEIVED,
     EVENT_MED_PASS_MISSED_OR_HELD,
+    EVENT_PRN_FOLLOWUP_OVERDUE,
     emit_domain_event,
 )
 from backend.app.db.session import get_db, apply_audit_context
@@ -63,6 +64,7 @@ from backend.app.schemas.emar import (
     CreateMedAdministration,
     MedAdministrationRead,
     PrnFollowup,
+    DuePrnFollowupRead,
     MarBoardSummary,
     MarBoardOrder,
     MarBoardRead,
@@ -245,6 +247,76 @@ def normalize_schedule_times(times: Optional[Iterable[str]]) -> list[str]:
         valid.append(normalized)
     valid.sort()
     return valid
+
+
+CONTROLLED_WITNESS_ROLES = [
+    "rn",
+    "lpn",
+    "np",
+    "pa",
+    "md",
+    "do",
+    "rph",
+    "director_nursing",
+    "org_admin",
+    "platform_super_admin",
+    "super_admin",
+]
+
+
+async def _verify_controlled_witness_credential(
+    db: AsyncSession,
+    witness_id: UUID,
+    facility_id: UUID,
+    witness_pin: str,
+) -> User:
+    """Verify distinct controlled-substance witness: active, licensed/authorized role (never med_aide),
+    same facility (or platform_super_admin), and valid Argon2id PIN or password."""
+    result = await db.execute(
+        select(User)
+        .outerjoin(
+            UserFacilityRole,
+            and_(
+                UserFacilityRole.user_id == User.id,
+                UserFacilityRole.facility_id == facility_id,
+                UserFacilityRole.is_active == True,  # noqa: E712
+            ),
+        )
+        .where(
+            User.id == witness_id,
+            User.is_active == True,  # noqa: E712
+            or_(
+                UserFacilityRole.role.in_(CONTROLLED_WITNESS_ROLES),
+                and_(
+                    User.is_platform_staff == True,  # noqa: E712
+                    User.platform_role == "platform_super_admin",
+                ),
+            ),
+        )
+    )
+    witness = result.scalar_one_or_none()
+    if not witness:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Witness must be an active licensed/authorized clinician assigned to this facility (med_aide not permitted)",
+        )
+    cred_valid = False
+    if witness.pin_hash:
+        try:
+            cred_valid = verify_password(witness_pin, witness.pin_hash)
+        except Exception:
+            cred_valid = False
+    if not cred_valid and getattr(witness, "password_hash", None):
+        try:
+            cred_valid = verify_password(witness_pin, witness.password_hash)
+        except Exception:
+            cred_valid = False
+    if not cred_valid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid witness shift PIN or credential",
+        )
+    return witness
 
 
 async def _verify_witness_pin(
@@ -2643,17 +2715,50 @@ async def record_administration(
             )
         hold_rule_overridden = bool(hold_required and effective_status == "given" and override_reason_clean)
 
-        # Require witness_name for controlled substances when status='given'
-        if order.is_controlled and effective_status == "given" and not admin_data.witness_name:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="witness_name is required for controlled substance administration",
+        # Controlled-substance witness / co-sign & PIN verification (SoD: distinct licensed witness)
+        requires_witness = bool(
+            order.is_controlled
+            and (effective_status == "given" or (admin_data.waste_quantity and admin_data.waste_quantity.strip()))
+        )
+        witnessed_at: Optional[datetime] = None
+        resolved_witness_user_id: Optional[UUID] = admin_data.witness_user_id
+        resolved_witness_name: Optional[str] = admin_data.witness_name
+        if requires_witness:
+            if not admin_data.witness_user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="witness_user_id is required for controlled substance administration or waste",
+                )
+            if admin_data.witness_user_id == UUID(user_id_raw):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Clinician cannot witness their own controlled-substance administration (Segregation of Duties)",
+                )
+            if not admin_data.witness_pin or not admin_data.witness_pin.strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="witness_pin is required for controlled substance co-sign verification",
+                )
+            verified_witness = await _verify_controlled_witness_credential(
+                db, admin_data.witness_user_id, facility_id, admin_data.witness_pin.strip()
+            )
+            witnessed_at = datetime.now(timezone.utc)
+            resolved_witness_user_id = verified_witness.id
+            resolved_witness_name = (
+                getattr(verified_witness, "full_name", None)
+                or admin_data.witness_name
+                or getattr(verified_witness, "email", None)
             )
 
-        # Schedule PRN follow-up
+        # Schedule PRN effectiveness follow-up (default +60 min, configurable via prn_followup_minutes)
+        administered_at = datetime.now(timezone.utc)
         prn_followup_due_at = None
-        if order.order_type == "prn" and effective_status == "given":
-            prn_followup_due_at = datetime.now(timezone.utc)
+        is_prn_admin = order.order_type == "prn" or bool(
+            admin_data.prn_reason and admin_data.prn_reason.strip()
+        )
+        if is_prn_admin and effective_status == "given":
+            followup_mins = admin_data.prn_followup_minutes or 60
+            prn_followup_due_at = administered_at + timedelta(minutes=followup_mins)
 
         new_admin_id = uuid4()
 
@@ -2665,7 +2770,7 @@ async def record_administration(
             order_id=order.id,
             order_part_id=admin_data.order_part_id,
             scheduled_time=admin_data.scheduled_time,
-            administered_at=datetime.now(timezone.utc),
+            administered_at=administered_at,
             client_recorded_at=admin_data.client_recorded_at,
             offline_recorded=admin_data.offline_recorded,
             idempotency_key=admin_data.idempotency_key or uuid4(),
@@ -2673,9 +2778,13 @@ async def record_administration(
             dose_given=admin_data.dose_given,
             vitals_snapshot=effective_vitals_snapshot or None,
             hold_override_reason=override_reason_clean,
-            witness_user_id=admin_data.witness_user_id,
-            witness_name=admin_data.witness_name,
+            witness_user_id=resolved_witness_user_id,
+            witness_name=resolved_witness_name,
+            witnessed_at=witnessed_at,
+            waste_quantity=(admin_data.waste_quantity or "").strip() or None,
+            waste_reason=(admin_data.waste_reason or "").strip() or None,
             prn_reason=admin_data.prn_reason,
+            prn_baseline_score=admin_data.prn_baseline_score,
             prn_followup_due_at=prn_followup_due_at,
             prn_followup_note=admin_data.prn_followup_note,
             notes=admin_data.notes,
@@ -2697,6 +2806,7 @@ async def record_administration(
             table_name="core_emar.med_administrations",
             record_id=new_admin_id,
             operation="INSERT",
+            approver_id=resolved_witness_user_id if requires_witness else None,
             new_values={
                 "action": "record_administration",
                 "order_id": str(order.id),
@@ -2709,6 +2819,14 @@ async def record_administration(
                 "hold_override_reason": override_reason_clean,
                 "persisted_vital_definition_ids": persisted_vital_definition_ids,
                 "is_controlled": order.is_controlled,
+                "witness_user_id": str(resolved_witness_user_id) if resolved_witness_user_id else None,
+                "witness_name": resolved_witness_name,
+                "witnessed_at": witnessed_at.isoformat() if witnessed_at else None,
+                "waste_quantity": new_admin.waste_quantity,
+                "waste_reason": new_admin.waste_reason,
+                "prn_reason": new_admin.prn_reason,
+                "prn_baseline_score": new_admin.prn_baseline_score,
+                "prn_followup_due_at": prn_followup_due_at.isoformat() if prn_followup_due_at else None,
             },
         )
         db.add(ledger_entry)
@@ -2752,9 +2870,16 @@ async def record_administration(
             hold_override_reason=new_admin.hold_override_reason,
             witness_user_id=new_admin.witness_user_id,
             witness_name=new_admin.witness_name,
+            witnessed_at=getattr(new_admin, "witnessed_at", None),
+            waste_quantity=getattr(new_admin, "waste_quantity", None),
+            waste_reason=getattr(new_admin, "waste_reason", None),
             prn_reason=new_admin.prn_reason,
+            prn_baseline_score=getattr(new_admin, "prn_baseline_score", None),
             prn_followup_due_at=new_admin.prn_followup_due_at,
+            prn_followup_outcome=getattr(new_admin, "prn_followup_outcome", None),
+            prn_followup_score=getattr(new_admin, "prn_followup_score", None),
             prn_followup_note=new_admin.prn_followup_note,
+            prn_followup_by=getattr(new_admin, "prn_followup_by", None),
             prn_followup_at=new_admin.prn_followup_at,
             notes=new_admin.notes,
             administered_by=new_admin.administered_by,
@@ -2809,7 +2934,10 @@ async def record_prn_followup(
                 detail="Administration record not found",
             )
 
+        admin.prn_followup_outcome = followup.prn_followup_outcome or "effective"
+        admin.prn_followup_score = followup.prn_followup_score
         admin.prn_followup_note = followup.prn_followup_note
+        admin.prn_followup_by = UUID(user_id_raw)
         admin.prn_followup_at = followup.prn_followup_at or datetime.now(timezone.utc)
 
         # Audit ledger entry
@@ -2827,7 +2955,10 @@ async def record_prn_followup(
             operation="UPDATE",
             new_values={
                 "action": "record_prn_followup",
+                "prn_followup_outcome": admin.prn_followup_outcome,
+                "prn_followup_score": admin.prn_followup_score,
                 "prn_followup_note": followup.prn_followup_note,
+                "prn_followup_by": str(admin.prn_followup_by),
                 "prn_followup_at": admin.prn_followup_at.isoformat() if admin.prn_followup_at else None,
             },
         )
@@ -2853,12 +2984,118 @@ async def record_prn_followup(
             hold_override_reason=admin.hold_override_reason,
             witness_user_id=admin.witness_user_id,
             witness_name=admin.witness_name,
+            witnessed_at=getattr(admin, "witnessed_at", None),
+            waste_quantity=getattr(admin, "waste_quantity", None),
+            waste_reason=getattr(admin, "waste_reason", None),
             prn_reason=admin.prn_reason,
+            prn_baseline_score=getattr(admin, "prn_baseline_score", None),
             prn_followup_due_at=admin.prn_followup_due_at,
+            prn_followup_outcome=getattr(admin, "prn_followup_outcome", None),
+            prn_followup_score=getattr(admin, "prn_followup_score", None),
             prn_followup_note=admin.prn_followup_note,
+            prn_followup_by=getattr(admin, "prn_followup_by", None),
             prn_followup_at=admin.prn_followup_at,
             notes=admin.notes,
             administered_by=admin.administered_by,
             administered_by_name=admin.administered_by_name,
             created_at=admin.created_at,
         )
+
+
+@router.get(
+    "/prn-followups/due",
+    response_model=list[DuePrnFollowupRead],
+    status_code=status.HTTP_200_OK,
+)
+async def list_due_prn_followups(
+    facility_id: Optional[UUID] = None,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_BOARD_ROLES),
+):
+    """List pending PRN effectiveness follow-ups for the facility and emit
+    deduped `prn.followup_overdue` domain events for newly overdue rows."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    target_facility_id = facility_id or UUID(facility_id_raw)
+
+    fac_result = await db.execute(
+        select(Facility.clinical_enabled).where(Facility.id == target_facility_id)
+    )
+    if not fac_result.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="eMAR endpoints are not available for non-clinical properties",
+        )
+
+    now = datetime.now(timezone.utc)
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(target_facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        result = await db.execute(
+            select(MedAdministration, EmarMedicationOrder, CensusResident)
+            .join(EmarMedicationOrder, EmarMedicationOrder.id == MedAdministration.order_id)
+            .join(CensusResident, CensusResident.id == MedAdministration.resident_id)
+            .where(
+                MedAdministration.facility_id == target_facility_id,
+                MedAdministration.prn_followup_due_at.is_not(None),
+                MedAdministration.prn_followup_at.is_(None),
+            )
+            .order_by(MedAdministration.prn_followup_due_at.asc())
+        )
+        rows = result.all()
+
+        out: list[DuePrnFollowupRead] = []
+        stamped_any = False
+        for admin, order, resident in rows:
+            due_at = admin.prn_followup_due_at
+            is_overdue = bool(due_at and due_at < now)
+            overdue_mins = max(0, int((now - due_at).total_seconds() // 60)) if is_overdue and due_at else 0
+
+            # Dedupe: emit prn.followup_overdue once per overdue administration
+            if is_overdue and getattr(admin, "prn_followup_overdue_notified_at", None) is None:
+                await emit_domain_event(
+                    db,
+                    event_name=EVENT_PRN_FOLLOWUP_OVERDUE,
+                    ctx=ctx,
+                    table_name="core_emar.med_administrations",
+                    record_id=admin.id,
+                    payload={
+                        "administration_id": str(admin.id),
+                        "order_id": str(order.id),
+                        "resident_id": str(resident.id),
+                        "medication_name": order.medication_name,
+                        "prn_reason": admin.prn_reason,
+                        "prn_followup_due_at": due_at.isoformat() if due_at else None,
+                        "overdue_minutes": overdue_mins,
+                    },
+                )
+                admin.prn_followup_overdue_notified_at = now
+                stamped_any = True
+
+            out.append(
+                DuePrnFollowupRead(
+                    administration_id=admin.id,
+                    order_id=order.id,
+                    resident_id=resident.id,
+                    resident_name=f"{resident.first_name} {resident.last_name}",
+                    resident_mrn=resident.mrn,
+                    medication_name=order.medication_name,
+                    dose_given=admin.dose_given,
+                    prn_reason=admin.prn_reason,
+                    prn_baseline_score=getattr(admin, "prn_baseline_score", None),
+                    administered_at=admin.administered_at,
+                    prn_followup_due_at=due_at,
+                    is_overdue=is_overdue,
+                    overdue_minutes=overdue_mins,
+                )
+            )
+
+        if stamped_any:
+            await db.commit()
+
+        return out

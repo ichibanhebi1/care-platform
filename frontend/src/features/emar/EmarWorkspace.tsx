@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   fetchCensusResidents,
+  fetchDuePrnFollowups,
   fetchEmarBoard,
   fetchReceiveMedsQueue,
   fetchRelatedMedications,
@@ -30,12 +31,14 @@ import {
   ingestReceiveMedOrder,
   recordEmarPrnFollowup,
   dedupeTimes,
+  type DuePrnFollowupRead,
   type InboundPharmacyOrderRead,
   type MarBoardOrder,
   type MarBoardRead,
   type MedAdministrationRead,
   type MedicationOrderPartRead,
   type MedicationOrderRead,
+  type PrnFollowupOutcome,
   type RelatedMedicationRead,
   type ResidentRead,
   type WingWithBeds,
@@ -319,7 +322,13 @@ export const EmarWorkspace: React.FC = () => {
   const [sessionPartAdmins, setSessionPartAdmins] = useState<
     Record<string, MedAdministrationRead>
   >({});
+  const [shiftWindow, setShiftWindow] = useState<
+    'all' | 'due_now' | 'overdue' | 'am' | 'midday' | 'pm' | 'hs'
+  >('all');
+  const [duePrnFollowups, setDuePrnFollowups] = useState<DuePrnFollowupRead[]>([]);
   const [prnFollowupNotes, setPrnFollowupNotes] = useState<Record<string, string>>({});
+  const [prnFollowupOutcomes, setPrnFollowupOutcomes] = useState<Record<string, PrnFollowupOutcome>>({});
+  const [prnFollowupScores, setPrnFollowupScores] = useState<Record<string, string>>({});
   const [savingFollowupId, setSavingFollowupId] = useState<string | null>(null);
 
   const loadWorkspaceData = useCallback(async () => {
@@ -332,11 +341,12 @@ export const EmarWorkspace: React.FC = () => {
     const ctx = getApiClientContext();
     try {
       // Omit narrow single-building filter on residents so Link & Review always sees all active residents across the facility/org
-      const [boardRes, inboundRes, orgResidentsRes, wingsRes] = await Promise.all([
+      const [boardRes, inboundRes, orgResidentsRes, wingsRes, duePrnRes] = await Promise.all([
         fetchEmarBoard(resolvedFacilityId, ctx),
         fetchReceiveMedsQueue(resolvedFacilityId, ctx),
         fetchCensusResidents({}, ctx),
         fetchWings(resolvedFacilityId, ctx),
+        fetchDuePrnFollowups(resolvedFacilityId, ctx).catch(() => ({ data: [] as DuePrnFollowupRead[] })),
       ]);
       const activeResidents = orgResidentsRes.data.filter(
         (r) => r.status !== 'discharged' && r.status !== 'archived'
@@ -345,6 +355,7 @@ export const EmarWorkspace: React.FC = () => {
       setInboundQueue(inboundRes.data);
       setResidents(activeResidents.length > 0 ? activeResidents : orgResidentsRes.data);
       setWings(wingsRes.data);
+      setDuePrnFollowups(duePrnRes.data ?? []);
       setDataSource(boardRes.source);
     } catch (err) {
       setErrorMsg(formatFriendlyApiError(err));
@@ -521,6 +532,25 @@ export const EmarWorkspace: React.FC = () => {
         if (!hasPendingForOrder) return false;
       }
       if (orderFilter === 'related' && !linkedOrderIds.has(o.order_id)) return false;
+      if (shiftWindow !== 'all') {
+        const allTimes = [
+          ...(o.schedules ?? []),
+          ...parts.flatMap((p) => p.scheduled_times ?? []),
+        ];
+        const buckets = parts.map((p) => p.due_bucket).filter(Boolean);
+        const matchesTimeRange = (minH: number, maxH: number, wrap = false) =>
+          allTimes.some((tm) => {
+            const h = parseInt(String(tm).split(':')[0] ?? '', 10);
+            if (!Number.isFinite(h)) return false;
+            return wrap ? h >= minH || h < maxH : h >= minH && h < maxH;
+          });
+        if (shiftWindow === 'due_now' && !buckets.includes('due_now')) return false;
+        if (shiftWindow === 'overdue' && !buckets.includes('overdue')) return false;
+        if (shiftWindow === 'am' && !matchesTimeRange(5, 11)) return false;
+        if (shiftWindow === 'midday' && !matchesTimeRange(11, 16)) return false;
+        if (shiftWindow === 'pm' && !matchesTimeRange(16, 20)) return false;
+        if (shiftWindow === 'hs' && !matchesTimeRange(20, 5, true)) return false;
+      }
       if (q) {
         const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
         const partsHay = parts
@@ -538,6 +568,7 @@ export const EmarWorkspace: React.FC = () => {
     searchTerm,
     selectedResidentFilter,
     sessionPartAdmins,
+    shiftWindow,
   ]);
 
   const groupedByResident = useMemo(() => {
@@ -635,20 +666,74 @@ export const EmarWorkspace: React.FC = () => {
     }
   };
 
+  const handleDuePrnQuickSubmit = async (item: DuePrnFollowupRead) => {
+    const note = (prnFollowupNotes[item.administration_id] ?? '').trim();
+    if (!note) return;
+    const outcome: PrnFollowupOutcome =
+      prnFollowupOutcomes[item.administration_id] ?? 'effective';
+    const rawScore = (prnFollowupScores[item.administration_id] ?? '').trim();
+    const scoreNum = rawScore ? Number(rawScore) : null;
+    setSavingFollowupId(item.administration_id);
+    try {
+      await recordEmarPrnFollowup(
+        item.administration_id,
+        {
+          prn_followup_outcome: outcome,
+          prn_followup_score:
+            scoreNum !== null && Number.isFinite(scoreNum)
+              ? Math.max(0, Math.min(10, Math.round(scoreNum)))
+              : null,
+          prn_followup_note: note,
+          prn_followup_at: new Date().toISOString(),
+        },
+        getApiClientContext()
+      );
+      setDuePrnFollowups((prev) =>
+        prev.filter((d) => d.administration_id !== item.administration_id)
+      );
+      setPrnFollowupNotes((prev) => ({ ...prev, [item.administration_id]: '' }));
+      pushToast({
+        title: eh.prnFollowupSavedToast,
+        detail: `${item.resident_name} · ${item.medication_name} (${outcome.replace('_', ' ')})`,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Failed to save PRN follow-up',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setSavingFollowupId(null);
+    }
+  };
+
   const handlePrnFollowupSubmit = async (trackingKey: string, admin: MedAdministrationRead) => {
     const note = (prnFollowupNotes[admin.id] ?? '').trim();
     if (!note) return;
+    const outcome: PrnFollowupOutcome = prnFollowupOutcomes[admin.id] ?? 'effective';
+    const rawScore = (prnFollowupScores[admin.id] ?? '').trim();
+    const scoreNum = rawScore ? Number(rawScore) : null;
     setSavingFollowupId(admin.id);
     try {
       const res = await recordEmarPrnFollowup(
         admin.id,
-        { prn_followup_note: note, prn_followup_at: new Date().toISOString() },
+        {
+          prn_followup_outcome: outcome,
+          prn_followup_score:
+            scoreNum !== null && Number.isFinite(scoreNum)
+              ? Math.max(0, Math.min(10, Math.round(scoreNum)))
+              : null,
+          prn_followup_note: note,
+          prn_followup_at: new Date().toISOString(),
+        },
         getApiClientContext()
       );
       setSessionPartAdmins((prev) => ({
         ...prev,
         [trackingKey]: res.data,
       }));
+      setDuePrnFollowups((prev) => prev.filter((d) => d.administration_id !== admin.id));
       setPrnFollowupNotes((prev) => ({ ...prev, [admin.id]: '' }));
       pushToast({
         title: eh.prnFollowupSavedToast,
@@ -1206,16 +1291,152 @@ export const EmarWorkspace: React.FC = () => {
                 ))}
               </div>
 
-              {orderFilter !== 'ALL' && (
+              {(orderFilter !== 'ALL' || shiftWindow !== 'all') && (
                 <button
                   type="button"
-                  onClick={() => setOrderFilter('ALL')}
+                  onClick={() => {
+                    setOrderFilter('ALL');
+                    setShiftWindow('all');
+                  }}
                   className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
                 >
                   {eh.resetFilterBtn}
                 </button>
               )}
             </div>
+
+            {/* Shift-Window Filter Bar */}
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+                Shift Window:
+              </span>
+              {(
+                [
+                  { id: 'all', label: 'All Shifts' },
+                  { id: 'due_now', label: 'Due Now' },
+                  { id: 'overdue', label: 'Late / Overdue' },
+                  { id: 'am', label: 'Morning (AM)' },
+                  { id: 'midday', label: 'Afternoon (Midday)' },
+                  { id: 'pm', label: 'Evening (PM)' },
+                  { id: 'hs', label: 'Night (HS)' },
+                ] as const
+              ).map((win) => (
+                <button
+                  key={win.id}
+                  type="button"
+                  onClick={() => setShiftWindow(win.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    shiftWindow === win.id
+                      ? win.id === 'overdue'
+                        ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                        : 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                  }`}
+                >
+                  {win.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Due / Overdue PRN Effectiveness Follow-Ups Banner */}
+            {duePrnFollowups.length > 0 && (
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/[0.07] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                    <Clock className="h-3.5 w-3.5 text-amber-300" />
+                    PRN Effectiveness Follow-Ups Due ({duePrnFollowups.length})
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {duePrnFollowups.map((item) => (
+                    <div
+                      key={item.administration_id}
+                      className="flex flex-col gap-2 rounded-lg border border-white/10 bg-[#0B0F17]/75 p-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-0.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-white">{item.resident_name}</span>
+                          {item.resident_mrn && (
+                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                              {item.resident_mrn}
+                            </span>
+                          )}
+                          <span className="text-indigo-200 font-medium">{item.medication_name}</span>
+                          {item.is_overdue ? (
+                            <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                              Overdue {item.overdue_minutes}m
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                              Due Now
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          Reason: {item.prn_reason ?? 'PRN'}
+                          {item.prn_baseline_score !== null && item.prn_baseline_score !== undefined
+                            ? ` · Baseline ${item.prn_baseline_score}/10`
+                            : ''}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          value={prnFollowupOutcomes[item.administration_id] ?? 'effective'}
+                          onChange={(e) =>
+                            setPrnFollowupOutcomes((prev) => ({
+                              ...prev,
+                              [item.administration_id]: e.target.value as PrnFollowupOutcome,
+                            }))
+                          }
+                          className="rounded-lg border border-white/10 bg-[#121826] px-2 py-1 text-[11px] text-white"
+                        >
+                          <option value="effective">Effective</option>
+                          <option value="partially_effective">Partially Effective</option>
+                          <option value="ineffective">Ineffective</option>
+                        </select>
+                        <input
+                          type="number"
+                          min={0}
+                          max={10}
+                          value={prnFollowupScores[item.administration_id] ?? ''}
+                          onChange={(e) =>
+                            setPrnFollowupScores((prev) => ({
+                              ...prev,
+                              [item.administration_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Score"
+                          className="w-16 rounded-lg border border-white/10 bg-[#121826] px-2 py-1 text-[11px] tabular-nums text-white"
+                        />
+                        <input
+                          type="text"
+                          value={prnFollowupNotes[item.administration_id] ?? ''}
+                          onChange={(e) =>
+                            setPrnFollowupNotes((prev) => ({
+                              ...prev,
+                              [item.administration_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Follow-up note..."
+                          className="w-40 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1 text-[11px] text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            savingFollowupId === item.administration_id ||
+                            !(prnFollowupNotes[item.administration_id] ?? '').trim()
+                          }
+                          onClick={() => void handleDuePrnQuickSubmit(item)}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
+                        >
+                          Complete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Resident-Grouped Parent Prescriptions + Plain Clinical Schedule Rows */}
@@ -1446,6 +1667,16 @@ export const EmarWorkspace: React.FC = () => {
                                         >
                                           {clinicalBadge}
                                         </span>
+                                        {row.part?.due_bucket === 'due_now' && (
+                                          <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                            Due
+                                          </span>
+                                        )}
+                                        {row.part?.due_bucket === 'overdue' && (
+                                          <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                                            Late / Overdue
+                                          </span>
+                                        )}
                                         {subLabel && (
                                           <span className="text-xs font-semibold text-white">
                                             {subLabel}

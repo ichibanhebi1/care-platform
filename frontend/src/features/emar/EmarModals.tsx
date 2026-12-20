@@ -1416,7 +1416,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   onClose,
   onRecorded,
 }) => {
-  const { getApiClientContext, t } = useSymphony();
+  const { getApiClientContext, staffAccounts, roles, t } = useSymphony();
   const eh = t.emarHub;
 
   const effectiveType = part?.part_type ?? order.order_type;
@@ -1434,9 +1434,27 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   const [capturedVitalReadings, setCapturedVitalReadings] = useState<AdminVitalReadingInput[]>([]);
   const [capturedSnapshotPatch, setCapturedSnapshotPatch] = useState<Partial<VitalsSnapshot>>({});
   const [holdOverrideReason, setHoldOverrideReason] = useState<string>('');
+  const [witnessUserId, setWitnessUserId] = useState<string>('');
   const [witnessName, setWitnessName] = useState<string>('');
+  const [witnessPin, setWitnessPin] = useState<string>('');
+  const [wasteQuantity, setWasteQuantity] = useState<string>('');
+  const [wasteReason, setWasteReason] = useState<string>('');
   const [prnReason, setPrnReason] = useState<string>('');
+  const [prnBaselineScore, setPrnBaselineScore] = useState<string>('');
+  const [prnFollowupMinutes, setPrnFollowupMinutes] = useState<number>(60);
   const [notes, setNotes] = useState<string>('');
+
+  const eligibleWitnesses = useMemo(() => {
+    const roleMap = new Map(roles.map((r) => [r.id, r]));
+    return staffAccounts.filter((s) => {
+      if (actorId && s.id === actorId) return false;
+      if (s.name.toLowerCase() === actorName.toLowerCase()) return false;
+      const role = roleMap.get(s.roleId);
+      const code = (role?.shortCode ?? '').toLowerCase();
+      if (code === 'qma' || code === 'med_aide' || code === 'cna') return false;
+      return role?.permissions.canCosignControlled ?? true;
+    });
+  }, [staffAccounts, roles, actorId, actorName]);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [idempotencyKey] = useState<string>(() => crypto.randomUUID());
@@ -1558,15 +1576,33 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
       return;
     }
 
-    if (order.is_controlled && status === 'given' && !witnessName.trim()) {
-      setErrorMsg(eh.witnessRequiredError);
-      return;
+    const requiresControlledWitness =
+      order.is_controlled && (status === 'given' || Boolean(wasteQuantity.trim()));
+    if (requiresControlledWitness) {
+      if (!witnessName.trim() && !witnessUserId) {
+        setErrorMsg(eh.witnessRequiredError);
+        return;
+      }
+      if (witnessUserId && actorId && witnessUserId === actorId) {
+        setErrorMsg('Segregation of Duties: you cannot witness your own controlled-substance administration.');
+        return;
+      }
+      if (!witnessPin.trim()) {
+        setErrorMsg('Witness shift PIN / credential is required for controlled-substance co-sign.');
+        return;
+      }
     }
 
     if (isPrnPass && status === 'given' && !prnReason.trim()) {
       setErrorMsg(eh.prnReasonRequiredError);
       return;
     }
+
+    const parsedBaselineScore = parseOptionalNumber(prnBaselineScore);
+    const selectedWitness = eligibleWitnesses.find((w) => w.id === witnessUserId);
+    const resolvedWitnessId = witnessUserId && /^[0-9a-f-]{36}$/i.test(witnessUserId)
+      ? witnessUserId
+      : null;
 
     setSubmitting(true);
     try {
@@ -1580,8 +1616,15 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
           vitals_snapshot: vitalsSnapshot,
           vital_readings: capturedVitalReadings.length > 0 ? capturedVitalReadings : null,
           hold_override_reason: holdOverrideReason.trim() || null,
-          witness_name: witnessName.trim() || null,
+          witness_user_id: resolvedWitnessId,
+          witness_name: (selectedWitness?.name ?? witnessName).trim() || null,
+          witness_pin: witnessPin.trim() || null,
+          waste_quantity: wasteQuantity.trim() || null,
+          waste_reason: wasteReason.trim() || null,
           prn_reason: prnReason.trim() || null,
+          prn_baseline_score:
+            parsedBaselineScore !== undefined ? Math.max(0, Math.min(10, Math.round(parsedBaselineScore))) : null,
+          prn_followup_minutes: isPrnPass ? prnFollowupMinutes : 60,
           notes: notes.trim() || null,
           administered_by: resolveValidUuid(actorId),
           administered_by_name: actorName,
@@ -1907,27 +1950,79 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
             />
           </div>
 
-          {/* Controlled Substance Witness */}
-          {order.is_controlled && status === 'given' && (
-            <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3.5 space-y-2">
-              <label className="block text-[11px] font-semibold text-rose-200">
-                {eh.witnessNameLabel} *
-              </label>
-              <input
-                type="text"
-                required
-                value={witnessName}
-                onChange={(e) => setWitnessName(e.target.value)}
-                placeholder={eh.witnessNamePlaceholder}
-                className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
-              />
+          {/* Controlled Substance Witness & Partial-Dose Waste (SoD + PIN) */}
+          {order.is_controlled && (status === 'given' || Boolean(wasteQuantity.trim())) && (
+            <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[11px] font-semibold text-rose-200">
+                  {eh.witnessNameLabel} * (Distinct Licensed Co-Sign)
+                </label>
+                <span className="rounded border border-rose-400/30 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-rose-200">
+                  SoD · PIN Required
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {eligibleWitnesses.length > 0 ? (
+                  <select
+                    value={witnessUserId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setWitnessUserId(val);
+                      const matched = eligibleWitnesses.find((w) => w.id === val);
+                      if (matched) setWitnessName(matched.name);
+                    }}
+                    className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                  >
+                    <option value="">Select licensed witness…</option>
+                    {eligibleWitnesses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({w.credential})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    value={witnessName}
+                    onChange={(e) => setWitnessName(e.target.value)}
+                    placeholder={eh.witnessNamePlaceholder}
+                    className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                  />
+                )}
+                <input
+                  type="password"
+                  required
+                  value={witnessPin}
+                  onChange={(e) => setWitnessPin(e.target.value)}
+                  placeholder="Witness Shift PIN / Password *"
+                  autoComplete="off"
+                  className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
+                <input
+                  type="text"
+                  value={wasteQuantity}
+                  onChange={(e) => setWasteQuantity(e.target.value)}
+                  placeholder="Partial waste qty (optional, e.g. 0.5 tab)"
+                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17]/80 px-3 py-1.5 text-xs text-white focus:border-rose-400 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={wasteReason}
+                  onChange={(e) => setWasteReason(e.target.value)}
+                  placeholder="Waste reason (optional)"
+                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17]/80 px-3 py-1.5 text-xs text-white focus:border-rose-400 focus:outline-none"
+                />
+              </div>
             </div>
           )}
 
-          {/* PRN Reason */}
+          {/* PRN Reason, Baseline Score & Follow-Up Timer */}
           {isPrnPass && (
-            <div>
-              <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+            <div className="space-y-2">
+              <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
                 {eh.prnReasonLabel} {status === 'given' ? '*' : ''}
               </label>
               <input
@@ -1939,7 +2034,40 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                 className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
               />
               {status === 'given' && (
-                <p className="mt-1 text-[10.5px] text-amber-300/85">{eh.prnFollowupScheduledHint}</p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <span className="block text-[10px] text-[var(--text-muted)] mb-1">
+                      Baseline Pain / Symptom (0–10)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      value={prnBaselineScore}
+                      onChange={(e) => setPrnBaselineScore(e.target.value)}
+                      placeholder="e.g. 7"
+                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <span className="block text-[10px] text-[var(--text-muted)] mb-1">
+                      Effectiveness Check Due In
+                    </span>
+                    <select
+                      value={prnFollowupMinutes}
+                      onChange={(e) => setPrnFollowupMinutes(Number(e.target.value))}
+                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    >
+                      <option value={30}>30 minutes</option>
+                      <option value={60}>60 minutes (default)</option>
+                      <option value={90}>90 minutes</option>
+                      <option value={120}>120 minutes</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+              {status === 'given' && (
+                <p className="text-[10.5px] text-amber-300/85">{eh.prnFollowupScheduledHint}</p>
               )}
             </div>
           )}
