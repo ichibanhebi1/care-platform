@@ -161,6 +161,7 @@ class InboundPharmacyOrderRead(BaseModel):
     is_controlled: bool = False
     dea_schedule: Optional[str] = None
     status: str
+    match_conflict: Optional[str] = None
     raw_hl7_payload: Optional[str] = None
     rx_number: Optional[str] = None
     reviewed_by: Optional[UUID] = None
@@ -176,6 +177,7 @@ class IngestPharmacyOrder(BaseModel):
     external_order_id: str
     external_patient_id: str
     patient_name_raw: str
+    patient_dob_raw: Optional[str] = None
     medication_name: str
     ndc: Optional[str] = None
     strength: str
@@ -316,6 +318,8 @@ class CreateMedAdministration(BaseModel):
     prn_followup_minutes: int = Field(60, ge=15, le=240)
     prn_followup_note: Optional[str] = None
     notes: Optional[str] = None
+    is_late_entry: bool = False
+    late_entry_reason: Optional[str] = None
     administered_by: UUID
     administered_by_name: str
     client_recorded_at: Optional[datetime] = None
@@ -352,6 +356,8 @@ class MedAdministrationRead(BaseModel):
     prn_followup_by: Optional[UUID] = None
     prn_followup_at: Optional[datetime] = None
     notes: Optional[str] = None
+    is_late_entry: bool = False
+    late_entry_reason: Optional[str] = None
     administered_by: UUID
     administered_by_name: str
     created_at: datetime
@@ -598,3 +604,45 @@ class EmarScheduleUpdate(BaseModel):
     )
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class OrderFieldChange(BaseModel):
+    field: str
+    from_value: Optional[Any] = None
+    to_value: Optional[Any] = None
+
+
+class OrderChangeLogEntry(BaseModel):
+    event_id: str
+    timestamp: datetime
+    actor_type: str  # "pharmacy_interface" | "manual_user" | "system"
+    actor_label: str
+    action: str
+    reason: Optional[str] = None
+    changes: list[OrderFieldChange] = []
+
+
+class EmarOrderUpdate(BaseModel):
+    medication_name: Optional[str] = None
+    strength: Optional[str] = None
+    dosage: Optional[str] = None
+    route: Optional[str] = None
+    frequency: Optional[str] = None
+    rx_number: Optional[str] = None
+    ndc: Optional[str] = None
+    prescriber_name: Optional[str] = None
+    instructions: Optional[str] = None
+    sig: Optional[str] = None
+    dea_schedule: Optional[str] = None
+    vitals_hold_rule: Optional[dict[str, Any]] = None
+    is_related_med: Optional[bool] = None
+    reason: Optional[str] = None
+
+
+class OrderDetailRead(BaseModel):
+    order: MedicationOrderRead
+    is_related_med: bool = False
+    administration_count: int = 0
+    is_clinically_locked: bool = False
+    change_log: list[OrderChangeLogEntry] = []
+    admin_history: list[MedAdministrationRead] = []

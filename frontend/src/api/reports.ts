@@ -201,6 +201,41 @@ export interface VitalsReportRead {
   items: VitalReportItem[];
 }
 
+export interface MissedVariancesSummary {
+  expected_slots: number;
+  charted_slots: number;
+  open_mar_holes: number;
+  documented_missed: number;
+  timing_variances: number;
+  completion_rate_pct: number;
+}
+
+export interface MissedVarianceRow {
+  variance_type: 'mar_hole' | 'documented_missed' | 'late' | 'early' | string;
+  resident_id: string;
+  resident_name: string;
+  mrn?: string | null;
+  order_id: string;
+  order_part_id?: string | null;
+  medication_name: string;
+  rx_number?: string | null;
+  scheduled_date: string;
+  scheduled_time: string;
+  administered_at?: string | null;
+  minutes_variance?: number | null;
+  clinician_name?: string | null;
+  reason?: string | null;
+  is_late_entry: boolean;
+}
+
+export interface MissedVariancesReportRead {
+  facility_id: string;
+  start_date: string;
+  end_date: string;
+  summary: MissedVariancesSummary;
+  rows: MissedVarianceRow[];
+}
+
 function qs(params: Record<string, string | number | null | undefined>): string {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -272,6 +307,24 @@ export async function fetchVitalsReport(
 ): Promise<ApiResult<VitalsReportRead>> {
   const data = await requestJson<VitalsReportRead>(
     `/api/v1/reports/vitals${qs(params)}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchMissedVariancesReport(
+  params: {
+    start_date?: string;
+    end_date?: string;
+    resident_id?: string | null;
+    variance_type?: 'all' | 'hole' | 'missed' | 'timing_variance';
+    facility_id?: string | null;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<MissedVariancesReportRead>> {
+  const data = await requestJson<MissedVariancesReportRead>(
+    `/api/v1/reports/missed-variances${qs(params)}`,
     { method: 'GET' },
     ctx
   );

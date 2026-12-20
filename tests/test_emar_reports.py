@@ -19,6 +19,7 @@ from backend.app.api.v1.reports import (
     CONTROLLED_REPORT_ROLES,
     get_controlled_substance_report,
     get_exception_report,
+    get_missed_variances_report,
     get_monthly_mar_report,
     get_prn_effectiveness_report,
     get_vitals_report,
@@ -366,3 +367,86 @@ async def test_vitals_report_pairs_composite_bp_and_blocks_cross_facility_rn():
             ctx=_ctx("rn", facility_id=FAC_ID),
         )
     assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_missed_variances_detects_mar_hole_excludes_prn_and_future_and_clears_on_late_entry():
+    now = datetime.now(timezone.utc)
+    yesterday = (now - timedelta(days=1)).date()
+    tomorrow = (now + timedelta(days=1)).date()
+    res = _resident()
+
+    sched_order = _order("scheduled")
+    sched_order.start_date = yesterday
+    sched_order.end_date = None
+    sched_order.weekly_weekdays = None
+    sched_order.schedules = ["08:00"]
+
+    prn_order = _order("prn")
+    prn_order.id = uuid4()
+    prn_order.start_date = yesterday
+    prn_order.end_date = None
+    prn_order.weekly_weekdays = None
+    prn_order.schedules = []
+
+    # Case 1: No administration for yesterday's 08:00 slot -> 1 open MAR hole, 0% completion;
+    # PRN order and tomorrow's future slot are excluded.
+    db_hole = FakeSession(
+        execute_rows=[
+            [(True, ORG_ID)],
+            [(sched_order, res), (prn_order, res)],
+            [],  # parts
+            [],  # admins
+        ]
+    )
+    rep1 = await get_missed_variances_report(
+        start_date=yesterday,
+        end_date=tomorrow,
+        resident_id=None,
+        variance_type="all",
+        grace_minutes=60,
+        facility_id=FAC_ID,
+        db=db_hole,
+        ctx=_ctx("rn"),
+    )
+    assert rep1.summary.open_mar_holes >= 1
+    assert any(r.variance_type == "mar_hole" and r.scheduled_date == yesterday for r in rep1.rows)
+    assert all(r.scheduled_date != tomorrow for r in rep1.rows)
+    assert all(r.order_id != str(prn_order.id) for r in rep1.rows)
+
+    # Case 2: Hole resolved via Late Entry (status='given', is_late_entry=True) -> hole cleared!
+    late_entry_admin = SimpleNamespace(
+        id=uuid4(),
+        order_id=sched_order.id,
+        order_part_id=None,
+        status="given",
+        scheduled_time=datetime(yesterday.year, yesterday.month, yesterday.day, 8, 0, tzinfo=timezone.utc),
+        administered_at=now,
+        administered_by_name="Jane Doe, RN",
+        is_late_entry=True,
+        late_entry_reason="Charted late after shift handoff verification",
+        notes="Late Entry",
+    )
+    db_resolved = FakeSession(
+        execute_rows=[
+            [(True, ORG_ID)],
+            [(sched_order, res)],
+            [],  # parts
+            [late_entry_admin],
+        ]
+    )
+    rep2 = await get_missed_variances_report(
+        start_date=yesterday,
+        end_date=yesterday,
+        resident_id=None,
+        variance_type="hole",
+        grace_minutes=60,
+        facility_id=FAC_ID,
+        db=db_resolved,
+        ctx=_ctx("rn"),
+    )
+    assert rep2.summary.expected_slots == 1
+    assert rep2.summary.charted_slots == 1
+    assert rep2.summary.open_mar_holes == 0
+    assert rep2.summary.completion_rate_pct == 100.0
+    assert rep2.rows == []

@@ -82,8 +82,12 @@ from backend.app.schemas.emar import (
     VitalDefinitionUpdate,
     VitalReadingCreate,
     VitalReadingRead,
-    # Step 10F: order schedule update
+    # Step 10F: order schedule update + detail / 3-stage edit lock
     EmarScheduleUpdate,
+    EmarOrderUpdate,
+    OrderChangeLogEntry,
+    OrderDetailRead,
+    OrderFieldChange,
 )
 from backend.app.schemas.regulatory import ControlledOverrideCreate, ControlledOverrideRead
 
@@ -217,6 +221,45 @@ def _match_vital_definition_for_key(
                 if alias in defs_by_code:
                     return defs_by_code[alias]
     return None
+
+
+def corroborate_resident_identity(
+    resident: Any,
+    patient_name_raw: Optional[str],
+    patient_dob_raw: Optional[str] = None,
+) -> tuple[bool, Optional[str]]:
+    """Two-identifier safety check: an MRN / external_patient_id crosswalk match
+    MUST corroborate last name (or DOB) against the inbound patient demographics.
+    Returns (True, None) on match, or (False, conflict_message) on collision."""
+    res_last = str(getattr(resident, "last_name", "") or "").strip().lower()
+    res_first = str(getattr(resident, "first_name", "") or "").strip().lower()
+    res_pref = str(getattr(resident, "preferred_name", "") or "").strip().lower()
+    res_dob = getattr(resident, "date_of_birth", None)
+
+    dob_match = False
+    if patient_dob_raw and res_dob is not None:
+        raw_dob_clean = str(patient_dob_raw).strip()[:10]
+        res_dob_str = res_dob.isoformat()[:10] if hasattr(res_dob, "isoformat") else str(res_dob)[:10]
+        if raw_dob_clean == res_dob_str:
+            dob_match = True
+
+    raw_name = str(patient_name_raw or "").strip().lower()
+    # Tokenize letters only so "Vance, Eleanor" and "Eleanor Vance" both produce {"vance", "eleanor"}
+    tokens = set(re.findall(r"[a-z]+", raw_name))
+    name_match = bool(res_last and res_last in tokens)
+    if not name_match and res_first and res_first in tokens and (not res_last or res_last in raw_name):
+        name_match = True
+    if not name_match and res_pref and res_pref in tokens and res_last and res_last in raw_name:
+        name_match = True
+
+    if name_match or dob_match:
+        return True, None
+
+    res_label = f"{getattr(resident, 'first_name', '')} {getattr(resident, 'last_name', '')}".strip()
+    return (
+        False,
+        f"Identifier collision: inbound '{patient_name_raw}' does not corroborate matched resident '{res_label}' (MRN {getattr(resident, 'mrn', '')}). Manual review required.",
+    )
 
 
 _TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
@@ -1313,9 +1356,10 @@ async def ingest_pharmacy_order(
         facility_id=str(facility_id),
         source_channel=ctx.get("source_channel", "api"),
     ):
-        # Check for existing pharmacy-resident link
+        # Check for existing pharmacy-resident link strictly scoped to org_id + facility_id
         link_result = await db.execute(
             select(PharmacyResidentLink).where(
+                PharmacyResidentLink.org_id == UUID(org_id_raw),
                 PharmacyResidentLink.facility_id == facility_id,
                 PharmacyResidentLink.pharmacy_source == ingest.pharmacy_source,
                 PharmacyResidentLink.external_patient_id == ingest.external_patient_id,
@@ -1323,8 +1367,32 @@ async def ingest_pharmacy_order(
         )
         link = link_result.scalar_one_or_none()
 
-        resident_id = link.resident_id if link else None
-        status = "pending_review" if link else "unmatched"
+        resident_id = None
+        order_status = "unmatched"
+        match_conflict = None
+
+        if link:
+            res_lookup = await db.execute(
+                select(CensusResident).where(
+                    CensusResident.id == link.resident_id,
+                    CensusResident.org_id == UUID(org_id_raw),
+                    CensusResident.facility_id == facility_id,
+                )
+            )
+            linked_res = res_lookup.scalar_one_or_none()
+            if linked_res:
+                ok, conflict_msg = corroborate_resident_identity(
+                    linked_res,
+                    ingest.patient_name_raw,
+                    getattr(ingest, "patient_dob_raw", None),
+                )
+                if ok:
+                    resident_id = linked_res.id
+                    order_status = "pending_review"
+                else:
+                    resident_id = None
+                    order_status = "unmatched"
+                    match_conflict = conflict_msg
 
         new_order = InboundPharmacyOrder(
             id=uuid4(),
@@ -1347,7 +1415,8 @@ async def ingest_pharmacy_order(
             sliding_scale=ingest.sliding_scale,
             is_controlled=ingest.is_controlled,
             dea_schedule=ingest.dea_schedule,
-            status=status,
+            status=order_status,
+            match_conflict=match_conflict,
             raw_hl7_payload=ingest.raw_hl7_payload,
         )
         db.add(new_order)
@@ -1390,6 +1459,7 @@ async def ingest_pharmacy_order(
             is_controlled=new_order.is_controlled,
             dea_schedule=new_order.dea_schedule,
             status=new_order.status,
+            match_conflict=getattr(new_order, "match_conflict", None),
             raw_hl7_payload=new_order.raw_hl7_payload,
             reviewed_by=new_order.reviewed_by,
             reviewed_at=new_order.reviewed_at,
@@ -2715,6 +2785,20 @@ async def record_administration(
             )
         hold_rule_overridden = bool(hold_required and effective_status == "given" and override_reason_clean)
 
+        # Late Entry validation (resolving open MAR holes): restricted to licensed/authorized roles
+        if admin_data.is_late_entry:
+            caller_role = str(ctx.get("role") or "").lower()
+            if caller_role not in EMAR_ORDER_ROLES:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only licensed/authorized clinical staff may record Late Entry resolutions",
+                )
+            if not (admin_data.late_entry_reason and admin_data.late_entry_reason.strip()):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="late_entry_reason is required when recording a Late Entry",
+                )
+
         # Controlled-substance witness / co-sign & PIN verification (SoD: distinct licensed witness)
         requires_witness = bool(
             order.is_controlled
@@ -2788,6 +2872,8 @@ async def record_administration(
             prn_followup_due_at=prn_followup_due_at,
             prn_followup_note=admin_data.prn_followup_note,
             notes=admin_data.notes,
+            is_late_entry=bool(admin_data.is_late_entry),
+            late_entry_reason=(admin_data.late_entry_reason or "").strip() or None,
             administered_by=UUID(user_id_raw),
             administered_by_name=admin_data.administered_by_name,
         )
@@ -2827,6 +2913,8 @@ async def record_administration(
                 "prn_reason": new_admin.prn_reason,
                 "prn_baseline_score": new_admin.prn_baseline_score,
                 "prn_followup_due_at": prn_followup_due_at.isoformat() if prn_followup_due_at else None,
+                "is_late_entry": bool(admin_data.is_late_entry),
+                "late_entry_reason": (admin_data.late_entry_reason or "").strip() or None,
             },
         )
         db.add(ledger_entry)
@@ -2882,6 +2970,8 @@ async def record_administration(
             prn_followup_by=getattr(new_admin, "prn_followup_by", None),
             prn_followup_at=new_admin.prn_followup_at,
             notes=new_admin.notes,
+            is_late_entry=bool(getattr(new_admin, "is_late_entry", False)),
+            late_entry_reason=getattr(new_admin, "late_entry_reason", None),
             administered_by=new_admin.administered_by,
             administered_by_name=new_admin.administered_by_name,
             created_at=new_admin.created_at,
@@ -3099,3 +3189,389 @@ async def list_due_prn_followups(
             await db.commit()
 
         return out
+
+
+# =============================================================================
+# Medication Details (Details / Change Log / Admin History) & 3-Stage Edit Lock
+# =============================================================================
+
+_CLINICALLY_LOCKED_ORDER_FIELDS = {
+    "medication_name",
+    "strength",
+    "route",
+    "rx_number",
+    "ndc",
+    "prescriber_name",
+    "instructions",
+    "sig",
+    "dea_schedule",
+    "vitals_hold_rule",
+}
+
+
+def _classify_change_log_actor(entry: LedgerEntry) -> tuple[str, str]:
+    ch = str(entry.source_channel or "").lower()
+    ev = str(entry.event_type or "").lower()
+    nv = entry.new_values or {}
+    if ch in ("hl7", "fhir", "ncpdp") or "pharmacy" in ev or "inbound" in ev:
+        src = nv.get("pharmacy_source") or "Pharmacy Interface"
+        return "pharmacy_interface", f"{src} (HL7 Interface)"
+    if str(entry.actor_role or "").lower() in ("system", ""):
+        return "system", "Symphony System"
+    label = nv.get("actor_name") or nv.get("administered_by_name") or str(entry.actor_role or "Clinician").upper()
+    return "manual_user", str(label)
+
+
+def _extract_field_changes(entry: LedgerEntry) -> list[OrderFieldChange]:
+    old_v = entry.old_values or {}
+    new_v = entry.new_values or {}
+    changes: list[OrderFieldChange] = []
+    if isinstance(new_v.get("changes"), list):
+        for ch in new_v["changes"]:
+            if isinstance(ch, dict) and ch.get("field"):
+                changes.append(
+                    OrderFieldChange(
+                        field=str(ch["field"]),
+                        from_value=ch.get("from_value"),
+                        to_value=ch.get("to_value"),
+                    )
+                )
+        return changes
+    skip = {"action", "order_id", "resident_id", "reason"}
+    for key, to_val in new_v.items():
+        if key in skip:
+            continue
+        from_val = old_v.get(key)
+        if from_val != to_val:
+            changes.append(OrderFieldChange(field=key, from_value=from_val, to_value=to_val))
+    return changes
+
+
+@router.get(
+    "/orders/{order_id}/detail",
+    response_model=OrderDetailRead,
+    status_code=status.HTTP_200_OK,
+)
+async def get_medication_order_detail(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_BOARD_ROLES),
+):
+    """Return full medication order, schedule parts, 3-stage edit lock state,
+    chronological change_log from core_audit.ledger, and chronological admin_history."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        ord_res = await db.execute(
+            select(EmarMedicationOrder).where(
+                EmarMedicationOrder.id == order_id,
+                EmarMedicationOrder.facility_id == facility_id,
+            )
+        )
+        order = ord_res.scalar_one_or_none()
+        if not order:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Medication order not found",
+            )
+
+        parts_res = await db.execute(
+            select(MedicationOrderPart)
+            .where(MedicationOrderPart.order_id == order_id)
+            .order_by(MedicationOrderPart.tq1_sequence.asc())
+        )
+        parts = parts_res.scalars().all()
+
+        admins_res = await db.execute(
+            select(MedAdministration)
+            .where(
+                MedAdministration.order_id == order_id,
+                MedAdministration.facility_id == facility_id,
+            )
+            .order_by(MedAdministration.administered_at.desc())
+        )
+        admins = admins_res.scalars().all()
+
+        ledger_res = await db.execute(
+            select(LedgerEntry)
+            .where(
+                LedgerEntry.record_id == order_id,
+                LedgerEntry.facility_id == facility_id,
+            )
+            .order_by(LedgerEntry.created_at.desc())
+        )
+        ledger_entries = ledger_res.scalars().all()
+
+        # Log PHI_READ in the same transaction (AGENTS.md §4)
+        db.add(
+            LedgerEntry(
+                event_id=uuid4(),
+                event_type="PHI_READ",
+                actor_id=UUID(user_id_raw),
+                actor_role=ctx.get("role", ""),
+                session_id=UUID(ctx.get("session_id", "00000000-0000-0000-0000-000000000000")),
+                org_id=UUID(org_id_raw),
+                facility_id=facility_id,
+                source_channel=ctx.get("source_channel", "api"),
+                table_name="core_emar.medication_orders",
+                record_id=order_id,
+                operation="READ",
+                new_values={"action": "get_medication_order_detail", "order_id": str(order_id)},
+            )
+        )
+        await db.commit()
+
+        change_log: list[OrderChangeLogEntry] = []
+        for entry in ledger_entries:
+            if entry.event_type == "PHI_READ":
+                continue
+            actor_type, actor_label = _classify_change_log_actor(entry)
+            nv = entry.new_values or {}
+            change_log.append(
+                OrderChangeLogEntry(
+                    event_id=str(entry.event_id),
+                    timestamp=entry.created_at,
+                    actor_type=actor_type,
+                    actor_label=actor_label,
+                    action=str(nv.get("action") or entry.event_type),
+                    reason=entry.reason_code or nv.get("reason"),
+                    changes=_extract_field_changes(entry),
+                )
+            )
+
+        admin_history = [
+            MedAdministrationRead(
+                id=a.id,
+                org_id=a.org_id,
+                facility_id=a.facility_id,
+                resident_id=a.resident_id,
+                order_id=a.order_id,
+                order_part_id=a.order_part_id,
+                scheduled_time=a.scheduled_time,
+                administered_at=a.administered_at,
+                client_recorded_at=a.client_recorded_at,
+                offline_recorded=a.offline_recorded,
+                idempotency_key=a.idempotency_key,
+                status=a.status,
+                dose_given=a.dose_given,
+                vitals_snapshot=a.vitals_snapshot,
+                hold_override_reason=a.hold_override_reason,
+                witness_user_id=a.witness_user_id,
+                witness_name=a.witness_name,
+                witnessed_at=getattr(a, "witnessed_at", None),
+                waste_quantity=getattr(a, "waste_quantity", None),
+                waste_reason=getattr(a, "waste_reason", None),
+                prn_reason=a.prn_reason,
+                prn_baseline_score=getattr(a, "prn_baseline_score", None),
+                prn_followup_due_at=a.prn_followup_due_at,
+                prn_followup_outcome=getattr(a, "prn_followup_outcome", None),
+                prn_followup_score=getattr(a, "prn_followup_score", None),
+                prn_followup_note=a.prn_followup_note,
+                prn_followup_by=getattr(a, "prn_followup_by", None),
+                prn_followup_at=a.prn_followup_at,
+                notes=a.notes,
+                is_late_entry=bool(getattr(a, "is_late_entry", False)),
+                late_entry_reason=getattr(a, "late_entry_reason", None),
+                administered_by=a.administered_by,
+                administered_by_name=a.administered_by_name,
+                created_at=a.created_at,
+            )
+            for a in admins
+        ]
+
+        part_reads = [MedicationOrderPartRead.model_validate(p) for p in parts]
+        order_read = MedicationOrderRead(
+            id=order.id,
+            org_id=order.org_id,
+            facility_id=order.facility_id,
+            resident_id=order.resident_id,
+            inbound_order_id=order.inbound_order_id,
+            order_source=order.order_source,
+            medication_name=order.medication_name,
+            ndc=order.ndc,
+            strength=order.strength,
+            dosage=order.dosage,
+            route=order.route,
+            frequency=order.frequency,
+            order_type=order.order_type,
+            schedules=normalize_schedule_times(order.schedules or []),
+            sliding_scale=order.sliding_scale,
+            vitals_hold_rule=order.vitals_hold_rule,
+            is_controlled=bool(order.is_controlled),
+            dea_schedule=order.dea_schedule,
+            instructions=order.instructions,
+            prescriber_name=order.prescriber_name,
+            start_date=order.start_date,
+            end_date=order.end_date,
+            weekly_weekdays=order.weekly_weekdays,
+            status=order.status,
+            rx_number=order.rx_number,
+            signed_off_by=order.signed_off_by,
+            signed_off_at=order.signed_off_at,
+            lyric_assisted=bool(order.lyric_assisted),
+            reviewed_by=order.reviewed_by,
+            reviewed_at=order.reviewed_at,
+            required_vital_ids=list(order.required_vital_ids or []),
+            parts=part_reads,
+            created_by=order.created_by,
+            created_at=order.created_at,
+            updated_at=order.updated_at,
+        )
+
+        admin_count = len(admins)
+        return OrderDetailRead(
+            order=order_read,
+            is_related_med=bool(getattr(order, "is_related_med", False)),
+            administration_count=admin_count,
+            is_clinically_locked=admin_count > 0,
+            change_log=change_log,
+            admin_history=admin_history,
+        )
+
+
+@router.patch(
+    "/orders/{order_id}",
+    response_model=MedicationOrderRead,
+    status_code=status.HTTP_200_OK,
+)
+async def update_medication_order(
+    order_id: UUID,
+    patch: EmarOrderUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(EMAR_ORDER_ROLES),
+):
+    """Update a medication order enforcing the 3-Stage Edit Lock:
+    - administration_count == 0: all clinical and operational fields editable.
+    - administration_count >= 1: clinical identity fields locked (HTTP 409),
+      while operational flags like is_related_med remain editable."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=str(facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        ord_res = await db.execute(
+            select(EmarMedicationOrder).where(
+                EmarMedicationOrder.id == order_id,
+                EmarMedicationOrder.facility_id == facility_id,
+            )
+        )
+        order = ord_res.scalar_one_or_none()
+        if not order:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Medication order not found",
+            )
+
+        count_res = await db.execute(
+            select(func.count(MedAdministration.id)).where(
+                MedAdministration.order_id == order_id,
+                MedAdministration.facility_id == facility_id,
+            )
+        )
+        admin_count = int(count_res.scalar() or 0)
+
+        provided = patch.model_dump(exclude_unset=True)
+        provided.pop("reason", None)
+        if "sig" in provided and "instructions" not in provided:
+            provided["instructions"] = provided.pop("sig")
+        else:
+            provided.pop("sig", None)
+
+        attempted_locked = [f for f in provided.keys() if f in _CLINICALLY_LOCKED_ORDER_FIELDS]
+        if admin_count >= 1 and attempted_locked:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Order has MAR administrations; clinical fields are locked to prevent MAR variances",
+            )
+
+        old_vals: dict = {}
+        new_vals: dict = {}
+        changes: list[dict] = []
+        for field, new_val in provided.items():
+            old_val = getattr(order, field, None)
+            if old_val != new_val:
+                old_vals[field] = old_val
+                new_vals[field] = new_val
+                changes.append({"field": field, "from_value": old_val, "to_value": new_val})
+                setattr(order, field, new_val)
+
+        if changes:
+            order.updated_at = datetime.now(timezone.utc)
+            db.add(
+                LedgerEntry(
+                    event_id=uuid4(),
+                    event_type="emar_order_updated",
+                    actor_id=UUID(user_id_raw),
+                    actor_role=ctx.get("role", ""),
+                    session_id=UUID(ctx.get("session_id", "00000000-0000-0000-0000-000000000000")),
+                    org_id=UUID(org_id_raw),
+                    facility_id=facility_id,
+                    source_channel=ctx.get("source_channel", "api"),
+                    table_name="core_emar.medication_orders",
+                    record_id=order_id,
+                    operation="UPDATE",
+                    reason_code=patch.reason,
+                    old_values=old_vals,
+                    new_values={
+                        "action": "update_medication_order",
+                        "reason": patch.reason,
+                        "changes": changes,
+                    },
+                )
+            )
+            await db.commit()
+            await db.refresh(order)
+
+        return MedicationOrderRead(
+            id=order.id,
+            org_id=order.org_id,
+            facility_id=order.facility_id,
+            resident_id=order.resident_id,
+            inbound_order_id=order.inbound_order_id,
+            order_source=order.order_source,
+            medication_name=order.medication_name,
+            ndc=order.ndc,
+            strength=order.strength,
+            dosage=order.dosage,
+            route=order.route,
+            frequency=order.frequency,
+            order_type=order.order_type,
+            schedules=normalize_schedule_times(order.schedules or []),
+            sliding_scale=order.sliding_scale,
+            vitals_hold_rule=order.vitals_hold_rule,
+            is_controlled=bool(order.is_controlled),
+            dea_schedule=order.dea_schedule,
+            instructions=order.instructions,
+            prescriber_name=order.prescriber_name,
+            start_date=order.start_date,
+            end_date=order.end_date,
+            weekly_weekdays=order.weekly_weekdays,
+            status=order.status,
+            rx_number=order.rx_number,
+            signed_off_by=order.signed_off_by,
+            signed_off_at=order.signed_off_at,
+            lyric_assisted=bool(order.lyric_assisted),
+            reviewed_by=order.reviewed_by,
+            reviewed_at=order.reviewed_at,
+            required_vital_ids=list(order.required_vital_ids or []),
+            parts=[],
+            created_by=order.created_by,
+            created_at=order.created_at,
+            updated_at=order.updated_at,
+        )

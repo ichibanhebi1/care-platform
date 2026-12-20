@@ -14,20 +14,26 @@ import {
   downloadCsvFile,
   fetchControlledSubstanceReport,
   fetchExceptionReport,
+  fetchMissedVariancesReport,
   fetchMonthlyMarReport,
   fetchPrnEffectivenessReport,
   fetchVitalsReport,
   formatFriendlyApiError,
+  recordEmarAdministration,
   type ControlledSubstanceReportRead,
+  type EmarAdminStatus,
   type ExceptionReportRead,
+  type MissedVarianceRow,
+  type MissedVariancesReportRead,
   type MonthlyMarReportRead,
   type PrnEffectivenessReportRead,
   type ResidentRead,
   type VitalsReportRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import { useLiveAuth } from '../auth/LiveAuthContext';
 
-type ReportTabId = 'monthly-mar' | 'exceptions' | 'prn' | 'controlled' | 'vitals';
+type ReportTabId = 'monthly-mar' | 'exceptions' | 'prn' | 'controlled' | 'vitals' | 'missed-variances';
 
 interface EmarReportsPanelProps {
   facilityId: string;
@@ -62,7 +68,8 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   facilityId,
   residents,
 }) => {
-  const { getApiClientContext } = useSymphony();
+  const { getApiClientContext, activeStaff, pushToast } = useSymphony();
+  const { profile: liveProfile } = useLiveAuth();
   const now = new Date();
 
   const [reportTab, setReportTab] = useState<ReportTabId>('monthly-mar');
@@ -71,6 +78,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   const [startDate, setStartDate] = useState<string>(() => isoDateOffset(-30));
   const [endDate, setEndDate] = useState<string>(() => isoDateOffset(0));
   const [residentId, setResidentId] = useState<string>('');
+  const [varianceType, setVarianceType] = useState<'all' | 'hole' | 'missed' | 'timing_variance'>('all');
 
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -80,6 +88,13 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   const [prnReport, setPrnReport] = useState<PrnEffectivenessReportRead | null>(null);
   const [controlledReport, setControlledReport] = useState<ControlledSubstanceReportRead | null>(null);
   const [vitalsReport, setVitalsReport] = useState<VitalsReportRead | null>(null);
+  const [missedReport, setMissedReport] = useState<MissedVariancesReportRead | null>(null);
+
+  // Inline Late Entry resolution state for open MAR holes
+  const [resolvingHole, setResolvingHole] = useState<MissedVarianceRow | null>(null);
+  const [lateStatus, setLateStatus] = useState<EmarAdminStatus>('missed');
+  const [lateReason, setLateReason] = useState<string>('');
+  const [resolvingBusy, setResolvingBusy] = useState<boolean>(false);
 
   const loadReport = useCallback(async () => {
     const ctx = getApiClientContext();
@@ -118,13 +133,63 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
           ctx
         );
         setVitalsReport(r.data);
+      } else if (reportTab === 'missed-variances') {
+        const r = await fetchMissedVariancesReport(
+          {
+            start_date: startDate,
+            end_date: endDate,
+            resident_id: resFilter,
+            variance_type: varianceType,
+            facility_id: facilityId,
+          },
+          ctx
+        );
+        setMissedReport(r.data);
       }
     } catch (err) {
       setErrorMsg(formatFriendlyApiError(err, 'Unable to load clinical report.'));
     } finally {
       setLoading(false);
     }
-  }, [reportTab, year, month, startDate, endDate, residentId, facilityId, getApiClientContext]);
+  }, [reportTab, year, month, startDate, endDate, residentId, varianceType, facilityId, getApiClientContext]);
+
+  const handleResolveHole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resolvingHole || !lateReason.trim()) return;
+    setResolvingBusy(true);
+    try {
+      const scheduledIso = `${resolvingHole.scheduled_date}T${resolvingHole.scheduled_time}:00Z`;
+      await recordEmarAdministration(
+        {
+          order_id: resolvingHole.order_id,
+          order_part_id: resolvingHole.order_part_id ?? null,
+          scheduled_time: scheduledIso,
+          idempotency_key: crypto.randomUUID(),
+          status: lateStatus,
+          is_late_entry: true,
+          late_entry_reason: lateReason.trim(),
+          notes: `Late Entry resolution: ${lateReason.trim()}`,
+          administered_by: liveProfile?.id ?? '00000000-0000-0000-0000-000000000001',
+          administered_by_name: liveProfile?.full_name ?? activeStaff.name,
+          client_recorded_at: new Date().toISOString(),
+          offline_recorded: false,
+        },
+        getApiClientContext()
+      );
+      pushToast({
+        title: 'MAR hole resolved (Late Entry)',
+        detail: `${resolvingHole.resident_name} · ${resolvingHole.medication_name} (${lateStatus})`,
+        tone: 'matcha',
+      });
+      setResolvingHole(null);
+      setLateReason('');
+      await loadReport();
+    } catch (err) {
+      setErrorMsg(formatFriendlyApiError(err, 'Unable to record Late Entry.'));
+    } finally {
+      setResolvingBusy(false);
+    }
+  };
 
   useEffect(() => {
     void loadReport();
@@ -201,7 +266,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
           i.waste_reason ?? '',
         ])
       );
-    } else if (reportTab === 'vitals' && vitalsReport) {
+      } else if (reportTab === 'vitals' && vitalsReport) {
       downloadCsvFile(
         `vitals-report-${startDate}-to-${endDate}.csv`,
         ['Recorded At', 'Resident', 'MRN', 'Vital', 'Code', 'Value', 'Unit', 'Composite BP', 'Medication', 'Notes'],
@@ -216,6 +281,24 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
           i.bp_display ?? '',
           i.medication_name ?? '',
           i.notes ?? '',
+        ])
+      );
+    } else if (reportTab === 'missed-variances' && missedReport) {
+      downloadCsvFile(
+        `missed-variances-${startDate}-to-${endDate}.csv`,
+        ['Variance Type', 'Date', 'Scheduled Time', 'Resident', 'MRN', 'Medication', 'Rx #', 'Administered At', 'Minutes Variance', 'Clinician', 'Reason'],
+        missedReport.rows.map((r) => [
+          r.variance_type,
+          r.scheduled_date,
+          r.scheduled_time,
+          r.resident_name,
+          r.mrn ?? '',
+          r.medication_name,
+          r.rx_number ?? '',
+          r.administered_at ?? '',
+          r.minutes_variance ?? '',
+          r.clinician_name ?? '',
+          r.reason ?? '',
         ])
       );
     }
@@ -233,6 +316,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
               { id: 'prn', label: 'PRN Effectiveness', icon: Sparkles },
               { id: 'controlled', label: 'Controlled & Waste', icon: ShieldAlert },
               { id: 'vitals', label: 'Vitals Report', icon: Activity },
+              { id: 'missed-variances', label: 'Missed Meds / Variances', icon: AlertTriangle },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -687,10 +771,178 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                     <td className="px-3 py-2 text-[var(--text-muted)]">{item.notes ?? '—'}</td>
                   </tr>
                 ))}
-                {vitalsReport.items.length === 0 && (
+                  {vitalsReport.items.length === 0 && (
                   <tr>
                     <td colSpan={6} className="px-3 py-6 text-center text-[var(--text-muted)]">
                       No persisted vital readings in this date range.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 6. MISSED MEDS & VARIANCES (MAR HOLES) */}
+      {reportTab === 'missed-variances' && missedReport && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
+            {[
+              { label: 'Open MAR Holes', val: missedReport.summary.open_mar_holes, cls: 'text-rose-300' },
+              { label: 'Documented Missed', val: missedReport.summary.documented_missed, cls: 'text-amber-300' },
+              { label: 'Timing Variances', val: missedReport.summary.timing_variances, cls: 'text-sky-200' },
+              { label: 'MAR Completion Rate', val: `${missedReport.summary.completion_rate_pct}%`, cls: 'text-emerald-300' },
+            ].map((k) => (
+              <div key={k.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-2.5">
+                <div className="text-[10px] text-[var(--text-muted)]">{k.label}</div>
+                <div className={`text-lg font-semibold tabular-nums ${k.cls}`}>{k.val}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Variance Type Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1.5 print:hidden">
+            {(
+              [
+                { id: 'all', label: 'All Variances' },
+                { id: 'hole', label: 'MAR Holes Only' },
+                { id: 'missed', label: 'Missed' },
+                { id: 'timing_variance', label: 'Timing Variances' },
+              ] as const
+            ).map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setVarianceType(pill.id)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  varianceType === pill.id
+                    ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Inline Late Entry Resolution Form */}
+          {resolvingHole && (
+            <form
+              onSubmit={(e) => void handleResolveHole(e)}
+              className="rounded-xl border border-amber-400/40 bg-amber-500/[0.08] p-3.5 space-y-2.5 text-xs"
+            >
+              <div className="font-semibold text-amber-200">
+                Resolve MAR Hole (Late Entry) — {resolvingHole.resident_name} ·{' '}
+                {resolvingHole.medication_name} ({resolvingHole.scheduled_date} {resolvingHole.scheduled_time})
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={lateStatus}
+                  onChange={(e) => setLateStatus(e.target.value as EmarAdminStatus)}
+                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="missed">Missed</option>
+                  <option value="given">Given (Late Charting)</option>
+                  <option value="held">Held</option>
+                  <option value="refused">Refused</option>
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={lateReason}
+                  onChange={(e) => setLateReason(e.target.value)}
+                  placeholder="Mandatory Late Entry clinical reason..."
+                  className="flex-1 min-w-[220px] rounded-lg border border-white/10 bg-[#121826] px-3 py-1.5 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={resolvingBusy || !lateReason.trim()}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
+                >
+                  {resolvingBusy ? 'Saving…' : 'Save Late Entry'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResolvingHole(null)}
+                  className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="overflow-x-auto rounded-xl border border-white/10">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 bg-white/[0.02] text-[10.5px] uppercase text-[var(--text-muted)]">
+                  <th className="px-3 py-2">Scheduled</th>
+                  <th className="px-3 py-2">Resident</th>
+                  <th className="px-3 py-2">Medication / Rx</th>
+                  <th className="px-3 py-2">Variance</th>
+                  <th className="px-3 py-2">Reason / Clinician</th>
+                  <th className="px-3 py-2 text-right print:hidden">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {missedReport.rows.map((r, idx) => (
+                  <tr key={`${r.order_id}-${r.scheduled_date}-${r.scheduled_time}-${idx}`}>
+                    <td className="px-3 py-2 font-mono tabular-nums text-[var(--text-secondary)]">
+                      {r.scheduled_date} · {r.scheduled_time}
+                    </td>
+                    <td className="px-3 py-2 text-white">
+                      <div>{r.resident_name}</div>
+                      {r.mrn && <div className="font-mono text-[10px] text-[var(--text-muted)]">{r.mrn}</div>}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--text-secondary)]">
+                      <span className="font-medium text-white">{r.medication_name}</span>
+                      {r.rx_number && (
+                        <span className="ml-1.5 font-mono text-[10px] text-indigo-300">{r.rx_number}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">
+                      {r.variance_type === 'mar_hole' ? (
+                        <span className="rounded-full border border-rose-500/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                          MAR Hole (Uncharted)
+                        </span>
+                      ) : r.variance_type === 'documented_missed' ? (
+                        <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                          Documented Missed
+                        </span>
+                      ) : (
+                        <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                          {r.variance_type.toUpperCase()} ({r.minutes_variance}m)
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+                      <div>{r.reason ?? '—'}</div>
+                      {r.clinician_name && (
+                        <div className="text-[10px] text-[var(--text-muted)]">{r.clinician_name}</div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right print:hidden">
+                      {r.variance_type === 'mar_hole' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResolvingHole(r);
+                            setLateStatus('missed');
+                            setLateReason('');
+                          }}
+                          className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                        >
+                          Resolve Hole (Late Entry)
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {missedReport.rows.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-3 py-6 text-center text-[var(--text-muted)]">
+                      No open MAR holes or missed/timing variances in this date range.
                     </td>
                   </tr>
                 )}

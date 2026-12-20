@@ -23,6 +23,7 @@ from backend.app.models.core_audit import LedgerEntry
 from backend.app.models.emar import (
     EmarMedicationOrder,
     MedAdministration,
+    MedicationOrderPart,
     VitalDefinition,
     VitalReading,
 )
@@ -995,4 +996,343 @@ async def get_vitals_report(
             end_date=end_d,
             total_readings=len(items),
             items=items,
+        )
+
+
+# ---------------------------------------------------------------------------
+# 6. Missed Meds & Variances (MAR Holes) Report
+# ---------------------------------------------------------------------------
+
+
+class MissedVariancesSummary(BaseModel):
+    expected_slots: int
+    charted_slots: int
+    open_mar_holes: int
+    documented_missed: int
+    timing_variances: int
+    completion_rate_pct: float
+
+
+class MissedVarianceRow(BaseModel):
+    variance_type: str  # "mar_hole" | "documented_missed" | "late" | "early"
+    resident_id: str
+    resident_name: str
+    mrn: Optional[str] = None
+    order_id: str
+    order_part_id: Optional[str] = None
+    medication_name: str
+    rx_number: Optional[str] = None
+    scheduled_date: date
+    scheduled_time: str  # "HH:MM"
+    administered_at: Optional[datetime] = None
+    minutes_variance: Optional[int] = None
+    clinician_name: Optional[str] = None
+    reason: Optional[str] = None
+    is_late_entry: bool = False
+
+
+class MissedVariancesReportRead(BaseModel):
+    facility_id: str
+    start_date: date
+    end_date: date
+    summary: MissedVariancesSummary
+    rows: list[MissedVarianceRow]
+
+
+_WEEKDAY_ABBR = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _parse_hhmm(slot: str) -> Optional[tuple[int, int]]:
+    try:
+        parts = str(slot).strip().split(":")
+        h, m = int(parts[0]), int(parts[1])
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return h, m
+    except Exception:
+        pass
+    return None
+
+
+@router.get("/missed-variances", response_model=MissedVariancesReportRead)
+async def get_missed_variances_report(
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    resident_id: Optional[UUID] = Query(None),
+    variance_type: str = Query("all", pattern="^(all|hole|missed|timing_variance)$"),
+    grace_minutes: int = Query(60, ge=0, le=240),
+    facility_id: Optional[UUID] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(CLINICAL_REPORT_ROLES),
+):
+    """Detect open MAR holes (uncharted past scheduled slots), documented missed doses,
+    and timing variances (early/late outside grace window) across active scheduled orders."""
+    user_id, org_id, target_facility_id = await _resolve_clinical_facility(
+        db, ctx, facility_id
+    )
+    start_d, end_d, start_dt, end_dt = _date_bounds(start_date, end_date)
+    now = datetime.now(timezone.utc)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(user_id),
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=str(org_id),
+        facility_id=str(target_facility_id),
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        ord_q = (
+            select(EmarMedicationOrder, CensusResident)
+            .join(CensusResident, CensusResident.id == EmarMedicationOrder.resident_id)
+            .where(
+                EmarMedicationOrder.facility_id == target_facility_id,
+                EmarMedicationOrder.status.in_(["active", "held"]),
+            )
+        )
+        if resident_id:
+            ord_q = ord_q.where(EmarMedicationOrder.resident_id == resident_id)
+        ord_res = await db.execute(ord_q)
+        order_pairs = ord_res.all()
+
+        order_ids = [o.id for o, _r in order_pairs]
+        parts_by_order: dict[UUID, list[MedicationOrderPart]] = {}
+        if order_ids:
+            parts_res = await db.execute(
+                select(MedicationOrderPart).where(
+                    MedicationOrderPart.order_id.in_(order_ids),
+                    MedicationOrderPart.status == "active",
+                )
+            )
+            for p in parts_res.scalars().all():
+                parts_by_order.setdefault(p.order_id, []).append(p)
+
+        # Fetch administrations in window (plus 1-day buffer for late entries charted later)
+        adm_q = select(MedAdministration).where(
+            MedAdministration.facility_id == target_facility_id,
+            or_(
+                and_(
+                    MedAdministration.scheduled_time.is_not(None),
+                    MedAdministration.scheduled_time >= start_dt,
+                    MedAdministration.scheduled_time < end_dt,
+                ),
+                and_(
+                    MedAdministration.administered_at >= start_dt,
+                    MedAdministration.administered_at < end_dt + timedelta(days=1),
+                ),
+            ),
+        )
+        if resident_id:
+            adm_q = adm_q.where(MedAdministration.resident_id == resident_id)
+        adm_res = await db.execute(adm_q)
+        admins = adm_res.scalars().all()
+
+        admins_by_order: dict[UUID, list[MedAdministration]] = {}
+        for a in admins:
+            admins_by_order.setdefault(a.order_id, []).append(a)
+
+        expected_slots = 0
+        charted_slots = 0
+        open_mar_holes = 0
+        documented_missed = 0
+        timing_variances = 0
+        all_rows: list[MissedVarianceRow] = []
+
+        for order, resident in order_pairs:
+            order_parts = parts_by_order.get(order.id, [])
+            # Build schedule specs from parts if present, else fall back to parent order
+            specs: list[dict[str, Any]] = []
+            if order_parts:
+                for p in order_parts:
+                    if (p.part_type or "").lower() == "prn":
+                        continue
+                    times = list(p.scheduled_times or [])
+                    if not times:
+                        continue
+                    specs.append(
+                        {
+                            "part_id": p.id,
+                            "times": times,
+                            "start_date": p.start_date or order.start_date,
+                            "end_date": p.end_date or order.end_date,
+                            "weekdays": list(p.weekly_weekdays or order.weekly_weekdays or []),
+                        }
+                    )
+            else:
+                if (order.order_type or "").lower() != "prn":
+                    times = list(order.schedules or [])
+                    if times:
+                        specs.append(
+                            {
+                                "part_id": None,
+                                "times": times,
+                                "start_date": order.start_date,
+                                "end_date": order.end_date,
+                                "weekdays": list(order.weekly_weekdays or []),
+                            }
+                        )
+
+            order_admins = admins_by_order.get(order.id, [])
+            used_admin_ids: set[UUID] = set()
+
+            cur_day = start_d
+            while cur_day <= end_d:
+                day_abbr = _WEEKDAY_ABBR[cur_day.weekday()]
+                for spec in specs:
+                    if spec["start_date"] and cur_day < spec["start_date"]:
+                        continue
+                    if spec["end_date"] and cur_day > spec["end_date"]:
+                        continue
+                    if spec["weekdays"] and day_abbr not in spec["weekdays"]:
+                        continue
+
+                    for slot_str in spec["times"]:
+                        hm = _parse_hhmm(slot_str)
+                        if not hm:
+                            continue
+                        slot_dt = datetime(
+                            cur_day.year, cur_day.month, cur_day.day, hm[0], hm[1], tzinfo=timezone.utc
+                        )
+                        # Exclude future slots and slots still within the pass grace window
+                        if slot_dt + timedelta(minutes=grace_minutes) > now:
+                            continue
+
+                        expected_slots += 1
+                        hhmm_norm = f"{hm[0]:02d}:{hm[1]:02d}"
+
+                        # Match an administration for this expected slot
+                        matched_admin: Optional[MedAdministration] = None
+                        for a in order_admins:
+                            if a.id in used_admin_ids:
+                                continue
+                            if spec["part_id"] and a.order_part_id and a.order_part_id != spec["part_id"]:
+                                continue
+                            ref_dt = a.scheduled_time or a.administered_at
+                            if ref_dt.date() != cur_day:
+                                continue
+                            if a.scheduled_time is not None:
+                                if a.scheduled_time.strftime("%H:%M") == hhmm_norm:
+                                    matched_admin = a
+                                    break
+                            else:
+                                # Match nearest administration within +/- 4 hours of slot
+                                if abs((a.administered_at - slot_dt).total_seconds()) <= 4 * 3600:
+                                    matched_admin = a
+                                    break
+
+                        if matched_admin is None:
+                            open_mar_holes += 1
+                            all_rows.append(
+                                MissedVarianceRow(
+                                    variance_type="mar_hole",
+                                    resident_id=str(resident.id),
+                                    resident_name=f"{resident.first_name} {resident.last_name}",
+                                    mrn=resident.mrn,
+                                    order_id=str(order.id),
+                                    order_part_id=str(spec["part_id"]) if spec["part_id"] else None,
+                                    medication_name=order.medication_name,
+                                    rx_number=order.rx_number,
+                                    scheduled_date=cur_day,
+                                    scheduled_time=hhmm_norm,
+                                    administered_at=None,
+                                    minutes_variance=None,
+                                    clinician_name=None,
+                                    reason="Uncharted past scheduled dose",
+                                    is_late_entry=False,
+                                )
+                            )
+                        else:
+                            used_admin_ids.add(matched_admin.id)
+                            charted_slots += 1
+                            st_lower = (matched_admin.status or "").lower()
+                            diff_min = int(
+                                round((matched_admin.administered_at - slot_dt).total_seconds() / 60.0)
+                            )
+                            if st_lower == "missed":
+                                documented_missed += 1
+                                all_rows.append(
+                                    MissedVarianceRow(
+                                        variance_type="documented_missed",
+                                        resident_id=str(resident.id),
+                                        resident_name=f"{resident.first_name} {resident.last_name}",
+                                        mrn=resident.mrn,
+                                        order_id=str(order.id),
+                                        order_part_id=str(spec["part_id"]) if spec["part_id"] else None,
+                                        medication_name=order.medication_name,
+                                        rx_number=order.rx_number,
+                                        scheduled_date=cur_day,
+                                        scheduled_time=hhmm_norm,
+                                        administered_at=matched_admin.administered_at,
+                                        minutes_variance=diff_min,
+                                        clinician_name=matched_admin.administered_by_name,
+                                        reason=getattr(matched_admin, "late_entry_reason", None) or matched_admin.notes,
+                                        is_late_entry=bool(getattr(matched_admin, "is_late_entry", False)),
+                                    )
+                                )
+                            elif abs(diff_min) > grace_minutes and not getattr(matched_admin, "is_late_entry", False):
+                                timing_variances += 1
+                                all_rows.append(
+                                    MissedVarianceRow(
+                                        variance_type="late" if diff_min > grace_minutes else "early",
+                                        resident_id=str(resident.id),
+                                        resident_name=f"{resident.first_name} {resident.last_name}",
+                                        mrn=resident.mrn,
+                                        order_id=str(order.id),
+                                        order_part_id=str(spec["part_id"]) if spec["part_id"] else None,
+                                        medication_name=order.medication_name,
+                                        rx_number=order.rx_number,
+                                        scheduled_date=cur_day,
+                                        scheduled_time=hhmm_norm,
+                                        administered_at=matched_admin.administered_at,
+                                        minutes_variance=diff_min,
+                                        clinician_name=matched_admin.administered_by_name,
+                                        reason=matched_admin.notes,
+                                        is_late_entry=False,
+                                    )
+                                )
+                cur_day += timedelta(days=1)
+
+        if variance_type == "hole":
+            filtered_rows = [r for r in all_rows if r.variance_type == "mar_hole"]
+        elif variance_type == "missed":
+            filtered_rows = [r for r in all_rows if r.variance_type == "documented_missed"]
+        elif variance_type == "timing_variance":
+            filtered_rows = [r for r in all_rows if r.variance_type in ("late", "early")]
+        else:
+            filtered_rows = all_rows
+
+        filtered_rows.sort(key=lambda r: (r.scheduled_date, r.scheduled_time), reverse=True)
+        completion_rate_pct = (
+            round((charted_slots / expected_slots) * 100.0, 1) if expected_slots > 0 else 100.0
+        )
+
+        _log_report_audit(
+            db,
+            ctx=ctx,
+            user_id=user_id,
+            org_id=org_id,
+            facility_id=target_facility_id,
+            report_name="missed_variances",
+            filters={
+                "start_date": start_d.isoformat(),
+                "end_date": end_d.isoformat(),
+                "resident_id": str(resident_id) if resident_id else None,
+                "variance_type": variance_type,
+            },
+            row_count=len(filtered_rows),
+        )
+        await db.commit()
+
+        return MissedVariancesReportRead(
+            facility_id=str(target_facility_id),
+            start_date=start_d,
+            end_date=end_d,
+            summary=MissedVariancesSummary(
+                expected_slots=expected_slots,
+                charted_slots=charted_slots,
+                open_mar_holes=open_mar_holes,
+                documented_missed=documented_missed,
+                timing_variances=timing_variances,
+                completion_rate_pct=completion_rate_pct,
+            ),
+            rows=filtered_rows,
         )

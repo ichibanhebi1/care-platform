@@ -3226,10 +3226,41 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
     [getApiClientContext]
   );
 
+  const [mismatchAcknowledged, setMismatchAcknowledged] = useState(false);
+
+  const selectedResidentObj = useMemo(
+    () => residents.find((r) => r.id === residentId) ?? matchedResident ?? null,
+    [residents, residentId, matchedResident]
+  );
+
+  const patientNameMismatch = useMemo(() => {
+    if (!selectedResidentObj) return false;
+    const raw = (inbound.patient_name_raw || '').trim().toLowerCase();
+    if (!raw) return Boolean(inbound.match_conflict);
+    const tokens = new Set(raw.match(/[a-z]+/g) ?? []);
+    const last = (selectedResidentObj.last_name || '').trim().toLowerCase();
+    const first = (selectedResidentObj.first_name || '').trim().toLowerCase();
+    const pref = (selectedResidentObj.preferred_name || '').trim().toLowerCase();
+    const lastMatches = Boolean(last && tokens.has(last));
+    const firstOrPrefMatches = Boolean((first && tokens.has(first)) || (pref && tokens.has(pref)));
+    return Boolean(inbound.match_conflict) || !(lastMatches || firstOrPrefMatches);
+  }, [inbound.patient_name_raw, inbound.match_conflict, selectedResidentObj]);
+
+  useEffect(() => {
+    setMismatchAcknowledged(false);
+  }, [residentId, inbound.id]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!residentId) {
       setErrorMsg(eh.selectResidentRequiredError);
+      return;
+    }
+
+    if (patientNameMismatch && !mismatchAcknowledged) {
+      setErrorMsg(
+        'Patient Name Mismatch detected — confirm the right resident by checking the acknowledgment box or click Change to select the correct resident.'
+      );
       return;
     }
 
@@ -3595,6 +3626,48 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 ? `Linked to ${inbound.pharmacy_source} — future orders attach automatically.`
                 : eh.pid3PermanentLinkNote.replace('{source}', inbound.pharmacy_source)}
             </p>
+
+            {patientNameMismatch && selectedResidentObj && (
+              <div className="rounded-xl border border-rose-500/50 bg-rose-500/15 p-3.5 space-y-2 text-xs text-rose-100">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-rose-200">
+                      Patient Name Mismatch — Two-Identifier Safety Check
+                    </div>
+                    <p className="text-[11px] text-rose-100/90">
+                      Inbound pharmacy order is for{' '}
+                      <strong className="text-white">&ldquo;{inbound.patient_name_raw}&rdquo;</strong>,
+                      which does not match selected resident{' '}
+                      <strong className="text-white">
+                        {selectedResidentObj.first_name} {selectedResidentObj.last_name}
+                        {selectedResidentObj.preferred_name
+                          ? ` ("${selectedResidentObj.preferred_name}")`
+                          : ''}
+                      </strong>
+                      . Verify identity before approving onto MAR.
+                    </p>
+                    {inbound.match_conflict && (
+                      <p className="text-[10.5px] font-mono text-rose-200/90">
+                        {inbound.match_conflict}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 pt-1 text-[11px] font-semibold text-rose-100 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={mismatchAcknowledged}
+                    onChange={(e) => setMismatchAcknowledged(e.target.checked)}
+                    className="h-4 w-4 accent-rose-500"
+                  />
+                  <span>
+                    I have verified two patient identifiers and confirm this order belongs to{' '}
+                    {selectedResidentObj.first_name} {selectedResidentObj.last_name}.
+                  </span>
+                </label>
+              </div>
+            )}
           </div>
 
           {/* Pharmacy Directions + Populate with Lyric */}

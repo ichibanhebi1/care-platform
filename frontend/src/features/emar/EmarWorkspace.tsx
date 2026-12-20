@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EmarReportsPanel } from './EmarReportsPanel';
+import { OrderDetailModal } from './OrderDetailModal';
 import {
   Activity,
   AlertTriangle,
@@ -316,6 +317,10 @@ export const EmarWorkspace: React.FC = () => {
   const [scheduleModalOpen, setScheduleModalOpen] = useState<boolean>(false);
   const [scheduleModalOrder, setScheduleModalOrder] = useState<MarBoardOrder | null>(null);
   const [scheduleModalResidentName, setScheduleModalResidentName] = useState<string>('');
+  const [detailModalTarget, setDetailModalTarget] = useState<{
+    order: MarBoardOrder;
+    residentName: string;
+  } | null>(null);
   const [simulatingHl7, setSimulatingHl7] = useState<boolean>(false);
   const [simCounter, setSimCounter] = useState<number>(0);
 
@@ -1878,14 +1883,26 @@ export const EmarWorkspace: React.FC = () => {
                               </div>
                             </div>
                           </details>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenScheduleEditor(order, orderResidentName)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-white/20 hover:text-white transition cursor-pointer"
-                          >
-                            <Clock className="h-3.5 w-3.5" />
-                            {eh.editScheduleBtn}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDetailModalTarget({ order, residentName: orderResidentName })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:border-indigo-400/50 hover:bg-indigo-500/20 transition cursor-pointer"
+                            >
+                              <ClipboardCheck className="h-3.5 w-3.5" />
+                              View Details
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenScheduleEditor(order, orderResidentName)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-white/20 hover:text-white transition cursor-pointer"
+                            >
+                              <Clock className="h-3.5 w-3.5" />
+                              {eh.editScheduleBtn}
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -2186,6 +2203,18 @@ export const EmarWorkspace: React.FC = () => {
             }}
           />
         </LyricErrorBoundary>
+      )}
+
+      {detailModalTarget && (
+        <OrderDetailModal
+          orderId={detailModalTarget.order.order_id}
+          residentName={detailModalTarget.residentName}
+          onClose={() => setDetailModalTarget(null)}
+          onEditSchedule={() =>
+            handleOpenScheduleEditor(detailModalTarget.order, detailModalTarget.residentName)
+          }
+          onUpdated={() => void loadWorkspaceData()}
+        />
       )}
 
       {scheduleModalOpen && scheduleModalOrder && (

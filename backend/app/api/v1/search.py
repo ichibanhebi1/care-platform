@@ -298,10 +298,19 @@ async def _search_residents(
     return out
 
 
+_RX_PREFIX_RE = re.compile(r"^rx[-#\s]*", re.IGNORECASE)
+
+
+def _rx_search_like(q: str) -> str:
+    stripped = _RX_PREFIX_RE.sub("", q.strip()).strip()
+    return f"%{stripped or q.strip()}%"
+
+
 async def _search_medications(
     db: AsyncSession, ctx: dict, q: str, limit: int
 ) -> list[SearchMedication]:
     like = f"%{q}%"
+    rx_like = _rx_search_like(q)
     facility_sql, facility_params = _facility_scope(ctx)
     if "facility_id" in facility_params and not facility_params["facility_id"]:
         return []
@@ -332,12 +341,15 @@ async def _search_medications(
         FROM core_emar.medication_orders mo
         JOIN core_census.residents r ON r.id = mo.resident_id
         JOIN core_org.facilities f ON f.id = mo.facility_id
-        WHERE mo.status = 'active'
+        WHERE mo.status IN ('active', 'held')
           AND f.clinical_enabled = TRUE
           AND {facility_sql}
           AND (
               mo.medication_name ILIKE :like
               OR mo.rx_number ILIKE :like
+              OR REGEXP_REPLACE(COALESCE(mo.rx_number, ''), '^rx[-#\\s]*', '', 'i') ILIKE :rx_like
+              OR mo.ndc ILIKE :like
+              OR mo.instructions ILIKE :like
               OR r.first_name ILIKE :like
               OR r.last_name ILIKE :like
               OR (r.first_name || ' ' || r.last_name) ILIKE :like
@@ -350,6 +362,7 @@ async def _search_medications(
     """
     params = {
         "like": like,
+        "rx_like": rx_like,
         "limit": limit,
         "controlled_ok": controlled_ok,
         **facility_params,
@@ -395,6 +408,7 @@ async def _search_pending_orders(
     if role not in INBOUND_ORDER_VIEW_ROLES and platform_role not in ("platform_super_admin", "super_admin"):
         return []
     like = f"%{q}%"
+    rx_like = _rx_search_like(q)
     facility_sql, facility_params = _facility_scope(ctx)
     if "facility_id" in facility_params and not facility_params["facility_id"]:
         return []
@@ -427,6 +441,9 @@ async def _search_pending_orders(
           AND (NOT COALESCE(ipo.is_controlled, FALSE) OR :controlled_ok)
           AND (
               ipo.rx_number ILIKE :like
+              OR REGEXP_REPLACE(COALESCE(ipo.rx_number, ''), '^rx[-#\\s]*', '', 'i') ILIKE :rx_like
+              OR ipo.ndc ILIKE :like
+              OR ipo.raw_sig ILIKE :like
               OR ipo.medication_name ILIKE :like
               OR ipo.patient_name_raw ILIKE :like
               OR ipo.pharmacy_source ILIKE :like
@@ -443,6 +460,7 @@ async def _search_pending_orders(
     """
     params = {
         "like": like,
+        "rx_like": rx_like,
         "limit": limit,
         "controlled_ok": controlled_ok,
         **facility_params,

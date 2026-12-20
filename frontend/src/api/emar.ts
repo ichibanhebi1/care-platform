@@ -113,6 +113,7 @@ export interface InboundPharmacyOrderRead {
   is_stat?: boolean;
   dea_schedule?: string | null;
   status: InboundOrderStatus | string;
+  match_conflict?: string | null;
   raw_hl7_payload?: string | null;
   rx_number?: string | null;
   reviewed_by?: string | null;
@@ -255,6 +256,8 @@ export interface CreateMedAdministration {
   prn_followup_minutes?: number | null;
   prn_followup_note?: string | null;
   notes?: string | null;
+  is_late_entry?: boolean;
+  late_entry_reason?: string | null;
   administered_by: string;
   administered_by_name: string;
   client_recorded_at?: string | null;
@@ -291,6 +294,8 @@ export interface MedAdministrationRead {
   prn_followup_by?: string | null;
   prn_followup_at?: string | null;
   notes?: string | null;
+  is_late_entry?: boolean;
+  late_entry_reason?: string | null;
   administered_by: string;
   administered_by_name: string;
   created_at: string;
@@ -2291,6 +2296,75 @@ export async function fetchGlobalSearch(
     }
     throw err;
   }
+}
+
+export interface OrderFieldChange {
+  field: string;
+  from_value?: unknown;
+  to_value?: unknown;
+}
+
+export interface OrderChangeLogEntry {
+  event_id: string;
+  timestamp: string;
+  actor_type: 'pharmacy_interface' | 'manual_user' | 'system' | string;
+  actor_label: string;
+  action: string;
+  reason?: string | null;
+  changes: OrderFieldChange[];
+}
+
+export interface EmarOrderUpdate {
+  medication_name?: string;
+  strength?: string;
+  dosage?: string;
+  route?: string;
+  frequency?: string;
+  rx_number?: string;
+  ndc?: string;
+  prescriber_name?: string;
+  instructions?: string;
+  dea_schedule?: string;
+  vitals_hold_rule?: Record<string, unknown> | null;
+  is_related_med?: boolean;
+  reason?: string;
+}
+
+export interface OrderDetailRead {
+  order: MedicationOrderRead;
+  is_related_med: boolean;
+  administration_count: number;
+  is_clinically_locked: boolean;
+  change_log: OrderChangeLogEntry[];
+  admin_history: MedAdministrationRead[];
+}
+
+export async function fetchEmarOrderDetail(
+  orderId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<OrderDetailRead>> {
+  const data = await requestEmarJson<OrderDetailRead>(
+    `/api/v1/emar/orders/${encodeURIComponent(orderId)}/detail`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateEmarOrder(
+  orderId: string,
+  payload: EmarOrderUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedicationOrderRead>> {
+  const data = await requestEmarJson<MedicationOrderRead>(
+    `/api/v1/emar/orders/${encodeURIComponent(orderId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+    ctx
+  );
+  return { data, source: 'live' };
 }
 
 export function dedupeTimes(times: string[]): string[] {

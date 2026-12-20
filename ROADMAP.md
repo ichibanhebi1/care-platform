@@ -70,6 +70,7 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 5. **[ ] Priority 5 — Full Multi-Language Localization (`i18n`) Per Supported Language:** Locale registry matching every language exposed in **Admin & Security > User Settings**, per-locale clinical/property terminology glossary (`en-US` *Med Cart / Community / Narcotic Count* vs. `en-GB` *Med Trolley / Care Home / CD Register* plus every other supported language), facility-level regional clinical units (`°F`/`°C`, `mg/dL`/`mmol/L`, date formats), and an automated CI key-parity check that fails builds if any language is missing a key.
 6. **[ ] Priority 6 — Agent Orchestration Framework (v1 Core + 2 Flagship Agents + Ambient Scribe & Risk Alerting):** Core agent runtime/governance tables + UI toggles + **Med-Rec & Intake Agent**, **Clinical Watchdog & Shift Handoff Agent** (with **Proactive Cross-Silo Risk Alerting**), and expansion of Voice-to-Chart into full **Ambient Clinical Scribe** for shift handoffs and ADL capture.
 7. **[ ] Priority 7 — Cross-Silo Revenue & Ops Agents (v2) + Enterprise MCP Connectors:** **Move-In / Move-Out Orchestrator**, **Acuity & Care-Margin Agent**, **Survey-Readiness Auditor Agent**, **Symphony Platform Ops Agent (Root Org)**, and the **Symphony MCP Server** (external connectors for Claude, ChatGPT, and Microsoft Copilot).
+8. **[ ] Priority 8 — Governed Reports Engine, AI Custom Report Builder & Unified Insights AI Dashboard:** Dedicated server-side PDF/XLSX/CSV Reports Engine, Declarative Semantic Spec AI Custom Report Builder (zero raw LLM SQL), and dual-domain Clinical/eMAR + Residential/Property Management Insights AI Dashboard with actionable Lyric drill-downs.
 
 ---
 
@@ -113,6 +114,26 @@ Symphony matches incumbent capabilities—voice-to-chart, ambient scribing, shif
 6. **Symphony Platform Ops Agent (Root Org)** *(v2 — Priority 7 | Tier 1 / Tier 2 Platform Staff)*
    - *Triggers:* Continuous monitoring across all tenant orgs surfaced on the Platform Today Hub.
    - *Actions:* Monitors stalled HL7/pharmacy feeds, zero-facility onboarding gaps, expiring SOX break-glass grants, and tenant AI/connector errors—drafting support tickets or remediation checklists for Symphony staff.
+
+---
+
+## Governed Reports Engine, AI Custom Report Builder & Unified Insights AI Dashboard *(Priority 8)*
+
+### A. Dedicated Server-Side Reports Engine *(Replaces Browser `window.print()`)*
+- [ ] **Server-Rendered Print-Ready Exports:** Branded **PDF** (WeasyPrint or headless Chromium HTML-to-PDF) and styled **XLSX** / **CSV** exports featuring org/facility branding, resident demographics headers, repeating multi-page table headers, clinical signature/initials legends (e.g., survey-compliant Landscape Monthly MAR & Controlled Substance Register), `Page X of Y` footers, and SHA-256 `core_audit` verification stamps.
+- [ ] **Template Registry & Scheduled Delivery:** Built-in template registry plus scheduled recurring delivery (email / secure portal / SFTP) with strict RBAC and `PHI_READ` + `REPORT_EXPORT` audit logging on every run.
+- *Scheduling Note:* Core PDF/XLSX MAR and clinical templates can be pulled forward right after Priority 3 (Med Carts), while AI custom report authoring plugs into Lyric / Agents.
+
+### B. AI Custom Report Builder *(Declarative Semantic Spec — Zero Raw LLM SQL)*
+- [ ] **Governed Storage (`core_reports.report_definitions`, `core_reports.report_runs`):** Attach `core_audit.fn_audit_row_change()` triggers to both tables per `AGENTS.md §4`.
+- [ ] **Declarative Report Spec JSON:** Lyric translates natural-language requests into a schema-validated **Declarative Report Spec JSON** (`dataset`, `dimensions`, `metrics`, `filters`, `sort`, `visualizations`, `pdf_theme`) executed exclusively against allow-listed, RLS-enforced semantic views spanning Clinical/eMAR, Pharmacy, Census, Property/Leasing, Maintenance, and Billing — zero raw LLM SQL ever touches PostgreSQL.
+- [ ] **Conversational Refinement & Sharing:** Users iteratively refine charts/columns conversationally, save custom reports to their org/facility library, share by Role Matrix, schedule automated runs, and export branded PDFs/XLSX decks.
+
+### C. Unified Insights AI Dashboard *(Dual-Domain: Clinical/EHR/eMAR + Residential/Property Management)*
+- [ ] **Dynamic Module & Role Adaptation:** Dedicated **Insights** workspace adapting automatically to the org's enabled modules (`clinical_enabled`, `property_enabled`, or hybrid) and the viewer's Role Matrix (property-only users never see PHI).
+- [ ] **Clinical / EHR / eMAR Intelligence:** MAR completion & hole trendlines, shift/cart pass bottlenecks, PRN effectiveness & pain-escalation alerts, frequent vitals hold-rule overrides, controlled waste & count variance anomalies, polypharmacy & hospital-transfer risk indicators, acuity vs. billed care-tier drift, and live state-survey readiness scoring.
+- [ ] **Residential & Property Management Intelligence:** Occupancy & leasing conversion velocity, 30/60/90-day lease-expiration cliffs, make-ready unit turn-time bottlenecks, maintenance work-order SLA & vendor spend trends, delinquency/AR aging & rent-roll variance, resident/tenant renewal probability, and (for hybrid communities) blended RevPAR + care-margin per unit.
+- [ ] **Actionable Drill-Downs:** Every KPI and chart card supports **"Explain Anomaly with Lyric"** (citing underlying records within RLS) and **"Open in Reports Engine"** to turn live insights directly into executive/board PDFs.
 
 ---
 

@@ -73,6 +73,7 @@ class InboundPharmacyOrder(Base):
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="unmatched",
     )  # 'unmatched', 'pending_review', 'accepted', 'rejected'
+    match_conflict: Mapped[str | None] = mapped_column(Text, nullable=True)
     raw_hl7_payload: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -120,6 +121,7 @@ class EmarMedicationOrder(Base):
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="active",
     )  # 'active', 'held', 'discontinued', 'completed'
+    is_related_med: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     signed_off_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     signed_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reviewed_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
@@ -179,6 +181,8 @@ class MedAdministration(Base):
     prn_followup_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     prn_followup_overdue_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_late_entry: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    late_entry_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     administered_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     administered_by_name: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
