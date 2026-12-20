@@ -55,7 +55,7 @@ ON CONFLICT (id) DO UPDATE SET
     updated_at = now();
 
 -- Ensure Symphony Root Org has a security_policies row for Admin & Security parity
-INSERT INTO core_auth.security_policies (org_id)
+INSERT INTO core_org.security_policies (org_id)
 VALUES ('00000000-0000-0000-0000-000000000001'::UUID)
 ON CONFLICT (org_id) DO NOTHING;
 

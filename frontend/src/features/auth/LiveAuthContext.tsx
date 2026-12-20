@@ -222,16 +222,16 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const login = useCallback(async (payload: AuthLoginRequest) => {
     const loginRes = await authLogin(payload);
     const meRes = await authMe({ authToken: loginRes.access_token });
-    const hydratedShift = await fetchCurrentShiftForUser(
-      meRes.user.id,
-      loginRes.facility_id,
-      { authToken: loginRes.access_token }
-    );
+    const hydratedShift = loginRes.facility_id
+      ? await fetchCurrentShiftForUser(meRes.user.id, loginRes.facility_id, {
+          authToken: loginRes.access_token,
+        })
+      : null;
 
     const persisted: PersistedLiveAuth = {
       accessToken: loginRes.access_token,
       refreshToken: loginRes.refresh_token,
-      facilityId: loginRes.facility_id,
+      facilityId: loginRes.facility_id ?? null,
       orgId: loginRes.org_id,
       userId: loginRes.user_id,
       role: loginRes.role,
@@ -241,7 +241,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     writePersistedAuth(persisted);
     setAccessToken(loginRes.access_token);
     setRefreshToken(loginRes.refresh_token);
-    setFacilityId(loginRes.facility_id);
+    setFacilityId(loginRes.facility_id ?? null);
     setOrgId(loginRes.org_id);
     setPermissions(loginRes.permissions);
     setActiveShift(hydratedShift);

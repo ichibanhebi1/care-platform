@@ -2,7 +2,7 @@
 # Symphony (care-platform) - RBAC dependencies and permission guards
 
 from functools import wraps
-from typing import Annotated, Callable, Optional
+from typing import Annotated, Any, Callable, Optional
 from uuid import UUID, uuid4
 
 from fastapi import Depends, Header, HTTPException, Request, status

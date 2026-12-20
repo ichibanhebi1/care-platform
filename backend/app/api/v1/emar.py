@@ -7,7 +7,7 @@ from sqlalchemy import select, func, or_, and_, text
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta, timezone, date
-from typing import Optional, Iterable
+from typing import Any, Optional, Iterable
 import re
 
 from backend.app.core.rbac import (

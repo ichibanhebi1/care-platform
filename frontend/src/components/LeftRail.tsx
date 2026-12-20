@@ -41,7 +41,22 @@ export const LeftRail: React.FC = () => {
     isActivePropertyClinical,
     t,
   } = useSymphony();
-  const { isPlatformStaff } = useLiveAuth();
+  const { isPlatformStaff, enteredOrgName, orgId, permissions: livePermissions } = useLiveAuth();
+  const isInPlatformRootOrg = Boolean(
+    isPlatformStaff &&
+      !enteredOrgName &&
+      (!orgId || orgId === '00000000-0000-0000-0000-000000000001')
+  );
+  const hasClinicalEffectivePerm =
+    !isPlatformStaff ||
+    livePermissions.includes('*') ||
+    livePermissions.some(
+      (p) =>
+        p.startsWith('medications.') ||
+        p.startsWith('administrations.') ||
+        p.startsWith('vitals.') ||
+        p.startsWith('care_plans.')
+    );
 
   const [flagsOpen, setFlagsOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -67,8 +82,16 @@ export const LeftRail: React.FC = () => {
   }> = [
     {
       id: 'today',
-      label: isActivePropertyClinical ? t.nav.today : t.platformHud.residentialHomeNav,
-      subtitle: isActivePropertyClinical ? t.emarHub.todayNavSub : t.platformHud.residentialHomeSub,
+      label: isInPlatformRootOrg
+        ? t.nav.today
+        : isActivePropertyClinical
+          ? t.nav.today
+          : t.platformHud.residentialHomeNav,
+      subtitle: isInPlatformRootOrg
+        ? 'Platform Command Center'
+        : isActivePropertyClinical
+          ? t.emarHub.todayNavSub
+          : t.platformHud.residentialHomeSub,
       icon: Sun,
     },
     {
@@ -143,6 +166,7 @@ export const LeftRail: React.FC = () => {
     : 0;
 
   const badgeFor = (id: WorkspaceId): number => {
+    if (isInPlatformRootOrg) return 0;
     if (id === 'today') return openTriageCount;
     if (id === 'property') return openPropertyCount;
     if (id === 'pharmacy') return openPharmacyCount;
@@ -151,8 +175,12 @@ export const LeftRail: React.FC = () => {
   };
 
   const visibleNavItems = navItems.filter((item) => {
+    // Inside Symphony Root Org with no customer org selected: show ONLY Today, Symphony Platform, and Admin & Security
+    if (isInPlatformRootOrg) {
+      return item.id === 'today' || item.id === 'platform' || item.id === 'admin';
+    }
     if (item.platformOnly) return isPlatformStaff;
-    if (item.clinicalOnly && !isActivePropertyClinical) return false;
+    if (item.clinicalOnly && (!isActivePropertyClinical || !hasClinicalEffectivePerm)) return false;
     if (item.flag && !featureFlags[item.flag]) return false;
     if (item.id === 'admin') {
       // Admin & Security stays visible for ALL authenticated roles (internal sub-tabs are role-filtered)
