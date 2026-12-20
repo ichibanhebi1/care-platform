@@ -19,7 +19,7 @@ from backend.app.api.v1.emar import (
     record_administration,
 )
 from backend.app.api.v1.platform import (
-    enter_organization,
+    enter_org,
     list_users_with_geo,
 )
 from backend.app.api.v1.search import (
@@ -301,7 +301,7 @@ async def test_enter_organization_succeeds_for_zero_facility_org():
     )
     # Queue: Organization lookup -> Facility lookup (None -> zero facilities)
     db = FakeSession(execute_rows=[[zero_fac_org], []])
-    resp = await enter_organization(ORG_ID, db=db, ctx=platform_ctx)
+    resp = await enter_org(ORG_ID, db=db, ctx=platform_ctx)
     assert resp.org_id == ORG_ID
     assert resp.facility_id is None
     assert resp.has_active_facility is False
