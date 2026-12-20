@@ -227,6 +227,7 @@ export interface ResidentRead {
   photo_content_type?: string | null;
   status: string;
   current_bed_id?: string | null;
+  med_cart_id?: string | null;
   admitted_at?: string | null;
   discharged_at?: string | null;
   created_at: string;

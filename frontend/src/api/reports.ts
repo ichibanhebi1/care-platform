@@ -318,6 +318,8 @@ export async function fetchMissedVariancesReport(
     start_date?: string;
     end_date?: string;
     resident_id?: string | null;
+    med_cart_id?: string | null;
+    station_id?: string | null;
     variance_type?: 'all' | 'hole' | 'missed' | 'timing_variance';
     facility_id?: string | null;
   },

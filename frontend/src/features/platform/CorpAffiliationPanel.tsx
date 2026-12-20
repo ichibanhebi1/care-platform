@@ -50,6 +50,7 @@ const ApproveAffiliationModal: React.FC<{
     refreshFacilityShiftConfig,
     pushToast,
   } = useSymphony();
+  const { hasShiftPin, setPinSetupModalOpen } = useLiveAuth();
 
   const [shiftPin, setShiftPin] = useState('');
   const [reviewNote, setReviewNote] = useState('');
@@ -137,6 +138,19 @@ const ApproveAffiliationModal: React.FC<{
           </div>
           <div className="text-[11px] text-amber-200/90">{request.policy_handoff_summary}</div>
         </div>
+
+        {!hasShiftPin && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/12 p-3 text-xs text-amber-200">
+            <span>You haven&apos;t set a Shift PIN yet. Set one now to sign off on this transfer.</span>
+            <button
+              type="button"
+              onClick={() => setPinSetupModalOpen(true, false)}
+              className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+            >
+              Set Shift PIN Now
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
@@ -328,6 +342,7 @@ export const CorpAffiliationApprovalsBanner: React.FC = () => {
 
 export const JoinCorporationCard: React.FC = () => {
   const { activeProperty, activePropertyId, getApiClientContext, pushToast } = useSymphony();
+  const { hasShiftPin, setPinSetupModalOpen } = useLiveAuth();
   const resolvedFacilityId =
     activePropertyId && activePropertyId !== 'all' ? activePropertyId : activeProperty?.id ?? null;
 
@@ -484,6 +499,19 @@ export const JoinCorporationCard: React.FC = () => {
         </div>
       ))}
 
+      {!hasShiftPin && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <span>You need a 4–6 digit Shift PIN before requesting corporate affiliation.</span>
+          <button
+            type="button"
+            onClick={() => setPinSetupModalOpen(true, false)}
+            className="rounded-lg bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/35 cursor-pointer"
+          >
+            Set Shift PIN Now
+          </button>
+        </div>
+      )}
+
       <form onSubmit={(e) => void handleRequestJoin(e)} className="grid grid-cols-1 gap-3 sm:grid-cols-12">
         <div className="sm:col-span-3">
           <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
@@ -554,6 +582,7 @@ export const InviteCommunityPanel: React.FC<{ onTransferred?: () => void }> = ({
   onTransferred,
 }) => {
   const { getApiClientContext, pushToast } = useSymphony();
+  const { hasShiftPin, setPinSetupModalOpen } = useLiveAuth();
   const [open, setOpen] = useState(false);
   const [facCode, setFacCode] = useState('');
   const [requestNote, setRequestNote] = useState('');
@@ -661,7 +690,20 @@ export const InviteCommunityPanel: React.FC<{ onTransferred?: () => void }> = ({
               <X className="h-4 w-4" />
             </button>
           </div>
-          {error && (
+          {!hasShiftPin && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/12 p-3 text-xs text-amber-200">
+            <span>You haven&apos;t set a Shift PIN yet. Set one now to sign off on this transfer.</span>
+            <button
+              type="button"
+              onClick={() => setPinSetupModalOpen(true, false)}
+              className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+            >
+              Set Shift PIN Now
+            </button>
+          </div>
+        )}
+
+        {error && (
             <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
               {error}
             </div>

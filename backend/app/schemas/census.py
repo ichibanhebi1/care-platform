@@ -164,6 +164,7 @@ class ResidentBase(BaseModel):
 class ResidentCreate(ResidentBase):
     facility_id: UUID
     current_bed_id: Optional[UUID] = None
+    med_cart_id: Optional[UUID] = None
     external_pharmacy_id: Optional[str] = None
     account_number: Optional[str] = None
 
@@ -196,6 +197,7 @@ class ResidentRead(ResidentBase):
     org_id: UUID
     facility_id: UUID
     current_bed_id: Optional[UUID] = None
+    med_cart_id: Optional[UUID] = None
     external_pharmacy_id: Optional[str] = None
     account_number: Optional[str] = None
     admitted_at: Optional[datetime] = None

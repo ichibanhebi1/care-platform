@@ -33,6 +33,7 @@ from backend.app.core.domain_events import (
 from backend.app.api.v1.hierarchy import auto_link_resident_pharmacy
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import User, UserFacilityRole, Facility
+from backend.app.models.core_org import MedCart, NursingStation
 from backend.app.models.mod_org_census import Resident as ModOrgResident
 from backend.app.models.census import CensusResident, Wing, Bed
 from backend.app.models.clinical_emar import (
@@ -992,6 +993,8 @@ async def emar_board(
     resident_id: Optional[UUID] = None,
     wing_id: Optional[UUID] = None,
     med_cart: Optional[str] = None,
+    med_cart_id: Optional[UUID] = None,
+    station_id: Optional[UUID] = None,
     shift_window: str = Query("due_now", description="'due_now', 'overdue', 'am', 'midday', 'pm', 'hs', 'prn', 'all'"),
     local_hour: Optional[int] = Query(None, description="Nurse's local facility clock hour (0-23), defaults to America/Boise / UTC fallback"),
     db: AsyncSession = Depends(get_db),
@@ -1084,9 +1087,34 @@ async def emar_board(
             ))
         if med_cart:
             q = q.where(Wing.med_cart_name == med_cart)
+        if med_cart_id:
+            q = q.where(CensusResident.med_cart_id == med_cart_id)
+        if station_id:
+            q = q.where(
+                CensusResident.med_cart_id.in_(
+                    select(MedCart.id).where(
+                        MedCart.station_id == station_id,
+                        MedCart.is_active == True,  # noqa: E712
+                    )
+                )
+            )
 
         orders_result = await db.execute(q.order_by(EmarMedicationOrder.created_at.asc()))
         rows = orders_result.all()
+
+        # Preload cart & station metadata for resident cart labels (gracefully skipped in lightweight mocks)
+        cart_meta_by_id: dict[UUID, tuple[str, Optional[str]]] = {}
+        if isinstance(db, AsyncSession):
+            try:
+                cart_rows = await db.execute(
+                    select(MedCart.id, MedCart.name, NursingStation.name)
+                    .outerjoin(NursingStation, NursingStation.id == MedCart.station_id)
+                    .where(MedCart.facility_id == target_facility_id, MedCart.is_active == True)  # noqa: E712
+                )
+                for cid, cname, sname in cart_rows.all():
+                    cart_meta_by_id[cid] = (cname, sname)
+            except Exception:
+                cart_meta_by_id = {}
 
         order_reads = []
         due_now_count = 0
@@ -1264,7 +1292,17 @@ async def emar_board(
                     rx_number=order.rx_number,
                     wing_id=str(wing.id) if wing else None,
                     wing_name=wing.name if wing else None,
-                    med_cart_name=wing.med_cart_name if wing else None,
+                    med_cart_id=getattr(resident, "med_cart_id", None),
+                    med_cart_name=(
+                        cart_meta_by_id[resident.med_cart_id][0]
+                        if getattr(resident, "med_cart_id", None) in cart_meta_by_id
+                        else (wing.med_cart_name if wing else None)
+                    ),
+                    station_name=(
+                        cart_meta_by_id[resident.med_cart_id][1]
+                        if getattr(resident, "med_cart_id", None) in cart_meta_by_id
+                        else None
+                    ),
                     weekly_weekdays=order.weekly_weekdays,
                     resident_has_photo=resident_has_photo,
                     resident_photo_url=(
@@ -3102,6 +3140,27 @@ async def record_administration(
 
         new_admin_id = uuid4()
 
+        # Resolve med_cart_id: explicit payload -> resident's assigned cart -> nurse's checked-out cart
+        resolved_med_cart_id = admin_data.med_cart_id
+        if resolved_med_cart_id is None and isinstance(db, AsyncSession):
+            try:
+                cart_lookup = await db.execute(
+                    text(
+                        """
+                        SELECT COALESCE(
+                            (SELECT r.med_cart_id FROM core_census.residents r WHERE r.id = :rid),
+                            (SELECT c.id FROM core_org.med_carts c
+                             WHERE c.facility_id = :fid AND c.assigned_nurse_user_id = :uid AND c.is_active = TRUE
+                             ORDER BY c.assigned_shift_at DESC NULLS LAST LIMIT 1)
+                        )
+                        """
+                    ),
+                    {"rid": order.resident_id, "fid": facility_id, "uid": UUID(user_id_raw)},
+                )
+                resolved_med_cart_id = cart_lookup.scalar_one_or_none()
+            except Exception:
+                resolved_med_cart_id = None
+
         new_admin = MedAdministration(
             id=new_admin_id,
             org_id=UUID(org_id_raw),
@@ -3109,6 +3168,7 @@ async def record_administration(
             resident_id=order.resident_id,
             order_id=order.id,
             order_part_id=admin_data.order_part_id,
+            med_cart_id=resolved_med_cart_id,
             scheduled_time=admin_data.scheduled_time,
             administered_at=administered_at,
             client_recorded_at=admin_data.client_recorded_at,

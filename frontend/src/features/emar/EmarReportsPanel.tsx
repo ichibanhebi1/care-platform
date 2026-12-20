@@ -68,7 +68,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   facilityId,
   residents,
 }) => {
-  const { getApiClientContext, activeStaff, pushToast } = useSymphony();
+  const { getApiClientContext, activeStaff, pushToast, stationsAndCarts } = useSymphony();
   const { profile: liveProfile } = useLiveAuth();
   const now = new Date();
 
@@ -78,6 +78,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   const [startDate, setStartDate] = useState<string>(() => isoDateOffset(-30));
   const [endDate, setEndDate] = useState<string>(() => isoDateOffset(0));
   const [residentId, setResidentId] = useState<string>('');
+  const [selectedCartFilter, setSelectedCartFilter] = useState<string>('');
   const [varianceType, setVarianceType] = useState<'all' | 'hole' | 'missed' | 'timing_variance'>('all');
 
   const [loading, setLoading] = useState<boolean>(false);
@@ -134,11 +135,15 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
         );
         setVitalsReport(r.data);
       } else if (reportTab === 'missed-variances') {
+        const isStation = selectedCartFilter.startsWith('station:');
+        const isCart = selectedCartFilter.startsWith('cart:');
         const r = await fetchMissedVariancesReport(
           {
             start_date: startDate,
             end_date: endDate,
             resident_id: resFilter,
+            med_cart_id: isCart ? selectedCartFilter.slice(5) : null,
+            station_id: isStation ? selectedCartFilter.slice(8) : null,
             variance_type: varianceType,
             facility_id: facilityId,
           },
@@ -151,7 +156,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [reportTab, year, month, startDate, endDate, residentId, varianceType, facilityId, getApiClientContext]);
+  }, [reportTab, year, month, startDate, endDate, residentId, selectedCartFilter, varianceType, facilityId, getApiClientContext]);
 
   const handleResolveHole = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -801,29 +806,58 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
             ))}
           </div>
 
-          {/* Variance Type Filter Pills */}
-          <div className="flex flex-wrap items-center gap-1.5 print:hidden">
-            {(
-              [
-                { id: 'all', label: 'All Variances' },
-                { id: 'hole', label: 'MAR Holes Only' },
-                { id: 'missed', label: 'Missed' },
-                { id: 'timing_variance', label: 'Timing Variances' },
-              ] as const
-            ).map((pill) => (
-              <button
-                key={pill.id}
-                type="button"
-                onClick={() => setVarianceType(pill.id)}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                  varianceType === pill.id
-                    ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
-                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                }`}
-              >
-                {pill.label}
-              </button>
-            ))}
+          {/* Variance Type + Station/Cart Filter Pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'All Variances' },
+                  { id: 'hole', label: 'MAR Holes Only' },
+                  { id: 'missed', label: 'Missed' },
+                  { id: 'timing_variance', label: 'Timing Variances' },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setVarianceType(pill.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    varianceType === pill.id
+                      ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+
+            {stationsAndCarts &&
+              (stationsAndCarts.stations.length > 0 ||
+                stationsAndCarts.unassigned_carts.length > 0) && (
+                <select
+                  value={selectedCartFilter}
+                  onChange={(e) => setSelectedCartFilter(e.target.value)}
+                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1 text-[11px] text-slate-200"
+                >
+                  <option value="">All Stations &amp; Carts</option>
+                  {stationsAndCarts.stations.map((st) => (
+                    <optgroup key={st.id} label={`${st.name} (${st.care_level})`}>
+                      <option value={`station:${st.id}`}>All of {st.name}</option>
+                      {st.carts.map((c) => (
+                        <option key={c.id} value={`cart:${c.id}`}>
+                          ↳ {c.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                  {stationsAndCarts.unassigned_carts.map((c) => (
+                    <option key={c.id} value={`cart:${c.id}`}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
           </div>
 
           {/* Inline Late Entry Resolution Form */}

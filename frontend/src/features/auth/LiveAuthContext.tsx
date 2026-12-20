@@ -79,6 +79,10 @@ export interface LiveAuthContextValue {
   activeShift: ShiftCheckinResponse | null;
   isLiveAuthenticated: boolean;
   isLocked: boolean;
+  hasShiftPin: boolean;
+  pinSetupModalOpen: boolean;
+  setPinSetupModalOpen: (open: boolean, lockAfterSave?: boolean) => void;
+  saveMyShiftPin: (newPin: string, confirmPin?: string) => Promise<void>;
   hydrating: boolean;
   isPlatformStaff: boolean;
   platformRole: string | null;
@@ -118,6 +122,14 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [refreshToken, setRefreshToken] = useState<string | null>(initial?.refreshToken ?? null);
   const [facilityId, setFacilityId] = useState<string | null>(initial?.facilityId ?? null);
   const [orgId, setOrgId] = useState<string | null>(initial?.orgId ?? null);
+  const [localLocked, setLocalLocked] = useState<boolean>(false);
+  const [pinSetupModalOpen, setPinSetupModalOpenState] = useState<boolean>(false);
+  const [lockAfterPinSave, setLockAfterPinSave] = useState<boolean>(false);
+
+  const setPinSetupModalOpen = useCallback((open: boolean, lockAfterSave = false) => {
+    setPinSetupModalOpenState(open);
+    setLockAfterPinSave(open ? lockAfterSave : false);
+  }, []);
   const [permissions, setPermissions] = useState<string[]>(initial?.permissions ?? []);
   const [activeShift, setActiveShift] = useState<ShiftCheckinResponse | null>(
     initial?.activeShift ?? null
@@ -139,6 +151,9 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setProfile(null);
     setPlatformReturnAuth(null);
     setEnteredOrgName(null);
+    setLocalLocked(false);
+    setPinSetupModalOpenState(false);
+    setLockAfterPinSave(false);
   }, []);
 
   const hydrateCurrentShift = useCallback(
@@ -442,14 +457,60 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     await refreshMe(accessToken);
   }, [accessToken, facilityId, orgId, permissions, profile, refreshMe, refreshToken]);
 
+  const hasShiftPin = useMemo(
+    () =>
+      Boolean(
+        (profile as (UserProfileRead & { has_shift_pin?: boolean }) | null)?.has_shift_pin ??
+          profile?.pin_registered
+      ),
+    [profile]
+  );
+
   const lockTerminal = useCallback(async () => {
     if (!accessToken) {
       throw new SymphonyApiError(401, 'Live authentication required to lock terminal.');
     }
+    if (!hasShiftPin) {
+      setPinSetupModalOpen(true, true);
+      return;
+    }
     await authLock({ source_channel: 'api' }, { authToken: accessToken });
+    setLocalLocked(true);
     setProfile((prev) => (prev ? { ...prev, is_locked: true } : prev));
     await refreshMe(accessToken);
-  }, [accessToken, refreshMe]);
+  }, [accessToken, hasShiftPin, refreshMe, setPinSetupModalOpen]);
+
+  const saveMyShiftPin = useCallback(
+    async (newPin: string, confirmPin?: string) => {
+      if (!accessToken) {
+        throw new SymphonyApiError(401, 'Live authentication required to set Shift PIN.');
+      }
+      const { updateMyShiftPin } = await import('../../api');
+      await updateMyShiftPin(
+        { new_pin: newPin, confirm_pin: confirmPin ?? newPin },
+        { authToken: accessToken }
+      );
+      setProfile((prev) =>
+        prev
+          ? ({
+              ...prev,
+              pin_registered: true,
+              has_shift_pin: true,
+            } as UserProfileRead)
+          : prev
+      );
+      const shouldLock = lockAfterPinSave;
+      setPinSetupModalOpenState(false);
+      setLockAfterPinSave(false);
+      await refreshMe(accessToken);
+      if (shouldLock) {
+        await authLock({ source_channel: 'api' }, { authToken: accessToken });
+        setLocalLocked(true);
+        setProfile((prev) => (prev ? { ...prev, is_locked: true } : prev));
+      }
+    },
+    [accessToken, lockAfterPinSave, refreshMe]
+  );
 
   const unlockWithPin = useCallback(
     async (pin: string) => {
@@ -457,6 +518,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         throw new SymphonyApiError(401, 'Live authentication required to unlock terminal.');
       }
       await authUnlockPin({ pin }, { authToken: accessToken });
+      setLocalLocked(false);
       setProfile((prev) => (prev ? { ...prev, is_locked: false } : prev));
       await refreshMe(accessToken);
     },
@@ -521,7 +583,11 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       permissions,
       activeShift,
       isLiveAuthenticated: Boolean(accessToken && profile),
-      isLocked: Boolean(profile?.is_locked),
+      isLocked: Boolean(profile?.is_locked || localLocked),
+      hasShiftPin,
+      pinSetupModalOpen,
+      setPinSetupModalOpen,
+      saveMyShiftPin,
       hydrating,
       isPlatformStaff,
       platformRole,
@@ -554,6 +620,11 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       orgId,
       permissions,
       activeShift,
+      localLocked,
+      hasShiftPin,
+      pinSetupModalOpen,
+      setPinSetupModalOpen,
+      saveMyShiftPin,
       hydrating,
       isPlatformStaff,
       platformRole,

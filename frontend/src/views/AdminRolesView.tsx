@@ -56,6 +56,7 @@ import { AISettingsTab } from './admin/AISettingsTab';
 import { SanctuaryStaffRolesPanel } from './admin/SanctuaryStaffRolesPanel';
 import { CommunitiesPropertiesTab } from './admin/CommunitiesPropertiesTab';
 import { ShiftsPassWindowsTab } from './admin/ShiftsPassWindowsTab';
+import { StationsMedCartsTab } from './admin/StationsMedCartsTab';
 import { JoinCorporationCard } from '../features/platform/CorpAffiliationPanel';
 
 type PrimaryAdminTab =
@@ -64,6 +65,7 @@ type PrimaryAdminTab =
   | 'staff-roles'
   | 'communities-properties'
   | 'shifts-pass-windows'
+  | 'stations-carts'
   | 'modules-integrations'
   | 'ai-models'
   | 'regulatory-log'
@@ -329,6 +331,13 @@ export const AdminRolesView: React.FC = () => {
           label: 'Shifts & Pass Windows',
           icon: Clock,
         });
+        if (isActivePropertyClinical) {
+          list.push({
+            id: 'stations-carts',
+            label: 'Stations & Med Carts',
+            icon: Layers,
+          });
+        }
         list.push({
           id: 'facility-settings',
           label: t.adminHub.tabFacilitySettings,
@@ -360,7 +369,8 @@ export const AdminRolesView: React.FC = () => {
       adminActiveTab === 'regulatory-log' ||
       adminActiveTab === 'security-policies' ||
       (adminActiveTab as string) === 'communities-properties' ||
-      (adminActiveTab as string) === 'shifts-pass-windows'
+      (adminActiveTab as string) === 'shifts-pass-windows' ||
+      (adminActiveTab as string) === 'stations-carts'
     ) {
       mapped = adminActiveTab as PrimaryAdminTab;
     }
@@ -849,6 +859,11 @@ export const AdminRolesView: React.FC = () => {
       {/* SUB-TAB: Shifts & Pass Windows (Customer Organizations & Standalone Communities) */}
       {activePrimaryTab === 'shifts-pass-windows' && !isInPlatformRootOrg && (
         <ShiftsPassWindowsTab />
+      )}
+
+      {/* SUB-TAB: Nursing Stations & Med Carts (Clinical Customer Communities) */}
+      {activePrimaryTab === 'stations-carts' && !isInPlatformRootOrg && isActivePropertyClinical && (
+        <StationsMedCartsTab />
       )}
 
       {/* SUB-TAB: Staff & Roles — Isolated Symphony Sanctuary vs Customer Community */}

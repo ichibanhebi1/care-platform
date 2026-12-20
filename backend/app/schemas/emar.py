@@ -328,6 +328,7 @@ class CreateMedAdministration(BaseModel):
     late_entry_reason: Optional[str] = None
     cooldown_override: bool = False
     cooldown_override_reason: Optional[str] = None
+    med_cart_id: Optional[UUID] = None
     administered_by: UUID
     administered_by_name: str
     client_recorded_at: Optional[datetime] = None
@@ -368,6 +369,7 @@ class MedAdministrationRead(BaseModel):
     late_entry_reason: Optional[str] = None
     cooldown_override: bool = False
     cooldown_override_reason: Optional[str] = None
+    med_cart_id: Optional[UUID] = None
     administered_by: UUID
     administered_by_name: str
     created_at: datetime
@@ -481,7 +483,9 @@ class MarBoardOrder(BaseModel):
     rx_number: Optional[str] = None
     wing_id: Optional[UUID] = None
     wing_name: Optional[str] = None
+    med_cart_id: Optional[UUID] = None
     med_cart_name: Optional[str] = None
+    station_name: Optional[str] = None
     weekly_weekdays: Optional[list[str]] = None
     resident_has_photo: bool = False
     resident_photo_url: Optional[str] = None

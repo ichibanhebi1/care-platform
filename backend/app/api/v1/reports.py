@@ -19,6 +19,7 @@ from backend.app.core.rbac import require_any_role
 from backend.app.core.shifts_and_cooldowns import resolve_facility_shift_config
 from backend.app.db.session import apply_audit_context, get_db
 from backend.app.models import Facility
+from backend.app.models.core_org import MedCart
 from backend.app.models.census import CensusResident
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.models.emar import (
@@ -1059,6 +1060,8 @@ async def get_missed_variances_report(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     resident_id: Optional[UUID] = Query(None),
+    med_cart_id: Optional[UUID] = Query(None),
+    station_id: Optional[UUID] = Query(None),
     variance_type: str = Query("all", pattern="^(all|hole|missed|timing_variance)$"),
     grace_minutes: Optional[int] = Query(None, ge=0, le=240),
     facility_id: Optional[UUID] = Query(None),
@@ -1102,6 +1105,17 @@ async def get_missed_variances_report(
         )
         if resident_id:
             ord_q = ord_q.where(EmarMedicationOrder.resident_id == resident_id)
+        if med_cart_id:
+            ord_q = ord_q.where(CensusResident.med_cart_id == med_cart_id)
+        if station_id:
+            ord_q = ord_q.where(
+                CensusResident.med_cart_id.in_(
+                    select(MedCart.id).where(
+                        MedCart.station_id == station_id,
+                        MedCart.is_active == True,  # noqa: E712
+                    )
+                )
+            )
         ord_res = await db.execute(ord_q)
         order_pairs = ord_res.all()
 

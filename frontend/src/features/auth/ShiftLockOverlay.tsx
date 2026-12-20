@@ -34,10 +34,17 @@ export const ShiftLockOverlay: React.FC = () => {
     accessToken,
     profile,
     isLocked,
+    pinSetupModalOpen,
+    setPinSetupModalOpen,
+    saveMyShiftPin,
     unlockWithPin,
     requestPasskey,
     logout,
   } = useLiveAuth();
+  const [setupPin, setSetupPin] = useState('');
+  const [setupPinConfirm, setSetupPinConfirm] = useState('');
+  const [setupPinBusy, setSetupPinBusy] = useState(false);
+  const [setupPinError, setSetupPinError] = useState<string | null>(null);
   const { signOut: signOutShell, pushToast, t } = useSymphony();
 
   const [roster, setRoster] = useState<ShiftRosterEntryRead[]>([]);
@@ -174,7 +181,119 @@ export const ShiftLockOverlay: React.FC = () => {
     return { clinical, maintenance, administrative };
   }, [roster]);
 
-  if (!isLocked || !profile) return null;
+  if (!isLocked) {
+    if (!pinSetupModalOpen || !profile) return null;
+    const handleSavePinSubmit = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!/^\d{4,6}$/.test(setupPin.trim())) {
+        setSetupPinError('Shift PIN must be 4 to 6 numeric digits.');
+        return;
+      }
+      if (setupPin.trim() !== setupPinConfirm.trim()) {
+        setSetupPinError('PIN confirmation does not match.');
+        return;
+      }
+      setSetupPinBusy(true);
+      setSetupPinError(null);
+      try {
+        await saveMyShiftPin(setupPin.trim(), setupPinConfirm.trim());
+        setSetupPin('');
+        setSetupPinConfirm('');
+        pushToast({
+          title: 'Shift PIN saved',
+          detail: 'You can now use Lock (Ctrl+L) and sign off on dual-party approvals.',
+          tone: 'matcha',
+        });
+      } catch (err) {
+        setSetupPinError(
+          err instanceof SymphonyApiError
+            ? err.detail
+            : err instanceof Error
+              ? err.message
+              : 'Unable to save Shift PIN.'
+        );
+      } finally {
+        setSetupPinBusy(false);
+      }
+    };
+
+    return (
+      <div
+        className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        onClick={() => setPinSetupModalOpen(false)}
+      >
+        <form
+          onClick={(e) => e.stopPropagation()}
+          onSubmit={(e) => void handleSavePinSubmit(e)}
+          className="w-full max-w-md rounded-2xl border border-indigo-400/30 bg-[#0F1522] p-6 shadow-2xl space-y-4"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 font-serif text-xl text-slate-50">
+                <KeyRound className="h-5 w-5 text-indigo-400" />
+                Set Your Shift PIN
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Choose a 4–6 digit numeric Shift PIN for quick screen lock/unlock and dual-party approvals.
+              </p>
+            </div>
+          </div>
+          {setupPinError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              {setupPinError}
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs text-slate-300">New Shift PIN (4–6 digits)</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                required
+                autoFocus
+                value={setupPin}
+                onChange={(e) => setSetupPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="••••"
+                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-sm tracking-widest text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-slate-300">Confirm Shift PIN</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                required
+                value={setupPinConfirm}
+                onChange={(e) => setSetupPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="••••"
+                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-sm tracking-widest text-slate-100"
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setPinSetupModalOpen(false)}
+              className="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={setupPinBusy || setupPin.length < 4}
+              className="rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-50 cursor-pointer"
+            >
+              {setupPinBusy ? 'Saving…' : 'Save Shift PIN'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  if (!profile) return null;
 
   const rosterCards = [
     {

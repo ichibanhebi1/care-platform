@@ -204,6 +204,28 @@ export async function authLock(
   );
 }
 
+export interface ShiftPinUpdateRequest {
+  new_pin: string;
+  confirm_pin?: string | null;
+}
+
+export interface ShiftPinUpdateResponse {
+  has_shift_pin: boolean;
+  pin_registered: boolean;
+  message: string;
+}
+
+export async function updateMyShiftPin(
+  payload: ShiftPinUpdateRequest,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ShiftPinUpdateResponse> {
+  return requestJsonStrict<ShiftPinUpdateResponse>(
+    '/api/v1/auth/me/shift-pin',
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+}
+
 export async function authUnlockPin(
   payload: AuthUnlockPinRequest,
   ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>

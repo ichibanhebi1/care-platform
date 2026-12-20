@@ -35,6 +35,8 @@ from backend.app.schemas.auth import (
     AuthLogoutResponse,
     UserProfileRead,
     AuthMeResponse,
+    ShiftPinUpdateRequest,
+    ShiftPinUpdateResponse,
     ShiftCheckinRequest,
     ShiftCheckinResponse,
     ShiftCheckoutRequest,
@@ -609,6 +611,7 @@ async def auth_me(
             default_facility_id=None,
             org_id=user.org_id,
             pin_registered=bool(user.pin_hash),
+            has_shift_pin=bool(user.pin_hash),
             passkey_registered=False,  # WebAuthn credential registry not in scope
             facilities=facility_ids,
             active_role=active_role,
@@ -627,6 +630,68 @@ async def auth_me(
         )
 
     return AuthMeResponse(user=profile)
+
+
+@router.put("/me/shift-pin", response_model=ShiftPinUpdateResponse, status_code=status.HTTP_200_OK)
+async def update_my_shift_pin(
+    payload: ShiftPinUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Self-service Shift PIN setup or reset for any authenticated user (including Symphony Sanctuary Root Org)."""
+    new_pin = (payload.new_pin or "").strip()
+    if not new_pin.isdigit() or not (4 <= len(new_pin) <= 6):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Shift PIN must be 4 to 6 numeric digits.",
+        )
+    if payload.confirm_pin is not None and payload.confirm_pin.strip() != new_pin:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="PIN confirmation does not match.",
+        )
+
+    user_id = UUID(str(ctx.user_id))
+    org_id = UUID(str(ctx.org_id)) if ctx.org_id else SYMPHONY_ROOT_ORG_ID
+    facility_id = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id) if ctx.session_id else None,
+        org_id=str(org_id),
+        facility_id=str(facility_id) if facility_id else None,
+        source_channel=getattr(ctx, "source_channel", "web") or "web",
+    ):
+        user_res = await db.execute(select(User).where(User.id == user_id))
+        user = user_res.scalar_one_or_none()
+        if not user:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+        user.pin_hash = hash_password(new_pin)
+        db.add(
+            LedgerEntry(
+                event_type="shift_pin_updated",
+                actor_id=user_id,
+                actor_role=ctx.role,
+                session_id=UUID(str(ctx.session_id)) if ctx.session_id else None,
+                org_id=org_id,
+                facility_id=facility_id,
+                source_channel=getattr(ctx, "source_channel", "web") or "web",
+                table_name="core_auth.users",
+                record_id=user_id,
+                operation="UPDATE",
+                new_values={"action": "shift_pin_updated", "has_shift_pin": True},
+            )
+        )
+        await db.commit()
+
+    return ShiftPinUpdateResponse(
+        has_shift_pin=True,
+        pin_registered=True,
+        message="Shift PIN saved successfully.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -820,68 +885,67 @@ async def auth_lock(
     db: AsyncSession = Depends(get_db),
     ctx: dict = require_any_role(SHIFT_ROSTER_ROLES),
 ):
-    """Lock the active terminal (set locked_at = now())."""
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    """Lock the active terminal (works in Symphony Sanctuary Root Org and customer facilities)."""
+    user_id_raw = str(ctx.get("user_id") or "")
+    org_id_raw = str(ctx.get("org_id") or str(SYMPHONY_ROOT_ORG_ID))
+    facility_id_raw = ctx.get("facility_id")
+    if not user_id_raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing user context")
     user_id = UUID(user_id_raw)
-    facility_id = UUID(facility_id_raw)
+    org_id = UUID(org_id_raw)
+    facility_id = UUID(str(facility_id_raw)) if facility_id_raw else None
+    fallback_session_id = UUID(str(ctx.get("session_id"))) if ctx.get("session_id") else uuid4()
 
     async with apply_audit_context(
         db,
         actor_id=user_id_raw,
         actor_role=ctx.get("role"),
-        session_id=ctx.get("session_id"),
+        session_id=str(fallback_session_id),
         org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        facility_id=str(facility_id) if facility_id else None,
         source_channel=lock.source_channel,
     ):
-        # Find active shift session; auto-create one if none exists (e.g. after
-        # /shift-checkout) so locking the terminal always succeeds.
-        shift_result = await db.execute(
-            text("""
-                SELECT id FROM core_auth.active_shift_sessions
-                WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
-                ORDER BY checked_in_at DESC LIMIT 1
-            """),
-            {"user_id": user_id, "facility_id": facility_id},
-        )
-        shift_row = shift_result.first()
-        if not shift_row:
-            shift_insert = await db.execute(
+        session_id = fallback_session_id
+        if facility_id is not None:
+            shift_result = await db.execute(
                 text("""
-                    INSERT INTO core_auth.active_shift_sessions
-                    (org_id, facility_id, user_id, active_role, staff_category,
-                     shift_label, station_zone, is_active, expires_at)
-                    VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
-                            'Active Shift', 'General Floor', TRUE,
-                            now() + interval '24 hours')
-                    RETURNING id
+                    SELECT id FROM core_auth.active_shift_sessions
+                    WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
+                    ORDER BY checked_in_at DESC LIMIT 1
                 """),
-                {
-                    "org_id": UUID(org_id_raw),
-                    "facility_id": facility_id,
-                    "user_id": user_id,
-                    "role": ctx.get("role"),
-                    "staff_category": ROLE_STAFF_CATEGORY.get(ctx.get("role"), "clinical"),
-                },
+                {"user_id": user_id, "facility_id": facility_id},
             )
-            shift_row = shift_insert.first()
+            shift_row = shift_result.first()
             if not shift_row:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="Failed to create active shift session",
+                shift_insert = await db.execute(
+                    text("""
+                        INSERT INTO core_auth.active_shift_sessions
+                        (org_id, facility_id, user_id, active_role, staff_category,
+                         shift_label, station_zone, is_active, expires_at)
+                        VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
+                                'Active Shift', 'General Floor', TRUE,
+                                now() + interval '24 hours')
+                        RETURNING id
+                    """),
+                    {
+                        "org_id": org_id,
+                        "facility_id": facility_id,
+                        "user_id": user_id,
+                        "role": ctx.get("role"),
+                        "staff_category": ROLE_STAFF_CATEGORY.get(ctx.get("role"), "clinical"),
+                    },
                 )
-
-        session_id = shift_row[0]
-
-        # Lock: set locked_at = now()
-        await db.execute(
-            text("""
-                UPDATE core_auth.active_shift_sessions
-                SET locked_at = now(), last_activity_at = now(), updated_at = now()
-                WHERE id = :session_id
-            """),
-            {"session_id": session_id},
-        )
+                shift_row = shift_insert.first()
+            if shift_row:
+                session_id = shift_row[0]
+                await db.execute(
+                    text("""
+                        UPDATE core_auth.active_shift_sessions
+                        SET locked_at = now(), last_activity_at = now(), updated_at = now()
+                        WHERE id = :session_id
+                    """),
+                    {"session_id": session_id},
+                )
 
         # Log session_locked to audit ledger
         ledger_entry = LedgerEntry(
@@ -889,13 +953,13 @@ async def auth_lock(
             actor_id=user_id,
             actor_role=ctx.get("role"),
             session_id=session_id,
-            org_id=UUID(org_id_raw),
+            org_id=org_id,
             facility_id=facility_id,
             source_channel=lock.source_channel,
-            table_name="core_auth.active_shift_sessions",
+            table_name="core_auth.active_shift_sessions" if facility_id else "core_auth.sessions",
             record_id=session_id,
             operation="UPDATE",
-            new_values={"action": "session_locked"},
+            new_values={"action": "session_locked", "root_org_lock": facility_id is None},
         )
         db.add(ledger_entry)
         await db.commit()
@@ -914,40 +978,44 @@ async def auth_unlock_pin(
 ):
     """Unlock the terminal via Argon2id shift PIN verification.
 
-    Returns 401 on invalid PIN and records session_unlocked_pin in the audit ledger.
+    Works across Symphony Sanctuary Root Org (facility_id = None), Customer Corporations,
+    and Standalone Communities. Preserves active org/facility context on unlock.
     """
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id_raw = str(ctx.get("user_id") or "")
+    org_id_raw = str(ctx.get("org_id") or str(SYMPHONY_ROOT_ORG_ID))
+    facility_id_raw = ctx.get("facility_id")
+    if not user_id_raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing user context")
     user_id = UUID(user_id_raw)
-    facility_id = UUID(facility_id_raw)
+    org_id = UUID(org_id_raw)
+    facility_id = UUID(str(facility_id_raw)) if facility_id_raw else None
+    session_id = UUID(str(ctx.get("session_id"))) if ctx.get("session_id") else uuid4()
 
     async with apply_audit_context(
         db,
         actor_id=user_id_raw,
         actor_role=ctx.get("role"),
-        session_id=ctx.get("session_id"),
+        session_id=str(session_id),
         org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        facility_id=str(facility_id) if facility_id else None,
         source_channel=ctx.get("source_channel", "api"),
     ):
-        # Find active shift session (locked)
-        shift_result = await db.execute(
-            text("""
-                SELECT id, locked_at FROM core_auth.active_shift_sessions
-                WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
-                ORDER BY checked_in_at DESC LIMIT 1
-            """),
-            {"user_id": user_id, "facility_id": facility_id},
-        )
-        shift_row = shift_result.first()
-        if not shift_row:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No active shift found for this user at this facility",
+        shift_session_id = None
+        if facility_id is not None:
+            shift_result = await db.execute(
+                text("""
+                    SELECT id, locked_at FROM core_auth.active_shift_sessions
+                    WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
+                    ORDER BY checked_in_at DESC LIMIT 1
+                """),
+                {"user_id": user_id, "facility_id": facility_id},
             )
+            shift_row = shift_result.first()
+            if shift_row:
+                shift_session_id = shift_row[0]
+                session_id = shift_session_id
 
-        session_id = shift_row[0]
-
-        # Fetch user to verify PIN hash
+        # Verify PIN directly against core_auth.users.pin_hash
         user_result = await db.execute(select(User).where(User.id == user_id))
         user = user_result.scalar_one_or_none()
         if not user or not user.pin_hash:
@@ -956,7 +1024,6 @@ async def auth_unlock_pin(
                 detail="No shift PIN registered for this user",
             )
 
-        # Verify PIN against stored Argon2id hash
         pin_valid = False
         try:
             pin_valid = verify_password(unlock.pin, user.pin_hash)
@@ -964,16 +1031,15 @@ async def auth_unlock_pin(
             pin_valid = False
 
         if not pin_valid:
-            # Log failed unlock attempt
             ledger_entry = LedgerEntry(
                 event_type="session_unlock_failed",
                 actor_id=user_id,
                 actor_role=ctx.get("role"),
                 session_id=session_id,
-                org_id=UUID(org_id_raw),
+                org_id=org_id,
                 facility_id=facility_id,
                 source_channel=ctx.get("source_channel", "api"),
-                table_name="core_auth.active_shift_sessions",
+                table_name="core_auth.active_shift_sessions" if shift_session_id else "core_auth.sessions",
                 record_id=session_id,
                 operation="UPDATE",
                 new_values={"action": "session_unlock_failed", "reason": "invalid_pin"},
@@ -985,26 +1051,25 @@ async def auth_unlock_pin(
                 detail="Invalid shift PIN",
             )
 
-        # Unlock: clear locked_at
-        await db.execute(
-            text("""
-                UPDATE core_auth.active_shift_sessions
-                SET locked_at = NULL, last_activity_at = now(), updated_at = now()
-                WHERE id = :session_id
-            """),
-            {"session_id": session_id},
-        )
+        if shift_session_id is not None:
+            await db.execute(
+                text("""
+                    UPDATE core_auth.active_shift_sessions
+                    SET locked_at = NULL, last_activity_at = now(), updated_at = now()
+                    WHERE id = :session_id
+                """),
+                {"session_id": shift_session_id},
+            )
 
-        # Log session_unlocked_pin to audit ledger
         ledger_entry = LedgerEntry(
             event_type="session_unlocked_pin",
             actor_id=user_id,
             actor_role=ctx.get("role"),
             session_id=session_id,
-            org_id=UUID(org_id_raw),
+            org_id=org_id,
             facility_id=facility_id,
             source_channel=ctx.get("source_channel", "api"),
-            table_name="core_auth.active_shift_sessions",
+            table_name="core_auth.active_shift_sessions" if shift_session_id else "core_auth.sessions",
             record_id=session_id,
             operation="UPDATE",
             new_values={"action": "session_unlocked_pin"},

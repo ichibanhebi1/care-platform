@@ -334,6 +334,7 @@ export type AdminSubTab =
   | 'staff-roles'
   | 'communities-properties'
   | 'shifts-pass-windows'
+  | 'stations-carts'
   | 'modules-integrations'
   | 'ai-models'
   | 'regulatory-log'

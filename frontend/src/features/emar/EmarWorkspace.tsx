@@ -23,6 +23,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  checkoutMedCart,
   fetchCensusResidents,
   fetchDuePrnFollowups,
   fetchEmarBoard,
@@ -34,6 +35,7 @@ import {
   ingestReceiveMedOrder,
   recordEmarAdministration,
   recordEmarPrnFollowup,
+  releaseMedCart,
   dedupeTimes,
   type DuePrnFollowupRead,
   type InboundPharmacyOrderRead,
@@ -216,6 +218,12 @@ export const EmarWorkspace: React.FC = () => {
     activePropertyId,
     isActivePropertyClinical,
     facilityShiftConfig,
+    stationsAndCarts,
+    refreshStationsAndCarts,
+    selectedMedCartId,
+    setSelectedMedCartId,
+    selectedStationId,
+    setSelectedStationId,
     activeStaff,
     setActiveWorkspace,
     emarActiveTab: activeTab,
@@ -350,6 +358,53 @@ export const EmarWorkspace: React.FC = () => {
   const [prnFollowupOutcomes, setPrnFollowupOutcomes] = useState<Record<string, PrnFollowupOutcome>>({});
   const [prnFollowupScores, setPrnFollowupScores] = useState<Record<string, string>>({});
   const [savingFollowupId, setSavingFollowupId] = useState<string | null>(null);
+  const [cartClaimBusy, setCartClaimBusy] = useState(false);
+
+  const allFacilityCarts = useMemo(() => {
+    if (!stationsAndCarts) return [];
+    return [
+      ...stationsAndCarts.stations.flatMap((s) => s.carts),
+      ...stationsAndCarts.unassigned_carts,
+    ];
+  }, [stationsAndCarts]);
+
+  const activeCartObj = useMemo(
+    () => (selectedMedCartId ? allFacilityCarts.find((c) => c.id === selectedMedCartId) ?? null : null),
+    [allFacilityCarts, selectedMedCartId]
+  );
+
+  const handleToggleCartClaim = async () => {
+    if (!activeCartObj) return;
+    setCartClaimBusy(true);
+    try {
+      const isHeldByMe =
+        Boolean(liveProfile?.id) && activeCartObj.assigned_nurse_user_id === liveProfile?.id;
+      if (isHeldByMe) {
+        await releaseMedCart(activeCartObj.id, getApiClientContext());
+        pushToast({
+          title: 'Med Cart Released',
+          detail: `${activeCartObj.name} is now available for handoff.`,
+          tone: 'indigo',
+        });
+      } else {
+        await checkoutMedCart(activeCartObj.id, getApiClientContext());
+        pushToast({
+          title: 'Med Cart Claimed for Shift',
+          detail: `You are now checked out on ${activeCartObj.name}.`,
+          tone: 'matcha',
+        });
+      }
+      await refreshStationsAndCarts();
+    } catch (err) {
+      pushToast({
+        title: 'Cart checkout failed',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setCartClaimBusy(false);
+    }
+  };
 
   const loadWorkspaceData = useCallback(async () => {
     if (!isActivePropertyClinical) {
@@ -362,7 +417,15 @@ export const EmarWorkspace: React.FC = () => {
     try {
       // Omit narrow single-building filter on residents so Link & Review always sees all active residents across the facility/org
       const [boardRes, inboundRes, orgResidentsRes, wingsRes, duePrnRes] = await Promise.all([
-        fetchEmarBoard(resolvedFacilityId, ctx),
+        fetchEmarBoard(
+          {
+            facility_id: resolvedFacilityId,
+            med_cart_id: selectedMedCartId,
+            station_id: selectedMedCartId ? null : selectedStationId,
+            shift_window: 'all',
+          },
+          ctx
+        ),
         fetchReceiveMedsQueue(resolvedFacilityId, ctx),
         fetchCensusResidents({}, ctx),
         fetchWings(resolvedFacilityId, ctx),
@@ -382,7 +445,13 @@ export const EmarWorkspace: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [getApiClientContext, isActivePropertyClinical, resolvedFacilityId]);
+  }, [
+    getApiClientContext,
+    isActivePropertyClinical,
+    resolvedFacilityId,
+    selectedMedCartId,
+    selectedStationId,
+  ]);
 
   useEffect(() => {
     void loadWorkspaceData();
@@ -401,6 +470,7 @@ export const EmarWorkspace: React.FC = () => {
           {
             order_id: order.order_id,
             order_part_id: part?.id ?? null,
+            med_cart_id: selectedMedCartId ?? order.med_cart_id ?? null,
             status: 'given',
             dose_given: part?.dose ?? order.dosage,
             administered_by: liveProfile?.id ?? activeStaff.id ?? '00000000-0000-0000-0000-000000000000',
@@ -1421,6 +1491,74 @@ export const EmarWorkspace: React.FC = () => {
                   {win.label}
                 </button>
               ))}
+
+              {/* Active Med Cart Selector & Shift Claim Pill (Priority 3) */}
+              {allFacilityCarts.length > 0 && (
+                <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={selectedMedCartId ?? (selectedStationId ? `station:${selectedStationId}` : '')}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) {
+                        setSelectedMedCartId(null);
+                        setSelectedStationId(null);
+                      } else if (val.startsWith('station:')) {
+                        setSelectedStationId(val.slice(8));
+                        setSelectedMedCartId(null);
+                      } else {
+                        const cart = allFacilityCarts.find((c) => c.id === val);
+                        setSelectedMedCartId(val);
+                        setSelectedStationId(cart?.station_id ?? null);
+                      }
+                    }}
+                    className="rounded-lg border border-white/15 bg-[#121826] px-2.5 py-1 text-[11px] font-medium text-slate-100"
+                    title="Filter Med Pass by Nursing Station or Med Cart"
+                  >
+                    <option value="">All Carts &amp; Stations</option>
+                    {stationsAndCarts?.stations.map((st) => (
+                      <optgroup key={st.id} label={`${st.name} (${st.care_level})`}>
+                        <option value={`station:${st.id}`}>All of {st.name}</option>
+                        {st.carts.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            ↳ {c.name} ({c.resident_count} res)
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    {stationsAndCarts?.unassigned_carts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.resident_count} res)
+                      </option>
+                    ))}
+                  </select>
+
+                  {activeCartObj && (
+                    <button
+                      type="button"
+                      disabled={cartClaimBusy}
+                      onClick={() => void handleToggleCartClaim()}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                        activeCartObj.assigned_nurse_user_id === liveProfile?.id
+                          ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                          : 'border-sky-400/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+                      }`}
+                      title={
+                        activeCartObj.assigned_nurse_name
+                          ? `Currently held by ${activeCartObj.assigned_nurse_name}`
+                          : 'Claim this med cart for your current shift'
+                      }
+                    >
+                      {cartClaimBusy
+                        ? 'Updating…'
+                        : activeCartObj.assigned_nurse_user_id === liveProfile?.id
+                          ? `Release Cart (${activeCartObj.assigned_nurse_name ?? 'You'})`
+                          : activeCartObj.assigned_nurse_name
+                            ? `Take Over Cart (Held by ${activeCartObj.assigned_nurse_name})`
+                            : 'Claim Cart for Shift'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Due / Overdue PRN Effectiveness Follow-Ups Banner */}

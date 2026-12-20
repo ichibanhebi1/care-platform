@@ -1500,3 +1500,229 @@ export async function cancelAffiliationRequest(
   );
   return { data, source: 'live' };
 }
+
+// ============================================================================
+// Priority 3 — Nursing Stations & Med Carts APIs
+// ============================================================================
+
+export type MedCartType = 'standard' | 'narcotics_box' | 'emergency_kit' | 'mobile_rover';
+export type StationCareLevel = 'IL' | 'AL' | 'MC' | 'SNF' | 'GENERAL';
+
+export interface MedCartRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  station_id?: string | null;
+  station_name?: string | null;
+  name: string;
+  code: string;
+  cart_type: MedCartType | string;
+  lock_serial?: string | null;
+  is_controlled_equipped: boolean;
+  assigned_nurse_user_id?: string | null;
+  assigned_nurse_name?: string | null;
+  assigned_shift_at?: string | null;
+  resident_count: number;
+  is_active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface NursingStationRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  name: string;
+  code: string;
+  floor_label?: string | null;
+  wing_label?: string | null;
+  care_level: StationCareLevel | string;
+  location_notes?: string | null;
+  is_active: boolean;
+  resident_count: number;
+  carts: MedCartRead[];
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface FacilityStationsCartsResponse {
+  facility_id: string;
+  stations: NursingStationRead[];
+  unassigned_carts: MedCartRead[];
+  unassigned_resident_count: number;
+}
+
+export async function fetchFacilityStationsCarts(
+  facilityId?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityStationsCartsResponse>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  try {
+    const data = await requestPlatformJson<FacilityStationsCartsResponse>(
+      `/api/v1/facilities/stations-carts${qs}`,
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return {
+        data: {
+          facility_id: facilityId ?? WILLOW_FAC_ID,
+          stations: [],
+          unassigned_carts: [],
+          unassigned_resident_count: 0,
+        },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
+export async function createNursingStation(
+  payload: {
+    facility_id?: string | null;
+    name: string;
+    code?: string | null;
+    floor_label?: string | null;
+    wing_label?: string | null;
+    care_level?: StationCareLevel | string;
+    location_notes?: string | null;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<NursingStationRead>> {
+  const data = await requestPlatformJson<NursingStationRead>(
+    '/api/v1/facilities/stations',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateNursingStation(
+  stationId: string,
+  payload: {
+    name?: string;
+    code?: string;
+    floor_label?: string | null;
+    wing_label?: string | null;
+    care_level?: StationCareLevel | string;
+    location_notes?: string | null;
+    is_active?: boolean;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<NursingStationRead>> {
+  const data = await requestPlatformJson<NursingStationRead>(
+    `/api/v1/facilities/stations/${encodeURIComponent(stationId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function deactivateNursingStation(
+  stationId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; is_active: boolean }>> {
+  const data = await requestPlatformJson<{ id: string; is_active: boolean }>(
+    `/api/v1/facilities/stations/${encodeURIComponent(stationId)}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createMedCart(
+  payload: {
+    facility_id?: string | null;
+    station_id?: string | null;
+    name: string;
+    code?: string | null;
+    cart_type?: MedCartType | string;
+    lock_serial?: string | null;
+    is_controlled_equipped?: boolean;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedCartRead>> {
+  const data = await requestPlatformJson<MedCartRead>(
+    '/api/v1/facilities/med-carts',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateMedCart(
+  cartId: string,
+  payload: {
+    station_id?: string | null;
+    name?: string;
+    code?: string;
+    cart_type?: MedCartType | string;
+    lock_serial?: string | null;
+    is_controlled_equipped?: boolean;
+    is_active?: boolean;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedCartRead>> {
+  const data = await requestPlatformJson<MedCartRead>(
+    `/api/v1/facilities/med-carts/${encodeURIComponent(cartId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function deactivateMedCart(
+  cartId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; is_active: boolean }>> {
+  const data = await requestPlatformJson<{ id: string; is_active: boolean }>(
+    `/api/v1/facilities/med-carts/${encodeURIComponent(cartId)}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function checkoutMedCart(
+  cartId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedCartRead>> {
+  const data = await requestPlatformJson<MedCartRead>(
+    `/api/v1/facilities/med-carts/${encodeURIComponent(cartId)}/checkout`,
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function releaseMedCart(
+  cartId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedCartRead>> {
+  const data = await requestPlatformJson<MedCartRead>(
+    `/api/v1/facilities/med-carts/${encodeURIComponent(cartId)}/release`,
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function assignResidentMedCart(
+  residentId: string,
+  medCartId: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ resident_id: string; med_cart_id: string | null; med_cart_name: string | null }>> {
+  const data = await requestPlatformJson<{
+    resident_id: string;
+    med_cart_id: string | null;
+    med_cart_name: string | null;
+  }>(
+    `/api/v1/residents/${encodeURIComponent(residentId)}/med-cart`,
+    { method: 'PATCH', body: JSON.stringify({ med_cart_id: medCartId }) },
+    ctx
+  );
+  return { data, source: 'live' };
+}

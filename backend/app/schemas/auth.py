@@ -61,6 +61,7 @@ class UserProfileRead(BaseModel):
     default_facility_id: Optional[UUID] = None
     org_id: UUID
     pin_registered: bool = False
+    has_shift_pin: bool = False
     passkey_registered: bool = False
     facilities: List[UUID] = []
     active_role: Optional[str] = None
@@ -83,6 +84,18 @@ class UserProfileRead(BaseModel):
 class AuthMeResponse(BaseModel):
     """GET /api/v1/auth/me response."""
     user: UserProfileRead
+
+
+class ShiftPinUpdateRequest(BaseModel):
+    """Self-service Shift PIN set/reset (4-6 numeric digits)."""
+    new_pin: str = Field(..., min_length=4, max_length=6, pattern=r"^\d{4,6}$")
+    confirm_pin: Optional[str] = Field(default=None, min_length=4, max_length=6)
+
+
+class ShiftPinUpdateResponse(BaseModel):
+    has_shift_pin: bool = True
+    pin_registered: bool = True
+    message: str = "Shift PIN updated"
 
 
 # ---------------------------------------------------------------------------

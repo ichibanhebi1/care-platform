@@ -26,6 +26,8 @@ export interface FetchEmarBoardParams {
   resident_id?: string | null;
   wing_id?: string | null;
   med_cart?: string | null;
+  med_cart_id?: string | null;
+  station_id?: string | null;
   shift_window?: EmarShiftWindow | string | null;
   local_hour?: number | null;
 }
@@ -270,6 +272,7 @@ export interface CreateMedAdministration {
   late_entry_reason?: string | null;
   cooldown_override?: boolean;
   cooldown_override_reason?: string | null;
+  med_cart_id?: string | null;
   administered_by: string;
   administered_by_name: string;
   client_recorded_at?: string | null;
@@ -310,6 +313,7 @@ export interface MedAdministrationRead {
   late_entry_reason?: string | null;
   cooldown_override?: boolean;
   cooldown_override_reason?: string | null;
+  med_cart_id?: string | null;
   administered_by: string;
   administered_by_name: string;
   created_at: string;
@@ -355,7 +359,9 @@ export interface MarBoardOrder {
   resident_mrn?: string | null;
   wing_id?: string | null;
   wing_name?: string | null;
+  med_cart_id?: string | null;
   med_cart_name?: string | null;
+  station_name?: string | null;
   resident_has_photo?: boolean;
   resident_photo_url?: string | null;
   medication_name: string;
@@ -1337,6 +1343,8 @@ export async function fetchEmarBoard(
   if (params.resident_id) qs.set('resident_id', params.resident_id);
   if (params.wing_id) qs.set('wing_id', params.wing_id);
   if (params.med_cart) qs.set('med_cart', params.med_cart);
+  if (params.med_cart_id) qs.set('med_cart_id', params.med_cart_id);
+  if (params.station_id) qs.set('station_id', params.station_id);
   if (params.shift_window) qs.set('shift_window', params.shift_window);
   if (typeof params.local_hour === 'number') qs.set('local_hour', String(params.local_hour));
 

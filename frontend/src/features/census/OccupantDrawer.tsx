@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  assignResidentMedCart,
   deleteResidentPhoto,
   fetchEmarBoard,
   formatFriendlyApiError,
@@ -93,7 +94,11 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
     setActiveWorkspace,
     setSelectedResidentId,
     setActiveEhrTab,
+    stationsAndCarts,
+    refreshStationsAndCarts,
   } = useSymphony();
+
+  const [savingCartAssign, setSavingCartAssign] = useState(false);
 
   const [tab, setTab] = useState<DrawerTab>('overview');
   const [hasPhoto, setHasPhoto] = useState(false);
@@ -783,10 +788,76 @@ export const OccupantDrawer: React.FC<OccupantDrawerProps> = ({
               </div>
             </section>
             {clinicalEnabled && (
-              <ResidentPharmaciesSection
-                residentId={occupant.id}
-                facilityId={occupant.facility_id}
-              />
+              <>
+                {/* Assigned Med Cart Selector (Priority 3) */}
+                {stationsAndCarts &&
+                  (stationsAndCarts.stations.some((s) => s.carts.length > 0) ||
+                    stationsAndCarts.unassigned_carts.length > 0) && (
+                    <section className="rounded-xl border border-white/10 bg-white/[0.03] p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                          <Pill className="h-3.5 w-3.5 text-sky-400" />
+                          Assigned Med Cart
+                        </div>
+                        {savingCartAssign && (
+                          <span className="text-[10.5px] text-slate-400">Saving…</span>
+                        )}
+                      </div>
+                      <select
+                        value={occupant.med_cart_id ?? ''}
+                        disabled={savingCartAssign}
+                        onChange={(e) => {
+                          const nextCartId = e.target.value || null;
+                          setSavingCartAssign(true);
+                          void assignResidentMedCart(
+                            occupant.id,
+                            nextCartId,
+                            getApiClientContext()
+                          )
+                            .then((res) => {
+                              onUpdated({ ...occupant, med_cart_id: res.data.med_cart_id });
+                              void refreshStationsAndCarts();
+                              pushToast({
+                                title: 'Med Cart Updated',
+                                detail: res.data.med_cart_name
+                                  ? `Assigned to ${res.data.med_cart_name}`
+                                  : 'Unassigned from med cart',
+                                tone: 'matcha',
+                              });
+                            })
+                            .catch((err) => {
+                              pushToast({
+                                title: 'Unable to update med cart',
+                                detail: formatFriendlyApiError(err),
+                                tone: 'coral',
+                              });
+                            })
+                            .finally(() => setSavingCartAssign(false));
+                        }}
+                        className="w-full rounded-lg border border-white/15 bg-[#121826] px-3 py-2 text-xs text-slate-100"
+                      >
+                        <option value="">Unassigned (Campus-Wide)</option>
+                        {stationsAndCarts.stations.map((st) =>
+                          st.carts.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} — {st.name} ({st.care_level})
+                            </option>
+                          ))
+                        )}
+                        {stationsAndCarts.unassigned_carts.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} (Campus Rover)
+                          </option>
+                        ))}
+                      </select>
+                    </section>
+                  )}
+
+                <ResidentPharmaciesSection
+                  residentId={occupant.id}
+                  facilityId={occupant.facility_id}
+                />
+              </>
             )}
             </>
           )}

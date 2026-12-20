@@ -99,6 +99,11 @@ export const TopWhisperBar: React.FC = () => {
     refreshPlatformOrganizations,
     standaloneCommunities,
     isActiveOrgCorporation,
+    stationsAndCarts,
+    selectedMedCartId,
+    setSelectedMedCartId,
+    selectedStationId,
+    setSelectedStationId,
     getApiClientContext,
     pushToast,
     t,
@@ -692,10 +697,12 @@ export const TopWhisperBar: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setActiveFloorStationId('all');
+                        setSelectedMedCartId(null);
+                        setSelectedStationId(null);
                         setOpenMenu(null);
                       }}
                       className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs cursor-pointer ${
-                        activeFloorStationId === 'all'
+                        activeFloorStationId === 'all' && !selectedMedCartId && !selectedStationId
                           ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
                           : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                       }`}
@@ -705,30 +712,111 @@ export const TopWhisperBar: React.FC = () => {
                         {activeStaff.floorStationIds.length > 0 ? 'Staff-Scoped' : 'Campus'}
                       </span>
                     </button>
-                    {activeCommunity.floorStations.map((fs) => (
-                      <button
-                        key={fs.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveFloorStationId(fs.id);
-                          setCareLevel(fs.careLevelTag);
-                          setOpenMenu(null);
-                        }}
-                        className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs cursor-pointer ${
-                          activeFloorStationId === fs.id
-                            ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
-                            : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                        }`}
-                      >
-                        <span className="truncate">
-                          {fs.floor} · {fs.building.replace(/\s+Wing$/i, '')} ({fs.careLevelTag}) ·{' '}
-                          <span className="text-[var(--text-secondary)]">{fs.nursingStation}</span>
-                        </span>
-                        <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px]">
-                          {fs.careLevelTag}
-                        </span>
-                      </button>
-                    ))}
+
+                    {stationsAndCarts &&
+                    (stationsAndCarts.stations.length > 0 ||
+                      stationsAndCarts.unassigned_carts.length > 0) ? (
+                      <>
+                        {stationsAndCarts.stations.map((st) => (
+                          <div key={st.id} className="space-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedStationId(st.id);
+                                setSelectedMedCartId(null);
+                                setActiveFloorStationId(st.id);
+                                setOpenMenu(null);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs cursor-pointer ${
+                                selectedStationId === st.id && !selectedMedCartId
+                                  ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
+                                  : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                              }`}
+                            >
+                              <span className="truncate font-medium">
+                                {st.name}
+                                {st.floor_label ? ` · ${st.floor_label}` : ''}
+                              </span>
+                              <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px]">
+                                {st.care_level} · {st.resident_count}
+                              </span>
+                            </button>
+                            {st.carts.map((cart) => (
+                              <button
+                                key={cart.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedMedCartId(cart.id);
+                                  setSelectedStationId(st.id);
+                                  setActiveFloorStationId(cart.id);
+                                  setOpenMenu(null);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg pl-5 pr-2.5 py-1 text-left text-[11px] cursor-pointer ${
+                                  selectedMedCartId === cart.id
+                                    ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
+                                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                <span className="truncate">
+                                  ↳ {cart.name}
+                                  {cart.assigned_nurse_name ? ` (${cart.assigned_nurse_name})` : ''}
+                                </span>
+                                <span className="shrink-0 font-mono text-[9.5px] opacity-80">
+                                  {cart.resident_count} res
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ))}
+                        {stationsAndCarts.unassigned_carts.map((cart) => (
+                          <button
+                            key={cart.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedMedCartId(cart.id);
+                              setSelectedStationId(null);
+                              setActiveFloorStationId(cart.id);
+                              setOpenMenu(null);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs cursor-pointer ${
+                              selectedMedCartId === cart.id
+                                ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
+                                : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                            }`}
+                          >
+                            <span className="truncate">{cart.name}</span>
+                            <span className="shrink-0 font-mono text-[9.5px] opacity-80">
+                              {cart.resident_count} res
+                            </span>
+                          </button>
+                        ))}
+                      </>
+                    ) : (
+                      activeCommunity.floorStations.map((fs) => (
+                        <button
+                          key={fs.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveFloorStationId(fs.id);
+                            setCareLevel(fs.careLevelTag);
+                            setOpenMenu(null);
+                          }}
+                          className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs cursor-pointer ${
+                            activeFloorStationId === fs.id
+                              ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
+                              : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {fs.floor} · {fs.building.replace(/\s+Wing$/i, '')} ({fs.careLevelTag}) ·{' '}
+                            <span className="text-[var(--text-secondary)]">{fs.nursingStation}</span>
+                          </span>
+                          <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px]">
+                            {fs.careLevelTag}
+                          </span>
+                        </button>
+                      ))
+                    )}
                   </div>
                 </div>
               )}

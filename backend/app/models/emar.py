@@ -187,6 +187,7 @@ class MedAdministration(Base):
     late_entry_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     cooldown_override: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cooldown_override_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    med_cart_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     administered_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     administered_by_name: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())

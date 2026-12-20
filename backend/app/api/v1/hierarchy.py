@@ -16,6 +16,7 @@ from backend.app.core.rbac import AuthContext, get_current_context
 from backend.app.core.security import verify_password
 from backend.app.db.session import apply_audit_context, get_db
 from backend.app.models import Facility, Organization, User
+from backend.app.models.core_org import MedCart, NursingStation
 from backend.app.models.core_audit import LedgerEntry
 
 router = APIRouter(prefix="/api/v1", tags=["hierarchy"])
@@ -532,6 +533,8 @@ async def create_org_facility(
 
 _SAFE_SQL_IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 _FALLBACK_FACILITY_ORG_TABLES = (
+    ("core_org", "nursing_stations"),
+    ("core_org", "med_carts"),
     ("core_census", "wings"),
     ("core_census", "beds"),
     ("core_census", "residents"),
@@ -1980,3 +1983,976 @@ async def remove_pharmacy_from_resident(
         await db.commit()
 
     return {"resident_id": str(resident_id), "pharmacy_org_id": str(pharmacy_org_id), "is_active": False}
+
+
+# =============================================================================
+# Priority 3 — Nursing Stations & Med Carts (Cart-Scoped Med Pass & Reporting)
+# =============================================================================
+
+STATION_CART_ADMIN_ROLES = {
+    "facility_admin",
+    "executive_director",
+    "director_nursing",
+    "don",
+    "corp_admin",
+    "org_admin",
+    "super_admin",
+    "platform_super_admin",
+    "platform_impl",
+}
+
+CART_CHECKOUT_CLINICAL_ROLES = {
+    "rn",
+    "lpn",
+    "med_aide",
+    "qma",
+    "director_nursing",
+    "don",
+    "np",
+    "pa",
+    "md",
+    "do",
+    "rph",
+    "facility_admin",
+    "executive_director",
+    "corp_admin",
+    "org_admin",
+    "super_admin",
+    "platform_super_admin",
+    "platform_impl",
+}
+
+VALID_CARE_LEVELS = {"IL", "AL", "MC", "SNF", "GENERAL"}
+VALID_CART_TYPES = {"standard", "narcotics_box", "emergency_kit", "mobile_rover"}
+
+
+class MedCartRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    station_id: Optional[UUID] = None
+    station_name: Optional[str] = None
+    name: str
+    code: str
+    cart_type: str = "standard"
+    lock_serial: Optional[str] = None
+    is_controlled_equipped: bool = True
+    assigned_nurse_user_id: Optional[UUID] = None
+    assigned_nurse_name: Optional[str] = None
+    assigned_shift_at: Optional[datetime] = None
+    resident_count: int = 0
+    is_active: bool = True
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class NursingStationRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    name: str
+    code: str
+    floor_label: Optional[str] = None
+    wing_label: Optional[str] = None
+    care_level: str = "GENERAL"
+    location_notes: Optional[str] = None
+    is_active: bool = True
+    resident_count: int = 0
+    carts: List[MedCartRead] = []
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class FacilityStationsCartsResponse(BaseModel):
+    facility_id: UUID
+    stations: List[NursingStationRead] = []
+    unassigned_carts: List[MedCartRead] = []
+    unassigned_resident_count: int = 0
+
+
+class NursingStationCreate(BaseModel):
+    facility_id: Optional[UUID] = None
+    name: str = Field(..., min_length=1, max_length=120)
+    code: Optional[str] = Field(None, max_length=32)
+    floor_label: Optional[str] = Field(None, max_length=64)
+    wing_label: Optional[str] = Field(None, max_length=64)
+    care_level: str = Field("GENERAL", max_length=16)
+    location_notes: Optional[str] = Field(None, max_length=500)
+
+
+class NursingStationUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=120)
+    code: Optional[str] = Field(None, max_length=32)
+    floor_label: Optional[str] = Field(None, max_length=64)
+    wing_label: Optional[str] = Field(None, max_length=64)
+    care_level: Optional[str] = Field(None, max_length=16)
+    location_notes: Optional[str] = Field(None, max_length=500)
+    is_active: Optional[bool] = None
+
+
+class MedCartCreate(BaseModel):
+    facility_id: Optional[UUID] = None
+    station_id: Optional[UUID] = None
+    name: str = Field(..., min_length=1, max_length=120)
+    code: Optional[str] = Field(None, max_length=32)
+    cart_type: str = Field("standard", max_length=24)
+    lock_serial: Optional[str] = Field(None, max_length=64)
+    is_controlled_equipped: bool = True
+
+
+class MedCartUpdate(BaseModel):
+    station_id: Optional[UUID] = None
+    name: Optional[str] = Field(None, min_length=1, max_length=120)
+    code: Optional[str] = Field(None, max_length=32)
+    cart_type: Optional[str] = Field(None, max_length=24)
+    lock_serial: Optional[str] = Field(None, max_length=64)
+    is_controlled_equipped: Optional[bool] = None
+    is_active: Optional[bool] = None
+
+
+class ResidentMedCartAssignRequest(BaseModel):
+    med_cart_id: Optional[UUID] = None
+
+
+def _resolve_target_facility_id(ctx: AuthContext, requested_facility_id: Optional[UUID]) -> UUID:
+    target = requested_facility_id or ctx.facility_id
+    if not target:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An active facility_id is required for nursing stations and med carts.",
+        )
+    if (
+        requested_facility_id
+        and ctx.facility_id
+        and requested_facility_id != ctx.facility_id
+        and str(ctx.role or "").lower() not in CORP_FACILITY_CREATE_ROLES
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are restricted to your assigned facility.",
+        )
+    return target
+
+
+def _require_station_cart_admin(ctx: AuthContext) -> None:
+    if str(ctx.role or "").strip().lower() not in STATION_CART_ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Community Admins, DONs, Corporate Admins, or Symphony Staff may manage stations and med carts.",
+        )
+
+
+def _auto_code(prefix: str, name: str) -> str:
+    slug = re.sub(r"[^A-Z0-9]+", "-", name.upper()).strip("-")[:14] or "ITEM"
+    return f"{prefix}-{slug}-{uuid4().hex[:4].upper()}"[:32]
+
+
+@router.get("/facilities/stations-carts", response_model=FacilityStationsCartsResponse)
+async def list_facility_stations_and_carts(
+    facility_id: Optional[UUID] = Query(None),
+    include_inactive: bool = Query(False),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Return active nursing stations (with nested med carts, resident counts, and checked-out nurse)
+    plus unassigned carts and unassigned resident count for the active FAC ID."""
+    target_fac_id = _resolve_target_facility_id(ctx, facility_id)
+
+    st_q = select(NursingStation).where(NursingStation.facility_id == target_fac_id)
+    cart_q = select(MedCart).where(MedCart.facility_id == target_fac_id)
+    if not include_inactive:
+        st_q = st_q.where(NursingStation.is_active == True)  # noqa: E712
+        cart_q = cart_q.where(MedCart.is_active == True)  # noqa: E712
+
+    st_res = await db.execute(st_q.order_by(NursingStation.name.asc()))
+    stations = list(st_res.scalars().all())
+
+    cart_res = await db.execute(cart_q.order_by(MedCart.name.asc()))
+    carts = list(cart_res.scalars().all())
+
+    # Resident counts grouped by med_cart_id (active residents)
+    res_counts_result = await db.execute(
+        text(
+            """
+            SELECT med_cart_id, COUNT(*)::INT
+            FROM core_census.residents
+            WHERE facility_id = :fid AND status = 'active'
+            GROUP BY med_cart_id
+            """
+        ),
+        {"fid": target_fac_id},
+    )
+    count_by_cart: dict[UUID, int] = {}
+    unassigned_resident_count = 0
+    for cid, cnt in res_counts_result.all():
+        if cid is None:
+            unassigned_resident_count = int(cnt or 0)
+        else:
+            count_by_cart[UUID(str(cid))] = int(cnt or 0)
+
+    # Resolve assigned nurse names
+    nurse_ids = {c.assigned_nurse_user_id for c in carts if c.assigned_nurse_user_id}
+    nurse_names: dict[UUID, str] = {}
+    if nurse_ids:
+        u_res = await db.execute(
+            select(User.id, User.full_name, User.email).where(User.id.in_(list(nurse_ids)))
+        )
+        for uid, full_name, email in u_res.all():
+            nurse_names[uid] = full_name or email or str(uid)
+
+    station_name_by_id = {s.id: s.name for s in stations}
+    carts_by_station: dict[Optional[UUID], List[MedCartRead]] = {}
+    for c in carts:
+        cread = MedCartRead(
+            id=c.id,
+            org_id=c.org_id,
+            facility_id=c.facility_id,
+            station_id=c.station_id,
+            station_name=station_name_by_id.get(c.station_id) if c.station_id else None,
+            name=c.name,
+            code=c.code,
+            cart_type=c.cart_type,
+            lock_serial=c.lock_serial,
+            is_controlled_equipped=bool(c.is_controlled_equipped),
+            assigned_nurse_user_id=c.assigned_nurse_user_id,
+            assigned_nurse_name=nurse_names.get(c.assigned_nurse_user_id) if c.assigned_nurse_user_id else None,
+            assigned_shift_at=c.assigned_shift_at,
+            resident_count=count_by_cart.get(c.id, 0),
+            is_active=bool(c.is_active),
+            created_at=c.created_at,
+            updated_at=c.updated_at,
+        )
+        carts_by_station.setdefault(c.station_id, []).append(cread)
+
+    station_reads: List[NursingStationRead] = []
+    for s in stations:
+        s_carts = carts_by_station.get(s.id, [])
+        station_reads.append(
+            NursingStationRead(
+                id=s.id,
+                org_id=s.org_id,
+                facility_id=s.facility_id,
+                name=s.name,
+                code=s.code,
+                floor_label=s.floor_label,
+                wing_label=s.wing_label,
+                care_level=s.care_level,
+                location_notes=s.location_notes,
+                is_active=bool(s.is_active),
+                resident_count=sum(c.resident_count for c in s_carts),
+                carts=s_carts,
+                created_at=s.created_at,
+                updated_at=s.updated_at,
+            )
+        )
+
+    return FacilityStationsCartsResponse(
+        facility_id=target_fac_id,
+        stations=station_reads,
+        unassigned_carts=carts_by_station.get(None, []),
+        unassigned_resident_count=unassigned_resident_count,
+    )
+
+
+@router.post("/facilities/stations", response_model=NursingStationRead, status_code=status.HTTP_201_CREATED)
+async def create_nursing_station(
+    payload: NursingStationCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Create a nursing station for the active facility (Community Admin / DON / Corp Admin / Platform Staff)."""
+    _require_station_cart_admin(ctx)
+    target_fac_id = _resolve_target_facility_id(ctx, payload.facility_id)
+
+    care_level = (payload.care_level or "GENERAL").strip().upper()
+    if care_level not in VALID_CARE_LEVELS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid care_level '{care_level}'. Must be one of {sorted(VALID_CARE_LEVELS)}.",
+        )
+
+    fac_res = await db.execute(select(Facility).where(Facility.id == target_fac_id))
+    fac = fac_res.scalar_one_or_none()
+    if not fac:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+
+    station_id = uuid4()
+    now = datetime.now(timezone.utc)
+    code = (payload.code or "").strip().upper() or _auto_code("ST", payload.name)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(fac.org_id),
+        facility_id=str(fac.id),
+        source_channel=ctx.source_channel,
+    ):
+        station = NursingStation(
+            id=station_id,
+            org_id=fac.org_id,
+            facility_id=fac.id,
+            name=payload.name.strip(),
+            code=code,
+            floor_label=(payload.floor_label or "").strip() or None,
+            wing_label=(payload.wing_label or "").strip() or None,
+            care_level=care_level,
+            location_notes=(payload.location_notes or "").strip() or None,
+            is_active=True,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(station)
+        db.add(
+            LedgerEntry(
+                event_type="nursing_station_created",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=fac.org_id,
+                facility_id=fac.id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.nursing_stations",
+                record_id=station_id,
+                operation="INSERT",
+                new_values={"name": station.name, "code": station.code, "care_level": station.care_level},
+            )
+        )
+        await db.commit()
+
+    return NursingStationRead(
+        id=station.id,
+        org_id=station.org_id,
+        facility_id=station.facility_id,
+        name=station.name,
+        code=station.code,
+        floor_label=station.floor_label,
+        wing_label=station.wing_label,
+        care_level=station.care_level,
+        location_notes=station.location_notes,
+        is_active=station.is_active,
+        resident_count=0,
+        carts=[],
+        created_at=station.created_at,
+        updated_at=station.updated_at,
+    )
+
+
+@router.patch("/facilities/stations/{station_id}", response_model=NursingStationRead)
+async def update_nursing_station(
+    station_id: UUID,
+    payload: NursingStationUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Update a nursing station (Community Admin / DON / Corp Admin / Platform Staff)."""
+    _require_station_cart_admin(ctx)
+    st_res = await db.execute(select(NursingStation).where(NursingStation.id == station_id))
+    station = st_res.scalar_one_or_none()
+    if not station:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nursing station not found")
+    _resolve_target_facility_id(ctx, station.facility_id)
+
+    if payload.care_level is not None:
+        cl = payload.care_level.strip().upper()
+        if cl not in VALID_CARE_LEVELS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid care_level '{cl}'.",
+            )
+        station.care_level = cl
+    if payload.name is not None:
+        station.name = payload.name.strip()
+    if payload.code is not None:
+        station.code = payload.code.strip().upper()
+    if payload.floor_label is not None:
+        station.floor_label = payload.floor_label.strip() or None
+    if payload.wing_label is not None:
+        station.wing_label = payload.wing_label.strip() or None
+    if payload.location_notes is not None:
+        station.location_notes = payload.location_notes.strip() or None
+    if payload.is_active is not None:
+        station.is_active = payload.is_active
+    station.updated_at = datetime.now(timezone.utc)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(station.org_id),
+        facility_id=str(station.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        db.add(
+            LedgerEntry(
+                event_type="nursing_station_updated",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=station.org_id,
+                facility_id=station.facility_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.nursing_stations",
+                record_id=station.id,
+                operation="UPDATE",
+                new_values={"name": station.name, "code": station.code, "is_active": station.is_active},
+            )
+        )
+        await db.commit()
+
+    return NursingStationRead(
+        id=station.id,
+        org_id=station.org_id,
+        facility_id=station.facility_id,
+        name=station.name,
+        code=station.code,
+        floor_label=station.floor_label,
+        wing_label=station.wing_label,
+        care_level=station.care_level,
+        location_notes=station.location_notes,
+        is_active=station.is_active,
+        resident_count=0,
+        carts=[],
+        created_at=station.created_at,
+        updated_at=station.updated_at,
+    )
+
+
+@router.delete("/facilities/stations/{station_id}", status_code=status.HTTP_200_OK)
+async def deactivate_nursing_station(
+    station_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Soft-deactivate a nursing station."""
+    _require_station_cart_admin(ctx)
+    st_res = await db.execute(select(NursingStation).where(NursingStation.id == station_id))
+    station = st_res.scalar_one_or_none()
+    if not station:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nursing station not found")
+    _resolve_target_facility_id(ctx, station.facility_id)
+
+    station.is_active = False
+    station.updated_at = datetime.now(timezone.utc)
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(station.org_id),
+        facility_id=str(station.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        db.add(
+            LedgerEntry(
+                event_type="nursing_station_deactivated",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=station.org_id,
+                facility_id=station.facility_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.nursing_stations",
+                record_id=station.id,
+                operation="UPDATE",
+                new_values={"is_active": False},
+            )
+        )
+        await db.commit()
+
+    return {"id": str(station.id), "is_active": False}
+
+
+@router.post("/facilities/med-carts", response_model=MedCartRead, status_code=status.HTTP_201_CREATED)
+async def create_med_cart(
+    payload: MedCartCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Create a medication cart for the active facility."""
+    _require_station_cart_admin(ctx)
+    target_fac_id = _resolve_target_facility_id(ctx, payload.facility_id)
+
+    cart_type = (payload.cart_type or "standard").strip().lower()
+    if cart_type not in VALID_CART_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid cart_type '{cart_type}'. Must be one of {sorted(VALID_CART_TYPES)}.",
+        )
+
+    fac_res = await db.execute(select(Facility).where(Facility.id == target_fac_id))
+    fac = fac_res.scalar_one_or_none()
+    if not fac:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+
+    station_name: Optional[str] = None
+    if payload.station_id:
+        st_res = await db.execute(
+            select(NursingStation).where(
+                NursingStation.id == payload.station_id,
+                NursingStation.facility_id == fac.id,
+            )
+        )
+        st = st_res.scalar_one_or_none()
+        if not st:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected nursing station does not belong to this facility.",
+            )
+        station_name = st.name
+
+    cart_id = uuid4()
+    now = datetime.now(timezone.utc)
+    code = (payload.code or "").strip().upper() or _auto_code("CART", payload.name)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(fac.org_id),
+        facility_id=str(fac.id),
+        source_channel=ctx.source_channel,
+    ):
+        cart = MedCart(
+            id=cart_id,
+            org_id=fac.org_id,
+            facility_id=fac.id,
+            station_id=payload.station_id,
+            name=payload.name.strip(),
+            code=code,
+            cart_type=cart_type,
+            lock_serial=(payload.lock_serial or "").strip() or None,
+            is_controlled_equipped=payload.is_controlled_equipped,
+            is_active=True,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(cart)
+        db.add(
+            LedgerEntry(
+                event_type="med_cart_created",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=fac.org_id,
+                facility_id=fac.id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.med_carts",
+                record_id=cart_id,
+                operation="INSERT",
+                new_values={
+                    "name": cart.name,
+                    "code": cart.code,
+                    "cart_type": cart.cart_type,
+                    "station_id": str(cart.station_id) if cart.station_id else None,
+                },
+            )
+        )
+        await db.commit()
+
+    return MedCartRead(
+        id=cart.id,
+        org_id=cart.org_id,
+        facility_id=cart.facility_id,
+        station_id=cart.station_id,
+        station_name=station_name,
+        name=cart.name,
+        code=cart.code,
+        cart_type=cart.cart_type,
+        lock_serial=cart.lock_serial,
+        is_controlled_equipped=cart.is_controlled_equipped,
+        assigned_nurse_user_id=None,
+        assigned_nurse_name=None,
+        assigned_shift_at=None,
+        resident_count=0,
+        is_active=cart.is_active,
+        created_at=cart.created_at,
+        updated_at=cart.updated_at,
+    )
+
+
+@router.patch("/facilities/med-carts/{cart_id}", response_model=MedCartRead)
+async def update_med_cart(
+    cart_id: UUID,
+    payload: MedCartUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Update a medication cart."""
+    _require_station_cart_admin(ctx)
+    cart_res = await db.execute(select(MedCart).where(MedCart.id == cart_id))
+    cart = cart_res.scalar_one_or_none()
+    if not cart:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Med cart not found")
+    _resolve_target_facility_id(ctx, cart.facility_id)
+
+    if payload.cart_type is not None:
+        ct = payload.cart_type.strip().lower()
+        if ct not in VALID_CART_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid cart_type '{ct}'.",
+            )
+        cart.cart_type = ct
+    if payload.station_id is not None:
+        st_res = await db.execute(
+            select(NursingStation).where(
+                NursingStation.id == payload.station_id,
+                NursingStation.facility_id == cart.facility_id,
+            )
+        )
+        if not st_res.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected nursing station does not belong to this facility.",
+            )
+        cart.station_id = payload.station_id
+    if payload.name is not None:
+        cart.name = payload.name.strip()
+    if payload.code is not None:
+        cart.code = payload.code.strip().upper()
+    if payload.lock_serial is not None:
+        cart.lock_serial = payload.lock_serial.strip() or None
+    if payload.is_controlled_equipped is not None:
+        cart.is_controlled_equipped = payload.is_controlled_equipped
+    if payload.is_active is not None:
+        cart.is_active = payload.is_active
+    cart.updated_at = datetime.now(timezone.utc)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(cart.org_id),
+        facility_id=str(cart.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        db.add(
+            LedgerEntry(
+                event_type="med_cart_updated",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=cart.org_id,
+                facility_id=cart.facility_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.med_carts",
+                record_id=cart.id,
+                operation="UPDATE",
+                new_values={"name": cart.name, "code": cart.code, "is_active": cart.is_active},
+            )
+        )
+        await db.commit()
+
+    return MedCartRead(
+        id=cart.id,
+        org_id=cart.org_id,
+        facility_id=cart.facility_id,
+        station_id=cart.station_id,
+        name=cart.name,
+        code=cart.code,
+        cart_type=cart.cart_type,
+        lock_serial=cart.lock_serial,
+        is_controlled_equipped=cart.is_controlled_equipped,
+        assigned_nurse_user_id=cart.assigned_nurse_user_id,
+        assigned_shift_at=cart.assigned_shift_at,
+        resident_count=0,
+        is_active=cart.is_active,
+        created_at=cart.created_at,
+        updated_at=cart.updated_at,
+    )
+
+
+@router.delete("/facilities/med-carts/{cart_id}", status_code=status.HTTP_200_OK)
+async def deactivate_med_cart(
+    cart_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Soft-deactivate a medication cart."""
+    _require_station_cart_admin(ctx)
+    cart_res = await db.execute(select(MedCart).where(MedCart.id == cart_id))
+    cart = cart_res.scalar_one_or_none()
+    if not cart:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Med cart not found")
+    _resolve_target_facility_id(ctx, cart.facility_id)
+
+    cart.is_active = False
+    cart.assigned_nurse_user_id = None
+    cart.assigned_shift_at = None
+    cart.updated_at = datetime.now(timezone.utc)
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(cart.org_id),
+        facility_id=str(cart.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        db.add(
+            LedgerEntry(
+                event_type="med_cart_deactivated",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=cart.org_id,
+                facility_id=cart.facility_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.med_carts",
+                record_id=cart.id,
+                operation="UPDATE",
+                new_values={"is_active": False},
+            )
+        )
+        await db.commit()
+
+    return {"id": str(cart.id), "is_active": False}
+
+
+@router.post("/facilities/med-carts/{cart_id}/checkout", response_model=MedCartRead)
+async def checkout_med_cart(
+    cart_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Claim a medication cart for the authenticated clinician's active shift."""
+    if str(ctx.role or "").strip().lower() not in CART_CHECKOUT_CLINICAL_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only clinical staff may check out a medication cart.",
+        )
+
+    cart_res = await db.execute(select(MedCart).where(MedCart.id == cart_id))
+    cart = cart_res.scalar_one_or_none()
+    if not cart or not cart.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active med cart not found")
+    _resolve_target_facility_id(ctx, cart.facility_id)
+
+    now = datetime.now(timezone.utc)
+    prev_nurse_id = cart.assigned_nurse_user_id
+    cart.assigned_nurse_user_id = ctx.user_id
+    cart.assigned_shift_at = now
+    cart.updated_at = now
+
+    nurse_name = None
+    u_res = await db.execute(select(User.full_name, User.email).where(User.id == ctx.user_id))
+    u_row = u_res.first()
+    if u_row:
+        nurse_name = u_row[0] or u_row[1]
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(cart.org_id),
+        facility_id=str(cart.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        db.add(
+            LedgerEntry(
+                event_type="med_cart_checked_out",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=cart.org_id,
+                facility_id=cart.facility_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.med_carts",
+                record_id=cart.id,
+                operation="UPDATE",
+                old_values={"assigned_nurse_user_id": str(prev_nurse_id) if prev_nurse_id else None},
+                new_values={
+                    "assigned_nurse_user_id": str(ctx.user_id),
+                    "assigned_nurse_name": nurse_name,
+                    "cart_name": cart.name,
+                    "assigned_shift_at": now.isoformat(),
+                },
+            )
+        )
+        await db.commit()
+
+    return MedCartRead(
+        id=cart.id,
+        org_id=cart.org_id,
+        facility_id=cart.facility_id,
+        station_id=cart.station_id,
+        name=cart.name,
+        code=cart.code,
+        cart_type=cart.cart_type,
+        lock_serial=cart.lock_serial,
+        is_controlled_equipped=cart.is_controlled_equipped,
+        assigned_nurse_user_id=cart.assigned_nurse_user_id,
+        assigned_nurse_name=nurse_name,
+        assigned_shift_at=cart.assigned_shift_at,
+        resident_count=0,
+        is_active=cart.is_active,
+        created_at=cart.created_at,
+        updated_at=cart.updated_at,
+    )
+
+
+@router.post("/facilities/med-carts/{cart_id}/release", response_model=MedCartRead)
+async def release_med_cart(
+    cart_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Release a medication cart at end of shift or handoff."""
+    if str(ctx.role or "").strip().lower() not in CART_CHECKOUT_CLINICAL_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only clinical staff may release a medication cart.",
+        )
+
+    cart_res = await db.execute(select(MedCart).where(MedCart.id == cart_id))
+    cart = cart_res.scalar_one_or_none()
+    if not cart or not cart.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active med cart not found")
+    _resolve_target_facility_id(ctx, cart.facility_id)
+
+    now = datetime.now(timezone.utc)
+    prev_nurse_id = cart.assigned_nurse_user_id
+    cart.assigned_nurse_user_id = None
+    cart.assigned_shift_at = None
+    cart.updated_at = now
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(cart.org_id),
+        facility_id=str(cart.facility_id),
+        source_channel=ctx.source_channel,
+    ):
+        db.add(
+            LedgerEntry(
+                event_type="med_cart_released",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=cart.org_id,
+                facility_id=cart.facility_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.med_carts",
+                record_id=cart.id,
+                operation="UPDATE",
+                old_values={"assigned_nurse_user_id": str(prev_nurse_id) if prev_nurse_id else None},
+                new_values={"assigned_nurse_user_id": None, "cart_name": cart.name},
+            )
+        )
+        await db.commit()
+
+    return MedCartRead(
+        id=cart.id,
+        org_id=cart.org_id,
+        facility_id=cart.facility_id,
+        station_id=cart.station_id,
+        name=cart.name,
+        code=cart.code,
+        cart_type=cart.cart_type,
+        lock_serial=cart.lock_serial,
+        is_controlled_equipped=cart.is_controlled_equipped,
+        assigned_nurse_user_id=None,
+        assigned_nurse_name=None,
+        assigned_shift_at=None,
+        resident_count=0,
+        is_active=cart.is_active,
+        created_at=cart.created_at,
+        updated_at=cart.updated_at,
+    )
+
+
+@router.patch("/residents/{resident_id}/med-cart", status_code=status.HTTP_200_OK)
+async def assign_resident_med_cart(
+    resident_id: UUID,
+    payload: ResidentMedCartAssignRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Assign or reassign a resident to a med cart within the same FAC ID.
+    Rejects cross-facility cart IDs with HTTP 400."""
+    if str(ctx.role or "").strip().lower() not in CART_CHECKOUT_CLINICAL_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to update resident med cart assignment.",
+        )
+
+    res_row = await db.execute(
+        text("SELECT id, org_id, facility_id, med_cart_id FROM core_census.residents WHERE id = :rid"),
+        {"rid": resident_id},
+    )
+    resident = res_row.first()
+    if not resident:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resident not found")
+
+    res_org_id = UUID(str(resident[1]))
+    res_fac_id = UUID(str(resident[2]))
+    prev_cart_id = resident[3]
+
+    _resolve_target_facility_id(ctx, res_fac_id)
+
+    cart_name: Optional[str] = None
+    if payload.med_cart_id is not None:
+        cart_res = await db.execute(select(MedCart).where(MedCart.id == payload.med_cart_id))
+        cart = cart_res.scalar_one_or_none()
+        if not cart or not cart.is_active:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Med cart not found")
+        if cart.facility_id != res_fac_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot assign a resident to a med cart belonging to a different facility.",
+            )
+        cart_name = cart.name
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(res_org_id),
+        facility_id=str(res_fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                UPDATE core_census.residents
+                SET med_cart_id = :cid, updated_at = now()
+                WHERE id = :rid
+                """
+            ),
+            {"cid": payload.med_cart_id, "rid": resident_id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="resident_med_cart_assigned",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=res_org_id,
+                facility_id=res_fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_census.residents",
+                record_id=resident_id,
+                operation="UPDATE",
+                old_values={"med_cart_id": str(prev_cart_id) if prev_cart_id else None},
+                new_values={
+                    "med_cart_id": str(payload.med_cart_id) if payload.med_cart_id else None,
+                    "med_cart_name": cart_name,
+                },
+            )
+        )
+        await db.commit()
+
+    return {
+        "resident_id": str(resident_id),
+        "med_cart_id": str(payload.med_cart_id) if payload.med_cart_id else None,
+        "med_cart_name": cart_name,
+    }

@@ -4,6 +4,7 @@ import {
   appendFallbackOrderAudit,
   createControlledOverride,
   fetchFacilityShifts,
+  fetchFacilityStationsCarts,
   fetchPlatformCommunities,
   fetchPlatformOrganizations,
   fetchProperties,
@@ -15,6 +16,7 @@ import {
   type ControlledOverrideCreate,
   type ControlledOverrideRead,
   type FacilityShiftConfigRead,
+  type FacilityStationsCartsResponse,
   type PlatformOrganizationRead,
   type PropertyRead,
   type RegulatoryUpdateRead,
@@ -155,6 +157,13 @@ interface SymphonyContextValue {
   // Active Facility Shifts & Pass Windows + Corporation Guardrail (/api/v1/settings/shifts)
   facilityShiftConfig: FacilityShiftConfigRead | null;
   refreshFacilityShiftConfig: () => Promise<FacilityShiftConfigRead | null>;
+  activeFacilityId: string | null;
+  stationsAndCarts: FacilityStationsCartsResponse | null;
+  refreshStationsAndCarts: () => Promise<FacilityStationsCartsResponse | null>;
+  selectedMedCartId: string | null;
+  setSelectedMedCartId: (id: string | null) => void;
+  selectedStationId: string | null;
+  setSelectedStationId: (id: string | null) => void;
   isActiveOrgCorporation: boolean;
   syncCorporateTemplates: () => void;
   updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
@@ -426,6 +435,11 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [facilityShiftConfig, setFacilityShiftConfig] = useState<FacilityShiftConfigRead | null>(
     null
   );
+  const [stationsAndCarts, setStationsAndCarts] = useState<FacilityStationsCartsResponse | null>(
+    null
+  );
+  const [selectedMedCartId, setSelectedMedCartId] = useState<string | null>(null);
+  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
 
   // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
   const [stateRulebooks, setStateRulebooks] =
@@ -735,14 +749,48 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return true;
   }, [liveOrgId, standaloneCommunities, facilityShiftConfig, platformOrganizations]);
 
-  // Re-fetch shift config whenever org, facility, or auth token changes
+  const activeFacilityId = useMemo(() => {
+    if (activePropertyIdState && activePropertyIdState !== 'all') {
+      return activePropertyIdState;
+    }
+    return liveFacilityId ?? null;
+  }, [activePropertyIdState, liveFacilityId]);
+
+  const refreshStationsAndCarts = useCallback(async (): Promise<
+    FacilityStationsCartsResponse | null
+  > => {
+    if (!liveAccessToken || !activeFacilityId) {
+      setStationsAndCarts(null);
+      return null;
+    }
+    try {
+      const res = await fetchFacilityStationsCarts(activeFacilityId, buildApiContext());
+      setStationsAndCarts(res.data);
+      return res.data;
+    } catch {
+      return null;
+    }
+  }, [activeFacilityId, buildApiContext, liveAccessToken]);
+
+  // Re-fetch shift config & stations/carts whenever org, facility, or auth token changes
   useEffect(() => {
     if (!liveAccessToken) {
       setFacilityShiftConfig(null);
+      setStationsAndCarts(null);
       return;
     }
+    setSelectedMedCartId(null);
+    setSelectedStationId(null);
     void refreshFacilityShiftConfig();
-  }, [liveAccessToken, liveOrgId, liveFacilityId, activePropertyIdState, refreshFacilityShiftConfig]);
+    void refreshStationsAndCarts();
+  }, [
+    liveAccessToken,
+    liveOrgId,
+    liveFacilityId,
+    activePropertyIdState,
+    refreshFacilityShiftConfig,
+    refreshStationsAndCarts,
+  ]);
 
   // Re-fetch assigned properties whenever auth session or org changes
   useEffect(() => {
@@ -2510,6 +2558,13 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     refreshStandaloneCommunities,
     facilityShiftConfig,
     refreshFacilityShiftConfig,
+    activeFacilityId,
+    stationsAndCarts,
+    refreshStationsAndCarts,
+    selectedMedCartId,
+    setSelectedMedCartId,
+    selectedStationId,
+    setSelectedStationId,
     isActiveOrgCorporation,
     syncCorporateTemplates,
     updateCommunityState,
