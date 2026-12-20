@@ -73,6 +73,15 @@ Wire all five competitive differentiators into the shared domain-event bus (`mod
 
 ---
 
+## Platform Governance — "Symphony Root Org" ("One Org to Rule Them All") *(Phase 1 / Phase 2 Governance)*
+
+- [ ] **Symphony Root Organization (`org_type = 'platform'`):** Internal Symphony employees belong to the Symphony root org, governed by the exact same **Security & Access Policies** (password length/rotation/history, idle auto-lock, MFA) and **Role Matrix** (workspace visibility & capability toggles) used by customer orgs
+- [ ] **Platform Today Hub:** When operating in the Symphony root org, the left-hand **Today** workspace surfaces operator action items (pending SOX access requests, zero-facility orgs needing onboarding, failed pharmacy feeds, and drift/audit alerts)
+- [ ] **Strict Tenant Isolation & Effective Permissions:** Symphony staff live exclusively under **Symphony Teams & Scopes** (never in customer Staff Accounts). When switching into a customer org within their **Customer Corporation Scopes**, effective access is the intersection of their Symphony Role Matrix and the target org's enabled modules (preventing property-only Symphony staff from accessing clinical/eMAR PHI)
+- [ ] **SOX / Break-Glass Gate:** Orgs with SOX protection enabled display a `SOX` indicator and require a formal Request Access / approval grant before switching in, stamping `sox_grant_id` on every `core_audit` ledger entry made during the session
+
+---
+
 ## Phase 3 — BYO-Model & "Create Your Own Agents" Builder
 
 ### Provider-Agnostic BYO-Model Gateway

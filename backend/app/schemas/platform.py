@@ -134,7 +134,8 @@ class EnterOrgResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     org_id: UUID
-    facility_id: UUID
+    facility_id: Optional[UUID] = None
+    has_active_facility: bool = True
     role: str
 
 

@@ -23,7 +23,7 @@ const STORAGE_KEY = 'symphony_live_auth_v1';
 interface PersistedLiveAuth {
   accessToken: string;
   refreshToken: string;
-  facilityId: string;
+  facilityId: string | null;
   orgId: string;
   userId: string;
   role: string;
@@ -262,7 +262,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const nextPersisted: PersistedLiveAuth = {
         accessToken: res.access_token,
         refreshToken: res.refresh_token,
-        facilityId: res.facility_id,
+        facilityId: res.facility_id ?? null,
         orgId: res.org_id,
         userId: profile?.id ?? prev?.userId ?? '',
         role: res.role,
@@ -272,9 +272,10 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       writePersistedAuth(nextPersisted);
       setAccessToken(res.access_token);
       setRefreshToken(res.refresh_token);
-      setFacilityId(res.facility_id);
+      setFacilityId(res.facility_id ?? null);
       setOrgId(res.org_id);
       setPermissions(['*']);
+      setActiveShift(null);
       setEnteredOrgName(orgName);
 
       try {
@@ -284,11 +285,13 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           is_platform_staff: true,
           platform_role: meRes.user.platform_role ?? profile?.platform_role ?? res.role,
         });
-        const shift = await fetchCurrentShiftForUser(meRes.user.id, res.facility_id, {
-          authToken: res.access_token,
-        });
-        setActiveShift(shift);
-        writePersistedAuth({ ...nextPersisted, activeShift: shift });
+        if (res.facility_id) {
+          const shift = await fetchCurrentShiftForUser(meRes.user.id, res.facility_id, {
+            authToken: res.access_token,
+          });
+          setActiveShift(shift);
+          writePersistedAuth({ ...nextPersisted, activeShift: shift });
+        }
       } catch {
         // Standalone preview fallback keeps current profile with updated orgId/facilityId
       }

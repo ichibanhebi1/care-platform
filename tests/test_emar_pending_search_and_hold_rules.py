@@ -18,6 +18,10 @@ from backend.app.api.v1.emar import (
     ingest_pharmacy_order,
     record_administration,
 )
+from backend.app.api.v1.platform import (
+    enter_organization,
+    list_users_with_geo,
+)
 from backend.app.api.v1.search import (
     _search_pending_orders,
     global_search,
@@ -227,10 +231,125 @@ async def test_search_pending_orders_rbac_denial_for_unauthorized_roles():
 @pytest.mark.asyncio
 async def test_search_pending_orders_controlled_flag_enforced_for_med_aide():
     db = FakeSession(execute_rows=[[]])
-    await _search_pending_orders(db, _ctx(role="med_aide", user_id=MED_AIDE_ID), "Oxycodone", 8)
+    await _search_pending_orders(db, _ctx(role="med_aide", user_id=MED_AIDE_ID), "RX-440812", 8)
     stmt, params = db.executed[0]
-    assert "NOT ipo.is_controlled OR :controlled_ok" in str(stmt)
+    assert "COALESCE(ipo.is_controlled, FALSE)" in str(stmt)
+    assert ":controlled_ok" in str(stmt)
     assert params["controlled_ok"] is False
+
+
+@pytest.mark.asyncio
+async def test_search_pending_orders_controlled_visible_to_org_admin_and_platform_super_admin():
+    controlled_row = {
+        "id": INBOUND_ID,
+        "rx_number": "RX-440812",
+        "medication_name": "Tramadol HCl",
+        "strength": "50 mg",
+        "route": "PO",
+        "resident_id": RES_ID,
+        "patient_name_raw": "Synth One",
+        "external_patient_id": "SYNTH-0001",
+        "source_pharmacy": "Omnicare LTC",
+        "received_at": datetime(2026, 12, 19, 14, 0, tzinfo=timezone.utc),
+        "raw_status": "pending_review",
+        "instructions": "Take 1 tablet by mouth every 6 hours as needed for pain.",
+        "is_controlled": True,
+        "dea_schedule": "C-IV",
+        "matched_resident_name": "Synth One",
+        "matched_mrn": "SYNTH-0001",
+        "facility_name": "Willowbrook Main Campus",
+    }
+
+    for role in ("org_admin", "platform_super_admin"):
+        db = FakeSession(execute_rows=[[controlled_row]])
+        results = await _search_pending_orders(db, _ctx(role=role), "RX-440812", 8)
+        assert len(results) == 1
+        assert results[0].rx_number == "RX-440812"
+        assert results[0].is_controlled is True
+        assert results[0].dea_schedule == "C-IV"
+        stmt, params = db.executed[0]
+        assert "f.clinical_enabled = TRUE" in str(stmt)
+        assert params["controlled_ok"] is True
+
+
+# ---------------------------------------------------------------------------
+# 1B. Zero-Facility Organization Switch & Platform Staff Separation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_enter_organization_succeeds_for_zero_facility_org():
+    zero_fac_org = SimpleNamespace(
+        id=ORG_ID,
+        name="Riverstone Flats LLC",
+        org_type="property_mgmt",
+        sox_access_gate_enabled=False,
+        is_active=True,
+    )
+    platform_ctx = SimpleNamespace(
+        user_id=RN_ID,
+        org_id=UUID("dddddddd-dddd-dddd-dddd-dddddddddddd"),
+        facility_id=FAC_ID,
+        role="platform_super_admin",
+        session_id=uuid4(),
+        source_channel="web",
+        user=SimpleNamespace(
+            id=RN_ID,
+            is_platform_staff=True,
+            platform_role="platform_super_admin",
+        ),
+    )
+    # Queue: Organization lookup -> Facility lookup (None -> zero facilities)
+    db = FakeSession(execute_rows=[[zero_fac_org], []])
+    resp = await enter_organization(ORG_ID, db=db, ctx=platform_ctx)
+    assert resp.org_id == ORG_ID
+    assert resp.facility_id is None
+    assert resp.has_active_facility is False
+    assert resp.role == "platform_super_admin"
+    assert resp.access_token
+    assert db.committed is True
+
+
+@pytest.mark.asyncio
+async def test_list_users_with_geo_excludes_platform_staff_for_customer_org():
+    customer_user = SimpleNamespace(
+        id=uuid4(),
+        email="rn@willowbrook.synth",
+        full_name="Nurse Synth",
+        is_active=True,
+        is_platform_staff=False,
+        platform_role=None,
+        org_id=ORG_ID,
+        geo_restriction_enabled=False,
+        geo_enforcement_mode="enforce",
+        geo_allowed_countries=[],
+        geo_allowed_states=[],
+        geo_allowed_cidrs=[],
+        geo_allow_private_lan=True,
+        password_expires_at=None,
+        force_password_change=False,
+    )
+    platform_ctx = SimpleNamespace(
+        user_id=RN_ID,
+        org_id=ORG_ID,
+        facility_id=FAC_ID,
+        role="platform_super_admin",
+        user=SimpleNamespace(
+            id=RN_ID,
+            is_platform_staff=True,
+            platform_role="platform_super_admin",
+        ),
+    )
+    # Queue: org_type -> users list -> facility_ids for customer_user
+    db = FakeSession(execute_rows=[["senior_living"], [customer_user], [(FAC_ID,)]])
+    users = await list_users_with_geo(ORG_ID, db=db, ctx=platform_ctx)
+    assert len(users) == 1
+    assert users[0].email == "rn@willowbrook.synth"
+    # Verify SQL excludes is_platform_staff and platform_role accounts
+    user_stmt = next(s for s, _ in db.executed if "core_auth.users" in str(s) or "is_platform_staff" in str(s))
+    sql_str = str(user_stmt)
+    assert "is_platform_staff" in sql_str
+    assert "platform_role" in sql_str
 
 
 # ---------------------------------------------------------------------------

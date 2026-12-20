@@ -197,6 +197,7 @@ export const AdminRolesView: React.FC = () => {
     signInAsStaff,
     adminActiveTab,
     setAdminActiveTab,
+    setActiveWorkspace,
     activeCommunity,
     assignedProperties,
     activeProperty,
@@ -212,7 +213,13 @@ export const AdminRolesView: React.FC = () => {
     saveCustomTheme,
     t,
   } = useSymphony();
-  const { profile: liveProfile, orgId: liveOrgId, isPlatformSuperAdmin } = useLiveAuth();
+  const {
+    profile: liveProfile,
+    orgId: liveOrgId,
+    facilityId: liveFacilityId,
+    enteredOrgName,
+    isPlatformSuperAdmin,
+  } = useLiveAuth();
 
   const canonicalRole = useMemo(
     () =>
@@ -398,6 +405,15 @@ export const AdminRolesView: React.FC = () => {
         if (cancelled) return;
         const map: Record<string, { id: string; facility_ids: string[]; geo_policy: UserGeoPolicy }> = {};
         for (const u of res.data) {
+          if (
+            u.is_platform_staff ||
+            (u.platform_role &&
+              ['platform_super_admin', 'platform_support', 'platform_impl', 'super_admin'].includes(
+                u.platform_role
+              ))
+          ) {
+            continue;
+          }
           map[u.email.toLowerCase()] = {
             id: u.id,
             facility_ids: u.facility_ids,
@@ -712,6 +728,29 @@ export const AdminRolesView: React.FC = () => {
           })}
         </div>
       </div>
+
+      {!liveFacilityId && assignedProperties.length === 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/30 bg-amber-500/[0.08] px-4 py-3 text-xs text-amber-100">
+          <div className="space-y-0.5">
+            <div className="font-semibold text-amber-200">
+              {enteredOrgName
+                ? `${enteredOrgName} has no active facilities yet`
+                : 'This organization has no active facilities yet'}
+            </div>
+            <p className="text-[11px] text-amber-100/80">
+              You are viewing an org-scoped administrative session. Add this organization&apos;s
+              first facility or property to enable unit census, clinical workflows, and shift rosters.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveWorkspace('census')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/30 transition cursor-pointer shrink-0"
+          >
+            + Add First Facility
+          </button>
+        </div>
+      )}
 
       {/* SUB-TAB: User Settings (ALL authenticated roles) */}
       {activePrimaryTab === 'user-settings' && <UserSettingsTab />}

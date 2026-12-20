@@ -77,7 +77,7 @@ async def list_platform_organizations(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         result = await db.execute(select(Organization).order_by(Organization.name))
@@ -144,7 +144,7 @@ async def create_platform_organization(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         # Create organization
@@ -251,7 +251,7 @@ async def list_platform_staff(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         result = await db.execute(
@@ -297,7 +297,7 @@ async def create_platform_staff(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         # Check email unique
@@ -366,7 +366,7 @@ async def update_platform_staff_scopes(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         user_result = await db.execute(select(User).where(User.id == user_id))
@@ -437,7 +437,7 @@ async def create_support_access_request(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         # Verify the platform user has scope to this target org.
@@ -523,7 +523,7 @@ async def list_support_access_requests(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
@@ -590,7 +590,7 @@ async def review_support_access_request(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         # Find the request
@@ -694,7 +694,7 @@ async def enter_org(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         # Get target org (needed for SOX gate check)
@@ -744,16 +744,13 @@ async def enter_org(
                         detail="Not scoped to enter this organization",
                     )
 
-        # Get a facility in the target org
+        # Get a facility in the target org (may be None for newly created / zero-facility orgs)
         fac_result = await db.execute(
             select(Facility).where(Facility.org_id == org_id, Facility.is_active == True).limit(1)
         )
         target_fac = fac_result.scalar_one_or_none()
-        if not target_fac:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No active facility in target organization",
-            )
+        target_facility_id = target_fac.id if target_fac else None
+        has_active_facility = target_fac is not None
 
         # Create a platform-scoped session token for the target org
         session_id = uuid4()
@@ -761,7 +758,7 @@ async def enter_org(
             user_id=ctx.user_id,
             session_id=session_id,
             org_id=org_id,
-            facility_id=target_fac.id,
+            facility_id=target_facility_id,
             role=ctx.user.platform_role or "platform_support",
             permissions=["*"],
             source_channel=ctx.source_channel,
@@ -789,12 +786,16 @@ async def enter_org(
             actor_role=ctx.role,
             session_id=session_id,
             org_id=org_id,
-            facility_id=target_fac.id,
+            facility_id=target_facility_id,
             source_channel=ctx.source_channel,
             table_name="core_org.organizations",
             record_id=org_id,
             operation="READ",
-            new_values={"action": "enter_org", "target_org_id": str(org_id)},
+            new_values={
+                "action": "enter_org",
+                "target_org_id": str(org_id),
+                "has_active_facility": has_active_facility,
+            },
         )
         db.add(ledger_entry)
         await db.commit()
@@ -804,7 +805,8 @@ async def enter_org(
         refresh_token=refresh_token,
         expires_in=settings.SESSION_IDLE_TIMEOUT_MINUTES * 60,
         org_id=org_id,
-        facility_id=target_fac.id,
+        facility_id=target_facility_id,
+        has_active_facility=has_active_facility,
         role=ctx.user.platform_role or "platform_support",
     )
 
@@ -857,7 +859,7 @@ async def update_security_policy(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         result = await db.execute(select(SecurityPolicy).where(SecurityPolicy.org_id == org_id))
@@ -939,7 +941,7 @@ async def patch_sox_gate(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         result = await db.execute(select(Organization).where(Organization.id == org_id))
@@ -1003,7 +1005,27 @@ async def list_users_with_geo(
                 detail="Not authorized to list users for this org",
             )
 
-    result = await db.execute(select(User).where(User.org_id == org_id).order_by(User.email))
+    # Check whether target org is the internal Symphony root org (org_type == 'platform').
+    # For all customer tenant orgs, exclude internal Symphony platform staff so they live
+    # exclusively under Symphony Platform Console > Symphony Teams & Scopes.
+    org_type_res = await db.execute(
+        select(Organization.org_type).where(Organization.id == org_id)
+    )
+    target_org_type = org_type_res.scalar_one_or_none()
+
+    stmt = select(User).where(User.org_id == org_id)
+    if target_org_type != "platform":
+        from sqlalchemy import or_
+        stmt = stmt.where(
+            User.is_platform_staff == False,  # noqa: E712
+            or_(
+                User.platform_role.is_(None),
+                User.platform_role.notin_(
+                    ("platform_super_admin", "platform_support", "platform_impl", "super_admin")
+                ),
+            ),
+        )
+    result = await db.execute(stmt.order_by(User.email))
     users = result.scalars().all()
 
     user_list = []

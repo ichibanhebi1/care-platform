@@ -197,16 +197,39 @@ MODULE_CATALOG = [
 ]
 
 
+def _normalized_role(ctx: dict) -> str:
+    return str(ctx.get("role") or "").strip().lower()
+
+
+def _can_view_controlled(ctx: dict) -> bool:
+    """Allow clinical controlled roles + org_admin/super_admin/platform_super_admin.
+
+    Strictly excludes med_aide and non-clinical/unauthorized roles.
+    """
+    role = _normalized_role(ctx)
+    platform_role = str(ctx.get("platform_role") or "").strip().lower()
+    if role in CONTROLLED_SUBSTANCE_ROLES:
+        return True
+    if platform_role in ("platform_super_admin", "super_admin"):
+        return True
+    return False
+
+
 def _facility_scope(ctx: dict) -> tuple[str, dict]:
     """Return (SQL fragment, params) restricting to the caller's facilities.
 
-    Non-admins see only their JWT facility. org_admin / super_admin see their
-    whole org. Scope always comes from the session, never the client.
+    Non-admins see only their JWT facility. org_admin / super_admin /
+    platform_super_admin see their whole org. Scope always comes from the
+    session, never the client.
     """
-    role = ctx.get("role", "")
+    role = _normalized_role(ctx)
+    platform_role = str(ctx.get("platform_role") or "").strip().lower()
     org_id = ctx.get("org_id")
     facility_id = ctx.get("facility_id")
-    if role in ("org_admin", "platform_super_admin", "super_admin") and org_id:
+    if (
+        role in ("org_admin", "platform_super_admin", "super_admin")
+        or platform_role in ("platform_super_admin", "super_admin")
+    ) and org_id:
         return "f.org_id = :org_id", {"org_id": org_id}
     return "f.id = :facility_id", {"facility_id": facility_id}
 
@@ -279,7 +302,9 @@ async def _search_medications(
 ) -> list[SearchMedication]:
     like = f"%{q}%"
     facility_sql, facility_params = _facility_scope(ctx)
-    controlled_ok = ctx.get("role", "") in CONTROLLED_SUBSTANCE_ROLES
+    if "facility_id" in facility_params and not facility_params["facility_id"]:
+        return []
+    controlled_ok = _can_view_controlled(ctx)
     sql = f"""
         SELECT DISTINCT ON (mo.medication_name, mo.rx_number)
             mo.id AS order_id,
@@ -307,6 +332,7 @@ async def _search_medications(
         JOIN core_census.residents r ON r.id = mo.resident_id
         JOIN core_org.facilities f ON f.id = mo.facility_id
         WHERE mo.status = 'active'
+          AND f.clinical_enabled = TRUE
           AND {facility_sql}
           AND (mo.medication_name ILIKE :like OR mo.rx_number ILIKE :like)
           AND (NOT mo.is_controlled OR :controlled_ok)
@@ -355,11 +381,15 @@ async def _search_pending_orders(
     db: AsyncSession, ctx: dict, q: str, limit: int
 ) -> list[SearchPendingOrder]:
     """Search unreviewed / pending inbound pharmacy orders scoped to caller RBAC & facility."""
-    if ctx.get("role", "") not in INBOUND_ORDER_VIEW_ROLES:
+    role = _normalized_role(ctx)
+    platform_role = str(ctx.get("platform_role") or "").strip().lower()
+    if role not in INBOUND_ORDER_VIEW_ROLES and platform_role not in ("platform_super_admin", "super_admin"):
         return []
     like = f"%{q}%"
     facility_sql, facility_params = _facility_scope(ctx)
-    controlled_ok = ctx.get("role", "") in CONTROLLED_SUBSTANCE_ROLES
+    if "facility_id" in facility_params and not facility_params["facility_id"]:
+        return []
+    controlled_ok = _can_view_controlled(ctx)
     sql = f"""
         SELECT
             ipo.id AS id,
@@ -385,7 +415,7 @@ async def _search_pending_orders(
         WHERE ipo.status IN ('unmatched', 'pending_review')
           AND f.clinical_enabled = TRUE
           AND {facility_sql}
-          AND (NOT ipo.is_controlled OR :controlled_ok)
+          AND (NOT COALESCE(ipo.is_controlled, FALSE) OR :controlled_ok)
           AND (
               ipo.rx_number ILIKE :like
               OR ipo.medication_name ILIKE :like

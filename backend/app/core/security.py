@@ -32,7 +32,7 @@ class TokenPayload(BaseModel):
     sub: str                    # User ID
     session_id: str             # Session ID
     org_id: str                 # Organization ID
-    facility_id: str            # Facility ID
+    facility_id: Optional[str] = None  # Facility ID (None for zero-facility org-scoped sessions)
     role: str                   # Primary role for this facility
     permissions: list[str]      # Flattened permissions
     source_channel: str         # web, api, telegram, etc.
@@ -75,7 +75,7 @@ def create_access_token(
     user_id: UUID,
     session_id: UUID,
     org_id: UUID,
-    facility_id: UUID,
+    facility_id: Optional[UUID] = None,
     role: str,
     permissions: list[str],
     source_channel: str,
@@ -90,7 +90,7 @@ def create_access_token(
         "sub": str(user_id),
         "session_id": str(session_id),
         "org_id": str(org_id),
-        "facility_id": str(facility_id),
+        "facility_id": str(facility_id) if facility_id else None,
         "role": role,
         "permissions": permissions,
         "source_channel": source_channel,

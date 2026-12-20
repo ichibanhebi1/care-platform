@@ -244,12 +244,15 @@ export const PlatformConsoleView: React.FC = () => {
       const res = await enterPlatformOrganization(org.id, getApiClientContext());
       await applyEnteredOrgSession(res.data, org.name);
       await refreshAssignedProperties();
+      const noFacility = res.data.has_active_facility === false || !res.data.facility_id;
       pushToast({
         title: `${t.platformHud.enteredOrgToast}: ${org.name}`,
-        detail: `${res.data.role} · Audited SOX session`,
-        tone: 'matcha',
+        detail: noFacility
+          ? `${res.data.role} · No facilities yet — add this organization's first property in Admin & Security.`
+          : `${res.data.role} · Audited SOX session`,
+        tone: noFacility ? 'amber' : 'matcha',
       });
-      setActiveWorkspace('today');
+      setActiveWorkspace(noFacility ? 'admin' : 'today');
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to enter organization context.'));
     } finally {

@@ -122,60 +122,85 @@ async def get_current_context(
             detail="User not found or inactive",
         )
     
-    # Fetch active facility role
-    ufr_result = await db.execute(
-        select(UserFacilityRole).where(
-            UserFacilityRole.user_id == user.id,
-            UserFacilityRole.facility_id == UUID(token.facility_id),
-            UserFacilityRole.is_active == True,
+    # Fetch active facility role (or allow org-scoped session when facility_id is None
+    # for zero-facility organizations entered by platform staff / org_admin).
+    ufr = None
+    if token.facility_id:
+        ufr_result = await db.execute(
+            select(UserFacilityRole).where(
+                UserFacilityRole.user_id == user.id,
+                UserFacilityRole.facility_id == UUID(token.facility_id),
+                UserFacilityRole.is_active == True,
+            )
         )
-    )
-    ufr = ufr_result.scalar_one_or_none()
+        ufr = ufr_result.scalar_one_or_none()
+
     if not ufr:
-        # Platform super_admin and org_admin get org-wide facility access
-        # without requiring a per-facility UserFacilityRole row.
-        target_facility_id = UUID(token.facility_id)
-
-        # Verify the target facility belongs to the user's org
-        fac_result = await db.execute(
-            select(Facility.id).where(
-                Facility.id == target_facility_id,
-                Facility.org_id == token.org_id,
-            )
+        is_platform_staff_role = bool(
+            user.is_platform_staff
+            and user.platform_role in ("platform_super_admin", "platform_impl", "platform_support")
         )
-        if not fac_result.first():
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Facility not in your organization",
-            )
+        is_platform_super = bool(
+            user.is_platform_staff and user.platform_role == "platform_super_admin"
+        )
+        is_org_admin = token.role in ("org_admin", "super_admin", "platform_super_admin")
 
-        # Allowed roles: platform_super_admin, org_admin
-        is_platform_super = user.is_platform_staff and user.platform_role == "platform_super_admin"
-        is_org_admin = token.role == "org_admin"
+        if token.facility_id:
+            # Platform super_admin and org_admin get org-wide facility access
+            # without requiring a per-facility UserFacilityRole row.
+            target_facility_id = UUID(token.facility_id)
 
-        if is_platform_super or is_org_admin:
-            # Find any active role for this user to use as ufr template
-            ufr_result2 = await db.execute(
-                select(UserFacilityRole).where(
-                    UserFacilityRole.user_id == user.id,
-                    UserFacilityRole.is_active == True,  # noqa: E712
-                ).limit(1)
+            # Verify the target facility belongs to the user's org
+            fac_result = await db.execute(
+                select(Facility.id).where(
+                    Facility.id == target_facility_id,
+                    Facility.org_id == token.org_id,
+                )
             )
-            ufr = ufr_result2.scalar_one_or_none()
-            if ufr is None:
-                # No role row exists at all - create a synthetic ufr
+            if not fac_result.first():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Facility not in your organization",
+                )
+
+            if is_platform_super or is_platform_staff_role or is_org_admin:
+                # Find any active role for this user to use as ufr template
+                ufr_result2 = await db.execute(
+                    select(UserFacilityRole).where(
+                        UserFacilityRole.user_id == user.id,
+                        UserFacilityRole.is_active == True,  # noqa: E712
+                    ).limit(1)
+                )
+                ufr = ufr_result2.scalar_one_or_none()
+                if ufr is None:
+                    # No role row exists at all - create a synthetic ufr
+                    ufr = UserFacilityRole(
+                        id=uuid4(),
+                        user_id=user.id,
+                        facility_id=target_facility_id,
+                        role=token.role,
+                        is_active=True,
+                    )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="No active role at this facility",
+                )
+        else:
+            # Zero-facility org-scoped session: permitted for platform staff and org_admin
+            if is_platform_staff_role or is_org_admin:
                 ufr = UserFacilityRole(
                     id=uuid4(),
                     user_id=user.id,
-                    facility_id=target_facility_id,
+                    facility_id=None,
                     role=token.role,
                     is_active=True,
                 )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="No active role at this facility",
-            )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="No active facility in session",
+                )
     
     # Check session validity
     # (In production, also check core_auth.sessions table for revocation)
@@ -204,7 +229,7 @@ async def get_current_context(
                     "app.actor_role": ctx.role,
                     "app.session_id": ctx.session_id,
                     "app.org_id": ctx.org_id,
-                    "app.facility_id": ctx.facility_id,
+                    "app.facility_id": ctx.facility_id or "",
                     "app.source_channel": ctx.source_channel,
                 }.items()
             )

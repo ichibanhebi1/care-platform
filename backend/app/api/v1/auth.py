@@ -465,17 +465,29 @@ async def auth_me(
     ctx: dict = require_any_role(SHIFT_ROSTER_ROLES + ["family"]),
 ):
     """Return current authenticated user profile, active facility role, and lock state."""
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
-    user_id = UUID(user_id_raw)
-    facility_id = UUID(facility_id_raw)
+    user_id_raw = ctx.get("user_id") if isinstance(ctx, dict) else getattr(ctx, "user_id", None)
+    org_id_raw = ctx.get("org_id") if isinstance(ctx, dict) else getattr(ctx, "org_id", None)
+    facility_id_raw = ctx.get("facility_id") if isinstance(ctx, dict) else getattr(ctx, "facility_id", None)
+    if not user_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="user_id missing from request context",
+        )
+    if not org_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="org_id missing from request context",
+        )
+    user_id = UUID(str(user_id_raw))
+    facility_id = UUID(str(facility_id_raw)) if facility_id_raw else None
 
     async with apply_audit_context(
         db,
-        actor_id=user_id_raw,
+        actor_id=str(user_id_raw),
         actor_role=ctx.get("role"),
         session_id=ctx.get("session_id"),
-        org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        org_id=str(org_id_raw),
+        facility_id=str(facility_id_raw) if facility_id_raw else None,
         source_channel=ctx.get("source_channel", "api"),
     ):
         # Fetch user
@@ -487,25 +499,36 @@ async def auth_me(
                 detail="User not found",
             )
 
-        # Get active role at facility
-        user_obj, ufr = await _get_user_facility_role(db, user_id, facility_id)
+        # Get active role at facility (if session is facility-scoped)
+        ufr = None
+        shift_row = None
+        if facility_id is not None:
+            _user_obj, ufr = await _get_user_facility_role(db, user_id, facility_id)
 
-        # Get active shift session (for lock state)
-        from sqlalchemy import text
-        shift_result = await db.execute(
-            text("""
-                SELECT locked_at, is_active, active_role, staff_category
-                FROM core_auth.active_shift_sessions
-                WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
-                ORDER BY checked_in_at DESC LIMIT 1
-            """),
-            {"user_id": user_id, "facility_id": facility_id},
-        )
-        shift_row = shift_result.first()
+            # Get active shift session (for lock state)
+            from sqlalchemy import text
+            shift_result = await db.execute(
+                text("""
+                    SELECT locked_at, is_active, active_role, staff_category
+                    FROM core_auth.active_shift_sessions
+                    WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
+                    ORDER BY checked_in_at DESC LIMIT 1
+                """),
+                {"user_id": user_id, "facility_id": facility_id},
+            )
+            shift_row = shift_result.first()
 
         is_locked = bool(shift_row and shift_row[0] is not None)
-        active_role = shift_row[2] if shift_row else (ufr.role if ufr else None)
-        staff_category = shift_row[3] if shift_row else ROLE_STAFF_CATEGORY.get(ufr.role) if ufr else None
+        active_role = (
+            shift_row[2]
+            if shift_row
+            else (ufr.role if ufr else (ctx.get("role") if isinstance(ctx, dict) else getattr(ctx, "role", None)))
+        )
+        staff_category = (
+            shift_row[3]
+            if shift_row
+            else (ROLE_STAFF_CATEGORY.get(ufr.role) if ufr else ROLE_STAFF_CATEGORY.get(active_role or ""))
+        )
 
         # Get user's facilities
         facilities_result = await db.execute(

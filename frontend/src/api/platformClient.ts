@@ -114,7 +114,8 @@ export interface EnterOrgResponse {
   token_type: string;
   expires_in: number;
   org_id: string;
-  facility_id: string;
+  facility_id: string | null;
+  has_active_facility?: boolean;
   role: string;
 }
 

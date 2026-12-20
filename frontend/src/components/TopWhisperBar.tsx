@@ -143,14 +143,19 @@ export const TopWhisperBar: React.FC = () => {
       const res = await enterPlatformOrganization(org.id, getApiClientContext());
       await applyEnteredOrgSession(res.data, org.name);
       await refreshAssignedProperties();
-      if (activeWorkspace === 'platform') {
+      const noFacility = res.data.has_active_facility === false || !res.data.facility_id;
+      if (noFacility) {
+        setActiveWorkspace('admin');
+      } else if (activeWorkspace === 'platform') {
         setActiveWorkspace('today');
       }
       setOpenMenu(null);
       pushToast({
         title: `${t.platformHud.enteredOrgToast}: ${org.name}`,
-        detail: `${res.data.role} · Audited SOX session`,
-        tone: 'matcha',
+        detail: noFacility
+          ? `${res.data.role} · No facilities yet — add this organization's first property in Admin & Security.`
+          : `${res.data.role} · Audited SOX session`,
+        tone: noFacility ? 'amber' : 'matcha',
       });
     } catch (err) {
       if (err instanceof SymphonyApiError && err.status === 403) {
