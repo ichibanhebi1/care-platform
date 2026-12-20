@@ -51,6 +51,7 @@ import {
 import { CorporateAndStateTab } from './admin/CorporateAndStateTab';
 import { ModulesAndPharmacyTab } from './admin/ModulesAndPharmacyTab';
 import { AISettingsTab } from './admin/AISettingsTab';
+import { SanctuaryStaffRolesPanel } from './admin/SanctuaryStaffRolesPanel';
 
 type PrimaryAdminTab =
   | 'user-settings'
@@ -219,6 +220,7 @@ export const AdminRolesView: React.FC = () => {
     facilityId: liveFacilityId,
     enteredOrgName,
     isPlatformSuperAdmin,
+    isInPlatformRootOrg,
   } = useLiveAuth();
 
   const canonicalRole = useMemo(
@@ -299,14 +301,16 @@ export const AdminRolesView: React.FC = () => {
         label: t.adminHub.tabSecurityPolicies,
         icon: ShieldAlert,
       });
-      list.push({
-        id: 'facility-settings',
-        label: t.adminHub.tabFacilitySettings,
-        icon: Building2,
-      });
+      if (!isInPlatformRootOrg) {
+        list.push({
+          id: 'facility-settings',
+          label: t.adminHub.tabFacilitySettings,
+          icon: Building2,
+        });
+      }
     }
     return list;
-  }, [canonicalRole, t.adminHub]);
+  }, [canonicalRole, isInPlatformRootOrg, t.adminHub]);
 
   // Normalize legacy deep-links & enforce role-based tab fallback
   const activePrimaryTab: PrimaryAdminTab = useMemo(() => {
@@ -729,7 +733,7 @@ export const AdminRolesView: React.FC = () => {
         </div>
       </div>
 
-      {!liveFacilityId && assignedProperties.length === 0 && (
+      {!isInPlatformRootOrg && !liveFacilityId && assignedProperties.length === 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/30 bg-amber-500/[0.08] px-4 py-3 text-xs text-amber-100">
           <div className="space-y-0.5">
             <div className="font-semibold text-amber-200">
@@ -776,8 +780,11 @@ export const AdminRolesView: React.FC = () => {
       {/* SUB-TAB: Security & Access Policies (facility_admin, org_admin, super_admin) */}
       {activePrimaryTab === 'security-policies' && <SecurityPoliciesPreviewTab />}
 
-      {/* SUB-TAB: Staff & Roles Inner Switcher */}
-      {activePrimaryTab === 'staff-roles' && (
+      {/* SUB-TAB: Staff & Roles — Isolated Symphony Sanctuary vs Customer Community */}
+      {activePrimaryTab === 'staff-roles' && isInPlatformRootOrg && <SanctuaryStaffRolesPanel />}
+
+      {/* SUB-TAB: Staff & Roles Inner Switcher (Customer Organizations Only) */}
+      {activePrimaryTab === 'staff-roles' && !isInPlatformRootOrg && (
         <div className="flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 w-fit text-xs">
           <button
             type="button"
@@ -812,8 +819,8 @@ export const AdminRolesView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 1: Role Presets & Custom Role Builder */}
-      {activePrimaryTab === 'staff-roles' && staffRolesSub === 'roles' && (
+      {/* TAB 1: Role Presets & Custom Role Builder (Customer Organizations Only) */}
+      {activePrimaryTab === 'staff-roles' && !isInPlatformRootOrg && staffRolesSub === 'roles' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <div className="lg:col-span-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -1143,8 +1150,8 @@ export const AdminRolesView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: Staff Accounts */}
-      {activePrimaryTab === 'staff-roles' && staffRolesSub === 'staff' && (
+      {/* TAB 2: Staff Accounts (Customer Organizations Only) */}
+      {activePrimaryTab === 'staff-roles' && !isInPlatformRootOrg && staffRolesSub === 'staff' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-[var(--text-secondary)]">

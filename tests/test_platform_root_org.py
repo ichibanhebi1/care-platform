@@ -5,6 +5,7 @@
 #   3) SOX break-glass enforcement + sox_grant_id stamping in JWT & core_audit.ledger
 #   4) Platform Today Hub summary endpoint
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -14,7 +15,10 @@ from fastapi import HTTPException
 from backend.app.api.v1.auth import SYMPHONY_ROOT_ORG_ID, auth_login, passkey_login
 from backend.app.api.v1.platform import (
     enter_org,
+    exit_org,
     get_platform_today_summary,
+    list_platform_organizations,
+    list_users_with_geo,
 )
 from backend.app.core.rbac import (
     assert_clinical_access_allowed,
@@ -261,3 +265,167 @@ async def test_platform_today_summary_surfaces_zero_facility_orgs_and_alerts():
     assert summary.zero_facility_orgs[0].name == "Riverstone Flats LLC"
     assert summary.unmatched_pharmacy_feeds_count == 4
     assert summary.recent_audit_alerts_count == 1
+
+
+# ---------------------------------------------------------------------------
+# 5. Symphony Sanctuary (SYM-00000) Isolation: Orgs, Exit-Org & Staff Lists
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_list_platform_organizations_excludes_sanctuary_root_org():
+    now = datetime.now(timezone.utc)
+    sanctuary = SimpleNamespace(
+        id=ROOT_ORG_ID,
+        name="Symphony Sanctuary",
+        legal_name="Symphony Care Platform Inc.",
+        org_type="platform",
+        account_number="SYM-00000",
+        sox_access_gate_enabled=False,
+        sox_max_grant_days=180,
+        is_active=True,
+        created_at=now,
+    )
+    willow = SimpleNamespace(
+        id=CUSTOMER_ORG_ID,
+        name="Willowbrook Community",
+        legal_name="Willowbrook Care LLC",
+        org_type="senior_living",
+        account_number="SYM-10001",
+        sox_access_gate_enabled=False,
+        sox_max_grant_days=180,
+        is_active=True,
+        created_at=now,
+    )
+    ctx = SimpleNamespace(
+        user_id=PETER_ID,
+        org_id=ROOT_ORG_ID,
+        facility_id=None,
+        role="platform_super_admin",
+        session_id=uuid4(),
+        source_channel="web",
+        user=SimpleNamespace(
+            id=PETER_ID,
+            is_platform_staff=True,
+            platform_role="platform_super_admin",
+            platform_scope_profile="full",
+        ),
+    )
+
+    db = FakeSession(execute_rows=[[sanctuary, willow]])
+    orgs = await list_platform_organizations(db=db, ctx=ctx)
+
+    assert len(orgs) == 1
+    assert orgs[0].id == CUSTOMER_ORG_ID
+    assert orgs[0].account_number == "SYM-10001"
+    assert all(o.org_type != "platform" and o.id != ROOT_ORG_ID for o in orgs)
+
+
+@pytest.mark.asyncio
+async def test_exit_org_returns_platform_staff_to_symphony_sanctuary():
+    ctx = SimpleNamespace(
+        user_id=PETER_ID,
+        org_id=CUSTOMER_ORG_ID,
+        facility_id=CUSTOMER_FAC_ID,
+        role="platform_super_admin",
+        session_id=uuid4(),
+        source_channel="web",
+        user=SimpleNamespace(
+            id=PETER_ID,
+            is_platform_staff=True,
+            platform_role="platform_super_admin",
+            platform_scope_profile="full",
+        ),
+    )
+    db = FakeSession()
+    resp = await exit_org(db=db, ctx=ctx)
+
+    assert resp.org_id == ROOT_ORG_ID
+    assert resp.facility_id is None
+    assert resp.role == "platform_super_admin"
+    assert resp.sox_grant_id is None
+    assert db.committed is True
+
+    decoded = decode_token(resp.access_token)
+    assert decoded.org_id == str(ROOT_ORG_ID)
+    assert decoded.facility_id is None
+    assert decoded.role == "platform_super_admin"
+
+
+@pytest.mark.asyncio
+async def test_staff_isolation_customer_excludes_platform_and_root_returns_only_platform():
+    peter = SimpleNamespace(
+        id=PETER_ID,
+        org_id=ROOT_ORG_ID,
+        email="peter@symphony.io",
+        full_name="Peter Admin",
+        is_active=True,
+        is_platform_staff=True,
+        platform_role="platform_super_admin",
+        geo_restriction_enabled=False,
+        geo_enforcement_mode="enforce",
+        geo_allowed_countries=["US"],
+        geo_allowed_states=[],
+        geo_allowed_cidrs=[],
+        geo_allow_private_lan=True,
+        password_expires_at=None,
+        force_password_change=False,
+    )
+    customer_rn = SimpleNamespace(
+        id=uuid4(),
+        org_id=CUSTOMER_ORG_ID,
+        email="rn@willowbrook.test",
+        full_name="Marcus Chen, RN",
+        is_active=True,
+        is_platform_staff=False,
+        platform_role=None,
+        geo_restriction_enabled=False,
+        geo_enforcement_mode="enforce",
+        geo_allowed_countries=["US"],
+        geo_allowed_states=[],
+        geo_allowed_cidrs=[],
+        geo_allow_private_lan=True,
+        password_expires_at=None,
+        force_password_change=False,
+    )
+    ctx = SimpleNamespace(
+        user_id=PETER_ID,
+        org_id=ROOT_ORG_ID,
+        facility_id=None,
+        role="platform_super_admin",
+        session_id=uuid4(),
+        source_channel="web",
+        user=SimpleNamespace(
+            id=PETER_ID,
+            is_platform_staff=True,
+            platform_role="platform_super_admin",
+            platform_scope_profile="full",
+        ),
+    )
+
+    # Customer org listing excludes is_platform_staff=True users
+    db_customer = FakeSession(
+        execute_rows=[
+            ["senior_living"],  # target_org_type
+            [peter, customer_rn],  # raw query result
+            [(CUSTOMER_FAC_ID,)],  # facility_ids for customer_rn
+        ]
+    )
+    customer_users = await list_users_with_geo(CUSTOMER_ORG_ID, db=db_customer, ctx=ctx)
+    assert len(customer_users) == 1
+    assert customer_users[0].email == "rn@willowbrook.test"
+    assert customer_users[0].is_platform_staff is False
+
+    # Root org listing returns ONLY is_platform_staff=True users with platform roles
+    db_root = FakeSession(
+        execute_rows=[
+            ["platform"],  # target_org_type
+            [peter, customer_rn],  # raw query result
+            [],  # facility_ids for peter
+        ]
+    )
+    root_users = await list_users_with_geo(ROOT_ORG_ID, db=db_root, ctx=ctx)
+    assert len(root_users) == 1
+    assert root_users[0].email == "peter@symphony.io"
+    assert root_users[0].is_platform_staff is True
+    assert root_users[0].platform_role == "platform_super_admin"

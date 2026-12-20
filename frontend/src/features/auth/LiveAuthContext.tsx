@@ -5,10 +5,12 @@ import {
   authLogout,
   authMe,
   authUnlockPin,
+  exitPlatformOrganization,
   fetchCurrentShiftForUser,
   requestPasskeyOptions,
   shiftCheckin,
   shiftCheckout,
+  SYMPHONY_ROOT_ORG_ID,
   SymphonyApiError,
   type AuthLoginRequest,
   type AuthLoginResponse,
@@ -81,6 +83,7 @@ export interface LiveAuthContextValue {
   isPlatformStaff: boolean;
   platformRole: string | null;
   isPlatformSuperAdmin: boolean;
+  isInPlatformRootOrg: boolean;
   enteredOrgName: string | null;
   signInModalOpen: boolean;
   setSignInModalOpen: (open: boolean) => void;
@@ -304,7 +307,53 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const exitEnteredOrgSession = useCallback(async () => {
+    // Prefer server-side return-to-root so returning to Symphony Sanctuary works cleanly
+    // even across page reloads where in-memory platformReturnAuth is not present.
+    if (accessToken) {
+      try {
+        const res = await exitPlatformOrganization({ authToken: accessToken });
+        const rootPerms =
+          res.data.effective_permissions && res.data.effective_permissions.length > 0
+            ? res.data.effective_permissions
+            : ['*'];
+        const nextPersisted: PersistedLiveAuth = {
+          accessToken: res.data.access_token,
+          refreshToken: res.data.refresh_token,
+          facilityId: null,
+          orgId: res.data.org_id || SYMPHONY_ROOT_ORG_ID,
+          userId: profile?.id ?? platformReturnAuth?.userId ?? '',
+          role: res.data.role,
+          permissions: rootPerms,
+          activeShift: null,
+        };
+        writePersistedAuth(nextPersisted);
+        setAccessToken(res.data.access_token);
+        setRefreshToken(res.data.refresh_token);
+        setFacilityId(null);
+        setOrgId(nextPersisted.orgId);
+        setPermissions(rootPerms);
+        setActiveShift(null);
+        setEnteredOrgName(null);
+        setPlatformReturnAuth(null);
+        try {
+          const meRes = await authMe({ authToken: res.data.access_token });
+          setProfile({
+            ...meRes.user,
+            is_platform_staff: true,
+            platform_role: meRes.user.platform_role ?? profile?.platform_role ?? res.data.role,
+          });
+        } catch {
+          // keep existing profile
+        }
+        return;
+      } catch {
+        // fall through to cached return auth if network unavailable
+      }
+    }
+
     if (!platformReturnAuth) {
+      setFacilityId(null);
+      setOrgId(SYMPHONY_ROOT_ORG_ID);
       setEnteredOrgName(null);
       return;
     }
@@ -323,7 +372,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       // keep existing profile
     }
-  }, [platformReturnAuth]);
+  }, [accessToken, platformReturnAuth, profile]);
 
   const logout = useCallback(async () => {
     const token = accessToken;
@@ -453,6 +502,16 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const isPlatformSuperAdmin = platformRole === 'platform_super_admin';
 
+  const isInPlatformRootOrg = useMemo(
+    () =>
+      Boolean(
+        isPlatformStaff &&
+          !enteredOrgName &&
+          (!orgId || orgId === SYMPHONY_ROOT_ORG_ID)
+      ),
+    [isPlatformStaff, enteredOrgName, orgId]
+  );
+
   const value = useMemo<LiveAuthContextValue>(
     () => ({
       accessToken,
@@ -467,6 +526,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       isPlatformStaff,
       platformRole,
       isPlatformSuperAdmin,
+      isInPlatformRootOrg,
       enteredOrgName,
       signInModalOpen,
       setSignInModalOpen,
@@ -498,6 +558,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       isPlatformStaff,
       platformRole,
       isPlatformSuperAdmin,
+      isInPlatformRootOrg,
       enteredOrgName,
       signInModalOpen,
       login,

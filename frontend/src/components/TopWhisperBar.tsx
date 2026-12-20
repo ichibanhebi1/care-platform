@@ -20,6 +20,8 @@ import {
 import {
   enterPlatformOrganization,
   formatFriendlyApiError,
+  SYMPHONY_ROOT_ORG_ID,
+  SYMPHONY_ROOT_ORG_NAME,
   SymphonyApiError,
   type PlatformOrganizationRead,
 } from '../api';
@@ -102,6 +104,7 @@ export const TopWhisperBar: React.FC = () => {
     isLiveAuthenticated,
     isPlatformStaff,
     isPlatformSuperAdmin,
+    isInPlatformRootOrg,
     orgId: liveOrgId,
     profile: liveProfile,
     enteredOrgName,
@@ -181,24 +184,28 @@ export const TopWhisperBar: React.FC = () => {
   const activeStation = activeCommunity.floorStations.find((fs) => fs.id === activeFloorStationId);
 
   const topPropertyLabel =
-    activeWorkspace === 'platform'
-      ? t.platformHud.platformConsoleShort
-      : isAllPropertiesPortfolioMode
-        ? t.platformHud.allAssignedProperties
-        : activeProperty
-          ? `${activeProperty.name}${activeProperty.state ? ` (${activeProperty.state})` : ''}`
-          : `${activeCommunity.name} (${activeCommunity.stateCode})`;
+    isInPlatformRootOrg || activeWorkspace === 'platform'
+      ? SYMPHONY_ROOT_ORG_NAME
+      : enteredOrgName && assignedProperties.length === 0
+        ? enteredOrgName
+        : isAllPropertiesPortfolioMode
+          ? t.platformHud.allAssignedProperties
+          : activeProperty
+            ? `${activeProperty.name}${activeProperty.state ? ` (${activeProperty.state})` : ''}`
+            : `${activeCommunity.name} (${activeCommunity.stateCode})`;
 
   const topModeBadge =
-    activeWorkspace === 'platform'
+    isInPlatformRootOrg || activeWorkspace === 'platform'
       ? 'PLATFORM'
-      : isAllPropertiesPortfolioMode
-        ? `${assignedProperties.length}`
-        : isActivePropertyClinical
-          ? activeStation
-            ? activeStation.careLevelTag
-            : careLevel
-          : t.platformHud.residentialTag;
+      : enteredOrgName && assignedProperties.length === 0
+        ? 'ORG'
+        : isAllPropertiesPortfolioMode
+          ? `${assignedProperties.length}`
+          : isActivePropertyClinical
+            ? activeStation
+              ? activeStation.careLevelTag
+              : careLevel
+            : t.platformHud.residentialTag;
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
@@ -262,16 +269,21 @@ export const TopWhisperBar: React.FC = () => {
 
           {openMenu === 'facility' && (() => {
             const q = switcherQuery.trim().toLowerCase();
+            const customerPlatformOrgs = platformOrganizations.filter(
+              (org) => org.org_type !== 'platform' && org.id !== SYMPHONY_ROOT_ORG_ID
+            );
             const filteredOrgs = q
-              ? platformOrganizations.filter((org) => {
+              ? customerPlatformOrgs.filter((org) => {
                   const hay = `${org.name} ${org.account_number ?? ''} ${org.org_type} ${orgTypeShortLabel(org.org_type)}`.toLowerCase();
                   return hay.includes(q);
                 })
-              : platformOrganizations;
+              : customerPlatformOrgs;
             const MAX_ORGS = 6;
             const visibleOrgs = filteredOrgs.slice(0, MAX_ORGS);
             const hiddenOrgsCount = Math.max(0, filteredOrgs.length - visibleOrgs.length);
 
+            const showAssignedPropertiesSection =
+              !isInPlatformRootOrg && assignedProperties.length > 0;
             const filteredProps = q
               ? assignedProperties.filter((prop) => {
                   const hay = `${prop.name} ${prop.city ?? ''} ${prop.state ?? ''} ${prop.property_type}`.toLowerCase();
@@ -314,14 +326,23 @@ export const TopWhisperBar: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        if (enteredOrgName) {
-                          void exitEnteredOrgSession();
-                        }
-                        setActiveWorkspace('platform');
-                        setOpenMenu(null);
+                        void (async () => {
+                          if (!isInPlatformRootOrg) {
+                            await exitEnteredOrgSession();
+                            await refreshAssignedProperties();
+                          }
+                          if (
+                            activeWorkspace !== 'today' &&
+                            activeWorkspace !== 'platform' &&
+                            activeWorkspace !== 'admin'
+                          ) {
+                            setActiveWorkspace('today');
+                          }
+                          setOpenMenu(null);
+                        })();
                       }}
                       className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
-                        activeWorkspace === 'platform'
+                        isInPlatformRootOrg
                           ? 'border-[var(--accent-warm)] bg-[var(--accent-warm-soft)] text-[var(--text-primary)]'
                           : 'border-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                       }`}
@@ -330,16 +351,21 @@ export const TopWhisperBar: React.FC = () => {
                         <Globe2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-warm)]" />
                         <div className="min-w-0">
                           <div className="font-semibold truncate">
-                            {t.platformHud.platformConsoleShort}
+                            {SYMPHONY_ROOT_ORG_NAME}
                           </div>
                           <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
-                            {t.platformHud.platformConsoleHint}
+                            Master Platform Workspace · SYM-00000
                           </div>
                         </div>
                       </div>
-                      <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]">
-                        SOX
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]">
+                          PLATFORM
+                        </span>
+                        {isInPlatformRootOrg && (
+                          <Check className="h-3.5 w-3.5 text-[var(--accent-warm)]" />
+                        )}
+                      </div>
                     </button>
                   )}
 
@@ -436,7 +462,8 @@ export const TopWhisperBar: React.FC = () => {
                 </div>
               )}
 
-              {/* Assigned Properties List (Capped Preview + Search) */}
+              {/* Assigned Properties List (Hidden in Symphony Sanctuary & zero-facility orgs) */}
+              {showAssignedPropertiesSection && (
               <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2.5">
                 <div className="flex items-center justify-between px-1.5">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -527,9 +554,10 @@ export const TopWhisperBar: React.FC = () => {
                   )}
                 </div>
               </div>
+              )}
 
-              {/* Unified Single-Row Floor · Care-Level · Med Cart Scope (No Duplicate Care-Level Preset Block) */}
-              {isActivePropertyClinical && activeWorkspace !== 'platform' && (
+              {/* Unified Single-Row Floor · Care-Level · Med Cart Scope (Hidden in Symphony Sanctuary & zero-facility orgs) */}
+              {!isInPlatformRootOrg && assignedProperties.length > 0 && isActivePropertyClinical && activeWorkspace !== 'platform' && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between px-1.5">
                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">

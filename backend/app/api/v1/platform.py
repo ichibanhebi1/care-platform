@@ -48,6 +48,7 @@ from backend.app.schemas.platform import (
 
 router = APIRouter(prefix="/api/v1/platform", tags=["platform"])
 
+SYMPHONY_ROOT_ORG_ID = UUID("00000000-0000-0000-0000-000000000001")
 PLATFORM_SUPER_ADMIN_ROLES = ["super_admin", "platform_super_admin"]
 PLATFORM_STAFF_ROLES = PLATFORM_SUPER_ADMIN_ROLES + ["platform_impl", "platform_support"]
 
@@ -87,8 +88,19 @@ async def list_platform_organizations(
         facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
-        result = await db.execute(select(Organization).order_by(Organization.name))
-        orgs = result.scalars().all()
+        result = await db.execute(
+            select(Organization)
+            .where(
+                Organization.org_type != "platform",
+                Organization.id != SYMPHONY_ROOT_ORG_ID,
+            )
+            .order_by(Organization.name)
+        )
+        orgs = [
+            o
+            for o in result.scalars().all()
+            if getattr(o, "org_type", None) != "platform" and getattr(o, "id", None) != SYMPHONY_ROOT_ORG_ID
+        ]
 
         # Build response with support access info for each org
         org_reads = []
@@ -140,6 +152,12 @@ async def create_platform_organization(
 ):
     """Onboard a brand-new customer corporation (platform_super_admin only)."""
     _require_platform_super_admin(ctx)
+
+    if (org_data.org_type or "").strip().lower() == "platform":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Symphony Sanctuary (SYM-00000) is the permanent platform root organization and cannot be duplicated.",
+        )
 
     new_org_id = uuid4()
     new_fac_id = uuid4()
@@ -353,6 +371,97 @@ async def create_platform_staff(
         is_platform_staff=new_user.is_platform_staff,
         platform_role=new_user.platform_role,
         org_id=new_user.org_id,
+        scopes=scopes,
+    )
+
+
+class PlatformStaffUpdate(BaseModel):
+    full_name: Optional[str] = None
+    platform_role: Optional[str] = None
+    platform_scope_profile: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+@router.patch("/staff/{user_id}", response_model=PlatformStaffRead)
+async def update_platform_staff(
+    user_id: UUID,
+    update_data: PlatformStaffUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Update a Symphony platform employee's role, scope profile, or active status."""
+    _require_platform_super_admin(ctx)
+
+    if update_data.platform_role is not None and update_data.platform_role not in (
+        "platform_super_admin",
+        "platform_impl",
+        "platform_support",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid platform_role",
+        )
+
+    if update_data.platform_scope_profile is not None and update_data.platform_scope_profile not in (
+        "full",
+        "clinical_only",
+        "property_only",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid platform_scope_profile",
+        )
+
+    if update_data.platform_role is not None and str(user_id) == str(ctx.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="SOX segregation of duties: cannot modify your own platform role",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        user_result = await db.execute(select(User).where(User.id == user_id))
+        user = user_result.scalar_one_or_none()
+        if not user or not user.is_platform_staff:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Platform staff user not found",
+            )
+
+        if update_data.full_name is not None:
+            user.full_name = update_data.full_name.strip()
+        if update_data.platform_role is not None:
+            user.platform_role = update_data.platform_role
+        if update_data.platform_scope_profile is not None:
+            user.platform_scope_profile = update_data.platform_scope_profile
+        if update_data.is_active is not None:
+            user.is_active = update_data.is_active
+        user.updated_at = datetime.now(timezone.utc)
+
+        await db.commit()
+        await db.refresh(user)
+
+        scope_result = await db.execute(
+            text("SELECT target_org_id FROM core_platform.platform_staff_scopes WHERE platform_user_id = :uid"),
+            {"uid": user.id},
+        )
+        scopes = [row[0] for row in scope_result.all()]
+
+    return PlatformStaffRead(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        is_active=user.is_active,
+        is_platform_staff=user.is_platform_staff,
+        platform_role=user.platform_role,
+        org_id=user.org_id,
         scopes=scopes,
     )
 
@@ -685,6 +794,89 @@ async def review_support_access_request(
 # ---------------------------------------------------------------------------
 # Enter Org (audited org-scoped session for platform staff)
 # ---------------------------------------------------------------------------
+@router.post("/exit-org", response_model=EnterOrgResponse)
+async def exit_org(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Return a Symphony platform employee's active session to Symphony Sanctuary (Root Org)."""
+    _require_platform_staff(ctx)
+
+    role = ctx.user.platform_role or "platform_support"
+    scope_profile = getattr(ctx.user, "platform_scope_profile", "full") or "full"
+    effective_permissions = compute_effective_platform_permissions(role, scope_profile, "platform")
+    phi_allowed = scope_profile != "property_only"
+    session_id = uuid4()
+
+    access_token = create_access_token(
+        user_id=ctx.user_id,
+        session_id=session_id,
+        org_id=SYMPHONY_ROOT_ORG_ID,
+        facility_id=None,
+        role=role,
+        permissions=effective_permissions,
+        source_channel=ctx.source_channel,
+        phi_allowed=phi_allowed,
+        sox_grant_id=None,
+        platform_scope_profile=scope_profile,
+    )
+    refresh_token = create_refresh_token(
+        user_id=ctx.user_id,
+        session_id=session_id,
+    )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=role,
+        session_id=str(session_id),
+        org_id=str(SYMPHONY_ROOT_ORG_ID),
+        facility_id=None,
+        source_channel=ctx.source_channel,
+    ):
+        db_session = AuthSession(
+            id=session_id,
+            user_id=ctx.user_id,
+            token_hash=None,
+            source_channel=ctx.source_channel,
+            phi_allowed=phi_allowed,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        )
+        db.add(db_session)
+
+        ledger_entry = LedgerEntry(
+            event_type="platform_exit_org",
+            actor_id=ctx.user_id,
+            actor_role=role,
+            session_id=session_id,
+            org_id=SYMPHONY_ROOT_ORG_ID,
+            facility_id=None,
+            source_channel=ctx.source_channel,
+            table_name="core_org.organizations",
+            record_id=SYMPHONY_ROOT_ORG_ID,
+            operation="READ",
+            new_values={
+                "action": "exit_org",
+                "from_org_id": str(ctx.org_id),
+                "target_org_id": str(SYMPHONY_ROOT_ORG_ID),
+            },
+        )
+        db.add(ledger_entry)
+        await db.commit()
+
+    return EnterOrgResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.SESSION_IDLE_TIMEOUT_MINUTES * 60,
+        org_id=SYMPHONY_ROOT_ORG_ID,
+        facility_id=None,
+        has_active_facility=False,
+        sox_grant_id=None,
+        effective_permissions=effective_permissions,
+        role=role,
+    )
+
+
 @router.post("/enter-org/{org_id}", response_model=EnterOrgResponse)
 async def enter_org(
     org_id: UUID,
@@ -694,6 +886,9 @@ async def enter_org(
     """Issue an audited, org-scoped session context for platform_super_admin
     or a Symphony employee with an active approved SOX request."""
     _require_platform_staff(ctx)
+
+    if org_id == SYMPHONY_ROOT_ORG_ID:
+        return await exit_org(db=db, ctx=ctx)
 
     async with apply_audit_context(
         db,
@@ -1105,10 +1300,14 @@ async def list_users_with_geo(
     )
     target_org_type = org_type_res.scalar_one_or_none()
 
-    stmt = select(User).where(User.org_id == org_id)
-    if target_org_type != "platform":
-        from sqlalchemy import or_
-        stmt = stmt.where(
+    is_root_org = target_org_type == "platform" or org_id == SYMPHONY_ROOT_ORG_ID
+
+    if is_root_org:
+        # Symphony Sanctuary Root Org lists ONLY internal Symphony platform employees.
+        stmt = select(User).where(User.is_platform_staff == True)  # noqa: E712
+    else:
+        stmt = select(User).where(
+            User.org_id == org_id,
             User.is_platform_staff == False,  # noqa: E712
             or_(
                 User.platform_role.is_(None),
@@ -1118,7 +1317,17 @@ async def list_users_with_geo(
             ),
         )
     result = await db.execute(stmt.order_by(User.email))
-    users = result.scalars().all()
+    raw_users = result.scalars().all()
+    if is_root_org:
+        users = [u for u in raw_users if bool(getattr(u, "is_platform_staff", False))]
+    else:
+        users = [
+            u
+            for u in raw_users
+            if not bool(getattr(u, "is_platform_staff", False))
+            and getattr(u, "platform_role", None)
+            not in ("platform_super_admin", "platform_support", "platform_impl", "super_admin")
+        ]
 
     user_list = []
     for u in users:

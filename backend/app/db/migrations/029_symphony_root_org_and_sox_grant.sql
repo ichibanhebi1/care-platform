@@ -41,7 +41,7 @@ INSERT INTO core_org.organizations (
 )
 VALUES (
     '00000000-0000-0000-0000-000000000001'::UUID,
-    'Symphony Platform',
+    'Symphony Sanctuary',
     'Symphony Care Platform Inc.',
     'platform',
     'SYM-00000',

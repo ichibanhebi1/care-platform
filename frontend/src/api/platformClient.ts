@@ -5,6 +5,9 @@ import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regul
 // & Per-User Geo-Security Types (mirrors backend/app/schemas/platform.py)
 // ============================================================================
 
+export const SYMPHONY_ROOT_ORG_ID = '00000000-0000-0000-0000-000000000001';
+export const SYMPHONY_ROOT_ORG_NAME = 'Symphony Sanctuary';
+
 export type OrgType = 'senior_living' | 'property_management' | 'ltc_pharmacy';
 
 export interface PlatformOrganizationRead {
@@ -457,16 +460,18 @@ let fallbackOrgUsers: UserWithGeo[] = [
 export async function fetchPlatformOrganizations(
   ctx?: ApiClientContext
 ): Promise<ApiResult<PlatformOrganizationRead[]>> {
+  const onlyCustomerOrgs = (list: PlatformOrganizationRead[]) =>
+    list.filter((o) => o.org_type !== 'platform' && o.id !== SYMPHONY_ROOT_ORG_ID);
   try {
     const data = await requestPlatformJson<PlatformOrganizationRead[]>(
       '/api/v1/platform/organizations',
       { method: 'GET' },
       ctx
     );
-    return { data, source: 'live' };
+    return { data: onlyCustomerOrgs(data), source: 'live' };
   } catch (err) {
     if (isNetworkUnavailable(err) || !ctx?.authToken) {
-      return { data: [...fallbackOrgs], source: 'fallback' };
+      return { data: onlyCustomerOrgs([...fallbackOrgs]), source: 'fallback' };
     }
     throw err;
   }
@@ -548,6 +553,79 @@ export async function createPlatformStaff(
       };
       fallbackPlatformStaff = [...fallbackPlatformStaff, created];
       return { data: created, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export interface PlatformStaffUpdate {
+  full_name?: string;
+  platform_role?: PlatformRoleType | string;
+  platform_scope_profile?: 'full' | 'clinical_only' | 'property_only';
+  is_active?: boolean;
+}
+
+export async function updatePlatformStaff(
+  userId: string,
+  payload: PlatformStaffUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<PlatformStaffRead>> {
+  try {
+    const data = await requestPlatformJson<PlatformStaffRead>(
+      `/api/v1/platform/staff/${encodeURIComponent(userId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      let updated: PlatformStaffRead | null = null;
+      fallbackPlatformStaff = fallbackPlatformStaff.map((s) => {
+        if (s.id === userId) {
+          updated = {
+            ...s,
+            full_name: payload.full_name ?? s.full_name,
+            platform_role: payload.platform_role ?? s.platform_role,
+            is_active: payload.is_active ?? s.is_active,
+          };
+          return updated;
+        }
+        return s;
+      });
+      if (!updated) throw new SymphonyApiError(404, 'Platform staff user not found.');
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function exitPlatformOrganization(
+  ctx?: ApiClientContext
+): Promise<ApiResult<EnterOrgResponse>> {
+  try {
+    const data = await requestPlatformJson<EnterOrgResponse>(
+      '/api/v1/platform/exit-org',
+      { method: 'POST' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return {
+        data: {
+          access_token: ctx?.authToken ?? 'fallback-root-token',
+          refresh_token: 'fallback-root-refresh',
+          token_type: 'bearer',
+          expires_in: 900,
+          org_id: SYMPHONY_ROOT_ORG_ID,
+          facility_id: null,
+          has_active_facility: false,
+          sox_grant_id: null,
+          effective_permissions: ['*'],
+          role: 'platform_super_admin',
+        },
+        source: 'fallback',
+      };
     }
     throw err;
   }
