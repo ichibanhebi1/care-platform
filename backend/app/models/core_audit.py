@@ -39,3 +39,4 @@ class LedgerEntry(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     reason_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     approver_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    sox_grant_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)

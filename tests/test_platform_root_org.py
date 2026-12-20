@@ -1,0 +1,227 @@
+# tests/test_platform_root_org.py
+# Priority 1 — Symphony Root Org ("One Org to Rule Them All") pytest coverage:
+#   1) Platform root org login & JWT role resolution (including peter@symphony.ai alias)
+#   2) Effective permission intersection blocking clinical routes for property_only staff
+#   3) SOX break-glass enforcement + sox_grant_id stamping in JWT & core_audit.ledger
+#   4) Platform Today Hub summary endpoint
+
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import HTTPException
+
+from backend.app.api.v1.auth import auth_login
+from backend.app.api.v1.platform import (
+    enter_organization,
+    get_platform_today_summary,
+)
+from backend.app.core.rbac import (
+    assert_clinical_access_allowed,
+    compute_effective_platform_permissions,
+)
+from backend.app.core.security import decode_token, hash_password
+from backend.app.models.core_audit import LedgerEntry
+from backend.app.schemas.auth import AuthLoginRequest
+
+ROOT_ORG_ID = UUID("00000000-0000-0000-0000-000000000001")
+CUSTOMER_ORG_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+CUSTOMER_FAC_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+PETER_ID = UUID("10000000-0000-0000-0000-000000000001")
+PROP_STAFF_ID = UUID("10000000-0000-0000-0000-000000000002")
+SOX_GRANT_ID = UUID("20000000-0000-0000-0000-000000000099")
+
+
+class FakeResult:
+    def __init__(self, rows):
+        self.rows = list(rows)
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return list(self.rows)
+
+    def first(self):
+        return self.rows[0] if self.rows else None
+
+    def scalar(self):
+        return self.rows[0] if self.rows else 0
+
+    def scalar_one_or_none(self):
+        return self.rows[0] if self.rows else None
+
+
+class FakeSession:
+    """Stand-in for AsyncSession. Skips SET LOCAL / set_config audit GUC calls."""
+
+    def __init__(self, execute_rows=None):
+        self.queue = list(execute_rows or [])
+        self.added = []
+        self.executed = []
+        self.committed = False
+
+    async def execute(self, stmt, params=None):
+        sql = str(stmt)
+        self.executed.append((stmt, params))
+        if "SET LOCAL" in sql or "set_config" in sql:
+            return FakeResult([])
+        if self.queue:
+            return FakeResult(self.queue.pop(0))
+        return FakeResult([])
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    async def commit(self):
+        self.committed = True
+
+
+# ---------------------------------------------------------------------------
+# 1. Platform Root Org Login & JWT Role Resolution
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_platform_staff_login_authenticates_into_root_org_with_platform_role():
+    pw = "SynthRootOrg2026!"
+    peter = SimpleNamespace(
+        id=PETER_ID,
+        org_id=ROOT_ORG_ID,
+        email="peter@symphony.io",
+        full_name="Peter Admin",
+        password_hash=hash_password(pw),
+        pin_hash=None,
+        is_active=True,
+        is_platform_staff=True,
+        platform_role="platform_super_admin",
+        platform_scope_profile="full",
+    )
+
+    # Alias login with peter@symphony.ai falls back cleanly to peter@symphony.io
+    db = FakeSession(execute_rows=[[], [peter]])
+    resp = await auth_login(
+        AuthLoginRequest(email="peter@symphony.ai", password=pw, source_channel="web"),
+        db=db,
+    )
+
+    assert resp.org_id == ROOT_ORG_ID
+    assert resp.facility_id is None
+    assert resp.role == "platform_super_admin"
+    assert resp.is_platform_staff is True
+    assert resp.platform_role == "platform_super_admin"
+
+    decoded = decode_token(resp.access_token)
+    assert decoded.org_id == str(ROOT_ORG_ID)
+    assert decoded.facility_id is None
+    assert decoded.role == "platform_super_admin"
+
+
+# ---------------------------------------------------------------------------
+# 2. Effective Permission Intersection (Property-Only Staff Blocked from PHI)
+# ---------------------------------------------------------------------------
+
+
+def test_permission_intersection_blocks_clinical_routes_for_property_only_staff():
+    perms = compute_effective_platform_permissions(
+        platform_role="platform_support",
+        scope_profile="property_only",
+        target_org_type="senior_living",
+    )
+    assert "work_orders.*" in perms
+    assert "medications.*" not in perms
+    assert "residents.*" not in perms
+    assert "*" not in perms
+
+    # Attempting to enter a clinical/eMAR route with property_only profile raises 403
+    with pytest.raises(HTTPException) as exc_info:
+        assert_clinical_access_allowed(
+            {"role": "platform_support", "platform_scope_profile": "property_only"}
+        )
+    assert exc_info.value.status_code == 403
+    assert "property-only" in exc_info.value.detail.lower()
+
+
+# ---------------------------------------------------------------------------
+# 3. SOX Break-Glass Enforcement & sox_grant_id Audit Stamping
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_sox_gate_blocks_without_grant_and_stamps_sox_grant_id_when_approved():
+    sox_org = SimpleNamespace(
+        id=CUSTOMER_ORG_ID,
+        name="Willowbrook Community",
+        org_type="senior_living",
+        sox_access_gate_enabled=True,
+        is_active=True,
+    )
+    fac = SimpleNamespace(id=CUSTOMER_FAC_ID, org_id=CUSTOMER_ORG_ID, is_active=True)
+    ctx = SimpleNamespace(
+        user_id=PETER_ID,
+        org_id=ROOT_ORG_ID,
+        facility_id=None,
+        role="platform_super_admin",
+        session_id=uuid4(),
+        source_channel="web",
+        user=SimpleNamespace(
+            id=PETER_ID,
+            is_platform_staff=True,
+            platform_role="platform_super_admin",
+            platform_scope_profile="full",
+        ),
+    )
+
+    # Case A: No approved SOX grant -> 403 sox_access_required
+    db_denied = FakeSession(execute_rows=[[sox_org], []])
+    with pytest.raises(HTTPException) as exc_info:
+        await enter_organization(CUSTOMER_ORG_ID, db=db_denied, ctx=ctx)
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail == "sox_access_required"
+
+    # Case B: Approved SOX grant exists -> succeeds and stamps sox_grant_id in JWT + LedgerEntry
+    db_ok = FakeSession(execute_rows=[[sox_org], [(SOX_GRANT_ID,)], [fac]])
+    resp = await enter_organization(CUSTOMER_ORG_ID, db=db_ok, ctx=ctx)
+    assert resp.sox_grant_id == SOX_GRANT_ID
+    assert resp.org_id == CUSTOMER_ORG_ID
+    assert resp.facility_id == CUSTOMER_FAC_ID
+    assert db_ok.committed is True
+
+    decoded = decode_token(resp.access_token)
+    assert decoded.sox_grant_id == str(SOX_GRANT_ID)
+
+    ledger = next(e for e in db_ok.added if isinstance(e, LedgerEntry))
+    assert ledger.sox_grant_id == SOX_GRANT_ID
+    assert ledger.new_values["sox_grant_id"] == str(SOX_GRANT_ID)
+
+
+# ---------------------------------------------------------------------------
+# 4. Platform Today Hub Summary
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_platform_today_summary_surfaces_zero_facility_orgs_and_alerts():
+    ctx = SimpleNamespace(
+        user_id=PETER_ID,
+        org_id=ROOT_ORG_ID,
+        facility_id=None,
+        role="platform_super_admin",
+        user=SimpleNamespace(id=PETER_ID, is_platform_staff=True, platform_role="platform_super_admin"),
+    )
+    riverstone_id = uuid4()
+    db = FakeSession(
+        execute_rows=[
+            [2],  # pending_sox_requests_count
+            [(riverstone_id, "Riverstone Flats LLC", "SYM-10002", "property_management")],
+            [4],  # unmatched_pharmacy_feeds_count
+            [1],  # recent_audit_alerts_count
+        ]
+    )
+    summary = await get_platform_today_summary(db=db, ctx=ctx)
+    assert summary.root_org_id == ROOT_ORG_ID
+    assert summary.pending_sox_requests_count == 2
+    assert len(summary.zero_facility_orgs) == 1
+    assert summary.zero_facility_orgs[0].name == "Riverstone Flats LLC"
+    assert summary.unmatched_pharmacy_feeds_count == 4
+    assert summary.recent_audit_alerts_count == 1

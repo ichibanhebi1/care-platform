@@ -30,6 +30,7 @@ import {
 import { ResidentAvatar } from '../components/ResidentAvatar';
 import { useSymphony } from '../context/SymphonyContext';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
+import { PlatformTodayHub } from '../features/platform/PlatformTodayHub';
 import { ResidentialOperationsHome } from '../features/census/ResidentialOperationsHome';
 import {
   AdministerMedModal,
@@ -54,6 +55,13 @@ const SHIFT_WINDOWS: EmarShiftWindow[] = [
 /** Strict mode gate: residential campuses never mount clinical hooks. */
 export const TodayView: React.FC = () => {
   const { isActivePropertyClinical } = useSymphony();
+  const { isPlatformStaff, enteredOrgName, orgId } = useLiveAuth();
+  const isInPlatformRootOrg = Boolean(
+    isPlatformStaff &&
+      !enteredOrgName &&
+      (!orgId || orgId === '00000000-0000-0000-0000-000000000001')
+  );
+  if (isInPlatformRootOrg) return <PlatformTodayHub />;
   if (!isActivePropertyClinical) return <ResidentialOperationsHome />;
   return <ClinicalTodayView />;
 };

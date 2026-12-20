@@ -10,7 +10,12 @@ from pydantic import BaseModel
 from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.rbac import require_any_role, get_current_context, AuthContext
+from backend.app.core.rbac import (
+    AuthContext,
+    compute_effective_platform_permissions,
+    get_current_context,
+    require_any_role,
+)
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.config import settings
 from backend.app.core.security import (
@@ -33,6 +38,8 @@ from backend.app.schemas.platform import (
     SupportAccessRequestCreate,
     SupportAccessRequestReview,
     EnterOrgResponse,
+    PlatformTodaySummaryRead,
+    PlatformTodayZeroFacilityOrg,
     SecurityPolicyRead,
     SecurityPolicyUpdate,
     UserWithGeo,
@@ -707,24 +714,28 @@ async def enter_org(
             )
 
         # SOX gate logic (Step 8F-A)
+        sox_grant_id: Optional[UUID] = None
         if target_org.sox_access_gate_enabled:
-            # Gate is ON: require active approved grant (unless platform_super_admin)
-            if not (ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"):
-                req_result = await db.execute(
-                    text("""
-                        SELECT id FROM core_platform.support_access_requests
-                        WHERE platform_user_id = :uid
-                          AND target_org_id = :oid
-                          AND status = 'approved'
-                          AND expires_at > now()
-                    """),
-                    {"uid": ctx.user_id, "oid": org_id},
+            # Gate is ON: require an active approved break-glass grant and stamp sox_grant_id
+            req_result = await db.execute(
+                text("""
+                    SELECT id FROM core_platform.support_access_requests
+                    WHERE platform_user_id = :uid
+                      AND target_org_id = :oid
+                      AND status = 'approved'
+                      AND expires_at > now()
+                    ORDER BY expires_at DESC
+                    LIMIT 1
+                """),
+                {"uid": ctx.user_id, "oid": org_id},
+            )
+            grant_row = req_result.first()
+            if not grant_row:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="sox_access_required",
                 )
-                if not req_result.first():
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="sox_access_required",
-                    )
+            sox_grant_id = UUID(str(grant_row[0]))
         else:
             # Gate is OFF: allow platform_super_admin and scoped staff directly
             if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
@@ -752,6 +763,13 @@ async def enter_org(
         target_facility_id = target_fac.id if target_fac else None
         has_active_facility = target_fac is not None
 
+        # Effective permission intersection: Symphony Role Matrix ∩ Target Org Modules
+        scope_profile = getattr(ctx.user, "platform_scope_profile", "full") or "full"
+        effective_permissions = compute_effective_platform_permissions(
+            ctx.user.platform_role, scope_profile, getattr(target_org, "org_type", "senior_living")
+        )
+        phi_allowed = scope_profile != "property_only"
+
         # Create a platform-scoped session token for the target org
         session_id = uuid4()
         access_token = create_access_token(
@@ -760,22 +778,24 @@ async def enter_org(
             org_id=org_id,
             facility_id=target_facility_id,
             role=ctx.user.platform_role or "platform_support",
-            permissions=["*"],
+            permissions=effective_permissions,
             source_channel=ctx.source_channel,
-            phi_allowed=True,
+            phi_allowed=phi_allowed,
+            sox_grant_id=sox_grant_id,
+            platform_scope_profile=scope_profile,
         )
         refresh_token = create_refresh_token(
             user_id=ctx.user_id,
             session_id=session_id,
         )
 
-        # Log enter-org to audit ledger
+        # Log enter-org to audit ledger with sox_grant_id provenance
         db_session = AuthSession(
             id=session_id,
             user_id=ctx.user_id,
             token_hash=None,
             source_channel=ctx.source_channel,
-            phi_allowed=True,
+            phi_allowed=phi_allowed,
             expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
         )
         db.add(db_session)
@@ -791,10 +811,13 @@ async def enter_org(
             table_name="core_org.organizations",
             record_id=org_id,
             operation="READ",
+            sox_grant_id=sox_grant_id,
             new_values={
                 "action": "enter_org",
                 "target_org_id": str(org_id),
                 "has_active_facility": has_active_facility,
+                "sox_grant_id": str(sox_grant_id) if sox_grant_id else None,
+                "platform_scope_profile": scope_profile,
             },
         )
         db.add(ledger_entry)
@@ -807,7 +830,76 @@ async def enter_org(
         org_id=org_id,
         facility_id=target_facility_id,
         has_active_facility=has_active_facility,
+        sox_grant_id=sox_grant_id,
+        effective_permissions=effective_permissions,
         role=ctx.user.platform_role or "platform_support",
+    )
+
+
+@router.get("/today-summary", response_model=PlatformTodaySummaryRead)
+async def get_platform_today_summary(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Operator command center summary for the Symphony Root Org Today Hub."""
+    _require_platform_staff(ctx)
+    root_org_id = UUID("00000000-0000-0000-0000-000000000001")
+
+    pending_sox_res = await db.execute(
+        text("SELECT COUNT(*) FROM core_platform.support_access_requests WHERE status = 'pending'")
+    )
+    pending_sox = int(pending_sox_res.scalar() or 0)
+
+    zero_fac_res = await db.execute(
+        text("""
+            SELECT o.id, o.name, o.account_number, o.org_type
+            FROM core_org.organizations o
+            LEFT JOIN core_org.facilities f ON f.org_id = o.id AND f.is_active = TRUE
+            WHERE o.is_active = TRUE
+              AND o.org_type <> 'platform'
+            GROUP BY o.id, o.name, o.account_number, o.org_type
+            HAVING COUNT(f.id) = 0
+            ORDER BY o.name
+        """)
+    )
+    zero_fac_orgs = [
+        PlatformTodayZeroFacilityOrg(
+            id=UUID(str(r[0])),
+            name=r[1],
+            account_number=r[2],
+            org_type=r[3],
+        )
+        for r in zero_fac_res.all()
+    ]
+
+    unmatched_feeds_res = await db.execute(
+        text("""
+            SELECT COUNT(*) FROM core_emar.inbound_pharmacy_orders
+            WHERE status = 'unmatched'
+        """)
+    )
+    unmatched_feeds = int(unmatched_feeds_res.scalar() or 0)
+
+    audit_alerts_res = await db.execute(
+        text("""
+            SELECT COUNT(*) FROM core_audit.ledger
+            WHERE created_at >= now() - interval '24 hours'
+              AND event_type IN (
+                  'narcotic_count_discrepancy',
+                  'controlled_count_discrepancy',
+                  'diversion_alert',
+                  'domain_event:prn.followup_overdue'
+              )
+        """)
+    )
+    audit_alerts = int(audit_alerts_res.scalar() or 0)
+
+    return PlatformTodaySummaryRead(
+        root_org_id=root_org_id,
+        pending_sox_requests_count=pending_sox,
+        zero_facility_orgs=zero_fac_orgs,
+        unmatched_pharmacy_feeds_count=unmatched_feeds,
+        recent_audit_alerts_count=audit_alerts,
     )
 
 

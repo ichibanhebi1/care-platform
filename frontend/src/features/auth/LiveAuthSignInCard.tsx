@@ -50,7 +50,7 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
   const { syncLiveProfileToShell, pushToast, t } = useSymphony();
 
   const isDevPrefill = import.meta.env.VITE_DEV_LOGIN_PREFILL === 'true';
-  const [email, setEmail] = useState<string>(() => (isDevPrefill ? 'peter@symphony.ai' : ''));
+  const [email, setEmail] = useState<string>(() => (isDevPrefill ? 'peter@symphony.io' : ''));
   const [password, setPassword] = useState<string>(() => (isDevPrefill ? 'SymphonyDev2026!' : ''));
   const [facilityId, setFacilityId] = useState('');
   const [submitting, setSubmitting] = useState(false);

@@ -259,6 +259,10 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (prev && !platformReturnAuth) {
         setPlatformReturnAuth(prev);
       }
+      const effectivePerms =
+        res.effective_permissions && res.effective_permissions.length > 0
+          ? res.effective_permissions
+          : ['*'];
       const nextPersisted: PersistedLiveAuth = {
         accessToken: res.access_token,
         refreshToken: res.refresh_token,
@@ -266,7 +270,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         orgId: res.org_id,
         userId: profile?.id ?? prev?.userId ?? '',
         role: res.role,
-        permissions: ['*'],
+        permissions: effectivePerms,
         activeShift: null,
       };
       writePersistedAuth(nextPersisted);
@@ -274,7 +278,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setRefreshToken(res.refresh_token);
       setFacilityId(res.facility_id ?? null);
       setOrgId(res.org_id);
-      setPermissions(['*']);
+      setPermissions(effectivePerms);
       setActiveShift(null);
       setEnteredOrgName(orgName);
 
@@ -438,7 +442,12 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (roleNorm === 'platform_super_admin' || roleNorm === 'platform_impl' || roleNorm === 'platform_support') {
       return roleNorm;
     }
-    if (profile.email.toLowerCase() === 'peter@symphony.io') return 'platform_super_admin';
+    if (
+      profile.email.toLowerCase() === 'peter@symphony.io' ||
+      profile.email.toLowerCase() === 'peter@symphony.ai'
+    ) {
+      return 'platform_super_admin';
+    }
     return isPlatformStaff ? 'platform_support' : null;
   }, [isPlatformStaff, profile]);
 

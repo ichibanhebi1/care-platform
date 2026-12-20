@@ -61,6 +61,61 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 
 ---
 
+## Upcoming Execution Priority Order *(Post-Phase 1 Med Pass & Reports)*
+
+1. **[x] Priority 1 — Symphony Root Org ("One Org to Rule Them All"):** Full platform root org (`org_type = 'platform'`), unified platform staff login/JWT roles (`peter@symphony.io` / `.ai` cleanup), Platform Today Hub, Admin & Security parity (Security & Access Policies + Role Matrix for Symphony itself), strict tenant staff isolation, effective permission intersection on tenant switch, and SOX / Break-Glass access gates (`sox_grant_id`).
+2. **[ ] Priority 2 — Custom Facility Shifts & Pass Windows:** Org-level default shift templates with per-facility overrides, midnight rollover handling, configurable early/late grace windows, and facility default times for `BID`/`TID`/`QID`/`QHS`.
+3. **[ ] Priority 3 — Nursing Stations / Med Carts:** Decoupled from shifts so Night nurses can select multiple carts; residents auto-assigned by Unit/Wing/Room with optional per-resident override; controlled counts anchored per cart at shift handoff.
+4. **[ ] Priority 4 — Lyric in `Cmd/Ctrl + K` + Voice-to-Chart v1:** Natural-language clinical/property search, navigation, on-demand invocation of Symphony agents, and a mic button for **Multilingual Voice-to-Chart** (starting with vitals, PRN follow-ups, and clinical notes staged in `core_ai.staging_queue`).
+5. **[ ] Priority 5 — Full Multi-Language Localization (`i18n`) Per Supported Language:** Locale registry matching every language exposed in **Admin & Security > User Settings**, per-locale clinical/property terminology glossary (`en-US` *Med Cart / Community / Narcotic Count* vs. `en-GB` *Med Trolley / Care Home / CD Register* plus every other supported language), facility-level regional clinical units (`°F`/`°C`, `mg/dL`/`mmol/L`, date formats), and an automated CI key-parity check that fails builds if any language is missing a key.
+6. **[ ] Priority 6 — Agent Orchestration Framework (v1 Core + 2 Flagship Agents + Ambient Scribe & Risk Alerting):** Core agent runtime/governance tables + UI toggles + **Med-Rec & Intake Agent**, **Clinical Watchdog & Shift Handoff Agent** (with **Proactive Cross-Silo Risk Alerting**), and expansion of Voice-to-Chart into full **Ambient Clinical Scribe** for shift handoffs and ADL capture.
+7. **[ ] Priority 7 — Cross-Silo Revenue & Ops Agents (v2) + Enterprise MCP Connectors:** **Move-In / Move-Out Orchestrator**, **Acuity & Care-Margin Agent**, **Survey-Readiness Auditor Agent**, **Symphony Platform Ops Agent (Root Org)**, and the **Symphony MCP Server** (external connectors for Claude, ChatGPT, and Microsoft Copilot).
+
+---
+
+## Symphony Agent Orchestration Layer *(Priorities 6–7)*
+
+### Competitive Positioning (Late 2026 Benchmark)
+Symphony matches incumbent capabilities—voice-to-chart, ambient scribing, shift handoff briefs, service plan insights, proactive risk alerting, and external AI chat connectors (e.g., August Health *August Intelligence*, PointClickCare *Advisor Suite* / *Vox Advantage*, Yardi BI & *Virtuoso Connectors*)—and goes decisively further by orchestrating **multi-step actions across clinical eMAR, pharmacy interfaces, property operations, and billing** inside a single event-driven, RLS-enforced, SHA-256 hash-chained loop.
+
+### Core Agent Architecture & Safety Guardrails
+- **Event-Driven Triggers (Not Just Prompts):** Agents wake up automatically on Symphony domain events (`prn.followup_overdue`, `emar.hold_overridden`, `pharmacy.order_received`, `lease.signed`, `census.hospital_transfer`, `move_out.notice_given`) or shift-boundary schedules, alongside on-demand runs from **Lyric in `Cmd/Ctrl + K`**.
+- **Scoped Agent Identities, RLS & Audit Provenance:** Every agent executes with an explicit allow-listed tool schema, strictly constrained to the target `org_id` and `facility_id` via PostgreSQL RLS. Every tool read, staged draft, and escalation stamps `actor_type = 'agent'`, `agent_id`, `model_id`, and `trigger_event_id` into `core_audit.ledger`.
+- **Three Autonomy Tiers (Configurable Per Org & Per Facility in Admin & Security > AI & Lyric Models):**
+  1. **Tier 1 — Observe & Brief (Auto-Run, Read-Only):** Generates shift handoffs, compliance scorecards, and risk digests straight onto the **Today Hub**. Never mutates records.
+  2. **Tier 2 — Stage & Propose (Mandatory HITL via `core_ai.staging_queue`):** Prepares concrete clinical or financial mutations—parsed orders, hold-rule suggestions, physician SBAR outreach drafts, care-tier updates, or chart notes—and parks them in the review queue for one-click licensed approval (**Approve / Edit / Reject**) gated by `AI Staging Approval (HITL)` RBAC. **All clinical/PHI mutations stay permanently locked at Tier 2.**
+  3. **Tier 3 — Bounded Operational Execution (Opt-In, Non-Clinical Only):** Executes reversible property/admin tasks only when explicitly enabled by an org admin—such as opening a Make-Ready maintenance ticket on move-out notice, sending a missing-document nudge to a move-in contributor, or polling a pharmacy partner for refill status.
+- **BYO-Model Routing, Telemetry & Kill Switches (`core_settings.org_ai_settings`, `core_ai.agent_definitions`, `core_ai.agent_runs`):**
+  - Attach `core_audit.fn_audit_row_change()` to `core_ai.agent_definitions` and `core_ai.agent_runs` per `AGENTS.md §4`.
+  - Let each org route lightweight monitoring agents to fast, low-cost models (or local/HIPAA-BAA endpoints) while reserving frontier reasoning models for complex clinical reconciliation, backed by per-org/per-facility enablement toggles, token/cost budgets, and circuit-breaker kill switches inside **Admin & Security > AI & Lyric Models**.
+
+### Full Competitor-Parity AI Surfaces (Unified on Symphony's Governance Spine)
+- **Multilingual Voice-to-Chart & Ambient Clinical Scribe (Priorities 4 & 6):** Tap-to-speak and ambient encounter capture inside Lyric (`Cmd/Ctrl + K`), Med Pass, and Care Track. Caregivers and nurses speak in any supported user language to chart ADLs, vitals, PRN effectiveness follow-ups, shift handoffs, and progress notes; Symphony transcribes via the org's configured BYO-Model, translates to the facility's chart language, and parks structured drafts in `core_ai.staging_queue` (Tier 2 HITL) with audio/model provenance logged in `core_audit.ledger`.
+- **Proactive Cross-Silo Risk Alerting (Priority 6):** Continuous scanning across clinical notes, MAR exceptions, hold-rule overrides, PRN frequency spikes, abnormal vitals, and census/move-out signals—surfacing prioritized risk cards on the Today Hub that trigger one-click agent drafts (SBAR outreach, care-plan updates, acuity reassessments) instead of dead-end alerts.
+- **Symphony MCP Server — External AI Connectors for Claude, ChatGPT & Microsoft Copilot (Priority 7):** Standards-compliant Model Context Protocol (MCP over Streamable HTTP + OAuth 2.0) endpoint allowing Enterprise orgs to query live Symphony clinical, census, property, and billing data from Claude, ChatGPT, or Microsoft Copilot. Strictly enforces PostgreSQL RLS, the caller's exact Role Matrix / facility scope, an explicit org-level BAA & PHI opt-in switch in **Admin & Security > AI & Lyric Models**, read-only default (or Tier-2 `core_ai.staging_queue` writes only—never direct PHI/order mutation), and full per-tool-call logging into `core_audit.ledger`.
+
+### High-Leverage Agent Roster (6 Agents)
+1. **Med-Rec & Intake Agent** *(v1 Flagship — Priority 6 | Tier 2: RN/RPh approval)*
+   - *Triggers:* `pharmacy.order_received` (inbound HL7/eRx) or uploaded hospital discharge PDF.
+   - *Actions:* Grounds drugs via RxNorm/openFDA, flags duplicate therapy and allergy conflicts, suggests `vitals_hold_rule` thresholds, matches pharmacy crosswalk IDs, and pre-populates multi-part schedule splits in `core_ai.staging_queue`.
+2. **Clinical Watchdog & Shift Handoff Agent** *(v1 Flagship — Priority 6 | Tier 1 Brief / Tier 2 SBAR draft)*
+   - *Triggers:* Facility shift changeover, `prn.followup_overdue`, repeated `emar.hold_overridden`, or abnormal vitals.
+   - *Actions:* Builds a cart-specific shift handoff brief (leveraging Priorities 2–3 Shifts & Med Carts) and detects silent clinical patterns (e.g., 3 PRN pain doses in 24h, rising BP holds, recurring missed doses) to stage an SBAR physician alert or care-plan review.
+3. **Move-In / Move-Out Orchestrator** *(v2 — Priority 7 | Tier 2 Clinical/Billing / Tier 3 Ops tasks)*
+   - *Triggers:* `lease.signed`, `move_out.notice_given`, or `census.hospital_transfer` (ADT).
+   - *Actions:* On move-in, stages resident chart, dietary/allergy intake, pharmacy welcome packet, unit readiness tasks, and recurring billing. On hospital transfer/move-out, flags MAR pause, pauses care-level billing, and opens unit Make-Ready turn tasks.
+4. **Acuity & Care-Margin Agent** *(v2 — Priority 7 | Tier 2: ED/DON approval)*
+   - *Triggers:* Weekly cadence or spike in PRN, med-pass, or ADL care volume.
+   - *Actions:* Compares actual delivered care (med passes, vitals checks, PRN follow-ups, incidents) against the resident's billed care tier and drafts an evidence-backed acuity reassessment to stop silent care-margin leakage.
+5. **Survey-Readiness Auditor Agent** *(v2 — Priority 7 | Tier 1: Read-only + Today Hub punch list)*
+   - *Triggers:* Nightly audit sweep + on-demand pre-survey check via Lyric.
+   - *Actions:* Scans `core_audit`, MAR exceptions, controlled witness co-signs, overdue PRN follow-ups, and state rulebooks to produce a live, hash-verified "Mock State Survey" punch list on the Today Hub.
+6. **Symphony Platform Ops Agent (Root Org)** *(v2 — Priority 7 | Tier 1 / Tier 2 Platform Staff)*
+   - *Triggers:* Continuous monitoring across all tenant orgs surfaced on the Platform Today Hub.
+   - *Actions:* Monitors stalled HL7/pharmacy feeds, zero-facility onboarding gaps, expiring SOX break-glass grants, and tenant AI/connector errors—drafting support tickets or remediation checklists for Symphony staff.
+
+---
+
 ## Phase 2 — Unified Move-In / Move-Out Engine
 
 Wire all five competitive differentiators into the shared domain-event bus (`mod_org_census` → `mod_ehr`, `mod_pharmacy`, `mod_property`, `mod_billing`, `mod_ticketing`) with full `core_audit` provenance:

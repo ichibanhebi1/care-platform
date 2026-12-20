@@ -38,6 +38,12 @@ class AuthContext:
         self.permissions = token.perissions if hasattr(token, 'perissions') else token.permissions
         self.source_channel = token.source_channel
         self.phi_allowed = token.phi_allowed
+        self.sox_grant_id = getattr(token, "sox_grant_id", None)
+        self.platform_scope_profile = (
+            getattr(token, "platform_scope_profile", None)
+            or getattr(user, "platform_scope_profile", None)
+            or "full"
+        )
 
     def get(self, key: str, default=None):
         """Dict-compatible accessor so AuthContext can be used where a dict is expected."""
@@ -231,6 +237,7 @@ async def get_current_context(
                     "app.org_id": ctx.org_id,
                     "app.facility_id": ctx.facility_id or "",
                     "app.source_channel": ctx.source_channel,
+                    "app.sox_grant_id": ctx.sox_grant_id or "",
                 }.items()
             )
         )
@@ -248,6 +255,9 @@ def _build_permissions(role: str, ufr: UserFacilityRole, db: AsyncSession) -> li
     # and core_iam.custom_roles/user_custom_roles
     # For now, return basic role-based permissions
     role_permissions = {
+        "platform_super_admin": ["*"],
+        "platform_impl": ["organizations.read", "facilities.*", "users.read", "work_orders.*", "residents.read", "medications.read", "reports.*"],
+        "platform_support": ["organizations.read", "facilities.read", "users.read", "work_orders.*", "residents.read", "medications.read", "reports.read"],
         "super_admin": ["*"],
         "org_admin": ["organizations.read", "organizations.update", "facilities.*", "users.*", "roles.*", "reports.*"],
         "facility_admin": ["facilities.read", "facilities.update", "users.read", "users.update", "roles.read", "roles.assign", "reports.*", "incidents.*"],
@@ -299,10 +309,82 @@ def require_role(role: str) -> Callable:
     return Depends(dependency)
 
 
+_CLINICAL_ROUTE_ROLES = {"rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing", "med_aide"}
+
+_PROPERTY_ONLY_PERMISSIONS = [
+    "organizations.read",
+    "facilities.read",
+    "facilities.update",
+    "work_orders.*",
+    "assets.*",
+    "property.*",
+    "units.*",
+    "leases.*",
+]
+
+_CLINICAL_PERMISSIONS = [
+    "residents.*",
+    "vitals.*",
+    "medications.*",
+    "administrations.*",
+    "care_plans.*",
+    "orders.*",
+    "reports.*",
+]
+
+
+def compute_effective_platform_permissions(
+    platform_role: Optional[str],
+    scope_profile: Optional[str],
+    target_org_type: Optional[str],
+) -> list[str]:
+    """Compute effective permissions as the intersection of Symphony Role Matrix
+    (platform_role + scope_profile) and the target organization's enabled modules."""
+    role = (platform_role or "platform_support").strip().lower()
+    profile = (scope_profile or "full").strip().lower()
+    org_type = (target_org_type or "senior_living").strip().lower()
+
+    # Property-only platform staff can NEVER access clinical/eMAR PHI, even in hybrid/senior_living orgs
+    if profile == "property_only":
+        return list(_PROPERTY_ONLY_PERMISSIONS)
+
+    # Property-management target orgs have no clinical/eMAR module enabled
+    if org_type == "property_management":
+        if role == "platform_super_admin":
+            return list(_PROPERTY_ONLY_PERMISSIONS) + ["users.*", "roles.*", "billing.*", "audit.read"]
+        return list(_PROPERTY_ONLY_PERMISSIONS)
+
+    if profile == "clinical_only":
+        return list(_CLINICAL_PERMISSIONS)
+
+    if role == "platform_super_admin":
+        return ["*"]
+
+    return list(_PROPERTY_ONLY_PERMISSIONS) + ["residents.read", "medications.read", "reports.read"]
+
+
+def assert_clinical_access_allowed(ctx: Any) -> None:
+    """Block property-only Symphony platform staff from clinical/eMAR PHI routes."""
+    scope_profile = (
+        ctx.get("platform_scope_profile")
+        if isinstance(ctx, dict)
+        else getattr(ctx, "platform_scope_profile", None)
+    )
+    if str(scope_profile or "").strip().lower() == "property_only":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Property-only Symphony staff cannot access clinical or eMAR PHI",
+        )
+
+
 def require_any_role(roles: list[str]) -> Callable:
     """Decorator to require any of the specified roles."""
+    is_clinical_route = bool(set(roles) & _CLINICAL_ROUTE_ROLES)
+
     def dependency(ctx: RequireAuth) -> AuthContext:
         ctx.require_any_role(roles)
+        if is_clinical_route:
+            assert_clinical_access_allowed(ctx)
         return ctx
     return Depends(dependency)
 

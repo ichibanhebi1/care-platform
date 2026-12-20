@@ -28,7 +28,7 @@ class AuthLoginResponse(BaseModel):
     expires_in: int
     user_id: UUID
     org_id: UUID
-    facility_id: UUID
+    facility_id: Optional[UUID] = None
     role: str
     permissions: List[str]
     phi_allowed: bool

@@ -116,7 +116,24 @@ export interface EnterOrgResponse {
   org_id: string;
   facility_id: string | null;
   has_active_facility?: boolean;
+  sox_grant_id?: string | null;
+  effective_permissions?: string[];
   role: string;
+}
+
+export interface PlatformTodayZeroFacilityOrg {
+  id: string;
+  name: string;
+  account_number?: string | null;
+  org_type: string;
+}
+
+export interface PlatformTodaySummaryRead {
+  root_org_id: string;
+  pending_sox_requests_count: number;
+  zero_facility_orgs: PlatformTodayZeroFacilityOrg[];
+  unmatched_pharmacy_feeds_count: number;
+  recent_audit_alerts_count: number;
 }
 
 export interface SecurityPolicyRead {
@@ -690,6 +707,33 @@ export async function patchOrganizationSoxGate(
           org_id: orgId,
           sox_access_gate_enabled: payload.sox_access_gate_enabled,
           sox_max_grant_days: maxDays,
+        },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
+export async function fetchPlatformTodaySummary(
+  ctx?: ApiClientContext
+): Promise<ApiResult<PlatformTodaySummaryRead>> {
+  try {
+    const data = await requestPlatformJson<PlatformTodaySummaryRead>(
+      '/api/v1/platform/today-summary',
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return {
+        data: {
+          root_org_id: '00000000-0000-0000-0000-000000000001',
+          pending_sox_requests_count: 0,
+          zero_facility_orgs: [],
+          unmatched_pharmacy_feeds_count: 0,
+          recent_audit_alerts_count: 0,
         },
         source: 'fallback',
       };

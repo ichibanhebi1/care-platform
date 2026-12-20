@@ -216,40 +216,57 @@ async def auth_login(
     )
     user = user_result.scalar_one_or_none()
 
+    # Unify dev alias peter@symphony.ai -> peter@symphony.io so platform login is seamless
+    if not user and login.email.strip().lower() == "peter@symphony.ai":
+        alias_result = await db.execute(
+            select(User).where(User.email.ilike("peter@symphony.io"))
+        )
+        user = alias_result.scalar_one_or_none()
+
     if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
 
-    # Determine target facility
+    is_platform_login = bool(user.is_platform_staff and user.platform_role)
+
+    # Determine target facility & org.
+    # Platform staff without an explicit facility_id authenticate directly into the
+    # Symphony Root Organization (org_type='platform') carrying their true platform_role.
     facility_id = login.facility_id
-    if not facility_id:
-        facility_id = await _get_primary_facility_for_user(db, user.id)
+    ufr = None
+    if is_platform_login and not facility_id:
+        token_org_id = user.org_id
+        effective_role = user.platform_role
+    else:
         if not facility_id:
+            facility_id = await _get_primary_facility_for_user(db, user.id)
+            if not facility_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="No facility specified and user has no active facility role",
+                )
+
+        # Resolve the facility's owning org so org_id/facility_id can never be
+        # cross-joined across two different organizations.
+        fac_result = await db.execute(select(Facility.org_id).where(Facility.id == facility_id))
+        fac_row = fac_result.first()
+        if not fac_row:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="No facility specified and user has no active facility role",
+                detail="Facility not found",
             )
+        token_org_id = fac_row[0]
 
-    # Resolve the facility's owning org so org_id/facility_id can never be
-    # cross-joined across two different organizations.
-    fac_result = await db.execute(select(Facility.org_id).where(Facility.id == facility_id))
-    fac_row = fac_result.first()
-    if not fac_row:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Facility not found",
-        )
-    token_org_id = fac_row[0]
-
-    # Get active role at facility
-    user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)
-    if not user_obj or not ufr:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No active role assignment at facility",
-        )
+        # Get active role at facility (platform staff carry their true platform_role)
+        user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)
+        if not is_platform_login and (not user_obj or not ufr):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No active role assignment at facility",
+            )
+        effective_role = user.platform_role if is_platform_login else ufr.role
 
     # Verify password (Argon2id)
     password_valid = False
@@ -291,7 +308,9 @@ async def auth_login(
         )
 
     # Build permissions
-    permissions = _build_permissions(ufr.role, ufr, db)
+    permissions = _build_permissions(effective_role, ufr, db)
+    scope_profile = getattr(user, "platform_scope_profile", None) if is_platform_login else None
+    phi_allowed = scope_profile != "property_only"
 
     # Create session
     session_id = uuid4()
@@ -300,10 +319,11 @@ async def auth_login(
         session_id=session_id,
         org_id=token_org_id,
         facility_id=facility_id,
-        role=ufr.role,
+        role=effective_role,
         permissions=permissions,
         source_channel=login.source_channel,
-        phi_allowed=True,
+        phi_allowed=phi_allowed,
+        platform_scope_profile=scope_profile,
     )
     refresh_token = create_refresh_token(
         user_id=user.id,
@@ -314,10 +334,10 @@ async def auth_login(
     async with apply_audit_context(
         db,
         actor_id=str(user.id),
-        actor_role=ufr.role,
+        actor_role=effective_role,
         session_id=str(session_id),
         org_id=str(token_org_id),
-        facility_id=str(facility_id),
+        facility_id=str(facility_id) if facility_id else None,
         source_channel=login.source_channel,
     ):
         # Record session in DB
@@ -334,7 +354,7 @@ async def auth_login(
         ledger_entry = LedgerEntry(
             event_type="auth_login",
             actor_id=user.id,
-            actor_role=ufr.role,
+            actor_role=effective_role,
             session_id=session_id,
             org_id=token_org_id,
             facility_id=facility_id,
@@ -342,43 +362,43 @@ async def auth_login(
             table_name="core_auth.users",
             record_id=user.id,
             operation="INSERT",
-            new_values={"action": "auth_login", "facility_id": str(facility_id)},
+            new_values={"action": "auth_login", "facility_id": str(facility_id) if facility_id else None},
         )
         db.add(ledger_entry)
-        # Auto-start an active shift session if none exists for this user/facility,
-        # so signing in immediately places the user on the Live Shift Roster.
-        existing_shift = await db.execute(
-            text(
-                """
-                SELECT id FROM core_auth.active_shift_sessions
-                WHERE user_id = :user_id
-                  AND facility_id = :facility_id
-                  AND is_active = TRUE
-                ORDER BY checked_in_at DESC LIMIT 1
-                """
-            ),
-            {"user_id": user.id, "facility_id": facility_id},
-        )
-        if not existing_shift.first():
-            await db.execute(
+        # Auto-start an active shift session if facility-scoped and none exists
+        if facility_id is not None:
+            existing_shift = await db.execute(
                 text(
                     """
-                    INSERT INTO core_auth.active_shift_sessions
-                    (org_id, facility_id, user_id, active_role, staff_category,
-                     shift_label, station_zone, is_active, expires_at)
-                    VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
-                            'Active Shift', 'General Floor', TRUE,
-                            now() + interval '24 hours')
+                    SELECT id FROM core_auth.active_shift_sessions
+                    WHERE user_id = :user_id
+                      AND facility_id = :facility_id
+                      AND is_active = TRUE
+                    ORDER BY checked_in_at DESC LIMIT 1
                     """
                 ),
-                {
-                    "org_id": token_org_id,
-                    "facility_id": facility_id,
-                    "user_id": user.id,
-                    "role": ufr.role,
-                    "staff_category": ROLE_STAFF_CATEGORY.get(ufr.role, "clinical"),
-                },
+                {"user_id": user.id, "facility_id": facility_id},
             )
+            if not existing_shift.first():
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO core_auth.active_shift_sessions
+                        (org_id, facility_id, user_id, active_role, staff_category,
+                         shift_label, station_zone, is_active, expires_at)
+                        VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
+                                'Active Shift', 'General Floor', TRUE,
+                                now() + interval '24 hours')
+                        """
+                    ),
+                    {
+                        "org_id": token_org_id,
+                        "facility_id": facility_id,
+                        "user_id": user.id,
+                        "role": effective_role,
+                        "staff_category": ROLE_STAFF_CATEGORY.get(effective_role, "clinical"),
+                    },
+                )
         await db.commit()
 
     return AuthLoginResponse(
@@ -389,9 +409,9 @@ async def auth_login(
         user_id=user.id,
         org_id=token_org_id,
         facility_id=facility_id,
-        role=ufr.role,
+        role=effective_role,
         permissions=permissions,
-        phi_allowed=True,
+        phi_allowed=phi_allowed,
         is_platform_staff=user.is_platform_staff,
         platform_role=user.platform_role,
     )

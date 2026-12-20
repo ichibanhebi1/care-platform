@@ -136,7 +136,24 @@ class EnterOrgResponse(BaseModel):
     org_id: UUID
     facility_id: Optional[UUID] = None
     has_active_facility: bool = True
+    sox_grant_id: Optional[UUID] = None
+    effective_permissions: list[str] = []
     role: str
+
+
+class PlatformTodayZeroFacilityOrg(BaseModel):
+    id: UUID
+    name: str
+    account_number: Optional[str] = None
+    org_type: str
+
+
+class PlatformTodaySummaryRead(BaseModel):
+    root_org_id: UUID
+    pending_sox_requests_count: int
+    zero_facility_orgs: list[PlatformTodayZeroFacilityOrg]
+    unmatched_pharmacy_feeds_count: int
+    recent_audit_alerts_count: int
 
 
 # ---------------------------------------------------------------------------

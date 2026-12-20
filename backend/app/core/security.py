@@ -37,6 +37,8 @@ class TokenPayload(BaseModel):
     permissions: list[str]      # Flattened permissions
     source_channel: str         # web, api, telegram, etc.
     phi_allowed: bool           # Whether PHI access is allowed
+    sox_grant_id: Optional[str] = None          # Active SOX break-glass grant ID
+    platform_scope_profile: Optional[str] = None  # full | clinical_only | property_only
     iat: int                    # Issued at
     exp: int                    # Expires at
     type: str                   # "access" or "refresh"
@@ -80,6 +82,8 @@ def create_access_token(
     permissions: list[str],
     source_channel: str,
     phi_allowed: bool,
+    sox_grant_id: Optional[UUID] = None,
+    platform_scope_profile: Optional[str] = None,
     expires_delta: Optional[timedelta] = None,
 ) -> str:
     """Create a short-lived access token."""
@@ -95,6 +99,8 @@ def create_access_token(
         "permissions": permissions,
         "source_channel": source_channel,
         "phi_allowed": phi_allowed,
+        "sox_grant_id": str(sox_grant_id) if sox_grant_id else None,
+        "platform_scope_profile": platform_scope_profile,
         "iat": int(now.timestamp()),
         "exp": int(expire.timestamp()),
         "type": "access",
