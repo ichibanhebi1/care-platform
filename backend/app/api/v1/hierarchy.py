@@ -3,18 +3,19 @@
 # & FAC-Scoped + Resident-Scoped Many-to-Many Pharmacy Access
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.rbac import AuthContext, get_current_context
+from backend.app.core.security import verify_password
 from backend.app.db.session import apply_audit_context, get_db
-from backend.app.models import Facility, Organization
+from backend.app.models import Facility, Organization, User
 from backend.app.models.core_audit import LedgerEntry
 
 router = APIRouter(prefix="/api/v1", tags=["hierarchy"])
@@ -239,6 +240,7 @@ class OrgFacilityRead(BaseModel):
 class AssignFacilityCorpRequest(BaseModel):
     corp_id: Optional[UUID] = None
     corp_code: Optional[str] = None
+    reason_note: Optional[str] = None
 
 
 class AssignFacilityCorpResponse(BaseModel):
@@ -251,6 +253,62 @@ class AssignFacilityCorpResponse(BaseModel):
     target_corp_name: str
     old_org_deactivated: bool = False
     reparented_tables: dict[str, int] = Field(default_factory=dict)
+
+
+class CommunityAffiliationRequestCreate(BaseModel):
+    corp_code: str = Field(..., min_length=3, max_length=64)
+    request_note: Optional[str] = Field(default=None, max_length=1000)
+    shift_pin: str = Field(..., min_length=1, max_length=32)
+    facility_id: Optional[UUID] = None
+
+
+class CorpAffiliationInviteCreate(BaseModel):
+    fac_code: str = Field(..., min_length=3, max_length=64)
+    request_note: Optional[str] = Field(default=None, max_length=1000)
+    shift_pin: str = Field(..., min_length=1, max_length=32)
+
+
+class AffiliationApproveRequest(BaseModel):
+    shift_pin: str = Field(..., min_length=1, max_length=32)
+    review_note: Optional[str] = Field(default=None, max_length=1000)
+
+
+class AffiliationDeclineRequest(BaseModel):
+    review_note: Optional[str] = Field(default=None, max_length=1000)
+
+
+class AffiliationRequestRead(BaseModel):
+    id: UUID
+    facility_id: UUID
+    fac_code: Optional[str] = None
+    facility_name: str
+    source_org_id: UUID
+    target_corp_id: UUID
+    target_corp_code: Optional[str] = None
+    target_corp_name: str
+    direction: str  # 'community_request' | 'corp_invite'
+    status: str  # 'pending' | 'approved' | 'declined' | 'cancelled' | 'expired'
+    requested_by_user_id: UUID
+    requested_by_name: Optional[str] = None
+    reviewed_by_user_id: Optional[UUID] = None
+    request_note: Optional[str] = None
+    review_note: Optional[str] = None
+    expires_at: datetime
+    reviewed_at: Optional[datetime] = None
+    created_at: datetime
+    # Pre-approval impact preview
+    resident_count: int = 0
+    active_order_count: int = 0
+    facility_staff_count: int = 0
+    policy_handoff_summary: str = (
+        "Inherits Corporate AI/BAA policy & Corporate shift defaults upon approval"
+    )
+
+
+class AffiliationRequestListRead(BaseModel):
+    incoming_approvals: list[AffiliationRequestRead] = Field(default_factory=list)
+    outgoing_requests: list[AffiliationRequestRead] = Field(default_factory=list)
+    history: list[AffiliationRequestRead] = Field(default_factory=list)
 
 
 class FacilityPharmacyLinkCreate(BaseModel):
@@ -496,48 +554,29 @@ _FALLBACK_FACILITY_ORG_TABLES = (
 )
 
 
-@router.post("/facilities/{facility_id}/assign-corp", response_model=AssignFacilityCorpResponse)
-async def assign_facility_to_corp(
+async def execute_facility_corp_transfer(
+    db: AsyncSession,
     facility_id: UUID,
-    payload: AssignFacilityCorpRequest,
-    db: AsyncSession = Depends(get_db),
-    ctx: AuthContext = Depends(get_current_context),
-):
-    """Assign / re-parent a Community (FAC ID) into a Customer Corporation (CORP ID).
+    target_corp_id: UUID,
+    ctx: AuthContext,
+    *,
+    reason_note: Optional[str] = None,
+    requested_by_user_id: Optional[UUID] = None,
+    approval_request_id: Optional[UUID] = None,
+    commit: bool = True,
+) -> AssignFacilityCorpResponse:
+    """Atomically re-parent a Community (FAC ID) into a Customer Corporation (CORP ID).
 
-    Restricted to Symphony Platform Staff (platform_super_admin, platform_impl).
-    Re-parents all mutable facility-scoped records in a single transaction,
-    NEVER mutates core_audit.ledger (appends a new facility_assigned_to_corp entry),
-    and deactivates any vacated standalone wrapper org (is_corporation = FALSE).
+    Used by both Symphony Platform Staff (`assign-corp`) and the two-sided
+    Corporate Affiliation Handshake (`approve`). Uses TIMESTAMPTZ-safe SQL `now()`
+    and never mutates immutable `core_audit.ledger`.
     """
-    platform_role = str(getattr(ctx.user, "platform_role", "") or "").strip().lower()
-    if not getattr(ctx.user, "is_platform_staff", False) or platform_role not in (
-        "platform_super_admin",
-        "platform_impl",
-        "super_admin",
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Symphony platform_super_admin or platform_impl required",
-        )
-
-    if payload.corp_id is None and not (payload.corp_code or "").strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Provide either corp_id or corp_code",
-        )
-
     fac_res = await db.execute(select(Facility).where(Facility.id == facility_id))
     fac = fac_res.scalar_one_or_none()
     if not fac or not getattr(fac, "is_active", True):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
 
-    if payload.corp_id is not None:
-        target_res = await db.execute(select(Organization).where(Organization.id == payload.corp_id))
-    else:
-        target_res = await db.execute(
-            select(Organization).where(Organization.corp_code == payload.corp_code.strip().upper())
-        )
+    target_res = await db.execute(select(Organization).where(Organization.id == target_corp_id))
     target_corp = target_res.scalar_one_or_none()
     if (
         not target_corp
@@ -573,13 +612,13 @@ async def assign_facility_to_corp(
         facility_id=str(fac.id),
         source_channel=ctx.source_channel,
     ):
-        # 1. Update core_org.facilities.org_id = target_corp.id
+        # 1. Update core_org.facilities.org_id = target_corp.id (avoid naive/aware mismatch via SQL func.now())
         fac.org_id = target_corp.id
-        fac.updated_at = datetime.now(timezone.utc)
+        fac.updated_at = func.now()
         await db.flush()
 
         # 2. Discover and re-parent all mutable tables with (facility_id, org_id),
-        #    strictly excluding immutable core_audit.* and already-updated core_org.facilities.
+        #    strictly excluding immutable core_audit.*, core_org.facilities, and affiliation requests.
         tables_to_update: list[tuple[str, str]] = []
         try:
             col_res = await db.execute(
@@ -600,7 +639,8 @@ async def assign_facility_to_corp(
                     schema_name, table_name = str(row[0]), str(row[1])
                     if (
                         schema_name != "core_audit"
-                        and not (schema_name == "core_org" and table_name == "facilities")
+                        and not (schema_name == "core_org" and table_name in ("facilities", "corp_affiliation_requests"))
+                        and not (schema_name == "core_settings" and table_name == "org_ai_settings")
                         and _SAFE_SQL_IDENT.match(schema_name)
                         and _SAFE_SQL_IDENT.match(table_name)
                     ):
@@ -609,7 +649,6 @@ async def assign_facility_to_corp(
             tables_to_update = []
 
         if not tables_to_update:
-            # Fallback list (used in unit tests with mock AsyncSessions)
             tables_to_update = list(_FALLBACK_FACILITY_ORG_TABLES)
 
         for schema_name, table_name in tables_to_update:
@@ -646,7 +685,19 @@ async def assign_facility_to_corp(
         if u_rc > 0:
             reparented_tables["core_auth.users"] = u_rc
 
-        # 3. NEVER mutate core_audit.ledger; append a new facility_assigned_to_corp entry
+        # Hand off AI settings cleanly to Corporate AI/BAA inheritance (036)
+        await db.execute(
+            text(
+                """
+                DELETE FROM core_settings.org_ai_settings
+                WHERE org_id = :from_org_id
+                   OR facility_id = :fid
+                """
+            ),
+            {"from_org_id": old_org_id, "fid": fac.id},
+        )
+
+        # 3. NEVER mutate core_audit.ledger; append an immutable facility_assigned_to_corp entry
         db.add(
             LedgerEntry(
                 event_type="facility_assigned_to_corp",
@@ -665,6 +716,10 @@ async def assign_facility_to_corp(
                     "from_org_id": str(old_org_id),
                     "to_org_id": str(target_corp.id),
                     "to_corp_code": getattr(target_corp, "corp_code", None),
+                    "requested_by_user_id": str(requested_by_user_id) if requested_by_user_id else None,
+                    "approved_by_user_id": str(ctx.user_id),
+                    "approval_request_id": str(approval_request_id) if approval_request_id else None,
+                    "reason_note": (reason_note or "").strip() or None,
                 },
             )
         )
@@ -687,21 +742,8 @@ async def assign_facility_to_corp(
             remaining = int(rem_res.scalar() or 0)
             if remaining == 0:
                 old_org.is_active = False
-                old_org.updated_at = datetime.now(timezone.utc)
+                old_org.updated_at = func.now()
                 old_org_deactivated = True
-
-                # Clear standalone wrapper AI credentials so the community inherits
-                # the target Corporation's AI gateway & BAA by default.
-                await db.execute(
-                    text(
-                        """
-                        DELETE FROM core_settings.org_ai_settings
-                        WHERE org_id = :from_org_id
-                           OR facility_id = :fid
-                        """
-                    ),
-                    {"from_org_id": old_org_id, "fid": fac.id},
-                )
 
                 await db.execute(
                     text(
@@ -716,7 +758,38 @@ async def assign_facility_to_corp(
                     {"to_org_id": target_corp.id, "from_org_id": old_org_id},
                 )
 
-        await db.commit()
+        # 5. Auto-cancel any other stale pending affiliation requests for this facility
+        try:
+            if approval_request_id is not None:
+                await db.execute(
+                    text(
+                        """
+                        UPDATE core_org.corp_affiliation_requests
+                        SET status = 'cancelled', updated_at = NOW()
+                        WHERE facility_id = :fid
+                          AND status = 'pending'
+                          AND id <> :req_id
+                        """
+                    ),
+                    {"fid": fac.id, "req_id": approval_request_id},
+                )
+            else:
+                await db.execute(
+                    text(
+                        """
+                        UPDATE core_org.corp_affiliation_requests
+                        SET status = 'cancelled', updated_at = NOW()
+                        WHERE facility_id = :fid
+                          AND status = 'pending'
+                        """
+                    ),
+                    {"fid": fac.id},
+                )
+        except Exception:
+            pass
+
+        if commit:
+            await db.commit()
 
     return AssignFacilityCorpResponse(
         facility_id=fac.id,
@@ -729,6 +802,785 @@ async def assign_facility_to_corp(
         old_org_deactivated=old_org_deactivated,
         reparented_tables=reparented_tables,
     )
+
+
+@router.post("/facilities/{facility_id}/assign-corp", response_model=AssignFacilityCorpResponse)
+async def assign_facility_to_corp(
+    facility_id: UUID,
+    payload: AssignFacilityCorpRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Assign / re-parent a Community (FAC ID) into a Customer Corporation (CORP ID).
+
+    Restricted to Symphony Platform Staff (platform_super_admin, platform_impl).
+    Delegates to `execute_facility_corp_transfer`.
+    """
+    platform_role = str(getattr(ctx.user, "platform_role", "") or "").strip().lower()
+    if not getattr(ctx.user, "is_platform_staff", False) or platform_role not in (
+        "platform_super_admin",
+        "platform_impl",
+        "super_admin",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Symphony platform_super_admin or platform_impl required",
+        )
+
+    if payload.corp_id is None and not (payload.corp_code or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide either corp_id or corp_code",
+        )
+
+    target_corp_id = payload.corp_id
+    if target_corp_id is None:
+        lookup_res = await db.execute(
+            select(Organization.id).where(Organization.corp_code == payload.corp_code.strip().upper())
+        )
+        found_id = lookup_res.scalar_one_or_none()
+        if found_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Target must be an active customer corporation (is_corporation = TRUE)",
+            )
+        target_corp_id = found_id
+
+    return await execute_facility_corp_transfer(
+        db=db,
+        facility_id=facility_id,
+        target_corp_id=target_corp_id,
+        ctx=ctx,
+        reason_note=payload.reason_note,
+        commit=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Migration 037: Two-Sided Corporate Affiliation Handshake Endpoints
+# ---------------------------------------------------------------------------
+
+COMMUNITY_HANDSHAKE_ROLES = {"facility_admin", "executive_director", "org_admin", "super_admin"}
+CORP_HANDSHAKE_ROLES = {"corp_admin", "org_admin", "super_admin", "platform_super_admin", "platform_impl"}
+
+
+async def _verify_caller_shift_pin(db: AsyncSession, ctx: AuthContext, shift_pin: str) -> None:
+    """Verify the caller's Shift PIN against core_auth.users.pin_hash (HTTP 403 on failure)."""
+    pin_clean = (shift_pin or "").strip()
+    if not pin_clean:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Valid Shift PIN is required")
+
+    pin_hash = getattr(getattr(ctx, "user", None), "pin_hash", None)
+    if not pin_hash:
+        res = await db.execute(select(User.pin_hash).where(User.id == ctx.user_id))
+        pin_hash = res.scalar_one_or_none()
+
+    if not pin_hash:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No Shift PIN registered on your account. Configure a Shift PIN in User Settings first.",
+        )
+    try:
+        valid = verify_password(pin_clean, pin_hash)
+    except Exception:
+        valid = False
+    if not valid:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid Shift PIN")
+
+
+async def _load_affiliation_impact_counts(db: AsyncSession, facility_id: UUID) -> tuple[int, int, int]:
+    """Compute (resident_count, active_order_count, facility_staff_count) for pre-approval impact preview."""
+    res_cnt = 0
+    ord_cnt = 0
+    staff_cnt = 0
+    try:
+        r1 = await db.execute(
+            text(
+                "SELECT COUNT(*) FROM core_census.residents "
+                "WHERE facility_id = :fid AND COALESCE(status, 'active') NOT IN ('discharged', 'archived')"
+            ),
+            {"fid": facility_id},
+        )
+        res_cnt = int(r1.scalar() or 0)
+    except Exception:
+        res_cnt = 0
+    try:
+        r2 = await db.execute(
+            text(
+                "SELECT COUNT(*) FROM core_emar.medication_orders "
+                "WHERE facility_id = :fid AND status IN ('active', 'held')"
+            ),
+            {"fid": facility_id},
+        )
+        ord_cnt = int(r2.scalar() or 0)
+    except Exception:
+        ord_cnt = 0
+    try:
+        r3 = await db.execute(
+            text(
+                """
+                SELECT COUNT(DISTINCT ufr.user_id)
+                FROM core_auth.user_facility_roles ufr
+                JOIN core_auth.users u ON u.id = ufr.user_id
+                WHERE ufr.facility_id = :fid
+                  AND ufr.is_active = TRUE
+                  AND u.is_active = TRUE
+                  AND u.is_platform_staff = FALSE
+                """
+            ),
+            {"fid": facility_id},
+        )
+        staff_cnt = int(r3.scalar() or 0)
+    except Exception:
+        staff_cnt = 0
+    return res_cnt, ord_cnt, staff_cnt
+
+
+@router.post(
+    "/affiliation-requests/community-request",
+    response_model=AffiliationRequestRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_community_affiliation_request(
+    payload: CommunityAffiliationRequestCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Standalone Community Admin requests to join a Corporation via blind CORP ID + Shift PIN."""
+    role = str(ctx.role or "").strip().lower()
+    is_platform = _is_platform_staff(ctx)
+    if not is_platform and role not in COMMUNITY_HANDSHAKE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Community Admin role required to request corporate affiliation",
+        )
+
+    await _verify_caller_shift_pin(db, ctx, payload.shift_pin)
+
+    # Resolve caller's standalone facility
+    source_fac_id = payload.facility_id or ctx.facility_id
+    if not source_fac_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Active facility_id required")
+
+    fac_res = await db.execute(select(Facility).where(Facility.id == source_fac_id, Facility.is_active == True))  # noqa: E712
+    fac = fac_res.scalar_one_or_none()
+    if not fac:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active community not found")
+
+    if not is_platform and str(fac.org_id) != str(ctx.org_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized for this community")
+
+    src_org_res = await db.execute(select(Organization).where(Organization.id == fac.org_id))
+    src_org = src_org_res.scalar_one_or_none()
+    if not src_org or bool(getattr(src_org, "is_corporation", True)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only standalone communities can request to join a corporation",
+        )
+
+    # Blind CORP ID lookup (generic 404 to prevent enumeration)
+    code_norm = payload.corp_code.strip().upper()
+    target_res = await db.execute(select(Organization).where(Organization.corp_code == code_norm))
+    target_corp = target_res.scalar_one_or_none()
+    if (
+        not target_corp
+        or getattr(target_corp, "org_type", None) == "platform"
+        or getattr(target_corp, "id", None) == SYMPHONY_ROOT_ORG_ID
+        or not bool(getattr(target_corp, "is_corporation", False))
+        or not bool(getattr(target_corp, "is_active", True))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No eligible corporation found for that CORP ID",
+        )
+
+    req_id = uuid4()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(days=7)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(fac.org_id),
+        facility_id=str(fac.id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                INSERT INTO core_org.corp_affiliation_requests (
+                    id, facility_id, source_org_id, target_corp_id, direction,
+                    status, requested_by_user_id, request_note, expires_at,
+                    created_at, updated_at
+                )
+                VALUES (
+                    :id, :fid, :src_oid, :tgt_cid, 'community_request',
+                    'pending', :uid, :note, :exp, NOW(), NOW()
+                )
+                """
+            ),
+            {
+                "id": req_id,
+                "fid": fac.id,
+                "src_oid": fac.org_id,
+                "tgt_cid": target_corp.id,
+                "uid": ctx.user_id,
+                "note": (payload.request_note or "").strip() or None,
+                "exp": expires_at,
+            },
+        )
+        db.add(
+            LedgerEntry(
+                event_type="corp_affiliation_requested",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=fac.org_id,
+                facility_id=fac.id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.corp_affiliation_requests",
+                record_id=req_id,
+                operation="INSERT",
+                new_values={
+                    "request_id": str(req_id),
+                    "direction": "community_request",
+                    "facility_id": str(fac.id),
+                    "fac_code": getattr(fac, "fac_code", None),
+                    "target_corp_id": str(target_corp.id),
+                    "target_corp_code": getattr(target_corp, "corp_code", None),
+                },
+            )
+        )
+        await db.commit()
+
+    res_cnt, ord_cnt, staff_cnt = await _load_affiliation_impact_counts(db, fac.id)
+    return AffiliationRequestRead(
+        id=req_id,
+        facility_id=fac.id,
+        fac_code=getattr(fac, "fac_code", None),
+        facility_name=fac.name,
+        source_org_id=fac.org_id,
+        target_corp_id=target_corp.id,
+        target_corp_code=getattr(target_corp, "corp_code", None),
+        target_corp_name=target_corp.name,
+        direction="community_request",
+        status="pending",
+        requested_by_user_id=ctx.user_id,
+        requested_by_name=getattr(getattr(ctx, "user", None), "full_name", None),
+        request_note=(payload.request_note or "").strip() or None,
+        expires_at=expires_at,
+        created_at=now,
+        resident_count=res_cnt,
+        active_order_count=ord_cnt,
+        facility_staff_count=staff_cnt,
+    )
+
+
+@router.post(
+    "/affiliation-requests/corp-invite",
+    response_model=AffiliationRequestRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_corp_affiliation_invite(
+    payload: CorpAffiliationInviteCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Corporate Admin invites an existing standalone community via blind FAC ID + Shift PIN."""
+    role = str(ctx.role or "").strip().lower()
+    is_platform = _is_platform_staff(ctx)
+    if not is_platform and role not in CORP_HANDSHAKE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Corporate Admin role required to invite communities",
+        )
+
+    await _verify_caller_shift_pin(db, ctx, payload.shift_pin)
+
+    corp_res = await db.execute(select(Organization).where(Organization.id == ctx.org_id))
+    target_corp = corp_res.scalar_one_or_none()
+    if (
+        not target_corp
+        or getattr(target_corp, "org_type", None) == "platform"
+        or not bool(getattr(target_corp, "is_corporation", False))
+        or not bool(getattr(target_corp, "is_active", True))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Active customer corporation context required to send affiliation invites",
+        )
+
+    # Blind FAC ID lookup (generic 404 to prevent enumeration)
+    fac_code_norm = payload.fac_code.strip().upper()
+    fac_res = await db.execute(
+        select(Facility).where(Facility.fac_code == fac_code_norm, Facility.is_active == True)  # noqa: E712
+    )
+    fac = fac_res.scalar_one_or_none()
+    if not fac:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No eligible standalone community found for that FAC ID",
+        )
+
+    src_org_res = await db.execute(select(Organization).where(Organization.id == fac.org_id))
+    src_org = src_org_res.scalar_one_or_none()
+    if not src_org or bool(getattr(src_org, "is_corporation", True)) or not bool(getattr(src_org, "is_active", True)):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No eligible standalone community found for that FAC ID",
+        )
+
+    req_id = uuid4()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(days=7)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(target_corp.id),
+        facility_id=str(fac.id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                INSERT INTO core_org.corp_affiliation_requests (
+                    id, facility_id, source_org_id, target_corp_id, direction,
+                    status, requested_by_user_id, request_note, expires_at,
+                    created_at, updated_at
+                )
+                VALUES (
+                    :id, :fid, :src_oid, :tgt_cid, 'corp_invite',
+                    'pending', :uid, :note, :exp, NOW(), NOW()
+                )
+                """
+            ),
+            {
+                "id": req_id,
+                "fid": fac.id,
+                "src_oid": fac.org_id,
+                "tgt_cid": target_corp.id,
+                "uid": ctx.user_id,
+                "note": (payload.request_note or "").strip() or None,
+                "exp": expires_at,
+            },
+        )
+        db.add(
+            LedgerEntry(
+                event_type="corp_affiliation_invited",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=target_corp.id,
+                facility_id=fac.id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.corp_affiliation_requests",
+                record_id=req_id,
+                operation="INSERT",
+                new_values={
+                    "request_id": str(req_id),
+                    "direction": "corp_invite",
+                    "facility_id": str(fac.id),
+                    "fac_code": getattr(fac, "fac_code", None),
+                    "target_corp_id": str(target_corp.id),
+                    "target_corp_code": getattr(target_corp, "corp_code", None),
+                },
+            )
+        )
+        await db.commit()
+
+    res_cnt, ord_cnt, staff_cnt = await _load_affiliation_impact_counts(db, fac.id)
+    return AffiliationRequestRead(
+        id=req_id,
+        facility_id=fac.id,
+        fac_code=getattr(fac, "fac_code", None),
+        facility_name=fac.name,
+        source_org_id=fac.org_id,
+        target_corp_id=target_corp.id,
+        target_corp_code=getattr(target_corp, "corp_code", None),
+        target_corp_name=target_corp.name,
+        direction="corp_invite",
+        status="pending",
+        requested_by_user_id=ctx.user_id,
+        requested_by_name=getattr(getattr(ctx, "user", None), "full_name", None),
+        request_note=(payload.request_note or "").strip() or None,
+        expires_at=expires_at,
+        created_at=now,
+        resident_count=res_cnt,
+        active_order_count=ord_cnt,
+        facility_staff_count=staff_cnt,
+    )
+
+
+@router.get("/affiliation-requests", response_model=AffiliationRequestListRead)
+async def list_affiliation_requests(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List incoming approvals, outgoing requests, and history for the active org (with lazy 7-day expiry)."""
+    # Lazily expire stale pending requests
+    try:
+        await db.execute(
+            text(
+                """
+                UPDATE core_org.corp_affiliation_requests
+                SET status = 'expired', updated_at = NOW()
+                WHERE status = 'pending'
+                  AND expires_at < NOW()
+                """
+            )
+        )
+        await db.commit()
+    except Exception:
+        pass
+
+    res = await db.execute(
+        text(
+            """
+            SELECT r.id, r.facility_id, f.fac_code, f.name,
+                   r.source_org_id, r.target_corp_id, c.corp_code, c.name,
+                   r.direction, r.status, r.requested_by_user_id, u.full_name,
+                   r.reviewed_by_user_id, r.request_note, r.review_note,
+                   r.expires_at, r.reviewed_at, r.created_at
+            FROM core_org.corp_affiliation_requests r
+            JOIN core_org.facilities f ON f.id = r.facility_id
+            JOIN core_org.organizations c ON c.id = r.target_corp_id
+            LEFT JOIN core_auth.users u ON u.id = r.requested_by_user_id
+            WHERE r.source_org_id = :oid
+               OR r.target_corp_id = :oid
+            ORDER BY r.created_at DESC
+            """
+        ),
+        {"oid": ctx.org_id},
+    )
+
+    incoming: list[AffiliationRequestRead] = []
+    outgoing: list[AffiliationRequestRead] = []
+    history: list[AffiliationRequestRead] = []
+
+    for row in res.all():
+        fid = UUID(str(row[1]))
+        status_val = str(row[9])
+        direction = str(row[8])
+        src_oid = UUID(str(row[4]))
+        tgt_cid = UUID(str(row[5]))
+
+        res_cnt, ord_cnt, staff_cnt = (0, 0, 0)
+        if status_val == "pending":
+            res_cnt, ord_cnt, staff_cnt = await _load_affiliation_impact_counts(db, fid)
+
+        item = AffiliationRequestRead(
+            id=UUID(str(row[0])),
+            facility_id=fid,
+            fac_code=row[2],
+            facility_name=row[3],
+            source_org_id=src_oid,
+            target_corp_id=tgt_cid,
+            target_corp_code=row[6],
+            target_corp_name=row[7],
+            direction=direction,
+            status=status_val,
+            requested_by_user_id=UUID(str(row[10])),
+            requested_by_name=row[11],
+            reviewed_by_user_id=UUID(str(row[12])) if row[12] else None,
+            request_note=row[13],
+            review_note=row[14],
+            expires_at=row[15],
+            reviewed_at=row[16],
+            created_at=row[17],
+            resident_count=res_cnt,
+            active_order_count=ord_cnt,
+            facility_staff_count=staff_cnt,
+        )
+
+        if status_val != "pending":
+            history.append(item)
+        else:
+            is_incoming = (
+                (direction == "community_request" and str(tgt_cid) == str(ctx.org_id))
+                or (direction == "corp_invite" and str(src_oid) == str(ctx.org_id))
+            )
+            if is_incoming:
+                incoming.append(item)
+            else:
+                outgoing.append(item)
+
+    return AffiliationRequestListRead(
+        incoming_approvals=incoming,
+        outgoing_requests=outgoing,
+        history=history,
+    )
+
+
+async def _fetch_affiliation_row(db: AsyncSession, request_id: UUID):
+    res = await db.execute(
+        text(
+            """
+            SELECT id, facility_id, source_org_id, target_corp_id, direction,
+                   status, requested_by_user_id, request_note, expires_at
+            FROM core_org.corp_affiliation_requests
+            WHERE id = :rid
+            """
+        ),
+        {"rid": request_id},
+    )
+    row = res.first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Affiliation request not found")
+    return {
+        "id": UUID(str(row[0])),
+        "facility_id": UUID(str(row[1])),
+        "source_org_id": UUID(str(row[2])),
+        "target_corp_id": UUID(str(row[3])),
+        "direction": str(row[4]),
+        "status": str(row[5]),
+        "requested_by_user_id": UUID(str(row[6])),
+        "request_note": row[7],
+        "expires_at": row[8],
+    }
+
+
+def _assert_opposite_party(req: dict, ctx: AuthContext) -> None:
+    """Enforce strict opposite-party approval/decline (blocks self-approval with HTTP 403)."""
+    if str(req["requested_by_user_id"]) == str(ctx.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Segregation of duties: the initiating user cannot approve or decline their own affiliation request.",
+        )
+
+    if _is_platform_staff(ctx):
+        return
+
+    role = str(ctx.role or "").strip().lower()
+    if req["direction"] == "community_request":
+        if str(ctx.org_id) != str(req["target_corp_id"]) or role not in CORP_HANDSHAKE_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a Corporate Admin of the target corporation may review this community request.",
+            )
+    else:  # corp_invite
+        if str(ctx.org_id) != str(req["source_org_id"]) or role not in COMMUNITY_HANDSHAKE_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a Community Admin of the invited community may review this corporate invite.",
+            )
+
+
+@router.post("/affiliation-requests/{request_id}/approve", response_model=AssignFacilityCorpResponse)
+async def approve_affiliation_request(
+    request_id: UUID,
+    payload: AffiliationApproveRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Opposite party approves a pending affiliation request with Shift PIN and executes atomic transfer."""
+    req = await _fetch_affiliation_row(db, request_id)
+    _assert_opposite_party(req, ctx)
+    await _verify_caller_shift_pin(db, ctx, payload.shift_pin)
+
+    if req["status"] != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Affiliation request is already {req['status']}",
+        )
+
+    exp = req["expires_at"]
+    now = datetime.now(timezone.utc)
+    if exp is not None:
+        exp_utc = exp if exp.tzinfo else exp.replace(tzinfo=timezone.utc)
+        if exp_utc <= now:
+            await db.execute(
+                text(
+                    "UPDATE core_org.corp_affiliation_requests SET status = 'expired', updated_at = NOW() WHERE id = :rid"
+                ),
+                {"rid": request_id},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Affiliation request has expired",
+            )
+
+    transfer_res = await execute_facility_corp_transfer(
+        db=db,
+        facility_id=req["facility_id"],
+        target_corp_id=req["target_corp_id"],
+        ctx=ctx,
+        reason_note=payload.review_note or req["request_note"],
+        requested_by_user_id=req["requested_by_user_id"],
+        approval_request_id=request_id,
+        commit=False,
+    )
+
+    await db.execute(
+        text(
+            """
+            UPDATE core_org.corp_affiliation_requests
+            SET status = 'approved',
+                reviewed_by_user_id = :uid,
+                review_note = :note,
+                reviewed_at = NOW(),
+                updated_at = NOW()
+            WHERE id = :rid
+            """
+        ),
+        {"uid": ctx.user_id, "note": (payload.review_note or "").strip() or None, "rid": request_id},
+    )
+    db.add(
+        LedgerEntry(
+            event_type="corp_affiliation_approved",
+            actor_id=ctx.user_id,
+            actor_role=ctx.role,
+            session_id=ctx.session_id,
+            org_id=req["target_corp_id"],
+            facility_id=req["facility_id"],
+            source_channel=ctx.source_channel,
+            table_name="core_org.corp_affiliation_requests",
+            record_id=request_id,
+            operation="UPDATE",
+            approver_id=ctx.user_id,
+            new_values={
+                "request_id": str(request_id),
+                "direction": req["direction"],
+                "requested_by_user_id": str(req["requested_by_user_id"]),
+                "approved_by_user_id": str(ctx.user_id),
+                "facility_id": str(req["facility_id"]),
+                "from_org_id": str(req["source_org_id"]),
+                "to_org_id": str(req["target_corp_id"]),
+                "review_note": (payload.review_note or "").strip() or None,
+            },
+        )
+    )
+    await db.commit()
+    return transfer_res
+
+
+@router.post("/affiliation-requests/{request_id}/decline")
+async def decline_affiliation_request(
+    request_id: UUID,
+    payload: AffiliationDeclineRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Opposite party declines a pending affiliation request (zero data moved)."""
+    req = await _fetch_affiliation_row(db, request_id)
+    _assert_opposite_party(req, ctx)
+    if req["status"] != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Affiliation request is already {req['status']}",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(req["facility_id"]),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                UPDATE core_org.corp_affiliation_requests
+                SET status = 'declined',
+                    reviewed_by_user_id = :uid,
+                    review_note = :note,
+                    reviewed_at = NOW(),
+                    updated_at = NOW()
+                WHERE id = :rid
+                """
+            ),
+            {"uid": ctx.user_id, "note": (payload.review_note or "").strip() or None, "rid": request_id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="corp_affiliation_declined",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=ctx.org_id,
+                facility_id=req["facility_id"],
+                source_channel=ctx.source_channel,
+                table_name="core_org.corp_affiliation_requests",
+                record_id=request_id,
+                operation="UPDATE",
+                new_values={
+                    "request_id": str(request_id),
+                    "review_note": (payload.review_note or "").strip() or None,
+                },
+            )
+        )
+        await db.commit()
+
+    return {"id": str(request_id), "status": "declined"}
+
+
+@router.post("/affiliation-requests/{request_id}/cancel")
+async def cancel_affiliation_request(
+    request_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Initiating party cancels their own pending affiliation request (zero data moved)."""
+    req = await _fetch_affiliation_row(db, request_id)
+    if not _is_platform_staff(ctx):
+        initiating_org_id = (
+            req["source_org_id"] if req["direction"] == "community_request" else req["target_corp_id"]
+        )
+        if str(ctx.org_id) != str(initiating_org_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the initiating organization may cancel this affiliation request",
+            )
+    if req["status"] != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Affiliation request is already {req['status']}",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(req["facility_id"]),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                UPDATE core_org.corp_affiliation_requests
+                SET status = 'cancelled', updated_at = NOW()
+                WHERE id = :rid
+                """
+            ),
+            {"rid": request_id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="corp_affiliation_cancelled",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=ctx.org_id,
+                facility_id=req["facility_id"],
+                source_channel=ctx.source_channel,
+                table_name="core_org.corp_affiliation_requests",
+                record_id=request_id,
+                operation="UPDATE",
+                new_values={"request_id": str(request_id)},
+            )
+        )
+        await db.commit()
+
+    return {"id": str(request_id), "status": "cancelled"}
 
 
 # ---------------------------------------------------------------------------

@@ -31,6 +31,7 @@ import { ResidentAvatar } from '../components/ResidentAvatar';
 import { useSymphony } from '../context/SymphonyContext';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import { PlatformTodayHub } from '../features/platform/PlatformTodayHub';
+import { CorpAffiliationApprovalsBanner } from '../features/platform/CorpAffiliationPanel';
 import { ResidentialOperationsHome } from '../features/census/ResidentialOperationsHome';
 import {
   AdministerMedModal,
@@ -62,8 +63,12 @@ export const TodayView: React.FC = () => {
       (!orgId || orgId === '00000000-0000-0000-0000-000000000001')
   );
   if (isInPlatformRootOrg) return <PlatformTodayHub />;
-  if (!isActivePropertyClinical) return <ResidentialOperationsHome />;
-  return <ClinicalTodayView />;
+  return (
+    <div className="space-y-4">
+      <CorpAffiliationApprovalsBanner />
+      {!isActivePropertyClinical ? <ResidentialOperationsHome /> : <ClinicalTodayView />}
+    </div>
+  );
 };
 
 const ClinicalTodayView: React.FC = () => {

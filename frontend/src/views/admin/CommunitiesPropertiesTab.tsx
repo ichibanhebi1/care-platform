@@ -21,6 +21,7 @@ import {
   type PlatformOrganizationRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import { InviteCommunityPanel } from '../../features/platform/CorpAffiliationPanel';
 
 interface CommunitiesPropertiesTabProps {
   orgId: string;
@@ -241,6 +242,8 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
           Add Community / Property
         </button>
       </div>
+
+      <InviteCommunityPanel onTransferred={() => void loadFacilities()} />
 
       {showAddForm && (
         <form

@@ -1391,3 +1391,112 @@ export async function deleteFacilityOverrideShifts(
   );
   return { data, source: 'live' };
 }
+
+
+// ============================================================================
+// Migration 037: Two-Sided Corporate Affiliation Handshake
+// ============================================================================
+
+export interface AffiliationRequestRead {
+  id: string;
+  facility_id: string;
+  fac_code?: string | null;
+  facility_name: string;
+  source_org_id: string;
+  target_corp_id: string;
+  target_corp_code?: string | null;
+  target_corp_name: string;
+  direction: 'community_request' | 'corp_invite' | string;
+  status: 'pending' | 'approved' | 'declined' | 'cancelled' | 'expired' | string;
+  requested_by_user_id: string;
+  requested_by_name?: string | null;
+  reviewed_by_user_id?: string | null;
+  request_note?: string | null;
+  review_note?: string | null;
+  expires_at: string;
+  reviewed_at?: string | null;
+  created_at: string;
+  resident_count: number;
+  active_order_count: number;
+  facility_staff_count: number;
+  policy_handoff_summary: string;
+}
+
+export interface AffiliationRequestListRead {
+  incoming_approvals: AffiliationRequestRead[];
+  outgoing_requests: AffiliationRequestRead[];
+  history: AffiliationRequestRead[];
+}
+
+export async function fetchAffiliationRequests(
+  ctx?: ApiClientContext
+): Promise<ApiResult<AffiliationRequestListRead>> {
+  const data = await requestPlatformJson<AffiliationRequestListRead>(
+    '/api/v1/affiliation-requests',
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createCommunityAffiliationRequest(
+  payload: { corp_code: string; request_note?: string | null; shift_pin: string; facility_id?: string | null },
+  ctx?: ApiClientContext
+): Promise<ApiResult<AffiliationRequestRead>> {
+  const data = await requestPlatformJson<AffiliationRequestRead>(
+    '/api/v1/affiliation-requests/community-request',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createCorpAffiliationInvite(
+  payload: { fac_code: string; request_note?: string | null; shift_pin: string },
+  ctx?: ApiClientContext
+): Promise<ApiResult<AffiliationRequestRead>> {
+  const data = await requestPlatformJson<AffiliationRequestRead>(
+    '/api/v1/affiliation-requests/corp-invite',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function approveAffiliationRequest(
+  requestId: string,
+  payload: { shift_pin: string; review_note?: string | null },
+  ctx?: ApiClientContext
+): Promise<ApiResult<AssignFacilityCorpResponse>> {
+  const data = await requestPlatformJson<AssignFacilityCorpResponse>(
+    `/api/v1/affiliation-requests/${encodeURIComponent(requestId)}/approve`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function declineAffiliationRequest(
+  requestId: string,
+  payload: { review_note?: string | null },
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; status: string }>> {
+  const data = await requestPlatformJson<{ id: string; status: string }>(
+    `/api/v1/affiliation-requests/${encodeURIComponent(requestId)}/decline`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function cancelAffiliationRequest(
+  requestId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; status: string }>> {
+  const data = await requestPlatformJson<{ id: string; status: string }>(
+    `/api/v1/affiliation-requests/${encodeURIComponent(requestId)}/cancel`,
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
+}

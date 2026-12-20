@@ -295,8 +295,10 @@ async def test_assign_standalone_community_to_corp_reparents_and_audits():
             FakeResult([], rowcount=12),  # UPDATE core_census.residents
             FakeResult([], rowcount=3),  # UPDATE core_census.resident_pharmacy_links
             FakeResult([], rowcount=4),  # UPDATE core_auth.users
+            FakeResult([], rowcount=0),  # DELETE core_settings.org_ai_settings (AI handoff)
             [0],  # remaining active facilities in old standalone org
             FakeResult([], rowcount=1),  # merge platform_staff_scopes
+            FakeResult([], rowcount=0),  # auto-cancel stale pending affiliation requests
         ]
     )
 

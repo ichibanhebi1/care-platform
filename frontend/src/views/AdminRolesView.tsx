@@ -56,6 +56,7 @@ import { AISettingsTab } from './admin/AISettingsTab';
 import { SanctuaryStaffRolesPanel } from './admin/SanctuaryStaffRolesPanel';
 import { CommunitiesPropertiesTab } from './admin/CommunitiesPropertiesTab';
 import { ShiftsPassWindowsTab } from './admin/ShiftsPassWindowsTab';
+import { JoinCorporationCard } from '../features/platform/CorpAffiliationPanel';
 
 type PrimaryAdminTab =
   | 'user-settings'
@@ -1939,7 +1940,10 @@ export const AdminRolesView: React.FC = () => {
 
       {/* TAB 3: Corporate & Community Setup (State Rulebooks & Watchdog) */}
       {activePrimaryTab === 'facility-settings' && facilitySub === 'corporate' && (
-        <CorporateAndStateTab />
+        <div className="space-y-5">
+          {!isActiveOrgCorporation && !isInPlatformRootOrg && <JoinCorporationCard />}
+          <CorporateAndStateTab />
+        </div>
       )}
 
       {/* TAB 5: Appearance & AI Theme Studio */}
