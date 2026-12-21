@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 
+from backend.app.api.v1 import hierarchy as hierarchy_api
 from backend.app.api.v1.settings import (
     delete_ai_facility_override,
     get_ai_settings,
@@ -16,6 +17,7 @@ from backend.app.api.v1.settings import (
     put_ai_facility_override,
     put_ai_org_defaults,
 )
+from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.ai_settings import OrgAISettingsUpdate
 
 CORP_ORG_ID = UUID("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")
@@ -287,7 +289,8 @@ async def test_corp_admin_unlocks_override_and_reverts_cleanly():
     # Revert via DELETE /ai/facility-override -> back to Corporate defaults
     db_del = FakeSession(
         execute_results=[
-            [],  # DELETE query
+            [(True,)],  # SELECT is_corporation FROM core_org.organizations
+            [],         # DELETE query
             [(True, "senior_living")],
             [(True,)],
             [corp_row],
@@ -302,6 +305,10 @@ async def test_corp_admin_unlocks_override_and_reverts_cleanly():
     assert reverted.source == "org_default"
     assert reverted.provider == "google"
     assert db_del.committed is True
+    assert any(
+        isinstance(x, LedgerEntry) and x.event_type == "facility_ai_override_cleared"
+        for x in db_del.added
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -338,3 +345,70 @@ async def test_ai_usage_attribution_scoping_community_vs_corp():
     assert corp_usage.total_calls == 23
     assert corp_usage.total_tokens == 10000
     assert len(corp_usage.rows) == 2
+
+
+@pytest.mark.asyncio
+async def test_delete_ai_facility_override_rbac_and_standalone_400():
+    """corp_billing / rn receive HTTP 403; standalone communities (is_corporation=False) receive HTTP 400."""
+    for blocked_role in ("corp_billing", "rn", "med_aide"):
+        with pytest.raises(HTTPException) as exc_rbac:
+            await delete_ai_facility_override(
+                facility_id=FAC_1_ID,
+                db=FakeSession(),
+                ctx=_ctx(blocked_role),
+            )
+        assert exc_rbac.value.status_code == 403
+
+    db_standalone = FakeSession(execute_results=[[(False,)]])
+    with pytest.raises(HTTPException) as exc_standalone:
+        await delete_ai_facility_override(
+            facility_id=FAC_1_ID,
+            db=db_standalone,
+            ctx=_ctx("facility_admin"),
+        )
+    assert exc_standalone.value.status_code == 400
+    assert "not part of a corporation" in str(exc_standalone.value.detail).lower()
+
+
+@pytest.mark.asyncio
+async def test_merge_standalone_into_corp_clears_facility_ai_without_collision():
+    """Merging a standalone community into a Corp deletes only facility_id AI overrides and logs facility_ai_adopted_corp_defaults."""
+    standalone_org_id = UUID("dddddddd-dddd-dddd-dddd-dddddddddddd")
+    fac_obj = SimpleNamespace(
+        id=FAC_1_ID,
+        org_id=standalone_org_id,
+        name="Willowbrook Community",
+        fac_code="FAC-10001",
+    )
+    old_org_obj = SimpleNamespace(id=standalone_org_id, is_corporation=False, org_type="senior_living")
+    target_corp_obj = SimpleNamespace(
+        id=CORP_ORG_ID,
+        is_corporation=True,
+        org_type="senior_living",
+        is_active=True,
+        corp_code="CORP-10004",
+    )
+    db_merge = FakeSession(
+        execute_results=[
+            [fac_obj],          # SELECT Facility
+            [target_corp_obj],  # SELECT target_corp Organization
+            [old_org_obj],      # SELECT old_org Organization
+            [],                 # information_schema discovery (fallback)
+        ]
+    )
+    platform_ctx = _ctx("platform_super_admin", is_platform=True)
+    result = await hierarchy_api.execute_facility_corp_transfer(
+        db=db_merge,
+        facility_id=FAC_1_ID,
+        target_corp_id=CORP_ORG_ID,
+        ctx=platform_ctx,
+    )
+    assert result["to_org_id"] == str(CORP_ORG_ID)
+    ai_deletes = [sql for sql, _p in db_merge.executed if "core_settings.org_ai_settings" in sql]
+    assert len(ai_deletes) == 1
+    assert "WHERE facility_id = :fid" in ai_deletes[0]
+    assert "org_id = :from_org_id" not in ai_deletes[0]
+    assert any(
+        isinstance(x, LedgerEntry) and x.event_type == "facility_ai_adopted_corp_defaults"
+        for x in db_merge.added
+    )

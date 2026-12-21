@@ -27,6 +27,7 @@ import {
   type OrgAISettingsUpdate,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import { useLiveAuth } from '../../features/auth/LiveAuthContext';
 import { formatFriendlyApiError } from '../../api';
 
 // Simple HIPAA/SOX tokenizer used by the Live Tokenization Airlock Preview card.
@@ -157,10 +158,17 @@ export const AISettingsTab: React.FC = () => {
     activePropertyId,
     isActiveOrgCorporation,
     isActivePropertyClinical,
+    platformOrganizations,
     getApiClientContext,
     pushToast,
     t,
   } = useSymphony();
+  const { orgId: liveOrgId, enteredOrgName } = useLiveAuth();
+
+  const activeOrgName =
+    (liveOrgId ? platformOrganizations.find((o) => o.id === liveOrgId)?.name : null) ||
+    enteredOrgName ||
+    'Corporation';
 
   const resolvedFacilityId =
     activePropertyId && activePropertyId !== 'all' ? activePropertyId : activeProperty?.id ?? null;
@@ -365,16 +373,38 @@ const [customModelValue, setCustomModelValue] = useState('');
 
   const handleRevertFacilityOverride = async () => {
     if (!resolvedFacilityId) return;
+    if (
+      settings?.source === 'facility_override' &&
+      !window.confirm(
+        `Switch ${activeProperty?.name ?? 'this community'} back to inherited Corporate AI settings from ${activeOrgName}? Any custom facility provider/API key override will be cleared.`
+      )
+    ) {
+      return;
+    }
     setReverting(true);
     setError(null);
     try {
       const res = await deleteAIFacilityOverride(getApiClientContext(), resolvedFacilityId);
       setSettings(res.data);
+      setForm((prev) => ({
+        ...prev,
+        provider: res.data.provider,
+        model: res.data.model ?? '',
+        base_url: res.data.base_url ?? '',
+        api_key: '',
+        is_enabled: res.data.is_enabled,
+        allow_facility_ai_override: Boolean(res.data.allow_facility_ai_override),
+        baa_verified: Boolean(res.data.baa_verified),
+        allowed_region: res.data.allowed_region ?? '',
+        compliance_trust_tier: res.data.compliance_trust_tier ?? 'tier_c_standard',
+        reasoning_effort: res.data.reasoning_effort ?? 'medium',
+        hitl_confidence_threshold: res.data.hitl_confidence_threshold ?? 0.85,
+      }));
       setEditScope('org_default');
       pushToast({
-        title: 'Reverted to Corporate AI Defaults',
-        detail: `${activeProperty?.name ?? activeCommunity.name} now inherits the Corporate gateway & BAA.`,
-        tone: 'amber',
+        title: 'Using Corporate AI Settings',
+        detail: `${activeProperty?.name ?? 'Community'} now inherits the Corporate gateway & BAA from ${activeOrgName}.`,
+        tone: 'matcha',
       });
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to revert facility override.'));
@@ -452,9 +482,11 @@ const [customModelValue, setCustomModelValue] = useState('');
             {(settings.is_corporation ?? isActiveOrgCorporation) && (
               <span className="inline-flex items-center gap-1 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-300">
                 <Building2 className="h-3 w-3" />
-                {settings.source === 'facility_override'
-                  ? 'Facility Override Active'
-                  : 'Inheriting Corporate Model & BAA'}
+                {!settings.allow_facility_ai_override
+                  ? `Using Corporate AI Settings · Enforced by ${activeOrgName}`
+                  : settings.source === 'facility_override'
+                    ? 'Custom Facility Override Active'
+                    : `Using Corporate AI Settings · ${activeOrgName}`}
               </span>
             )}
             <span
@@ -476,39 +508,48 @@ const [customModelValue, setCustomModelValue] = useState('');
         {/* Corporate Scope Switcher + allow_facility_ai_override policy toggle */}
         {(settings.is_corporation ?? isActiveOrgCorporation) && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
-            <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setEditScope('org_default')}
-                className={`rounded-lg px-3 py-1 font-medium cursor-pointer ${
-                  editScope === 'org_default'
-                    ? 'bg-[var(--accent-primary)] text-white'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                Corporate Defaults {!settings.can_edit_corp_defaults && '(Read-Only)'}
-              </button>
-              <button
-                type="button"
-                disabled={!settings.allow_facility_ai_override}
-                onClick={() => setEditScope('facility_override')}
-                title={
-                  settings.allow_facility_ai_override
-                    ? 'Configure custom provider/key for this facility'
-                    : 'Locked by Corporate policy (enable per-community overrides in Corporate Defaults)'
-                }
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 font-medium ${
-                  editScope === 'facility_override'
-                    ? 'bg-[var(--accent-primary)] text-white cursor-pointer'
-                    : settings.allow_facility_ai_override
-                      ? 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer'
-                      : 'text-[var(--text-muted)] opacity-50 cursor-not-allowed'
-                }`}
-              >
-                {!settings.allow_facility_ai_override && <Lock className="h-3 w-3" />}
-                Facility Override
-              </button>
-            </div>
+            {activeProperty !== null && settings.allow_facility_ai_override ? (
+              <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 text-xs">
+                <button
+                  type="button"
+                  disabled={reverting}
+                  onClick={() => {
+                    if (settings.source === 'facility_override') {
+                      void handleRevertFacilityOverride();
+                    } else {
+                      setEditScope('org_default');
+                    }
+                  }}
+                  className={`rounded-lg px-3 py-1 font-medium cursor-pointer ${
+                    editScope === 'org_default' && settings.source !== 'facility_override'
+                      ? 'bg-[var(--accent-primary)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Use Corporate AI Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditScope('facility_override')}
+                  className={`rounded-lg px-3 py-1 font-medium cursor-pointer ${
+                    editScope === 'facility_override' || settings.source === 'facility_override'
+                      ? 'bg-[var(--accent-primary)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Custom Facility Override
+                </button>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+                <Lock className="h-3.5 w-3.5 text-indigo-400" />
+                <span>
+                  {activeProperty !== null
+                    ? `Using Corporate AI Settings · Enforced by ${activeOrgName}`
+                    : `Corporate AI Defaults · ${activeOrgName}`}
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-3">
               {settings.can_edit_corp_defaults && editScope === 'org_default' && (
@@ -527,7 +568,7 @@ const [customModelValue, setCustomModelValue] = useState('');
                   Allow per-community AI model/key overrides
                 </label>
               )}
-              {settings.source === 'facility_override' && (
+              {settings.source === 'facility_override' && activeProperty !== null && (
                 <button
                   type="button"
                   disabled={reverting}
@@ -535,7 +576,7 @@ const [customModelValue, setCustomModelValue] = useState('');
                   className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Revert to Corporate Defaults
+                  Use Corporate AI Settings
                 </button>
               )}
             </div>

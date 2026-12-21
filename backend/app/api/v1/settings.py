@@ -454,6 +454,17 @@ async def delete_ai_facility_override(
             detail="Community admins may only reset AI settings for their active facility",
         )
 
+    org_res = await db.execute(
+        text("SELECT is_corporation FROM core_org.organizations WHERE id = :oid"),
+        {"oid": org_id},
+    )
+    org_row = org_res.first()
+    if org_row is not None and org_row[0] is False:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Facility is not part of a corporation",
+        )
+
     async with apply_audit_context(
         db,
         actor_id=str(ctx.user_id),
@@ -469,6 +480,21 @@ async def delete_ai_facility_override(
                 "WHERE org_id = :oid AND facility_id = :fid"
             ),
             {"oid": org_id, "fid": target_fid},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="facility_ai_override_cleared",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=org_id,
+                facility_id=target_fid,
+                source_channel=getattr(ctx, "source_channel", "api"),
+                table_name="core_settings.org_ai_settings",
+                record_id=target_fid,
+                operation="DELETE",
+                new_values={"action": "facility_ai_override_cleared", "facility_id": str(target_fid)},
+            )
         )
         await db.commit()
 

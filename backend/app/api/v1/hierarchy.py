@@ -688,16 +688,38 @@ async def execute_facility_corp_transfer(
         if u_rc > 0:
             reparented_tables["core_auth.users"] = u_rc
 
-        # Hand off AI settings cleanly to Corporate AI/BAA inheritance (036)
+        # Hand off AI settings cleanly to Corporate AI/BAA inheritance (036):
+        # Clear any facility-specific AI override row for the transferring facility_id,
+        # and NEVER re-parent old_org's facility_id IS NULL row into target_corp.id
+        # (avoiding ux_org_ai_settings_org_default collisions and BAA leaks).
         await db.execute(
             text(
                 """
                 DELETE FROM core_settings.org_ai_settings
-                WHERE org_id = :from_org_id
-                   OR facility_id = :fid
+                WHERE facility_id = :fid
                 """
             ),
-            {"from_org_id": old_org_id, "fid": fac.id},
+            {"fid": fac.id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="facility_ai_adopted_corp_defaults",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=target_corp.id,
+                facility_id=fac.id,
+                source_channel=ctx.source_channel,
+                table_name="core_settings.org_ai_settings",
+                record_id=fac.id,
+                operation="DELETE",
+                new_values={
+                    "facility_id": str(fac.id),
+                    "from_org_id": str(old_org_id),
+                    "to_org_id": str(target_corp.id),
+                    "source": "org_default",
+                },
+            )
         )
 
         # 3. NEVER mutate core_audit.ledger; append an immutable facility_assigned_to_corp entry
