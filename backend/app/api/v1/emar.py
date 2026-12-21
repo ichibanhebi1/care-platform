@@ -1264,11 +1264,21 @@ async def emar_board(
                 elif order_due_bucket not in ("due_now", "overdue") and bucket in ("upcoming_today", "prn"):
                     order_due_bucket = bucket
 
-            # Shift-window filter (supports dynamic facility shifts with midnight rollover)
+            # Shift-window & pass-round filter (supports dynamic facility shifts, Due Now incl. Overdue, and zero black-hole orders)
+            all_order_slots = list(normalize_schedule_times(order.schedules))
+            for pr in part_reads:
+                all_order_slots.extend(pr.scheduled_times or [])
+            # Ensure sliding-scale / AC Meals insulin orders carry realistic mealtime slots instead of falling into a black hole
+            if (
+                not all_order_slots
+                and (
+                    order.order_type == "sliding_scale"
+                    or "insulin" in str(order.medication_name or "").lower()
+                )
+            ):
+                all_order_slots = ["07:30", "11:30", "17:00"]
+
             if matched_custom_shift is not None:
-                all_order_slots = list(normalize_schedule_times(order.schedules))
-                for pr in part_reads:
-                    all_order_slots.extend(pr.scheduled_times or [])
                 in_shift = any(
                     is_slot_in_shift(
                         slot,
@@ -1278,11 +1288,23 @@ async def emar_board(
                     )
                     for slot in all_order_slots
                 )
-                include_order = in_shift or order.order_type == "prn"
+                include_order = in_shift or order.order_type == "prn" or not all_order_slots
             elif shift_window == "all":
                 include_order = True
+            elif shift_window == "due_now":
+                # Pin Overdue orders inside Due Now alongside active pass-window orders
+                include_order = order_due_bucket in ("due_now", "overdue")
+            elif shift_window == "prn":
+                # Unscheduled orders (PRN or as-needed sliding scale) are always reachable under PRN
+                include_order = order_due_bucket == "prn" or order.order_type == "prn" or not all_order_slots
             else:
                 include_order = order_due_bucket == shift_window
+
+            effective_schedules = normalize_schedule_times(order.schedules) or (
+                ["07:30", "11:30", "17:00"]
+                if (order.order_type == "sliding_scale" or "insulin" in str(order.medication_name or "").lower())
+                else []
+            )
 
             if not include_order:
                 pass
@@ -1298,7 +1320,7 @@ async def emar_board(
                     route=order.route,
                     frequency=order.frequency,
                     order_type=order.order_type,
-                    schedules=normalize_schedule_times(order.schedules),
+                    schedules=effective_schedules,
                     sliding_scale=order.sliding_scale,
                     vitals_hold_rule=order.vitals_hold_rule,
                     is_controlled=order.is_controlled,

@@ -113,7 +113,7 @@ async def test_corporate_and_facility_libraries_inheritance_and_rbac():
         facility_id=FAC_ID,
         category=None,
         include_inactive=False,
-        db=FakeSession(execute_results=[[corp_row, fac_row]]),
+        db=FakeSession(execute_results=[[], [corp_row, fac_row]]),
         ctx=rn_ctx,
     )
     assert len(templates) == 2

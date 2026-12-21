@@ -17,6 +17,7 @@ import {
 import {
   fetchCensusResidents,
   fetchCensusSummary,
+  fetchClinicalPassPolicy,
   fetchControlledDiscrepancies,
   fetchEmarBoard,
   fetchReceiveMedsQueue,
@@ -29,6 +30,7 @@ import {
   type MarBoardOrder,
   type MarBoardRead,
   type MedicationOrderPartRead,
+  type PassTimeBucket,
   type ResidentRead,
   type ShiftReadinessRead,
   type WingWithBeds,
@@ -41,6 +43,7 @@ import { CorpAffiliationApprovalsBanner } from '../features/platform/CorpAffilia
 import { ResidentialOperationsHome } from '../features/census/ResidentialOperationsHome';
 import {
   AdministerMedModal,
+  ModalErrorBoundary,
   cleanPartSublabel,
   formatClinicalPartBadge,
 } from '../features/emar/EmarModals';
@@ -278,6 +281,7 @@ const ClinicalTodayView: React.FC = () => {
     activeProperty,
     activePropertyId,
     stationsAndCarts,
+    facilityShiftConfig,
     selectedMedCartId,
     setSelectedMedCartId,
     openResidentChart,
@@ -307,7 +311,14 @@ const ClinicalTodayView: React.FC = () => {
   const [censusSummary, setCensusSummary] = useState<CensusSummary | null>(null);
 
   // Live Shift Med Pass Queue state
-  const [shiftWindow, setShiftWindow] = useState<EmarShiftWindow>('due_now');
+  const [shiftWindow, setShiftWindow] = useState<string>('due_now');
+  const [selectedShiftCode, setSelectedShiftCode] = useState<string>('ALL');
+  const [passBuckets, setPassBuckets] = useState<PassTimeBucket[]>([
+    { id: 'am', label: 'AM', start: '06:00', end: '10:59' },
+    { id: 'midday', label: 'Midday', start: '11:00', end: '15:59' },
+    { id: 'pm', label: 'PM', start: '16:00', end: '20:59' },
+    { id: 'hs', label: 'HS', start: '21:00', end: '05:59' },
+  ]);
   const [medCart, setMedCart] = useState<string>('ALL');
   const [passBoard, setPassBoard] = useState<MarBoardRead | null>(null);
   const [passLoading, setPassLoading] = useState<boolean>(true);
@@ -344,7 +355,7 @@ const ClinicalTodayView: React.FC = () => {
       const res = await fetchEmarBoard(
         {
           facility_id: resolvedFacilityId,
-          shift_window: shiftWindow,
+          shift_window: selectedShiftCode !== 'ALL' ? selectedShiftCode : shiftWindow,
           med_cart_id: isUuidCart ? medCart : null,
           med_cart: !isUuidCart && medCart !== 'ALL' ? medCart : null,
           local_hour: new Date().getHours(),
@@ -357,7 +368,7 @@ const ClinicalTodayView: React.FC = () => {
     } finally {
       setPassLoading(false);
     }
-  }, [getApiClientContext, liveCarts, medCart, resolvedFacilityId, shiftWindow]);
+  }, [getApiClientContext, liveCarts, medCart, resolvedFacilityId, selectedShiftCode, shiftWindow]);
 
   useEffect(() => {
     void loadMedPass();
@@ -369,10 +380,14 @@ const ClinicalTodayView: React.FC = () => {
     Promise.all([
       fetchWings(resolvedFacilityId, ctx).catch(() => null),
       fetchCensusResidents({}, ctx).catch(() => null),
-    ]).then(([wingsRes, resRes]) => {
+      fetchClinicalPassPolicy(resolvedFacilityId, ctx).catch(() => null),
+    ]).then(([wingsRes, resRes, polRes]) => {
       if (cancelled) return;
       if (wingsRes) setWings(wingsRes.data);
       if (resRes) setResidents(resRes.data);
+      if (polRes?.data?.pass_time_buckets?.length) {
+        setPassBuckets(polRes.data.pass_time_buckets);
+      }
     });
     return () => {
       cancelled = true;
@@ -457,6 +472,12 @@ const ClinicalTodayView: React.FC = () => {
           totalParts: parts.length,
         });
       });
+    });
+    // Pin overdue orders at the top of Due Now so late doses are immediately visible
+    cards.sort((a, b) => {
+      const aOver = a.part?.due_bucket === 'overdue' ? 0 : 1;
+      const bOver = b.part?.due_bucket === 'overdue' ? 0 : 1;
+      return aOver - bOver;
     });
     return cards;
   }, [passBoard, shiftWindow]);
@@ -707,25 +728,72 @@ const ClinicalTodayView: React.FC = () => {
         </div>
 
         <div className="space-y-2">
+          {/* Compact Shift Scope Bar (live facility shifts) */}
+          {(facilityShiftConfig?.shifts?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] text-[var(--text-muted)]">Shift:</span>
+              <button
+                type="button"
+                onClick={() => setSelectedShiftCode('ALL')}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  selectedShiftCode === 'ALL'
+                    ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                }`}
+              >
+                All Shifts
+              </button>
+              {(facilityShiftConfig?.shifts ?? []).map((sh) => (
+                <button
+                  key={sh.code}
+                  type="button"
+                  onClick={() => {
+                    setSelectedShiftCode(sh.code);
+                    setShiftWindow('all');
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    selectedShiftCode === sh.code
+                      ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                  }`}
+                >
+                  {sh.name}{' '}
+                  <span className="font-mono text-[9.5px] opacity-75">
+                    ({sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)})
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Pass Round Pills (Due Now includes Overdue pinned at top; live configured buckets incl. PM) */}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[11px] text-[var(--text-muted)]">
               {t.medPass.timeFilterLabel}
             </span>
-            {SHIFT_WINDOWS.map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() => setShiftWindow(w)}
-                aria-pressed={shiftWindow === w}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                  shiftWindow === w
-                    ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                }`}
-              >
-                {windowLabel(w)}
-              </button>
-            ))}
+            {SHIFT_WINDOWS.map((w) => {
+              const bucketMatch = passBuckets.find((b) => b.id.toLowerCase() === w);
+              const label = bucketMatch ? bucketMatch.label : windowLabel(w);
+              const isActive = selectedShiftCode === 'ALL' && shiftWindow === w;
+              return (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => {
+                    setSelectedShiftCode('ALL');
+                    setShiftWindow(w);
+                  }}
+                  aria-pressed={isActive}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    isActive
+                      ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[11px] text-[var(--text-muted)]">
@@ -914,25 +982,30 @@ const ClinicalTodayView: React.FC = () => {
       </section>
 
       {adminTarget && (
-        <AdministerMedModal
-          order={adminTarget.order}
-          part={adminTarget.part}
-          totalParts={adminTarget.totalParts}
-          residentName={residentInfo(adminTarget.order).formatted}
-          actorId={liveProfile?.id ?? null}
-          actorName={liveProfile?.full_name || activeStaff.name}
+        <ModalErrorBoundary
           onClose={() => setAdminTarget(null)}
-          onRecorded={(admin) => {
-            const target = adminTarget;
-            setAdminTarget(null);
-            pushToast({
-              title: eh.medRecordedToastTitle,
-              detail: `${target.order.medication_name} · ${admin.status.toUpperCase()}`,
-              tone: admin.status === 'held' ? 'amber' : 'matcha',
-            });
-            void loadMedPass();
-          }}
-        />
+          title="Unable to open Pass Med modal"
+        >
+          <AdministerMedModal
+            order={adminTarget.order}
+            part={adminTarget.part}
+            totalParts={adminTarget.totalParts}
+            residentName={residentInfo(adminTarget.order).formatted}
+            actorId={liveProfile?.id ?? null}
+            actorName={liveProfile?.full_name || activeStaff.name}
+            onClose={() => setAdminTarget(null)}
+            onRecorded={(admin) => {
+              const target = adminTarget;
+              setAdminTarget(null);
+              pushToast({
+                title: eh.medRecordedToastTitle,
+                detail: `${target.order.medication_name} · ${admin.status.toUpperCase()}`,
+                tone: admin.status === 'held' ? 'amber' : 'matcha',
+              });
+              void loadMedPass();
+            }}
+          />
+        </ModalErrorBoundary>
       )}
 
       {/* Needs Your Eyes — Calm Clinical Triage Queue */}

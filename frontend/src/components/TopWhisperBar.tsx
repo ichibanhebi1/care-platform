@@ -218,7 +218,8 @@ export const TopWhisperBar: React.FC = () => {
 
     setSwitchingOrgId(opts?.facilityId ? `${org.id}:${opts.facilityId}` : org.id);
     try {
-      beginAtomicOrgSwitch(opts?.facilityId ?? null);
+      const enteringCorpHq = !opts?.facilityId && org.is_corporation !== false;
+      beginAtomicOrgSwitch(enteringCorpHq ? 'all' : opts?.facilityId ?? null);
       const res = await enterPlatformOrganization(
         org.id,
         getApiClientContext(),
@@ -226,7 +227,12 @@ export const TopWhisperBar: React.FC = () => {
       );
       await applyEnteredOrgSession(res.data, org.name);
       await refreshAssignedProperties();
-      if (opts?.facilityId) {
+      if (enteringCorpHq) {
+        // Stay cleanly in Corporate HQ (activeProperty = null) instead of auto-selecting facilities[0]
+        setActivePropertyId('all');
+        setSelectedStationId(null);
+        setSelectedMedCartId(null);
+      } else if (opts?.facilityId) {
         setActivePropertyId(opts.facilityId);
       }
       if (opts?.stationId) setSelectedStationId(opts.stationId);
@@ -235,6 +241,8 @@ export const TopWhisperBar: React.FC = () => {
       if (noFacility) {
         setActivePropertyId('');
         setActiveWorkspace('admin');
+      } else if (enteringCorpHq) {
+        setActiveWorkspace('today');
       } else if (opts?.stationId || opts?.medCartId) {
         setActiveWorkspace('emar');
       } else if (activeWorkspace === 'platform') {
@@ -244,10 +252,14 @@ export const TopWhisperBar: React.FC = () => {
       pushToast({
         title: opts?.facilityName
           ? `Entered ${opts.facilityName}`
-          : `${t.platformHud.enteredOrgToast}: ${org.name}`,
+          : enteringCorpHq
+            ? `Entered ${org.name} · Corporate HQ`
+            : `${t.platformHud.enteredOrgToast}: ${org.name}`,
         detail: noFacility
           ? `${res.data.role} · No facilities yet — add this organization's first property in Admin & Security.`
-          : `${res.data.role} · Audited SOX session`,
+          : enteringCorpHq
+            ? `${org.corp_code ?? 'CORP HQ'} · Expand the corp in the switcher to enter a specific community`
+            : `${res.data.role} · Audited SOX session`,
         tone: noFacility ? 'amber' : 'matcha',
       });
     } catch (err) {

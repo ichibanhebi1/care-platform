@@ -1413,6 +1413,57 @@ export interface AdministerMedModalProps {
   onRecorded: (admin: MedAdministrationRead) => void;
 }
 
+export class ModalErrorBoundary extends React.Component<
+  { children: React.ReactNode; onClose?: () => void; title?: string },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode; onClose?: () => void; title?: string }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error('[ModalErrorBoundary]', error);
+  }
+
+  render() {
+    if (this.state.error) {
+      return createPortal(
+        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#0F1522] p-5 text-xs text-slate-200 shadow-2xl space-y-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-rose-200">
+              <AlertTriangle className="h-4 w-4 text-rose-400" />
+              {this.props.title ?? 'Unable to open medication modal'}
+            </div>
+            <p className="text-slate-300 leading-relaxed">
+              Something went wrong while rendering this panel:{' '}
+              <span className="font-mono text-rose-300">{this.state.error.message}</span>
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ error: null });
+                  this.props.onClose?.();
+                }}
+                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 cursor-pointer"
+              >
+                Close &amp; Recover
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   order,
   part,
@@ -1465,14 +1516,16 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   }, [getApiClientContext]);
 
   const eligibleWitnesses = useMemo(() => {
-    const roleMap = new Map(roles.map((r) => [r.id, r]));
-    return staffAccounts.filter((s) => {
+    const roleMap = new Map((roles ?? []).map((r) => [r.id, r]));
+    const actorNorm = (actorName ?? '').toLowerCase();
+    return (staffAccounts ?? []).filter((s) => {
+      if (!s) return false;
       if (actorId && s.id === actorId) return false;
-      if (s.name.toLowerCase() === actorName.toLowerCase()) return false;
+      if (actorNorm && (s.name ?? '').toLowerCase() === actorNorm) return false;
       const role = roleMap.get(s.roleId);
       const code = (role?.shortCode ?? '').toLowerCase();
       if (code === 'qma' || code === 'med_aide' || code === 'cna') return false;
-      return role?.permissions.canCosignControlled ?? true;
+      return role?.permissions?.canCosignControlled ?? true;
     });
   }, [staffAccounts, roles, actorId, actorName]);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -2120,7 +2173,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   : status === 'refused'
                     ? 'refusal_reason'
                     : 'late_reason';
-              const opts = customDropdowns.filter((d) => d.list_type === targetListType);
+              const opts = (customDropdowns ?? []).filter((d) => d && d.list_type === targetListType);
               if (opts.length === 0) return null;
               return (
                 <div className="flex flex-wrap gap-1">

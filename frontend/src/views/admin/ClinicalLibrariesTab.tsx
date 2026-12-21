@@ -553,7 +553,7 @@ export const ClinicalLibrariesTab: React.FC = () => {
                           : 'bg-emerald-500/15 text-emerald-300'
                       }`}
                     >
-                      {tpl.scope}
+                      {tpl.scope === 'corporate' ? 'CORP' : 'FACILITY'}
                     </span>
                     {timingBadge(tpl.timing_mode, tpl.liberal_window_before_min, tpl.liberal_window_after_min)}
                   </div>
@@ -690,7 +690,7 @@ export const ClinicalLibrariesTab: React.FC = () => {
                           : 'bg-emerald-500/15 text-emerald-300'
                       }`}
                     >
-                      {opt.scope}
+                      {opt.scope === 'corporate' ? 'CORP' : 'FACILITY'}
                     </span>
                     {opt.requires_note && (
                       <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-300">
@@ -778,8 +778,18 @@ export const ClinicalLibrariesTab: React.FC = () => {
                 Configure whether templates &amp; dropdowns pull from Corporate, Facility, or Both, customize AM/Midday/PM/HS labels and clock bounds, and tune Standard / Liberal / Time-Critical grace minutes.
               </p>
             </div>
-            <span className="rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-300">
-              Source: {policy?.source ?? 'default'}
+            <span
+              className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                effectiveFacilityId && policy?.source !== 'facility_override'
+                  ? 'border-indigo-400/35 bg-indigo-500/15 text-indigo-200'
+                  : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+              }`}
+            >
+              {effectiveFacilityId
+                ? policy?.source === 'facility_override'
+                  ? 'Custom Facility Override'
+                  : 'Inheriting Corporate Defaults'
+                : 'Corporate Default Policy'}
             </span>
           </div>
 
