@@ -323,13 +323,15 @@ async def test_assign_standalone_community_to_corp_reparents_and_audits():
     executed_sqls = [sql for sql, _ in db.executed]
     assert not any("UPDATE core_audit" in s for s in executed_sqls)
 
-    # 3. Immutable core_audit.ledger gets a new facility_assigned_to_corp entry
+    # 3. Immutable core_audit.ledger gets facility_assigned_to_corp & facility_ai_adopted_corp_defaults entries
     ledger_entries = [e for e in db.added if isinstance(e, LedgerEntry)]
-    assert len(ledger_entries) == 1
-    assert ledger_entries[0].event_type == "facility_assigned_to_corp"
-    assert ledger_entries[0].new_values["from_org_id"] == str(STANDALONE_ORG_ID)
-    assert ledger_entries[0].new_values["to_org_id"] == str(CORP_RIVERSTONE_ID)
-    assert ledger_entries[0].new_values["to_corp_code"] == "CORP-10003"
+    event_types = [e.event_type for e in ledger_entries]
+    assert "facility_assigned_to_corp" in event_types
+    assert "facility_ai_adopted_corp_defaults" in event_types
+    assigned_entry = next(e for e in ledger_entries if e.event_type == "facility_assigned_to_corp")
+    assert assigned_entry.new_values["from_org_id"] == str(STANDALONE_ORG_ID)
+    assert assigned_entry.new_values["to_org_id"] == str(CORP_RIVERSTONE_ID)
+    assert assigned_entry.new_values["to_corp_code"] == "CORP-10003"
 
     # 4. Vacated standalone wrapper org is deactivated
     assert old_standalone_org.is_active is False

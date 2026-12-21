@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from backend.app.api.v1.auth import SYMPHONY_ROOT_ORG_ID, auth_login, passkey_login
 from backend.app.api.v1.platform import (
+    end_sox_grant_early,
     enter_org,
     exit_org,
     get_platform_today_summary,
@@ -429,3 +430,82 @@ async def test_staff_isolation_customer_excludes_platform_and_root_returns_only_
     assert root_users[0].email == "peter@symphony.io"
     assert root_users[0].is_platform_staff is True
     assert root_users[0].platform_role == "platform_super_admin"
+
+
+# ---------------------------------------------------------------------------
+# 5. POST /api/v1/platform/sox-grants/{grant_id}/end-early
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_end_sox_grant_early_owner_allowed_and_unrelated_user_403():
+    now = datetime.now(timezone.utc)
+    owner_user = SimpleNamespace(
+        id=PROP_STAFF_ID,
+        org_id=ROOT_ORG_ID,
+        email="support@symphony.io",
+        is_platform_staff=True,
+        platform_role="platform_support",
+    )
+    owner_ctx = SimpleNamespace(
+        user_id=PROP_STAFF_ID,
+        org_id=ROOT_ORG_ID,
+        facility_id=None,
+        role="platform_support",
+        session_id=uuid4(),
+        source_channel="web",
+        user=owner_user,
+    )
+    db_ok = FakeSession(
+        execute_rows=[
+            [(SOX_GRANT_ID, PROP_STAFF_ID, CUSTOMER_ORG_ID, "approved")],
+            [],  # UPDATE status = 'revoked'
+            [(
+                SOX_GRANT_ID,
+                PROP_STAFF_ID,
+                "support@symphony.io",
+                CUSTOMER_ORG_ID,
+                "Willowbrook Community",
+                "Ticket #42",
+                8,
+                "revoked",
+                PROP_STAFF_ID,
+                now,
+                now,
+                now,
+            )],
+        ]
+    )
+    ended = await end_sox_grant_early(grant_id=SOX_GRANT_ID, db=db_ok, ctx=owner_ctx)
+    assert ended.status == "revoked"
+    assert db_ok.committed is True
+    assert any(
+        isinstance(e, LedgerEntry) and e.event_type == "sox_grant_ended_early"
+        for e in db_ok.added
+    )
+
+    unrelated_id = UUID("30000000-0000-0000-0000-000000000003")
+    unrelated_user = SimpleNamespace(
+        id=unrelated_id,
+        org_id=CUSTOMER_ORG_ID,
+        email="rn@unrelated.test",
+        is_platform_staff=False,
+        platform_role=None,
+    )
+    unrelated_ctx = SimpleNamespace(
+        user_id=unrelated_id,
+        org_id=CUSTOMER_ORG_ID,
+        facility_id=CUSTOMER_FAC_ID,
+        role="rn",
+        session_id=uuid4(),
+        source_channel="web",
+        user=unrelated_user,
+    )
+    db_forbidden = FakeSession(
+        execute_rows=[
+            [(SOX_GRANT_ID, PROP_STAFF_ID, CUSTOMER_ORG_ID, "approved")],
+        ]
+    )
+    with pytest.raises(HTTPException) as exc:
+        await end_sox_grant_early(grant_id=SOX_GRANT_ID, db=db_forbidden, ctx=unrelated_ctx)
+    assert exc.value.status_code == 403

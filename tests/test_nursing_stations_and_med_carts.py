@@ -198,7 +198,8 @@ async def test_self_service_shift_pin_and_sanctuary_root_org_unlock():
         db=db_unlock,
         ctx=sanctuary_ctx,
     )
-    assert unlock_res.unlocked is True
+    assert unlock_res.session_id is not None
+    assert unlock_res.unlocked_at is not None
     assert any(isinstance(x, LedgerEntry) and x.event_type == "session_unlocked_pin" for x in db_unlock.added)
 
 
