@@ -33,6 +33,8 @@ export const LeftRail: React.FC = () => {
     activeWorkspace,
     setActiveWorkspace,
     activeRole,
+    activeProperty,
+    isActiveOrgCorporation,
     featureFlags,
     toggleFeatureFlag,
     triageItems,
@@ -178,6 +180,11 @@ export const LeftRail: React.FC = () => {
     // Inside Symphony Root Org with no customer org selected: show ONLY Today, Symphony Platform, and Admin & Security
     if (isInPlatformRootOrg) {
       return item.id === 'today' || item.id === 'platform' || item.id === 'admin';
+    }
+    // Corporate HQ Mode (Corporation with no specific facility selected):
+    // Show ONLY Corporate workspaces (Today, Corporate Reports, Admin & Security) — hide building-level workspaces.
+    if (isActiveOrgCorporation && activeProperty === null) {
+      return item.id === 'today' || item.id === 'vitals-reports' || item.id === 'admin';
     }
     if (item.platformOnly) return isPlatformStaff;
     if (item.clinicalOnly && (!isActivePropertyClinical || !hasClinicalEffectivePerm)) return false;

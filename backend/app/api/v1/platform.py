@@ -1725,7 +1725,7 @@ async def list_users_with_geo(
         )
         ufr_rows = fac_result.all()
         facility_ids = [UUID(str(row[0])) for row in ufr_rows if row and row[0] is not None]
-        primary_role = next((str(row[1]) for row in ufr_rows if row and row[1]), None)
+        primary_role = next((str(row[1]) for row in ufr_rows if row and len(row) > 1 and row[1]), None)
 
         # Strict per-property isolation: when scoped to a FAC ID (unless Corp Admin opted into org-wide),
         # only include users actively assigned to that exact FAC ID.
@@ -1746,12 +1746,16 @@ async def list_users_with_geo(
             assigned_facilities=facility_ids,
             role=primary_role,
             geo_policy=UserGeoPolicy(
-                geo_restriction_enabled=u.geo_restriction_enabled,
-                geo_enforcement_mode=u.geo_enforcement_mode,
-                geo_allowed_countries=list(u.geo_allowed_countries or []),
-                geo_allowed_states=list(u.geo_allowed_states or []),
-                geo_allowed_cidrs=list(u.geo_allowed_cidrs or []),
-                geo_allow_private_lan=u.geo_allow_private_lan,
+                geo_restriction_enabled=bool(getattr(u, "geo_restriction_enabled", False) or False),
+                geo_enforcement_mode=getattr(u, "geo_enforcement_mode", None) or "enforce",
+                geo_allowed_countries=list(getattr(u, "geo_allowed_countries", None) or []),
+                geo_allowed_states=list(getattr(u, "geo_allowed_states", None) or []),
+                geo_allowed_cidrs=list(getattr(u, "geo_allowed_cidrs", None) or []),
+                geo_allow_private_lan=(
+                    True
+                    if getattr(u, "geo_allow_private_lan", None) is None
+                    else bool(u.geo_allow_private_lan)
+                ),
             ),
             password_expires_at=u.password_expires_at,
             force_password_change=u.force_password_change,

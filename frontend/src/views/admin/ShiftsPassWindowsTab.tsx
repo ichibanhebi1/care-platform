@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  copyCorpShiftDefaultsToCommunities,
   deleteFacilityOverrideShifts,
   formatFriendlyApiError,
   putFacilityOverrideShifts,
@@ -46,6 +47,7 @@ export const ShiftsPassWindowsTab: React.FC = () => {
   const {
     activeProperty,
     activePropertyId,
+    assignedProperties,
     facilityShiftConfig,
     refreshFacilityShiftConfig,
     isActiveOrgCorporation,
@@ -84,6 +86,41 @@ export const ShiftsPassWindowsTab: React.FC = () => {
   });
   const [saving, setSaving] = useState(false);
   const [reverting, setReverting] = useState(false);
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [copyTargetIds, setCopyTargetIds] = useState<string[]>([]);
+  const [copyOverwrite, setCopyOverwrite] = useState(true);
+  const [copyingDefaults, setCopyingDefaults] = useState(false);
+
+  const clinicalCorpFacilities = assignedProperties.filter((p) => p.clinical_enabled);
+
+  const handleCopyDefaultsToCommunities = async () => {
+    if (copyTargetIds.length === 0) return;
+    setCopyingDefaults(true);
+    try {
+      const res = await copyCorpShiftDefaultsToCommunities(
+        {
+          target_facility_ids: copyTargetIds,
+          overwrite_custom_overrides: copyOverwrite,
+        },
+        getApiClientContext()
+      );
+      pushToast({
+        title: 'Corporate Shift Defaults Applied',
+        detail: `Updated ${res.data.copied_count} clinical community(ies).`,
+        tone: 'matcha',
+      });
+      setCopyModalOpen(false);
+      await refreshFacilityShiftConfig();
+    } catch (err) {
+      pushToast({
+        title: 'Unable to copy shift defaults',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setCopyingDefaults(false);
+    }
+  };
 
   useEffect(() => {
     if (!facilityShiftConfig) return;
@@ -281,7 +318,20 @@ export const ShiftsPassWindowsTab: React.FC = () => {
                 )}
               </div>
 
-              {facilityShiftConfig?.source === 'facility_override' && (
+              {isCorpAdmin && clinicalCorpFacilities.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCopyTargetIds(clinicalCorpFacilities.map((f) => f.id));
+                    setCopyModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
+                >
+                  Copy Defaults to Communities…
+                </button>
+              )}
+
+              {facilityShiftConfig?.source === 'facility_override' && resolvedFacilityId && (
                 <button
                   type="button"
                   disabled={reverting}
@@ -293,7 +343,7 @@ export const ShiftsPassWindowsTab: React.FC = () => {
                   ) : (
                     <RotateCcw className="h-3.5 w-3.5" />
                   )}
-                  Inherit Corporate Defaults
+                  Reset to Corporate Defaults
                 </button>
               )}
             </div>
@@ -535,6 +585,113 @@ export const ShiftsPassWindowsTab: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* Copy Corporate Shift Defaults to Communities Modal */}
+      {copyModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          onClick={() => setCopyModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 shadow-2xl space-y-4"
+          >
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Copy Corporate Shift Defaults to Communities
+              </h3>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                Select clinical communities under {activeOrgName} to apply Corporate Shift Templates, Grace Windows, and Frequency Times.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() =>
+                  setCopyTargetIds(
+                    copyTargetIds.length === clinicalCorpFacilities.length
+                      ? []
+                      : clinicalCorpFacilities.map((f) => f.id)
+                  )
+                }
+                className="font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+              >
+                {copyTargetIds.length === clinicalCorpFacilities.length
+                  ? 'Deselect All'
+                  : 'Select All Clinical Communities'}
+              </button>
+              <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                {copyTargetIds.length} / {clinicalCorpFacilities.length} selected
+              </span>
+            </div>
+
+            <div className="max-h-60 overflow-y-auto space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
+              {clinicalCorpFacilities.map((fac) => {
+                const checked = copyTargetIds.includes(fac.id);
+                return (
+                  <label
+                    key={fac.id}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs cursor-pointer ${
+                      checked
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--text-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{fac.name}</div>
+                      <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                        {fac.fac_code ?? fac.id} · {fac.property_type}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setCopyTargetIds((prev) =>
+                          prev.includes(fac.id)
+                            ? prev.filter((id) => id !== fac.id)
+                            : [...prev, fac.id]
+                        )
+                      }
+                      className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={copyOverwrite}
+                onChange={(e) => setCopyOverwrite(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+              />
+              Overwrite existing facility-level custom shift overrides
+            </label>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setCopyModalOpen(false)}
+                className="rounded-xl border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={copyingDefaults || copyTargetIds.length === 0}
+                onClick={() => void handleCopyDefaultsToCommunities()}
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+                className="rounded-xl px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-45 cursor-pointer"
+              >
+                {copyingDefaults ? 'Applying…' : `Apply to ${copyTargetIds.length} Community(ies)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </form>
   );
 };

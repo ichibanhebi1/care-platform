@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Globe2,
   KeyRound,
   Lock,
   LogIn,
@@ -12,6 +13,7 @@ import {
   Settings,
   ShieldCheck,
   UserCheck,
+  UserCog,
 } from 'lucide-react';
 import { formatFriendlyApiError } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
@@ -49,6 +51,9 @@ export const ShiftStatusPill: React.FC = () => {
     profile,
     activeShift,
     isLiveAuthenticated,
+    isPlatformStaff,
+    isInPlatformRootOrg,
+    exitEnteredOrgSession,
     setSignInModalOpen,
     checkInShift,
     checkOutShift,
@@ -58,7 +63,8 @@ export const ShiftStatusPill: React.FC = () => {
   const {
     activeStaff,
     activeRole,
-    openAdminTab,
+    setPersonalProfileDrawerOpen,
+    refreshAssignedProperties,
     signOut: signOutShell,
     pushToast,
     t,
@@ -97,7 +103,7 @@ export const ShiftStatusPill: React.FC = () => {
     isLiveAuthenticated && profile ? (profile.full_name ?? profile.email) : activeStaff.name;
   const displayRole =
     isLiveAuthenticated && profile
-      ? (activeShift?.active_role ?? profile.active_role ?? 'staff')
+      ? (profile.platform_role ?? activeShift?.active_role ?? profile.active_role ?? 'staff')
       : activeRole.shortCode;
   const catSpec = categoryStyle(
     isLiveAuthenticated && profile
@@ -181,7 +187,7 @@ export const ShiftStatusPill: React.FC = () => {
 
   const handleOpenUserSettings = () => {
     setOpen(false);
-    openAdminTab('user-settings');
+    setPersonalProfileDrawerOpen(true);
   };
 
   return (
@@ -384,31 +390,60 @@ export const ShiftStatusPill: React.FC = () => {
             </button>
           )}
 
-          {/* Terminal Lock (always enabled when authenticated, even if activeShift is null) & Sign Out */}
-          <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+          {/* Personal Settings, Return to Sanctuary, Lock Screen & Sign Out */}
+          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
             <button
               type="button"
-              disabled={busy}
-              onClick={() => void handleLock()}
-              style={{
-                backgroundColor: 'var(--accent-warm-soft)',
-                color: 'var(--accent-warm)',
-              }}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
-              title="Lock Terminal (Ctrl+L)"
+              onClick={handleOpenUserSettings}
+              className="flex w-full items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)] cursor-pointer"
             >
-              <Lock className="h-3 w-3" />
-              {t.authLive.shiftPillLockTerminal}
+              <span className="inline-flex items-center gap-1.5">
+                <UserCog className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                My Profile &amp; Preferences
+              </span>
+              <span className="font-mono text-[9.5px] text-[var(--text-muted)]">Global</span>
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleLogout()}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--accent-danger)] hover:border-[var(--accent-danger)]/50 disabled:opacity-50 cursor-pointer"
-            >
-              <LogOut className="h-3 w-3" />
-              {t.topBar.signOutBtn}
-            </button>
+
+            {isPlatformStaff && !isInPlatformRootOrg && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setOpen(false);
+                  void exitEnteredOrgSession().then(() => refreshAssignedProperties());
+                }}
+                className="flex w-full items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
+              >
+                <Globe2 className="h-3.5 w-3.5 text-amber-300" />
+                Return to Symphony Sanctuary
+              </button>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleLock()}
+                style={{
+                  backgroundColor: 'var(--accent-warm-soft)',
+                  color: 'var(--accent-warm)',
+                }}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                title="Lock Terminal (Ctrl+L)"
+              >
+                <Lock className="h-3 w-3" />
+                Lock Screen (Ctrl+L)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleLogout()}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--accent-danger)] hover:border-[var(--accent-danger)]/50 disabled:opacity-50 cursor-pointer"
+              >
+                <LogOut className="h-3 w-3" />
+                {t.topBar.signOutBtn}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1785,3 +1785,32 @@ export async function assignResidentMedCart(
   );
   return { data, source: 'live' };
 }
+
+export async function updateFacilityModules(
+  facilityId: string,
+  payload: { clinical_enabled?: boolean; modules?: Record<string, boolean> },
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ facility_id: string; clinical_enabled: boolean; modules: Record<string, boolean> }>> {
+  const data = await requestPlatformJson<{
+    facility_id: string;
+    clinical_enabled: boolean;
+    modules: Record<string, boolean>;
+  }>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/modules`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function copyCorpShiftDefaultsToCommunities(
+  payload: { target_facility_ids: string[]; overwrite_custom_overrides?: boolean },
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ copied_count: number; target_facility_ids: string[] }>> {
+  const data = await requestPlatformJson<{ copied_count: number; target_facility_ids: string[] }>(
+    '/api/v1/settings/shifts/copy-defaults',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}

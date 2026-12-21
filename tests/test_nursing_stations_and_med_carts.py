@@ -17,12 +17,13 @@ from backend.app.api.v1 import emar as emar_api
 from backend.app.api.v1 import hierarchy as hierarchy_api
 from backend.app.api.v1 import platform as platform_api
 from backend.app.api.v1 import reports as reports_api
+from backend.app.api.v1 import settings as settings_api
 from backend.app.core.rbac import AuthContext
 from backend.app.core.security import TokenPayload, hash_password, verify_password
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.models.core_org import Facility, MedCart, NursingStation
 from backend.app.schemas.admin import CreateUser
-from backend.app.schemas.auth import AuthUnlockPinRequest, ShiftPinUpdateRequest
+from backend.app.schemas.auth import AuthLockRequest, AuthUnlockPinRequest, ShiftPinUpdateRequest
 
 
 ROOT_ORG_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -181,7 +182,11 @@ async def test_self_service_shift_pin_and_sanctuary_root_org_unlock():
 
     # 2. Screen Lock in Symphony Sanctuary (facility_id=None) succeeds cleanly
     db_lock = FakeSession()
-    lock_res = await auth_api.auth_lock(db=db_lock, ctx=sanctuary_ctx)
+    lock_res = await auth_api.auth_lock(
+        lock=AuthLockRequest(reason="manual"),
+        db=db_lock,
+        ctx=sanctuary_ctx,
+    )
     assert lock_res.locked is True
     assert any(isinstance(x, LedgerEntry) and x.event_type == "session_locked" for x in db_lock.added)
 
@@ -466,3 +471,41 @@ async def test_provision_staff_hashes_initial_password_and_returns_honest_mfa_po
     assert listed[0].has_shift_pin is False
     assert listed[0].webauthn_enrolled is False
     assert listed[0].must_change_password is True
+
+
+@pytest.mark.asyncio
+async def test_corp_billing_blocked_from_copy_shift_defaults_and_module_toggles():
+    """corp_billing receives HTTP 403 on copy-defaults and facility module toggles, while corp_admin succeeds."""
+    billing_ctx = _ctx("corp_billing", facility_id=None, org_id=ORG_ID)
+
+    with pytest.raises(HTTPException) as exc_copy:
+        await settings_api.copy_org_shift_defaults_to_communities(
+            payload=settings_api.CopyShiftDefaultsRequest(target_facility_ids=[FAC_A_ID]),
+            db=FakeSession(),
+            ctx=billing_ctx,
+        )
+    assert exc_copy.value.status_code == 403
+
+    with pytest.raises(HTTPException) as exc_mod:
+        await hierarchy_api.update_facility_modules(
+            facility_id=FAC_A_ID,
+            payload=hierarchy_api.FacilityModuleUpdateRequest(clinical_enabled=False),
+            db=FakeSession(),
+            ctx=billing_ctx,
+        )
+    assert exc_mod.value.status_code == 403
+
+    corp_admin_ctx = _ctx("corp_admin", facility_id=None, org_id=ORG_ID)
+    db_copy_ok = FakeSession(
+        results=[
+            _FakeResult(scalar=True),                 # Organization.is_corporation
+            _FakeResult(rows=[(FAC_A_ID, True)]),     # Facility(id, clinical_enabled)
+        ]
+    )
+    copy_res = await settings_api.copy_org_shift_defaults_to_communities(
+        payload=settings_api.CopyShiftDefaultsRequest(target_facility_ids=[FAC_A_ID]),
+        db=db_copy_ok,
+        ctx=corp_admin_ctx,
+    )
+    assert copy_res["copied_count"] == 1
+    assert any(isinstance(x, LedgerEntry) and x.event_type == "corp_shift_defaults_copied" for x in db_copy_ok.added)

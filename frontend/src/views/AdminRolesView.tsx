@@ -15,7 +15,6 @@ import {
   RotateCcw,
   Save,
   Scale,
-  Settings,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -291,7 +290,7 @@ export const AdminRolesView: React.FC = () => {
       id: PrimaryAdminTab;
       label: string;
       icon: React.FC<{ className?: string }>;
-    }> = [{ id: 'user-settings', label: t.adminHub.tabUserSettings, icon: Settings }];
+    }> = [];
 
     if (canAuditOrModules) {
       list.push({ id: 'audit-ledger', label: t.adminHub.tabAuditLedger, icon: FileCheck2 });
@@ -396,7 +395,7 @@ export const AdminRolesView: React.FC = () => {
     if (visibleTabs.some((tab) => tab.id === mapped)) {
       return mapped;
     }
-    return 'user-settings';
+    return visibleTabs[0]?.id ?? 'audit-ledger';
   }, [adminActiveTab, visibleTabs]);
 
   useEffect(() => {

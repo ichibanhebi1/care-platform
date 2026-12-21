@@ -2124,7 +2124,7 @@ def _resolve_target_facility_id(ctx: AuthContext, requested_facility_id: Optiona
     if (
         requested_facility_id
         and ctx.facility_id
-        and requested_facility_id != ctx.facility_id
+        and str(requested_facility_id) != str(ctx.facility_id)
         and str(ctx.role or "").lower() not in CORP_FACILITY_CREATE_ROLES
     ):
         raise HTTPException(
@@ -2955,4 +2955,85 @@ async def assign_resident_med_cart(
         "resident_id": str(resident_id),
         "med_cart_id": str(payload.med_cart_id) if payload.med_cart_id else None,
         "med_cart_name": cart_name,
+    }
+
+
+class FacilityModuleUpdateRequest(BaseModel):
+    clinical_enabled: Optional[bool] = None
+    modules: Optional[dict[str, bool]] = None
+
+
+MODULE_WRITE_ALLOWED_ROLES = {
+    "corp_admin",
+    "org_admin",
+    "super_admin",
+    "facility_admin",
+    "executive_director",
+    "platform_super_admin",
+    "platform_impl",
+}
+
+
+@router.patch("/facilities/{facility_id}/modules", status_code=status.HTTP_200_OK)
+async def update_facility_modules(
+    facility_id: UUID,
+    payload: FacilityModuleUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Update per-community module licensing (RBAC-gated; corp_billing and non-admin roles receive HTTP 403)."""
+    role = str(ctx.role or "").strip().lower()
+    if role == "corp_billing" or role not in MODULE_WRITE_ALLOWED_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your role has read-only access to facility module settings.",
+        )
+
+    fac_res = await db.execute(select(Facility).where(Facility.id == facility_id))
+    fac = fac_res.scalar_one_or_none()
+    if not fac:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+
+    if role not in ("platform_super_admin", "platform_impl", "super_admin") and str(fac.org_id) != str(ctx.org_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-organization access denied")
+
+    if payload.clinical_enabled is not None:
+        fac.clinical_enabled = payload.clinical_enabled
+    elif payload.modules and "ehrEmar" in payload.modules:
+        fac.clinical_enabled = bool(payload.modules["ehrEmar"])
+    fac.updated_at = datetime.now(timezone.utc)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(fac.org_id),
+        facility_id=str(fac.id),
+        source_channel=ctx.source_channel,
+    ):
+        db.add(
+            LedgerEntry(
+                event_type="facility_modules_updated",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=fac.org_id,
+                facility_id=fac.id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.facilities",
+                record_id=fac.id,
+                operation="UPDATE",
+                new_values={
+                    "clinical_enabled": fac.clinical_enabled,
+                    "modules": payload.modules or {},
+                },
+            )
+        )
+        await db.commit()
+
+    return {
+        "facility_id": str(fac.id),
+        "clinical_enabled": fac.clinical_enabled,
+        "modules": payload.modules or {},
     }

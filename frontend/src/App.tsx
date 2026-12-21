@@ -14,6 +14,7 @@ import { CensusWorkspace } from './features/census/CensusWorkspace';
 import { EmarWorkspace } from './features/emar/EmarWorkspace';
 import { PlatformConsoleView } from './features/platform/PlatformConsoleView';
 import { AdminRolesView } from './views/AdminRolesView';
+import { UserSettingsTab } from './views/admin/AdminSubTabsPanels';
 import { EhrWorkspace } from './views/EhrWorkspace';
 import {
   BillingView,
@@ -34,6 +35,8 @@ const SymphonyShell: React.FC = () => {
     pushToast,
     previewUser,
     exitPreviewUser,
+    personalProfileDrawerOpen,
+    setPersonalProfileDrawerOpen,
     activeStaff,
   } = useSymphony();
   const { isLiveAuthenticated, isLocked, profile, lockTerminal, setSignInModalOpen } =
@@ -199,6 +202,40 @@ const SymphonyShell: React.FC = () => {
 
         <AiDrawer />
       </div>
+
+      {/* Personal Profile & Preferences Slide-Over Drawer (Global Personal Account) */}
+      {personalProfileDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
+          onClick={() => setPersonalProfileDrawerOpen(false)}
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-full w-full max-w-4xl flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-6 py-4">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                  My Profile &amp; Preferences
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Global Personal Account · Theme, Locale, Shift PIN, Password &amp; WebAuthn
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPersonalProfileDrawerOpen(false)}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-6">
+              <UserSettingsTab />
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* Global Overlays */}
       <CommandPalette />

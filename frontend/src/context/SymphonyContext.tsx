@@ -181,6 +181,8 @@ interface SymphonyContextValue {
   previewUser: PreviewUserState | null;
   enterPreviewUser: (target: PreviewUserState) => void;
   exitPreviewUser: () => void;
+  personalProfileDrawerOpen: boolean;
+  setPersonalProfileDrawerOpen: (open: boolean) => void;
   syncCorporateTemplates: () => void;
   updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
   updateCommunityModules: (
@@ -457,6 +459,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [selectedMedCartId, setSelectedMedCartId] = useState<string | null>(null);
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
   const [previewUser, setPreviewUser] = useState<PreviewUserState | null>(null);
+  const [personalProfileDrawerOpen, setPersonalProfileDrawerOpen] = useState(false);
 
   // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
   const [stateRulebooks, setStateRulebooks] =
@@ -2691,6 +2694,8 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     previewUser,
     enterPreviewUser,
     exitPreviewUser,
+    personalProfileDrawerOpen,
+    setPersonalProfileDrawerOpen,
     syncCorporateTemplates,
     updateCommunityState,
     updateCommunityModules,

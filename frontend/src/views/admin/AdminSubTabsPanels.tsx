@@ -604,7 +604,7 @@ export const UserSettingsTab: React.FC = () => {
                 </strong>
               </span>
               <span className="font-mono text-[10px] text-[var(--accent-primary)]">
-                {profile?.active_role ?? activeRole.shortCode}
+                {profile?.platform_role ?? profile?.active_role ?? activeRole.shortCode}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 text-[10.5px]">

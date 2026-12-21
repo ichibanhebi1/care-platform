@@ -192,3 +192,11 @@ Wire all five competitive differentiators into the shared domain-event bus (`mod
 
 - [ ] Decompose the `EmarModals.tsx` monolith into focused, maintainable feature components
 - [ ] Unify the design system across **Clinical, Property, Reports, and Agent Review Queues** — standardizing on Symphony's canonical 3-Zone UI Shell (Top Whisper Bar, Slim Left Rail, Center Stage + Contextual Bottom Bar + Slide-Out Right AI Drawer), care-level presets (`IL`, `AL`, `MC`, `SNF`), and Warm Washi calm aesthetic
+
+---
+
+## Future Epics & Enterprise Expansion
+
+- [ ] **Selective Facility-to-Facility Blueprint Cloner (`Corp → Fac` & `Fac A → Fac B`):** Multi-domain clone wizard with checkboxes for Shifts & Pass Windows, Nursing Stations & Med Carts, Order Libraries, Custom Dropdowns, and Liberal Timing Setups.
+- [ ] **Clinical Order Libraries, Custom Dropdowns & Liberal Timing Setups:** Standardized corporate/community order sets, configurable clinical picklists, and reusable liberal timing presets.
+- [ ] **Symphony CRM & Revenue Pipeline (Salesforce / WelcomeHome Competitor):** Native Lead-to-Move-In CRM, inquiry & tour scheduling, referral source tracking, family outreach log, customizable pipeline stages/objects, occupancy forecasting, and zero-rekey handoff directly into Resident Census, Billing, and eMAR Move-In.

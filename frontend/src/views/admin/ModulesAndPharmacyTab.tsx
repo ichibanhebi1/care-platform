@@ -22,10 +22,12 @@ import {
   formatFriendlyApiError,
   linkPharmacyToFacility,
   unlinkPharmacyFromFacility,
+  updateFacilityModules,
   type FacilityPharmacyLinkRead,
   type PlatformOrganizationRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import { useLiveAuth } from '../../features/auth/LiveAuthContext';
 import {
   PHARMACY_TRANSPORTS,
   type CommunityModuleLicenses,
@@ -74,6 +76,12 @@ export const ModulesAndPharmacyTab: React.FC = () => {
     activeCommunity,
     activeProperty,
     activePropertyId,
+    assignedProperties,
+    isActiveOrgCorporation,
+    isClinicalOrg,
+    platformOrganizations,
+    setAdminActiveTab,
+    refreshAssignedProperties,
     getApiClientContext,
     featureFlags,
     toggleFeatureFlag,
@@ -83,6 +91,25 @@ export const ModulesAndPharmacyTab: React.FC = () => {
     auditLedger,
     pushToast,
   } = useSymphony();
+  const { profile: liveProfile, orgId: liveOrgId, enteredOrgName, isPlatformStaff } = useLiveAuth();
+
+  const roleLower = (liveProfile?.active_role ?? '').toLowerCase();
+  const isReadOnlyRole =
+    roleLower === 'corp_billing' ||
+    (!isPlatformStaff &&
+      !['corp_admin', 'org_admin', 'super_admin', 'facility_admin', 'executive_director', 'platform_super_admin'].includes(
+        roleLower
+      ));
+  const isCorpHqMode = isActiveOrgCorporation && activeProperty === null;
+  const activeOrgRecord = liveOrgId
+    ? platformOrganizations.find((o) => o.id === liveOrgId) ?? null
+    : null;
+  const activeOrgLabel = activeOrgRecord
+    ? `${activeOrgRecord.name}${activeOrgRecord.corp_code ? ` (${activeOrgRecord.corp_code})` : ''}`
+    : enteredOrgName || 'Corporate Organization';
+  const communityDisplayName = activeProperty
+    ? `${activeProperty.name}${activeProperty.fac_code ? ` (${activeProperty.fac_code})` : ''}`
+    : activeOrgLabel;
 
   const resolvedFacilityId =
     activePropertyId && activePropertyId !== 'all' ? activePropertyId : activeProperty?.id ?? '';
@@ -145,7 +172,7 @@ export const ModulesAndPharmacyTab: React.FC = () => {
       setPharmacySourceCode('');
       pushToast({
         title: `Linked ${res.data.pharmacy_name}`,
-        detail: `Bound to ${activeProperty?.name ?? activeCommunity.name} (FAC-scoped)`,
+        detail: `Bound to ${communityDisplayName} (FAC-scoped)`,
         tone: 'matcha',
       });
     } catch (err) {
@@ -166,7 +193,7 @@ export const ModulesAndPharmacyTab: React.FC = () => {
       setLinkedPharmacies((prev) => prev.filter((l) => l.pharmacy_org_id !== pharmacyOrgId));
       pushToast({
         title: 'Pharmacy unlinked',
-        detail: `Removed from ${activeProperty?.name ?? activeCommunity.name}.`,
+        detail: `Removed from ${communityDisplayName}.`,
         tone: 'amber',
       });
     } catch (err) {
@@ -204,99 +231,252 @@ export const ModulesAndPharmacyTab: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* Per-Community Module Licensing Toggles */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Module Licensing &amp; Clear Hierarchy · {activeCommunity.name} (
-              {activeCommunity.stateCode})
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Enable or disable modules per community. Disabling Billing or Property cleanly hides
-              them across the Left Rail, Command Palette, Today triggers, and Ticket routing.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => applyEhrEmarOnlyPreset(activeCommunity.id)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-warm)]/50 bg-[var(--accent-warm-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-warm)] hover:opacity-90 cursor-pointer"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Apply EHR/eMAR-Only Preset
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                updateCommunityModules(activeCommunity.id, {
-                  ehrEmar: true,
-                  propertyMaintenance: true,
-                  billingAcuity: true,
-                  pharmacyInventory: true,
-                })
-              }
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
-            >
-              Enable Full Suite
-            </button>
-          </div>
+      {isReadOnlyRole && (
+        <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+          Read-only module view ({roleLower || 'restricted role'}). Contact a Corporate Admin or Symphony Platform Staff to modify community modules.
         </div>
+      )}
 
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-          {MODULE_CARDS.map((mod) => {
-            const Icon = mod.icon;
-            const enabled = activeCommunity.modules[mod.key];
-            return (
-              <div
-                key={mod.key}
-                className={`rounded-2xl border p-4 transition ${
-                  enabled
-                    ? 'border-[var(--accent-primary)]/45 bg-[var(--accent-primary-soft)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 opacity-80'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--accent-primary)]">
-                      <Icon className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-[var(--text-primary)]">
-                        {mod.title}
-                      </div>
-                      <div className="font-mono text-[10px] text-[var(--accent-primary)] mt-0.5">
-                        {mod.hierarchy}
-                      </div>
-                    </div>
-                  </div>
+      {isCorpHqMode ? (
+        <>
+          {/* Corporate HQ: Portfolio Module Matrix */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Corporate Portfolio Module Matrix · {activeOrgLabel}
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Contract-level entitlements are managed by Symphony Platform Staff (SYM-00000). Authorized Corporate Admins can toggle licensed modules per community below.
+                </p>
+              </div>
+              {isPlatformStaff && (
+                <span className="rounded-full border border-indigo-400/35 bg-indigo-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-300">
+                  Contract Entitlements: {isClinicalOrg ? 'Clinical + Property Suite' : 'Property & Billing Suite'}
+                </span>
+              )}
+            </div>
 
+            {assignedProperties.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 p-6 text-center space-y-3">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  No Facilities Added Under {activeOrgLabel} Yet
+                </div>
+                <p className="text-[11px] text-[var(--text-secondary)] max-w-md mx-auto">
+                  Licensed Contract Entitlements: {isClinicalOrg ? 'EHR & eMAR, Pharmacy & Narcotics, Property & Maintenance, Billing & Acuity' : 'Property & Maintenance, Resident Billing'}. Add your first community to configure per-building modules.
+                </p>
+                {!isReadOnlyRole && (
+                  <button
+                    type="button"
+                    onClick={() => setAdminActiveTab('communities-properties')}
+                    style={{ backgroundColor: 'var(--accent-primary)' }}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add First Facility
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <tr>
+                      <th className="px-4 py-2.5">Community / Property</th>
+                      <th className="px-3 py-2.5 text-center">EHR &amp; eMAR</th>
+                      <th className="px-3 py-2.5 text-center">Property &amp; Maint.</th>
+                      <th className="px-3 py-2.5 text-center">Billing &amp; Acuity</th>
+                      <th className="px-3 py-2.5 text-center">Pharmacy &amp; Narcotics</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {assignedProperties.map((prop) => (
+                      <tr key={prop.id} className="hover:bg-[var(--bg-subtle)]/40">
+                        <td className="px-4 py-2.5">
+                          <div className="font-semibold text-[var(--text-primary)]">{prop.name}</div>
+                          <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                            {prop.fac_code ?? prop.id} · {prop.property_type}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <button
+                            type="button"
+                            disabled={isReadOnlyRole || !isClinicalOrg}
+                            onClick={() => {
+                              void updateFacilityModules(
+                                prop.id,
+                                { clinical_enabled: !prop.clinical_enabled },
+                                getApiClientContext()
+                              )
+                                .then(() => refreshAssignedProperties())
+                                .catch((err) =>
+                                  pushToast({
+                                    title: 'Module update blocked',
+                                    detail: formatFriendlyApiError(err),
+                                    tone: 'coral',
+                                  })
+                                );
+                            }}
+                            className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold cursor-pointer disabled:opacity-50 ${
+                              prop.clinical_enabled
+                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+                                : 'bg-slate-500/15 text-slate-400 border border-white/10'
+                            }`}
+                          >
+                            {prop.clinical_enabled ? 'Enabled' : 'Disabled'}
+                          </button>
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono text-[10px] text-emerald-300">
+                          Enabled
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono text-[10px] text-emerald-300">
+                          Enabled
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono text-[10px]">
+                          {prop.clinical_enabled ? (
+                            <span className="text-emerald-300">Enabled</span>
+                          ) : (
+                            <span className="text-slate-500">N/A</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Corporate HQ: Read-Only Portfolio Pharmacy Interface Health Summary */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Portfolio Pharmacy Interface Health (Read-Only Summary)
+              </h3>
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                FAC-Scoped Setup
+              </span>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              HL7 / NCPDP / Mirth Connect feeds and pharmacy bindings are configured inside each individual community (FAC ID). Select a community from the top switcher to manage live pharmacy transports.
+            </p>
+          </section>
+        </>
+      ) : (
+        <>
+          {/* Per-Community Module Licensing Toggles */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Module Licensing &amp; Clear Hierarchy · {communityDisplayName}
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Enable or disable modules for this community. Disabling Billing or Property cleanly hides
+                  them across the Left Rail, Command Palette, Today triggers, and Ticket routing.
+                </p>
+              </div>
+              {!isReadOnlyRole && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyEhrEmarOnlyPreset(activeCommunity.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-warm)]/50 bg-[var(--accent-warm-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-warm)] hover:opacity-90 cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Apply EHR/eMAR-Only Preset
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
-                      updateCommunityModules(activeCommunity.id, { [mod.key]: !enabled })
+                      updateCommunityModules(activeCommunity.id, {
+                        ehrEmar: true,
+                        propertyMaintenance: true,
+                        billingAcuity: true,
+                        pharmacyInventory: true,
+                      })
                     }
-                    style={{
-                      backgroundColor: enabled ? 'var(--accent-success)' : 'var(--border-strong)',
-                    }}
-                    className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
-                    aria-label={`Toggle ${mod.title}`}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
                   >
-                    <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                        enabled ? 'translate-x-4.5' : 'translate-x-0.5'
-                      }`}
-                    />
+                    Enable Full Suite
                   </button>
                 </div>
-                <p className="mt-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-                  {mod.desc}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+              {MODULE_CARDS.map((mod) => {
+                const Icon = mod.icon;
+                const enabled =
+                  mod.key === 'ehrEmar' && activeProperty
+                    ? activeProperty.clinical_enabled
+                    : activeCommunity.modules[mod.key];
+                return (
+                  <div
+                    key={mod.key}
+                    className={`rounded-2xl border p-4 transition ${
+                      enabled
+                        ? 'border-[var(--accent-primary)]/45 bg-[var(--accent-primary-soft)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 opacity-80'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--accent-primary)]">
+                          <Icon className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <div className="text-sm font-semibold text-[var(--text-primary)]">
+                            {mod.title}
+                          </div>
+                          <div className="font-mono text-[10px] text-[var(--accent-primary)] mt-0.5">
+                            {mod.hierarchy}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isReadOnlyRole}
+                        onClick={() => {
+                          if (activeProperty && mod.key === 'ehrEmar') {
+                            void updateFacilityModules(
+                              activeProperty.id,
+                              { clinical_enabled: !enabled, modules: { [mod.key]: !enabled } },
+                              getApiClientContext()
+                            )
+                              .then(() => refreshAssignedProperties())
+                              .catch((err) =>
+                                pushToast({
+                                  title: 'Module update blocked',
+                                  detail: formatFriendlyApiError(err),
+                                  tone: 'coral',
+                                })
+                              );
+                          }
+                          updateCommunityModules(activeCommunity.id, { [mod.key]: !enabled });
+                        }}
+                        style={{
+                          backgroundColor: enabled ? 'var(--accent-success)' : 'var(--border-strong)',
+                        }}
+                        className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45"
+                        aria-label={`Toggle ${mod.title}`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                            enabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    <p className="mt-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
+                      {mod.desc}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
 
       {/* Pharmacy Interfaces, HL7 / Mirth Connect, FHIR API & AI Staging Toggles */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
@@ -664,6 +844,8 @@ export const ModulesAndPharmacyTab: React.FC = () => {
             </form>
           )}
         </section>
+      )}
+        </>
       )}
     </div>
   );
