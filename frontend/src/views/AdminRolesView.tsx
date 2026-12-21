@@ -214,8 +214,11 @@ export const AdminRolesView: React.FC = () => {
     activeProperty,
     activePropertyId,
     isActivePropertyClinical,
+    isClinicalOrg,
+    isActiveFacilityClinical,
     isActiveOrgCorporation,
     platformOrganizations,
+    enterPreviewUser,
     getApiClientContext,
     pushToast,
     themes,
@@ -328,27 +331,40 @@ export const AdminRolesView: React.FC = () => {
         });
       }
       if (!isInPlatformRootOrg) {
-        list.push({
-          id: 'shifts-pass-windows',
-          label: 'Shifts & Pass Windows',
-          icon: Clock,
-        });
-        if (isActivePropertyClinical) {
+        if (isClinicalOrg && (activeProperty === null || isActiveFacilityClinical)) {
+          list.push({
+            id: 'shifts-pass-windows',
+            label: 'Shifts & Pass Windows',
+            icon: Clock,
+          });
+        }
+        if (activeProperty !== null && isActiveFacilityClinical) {
           list.push({
             id: 'stations-carts',
             label: 'Stations & Med Carts',
             icon: Layers,
           });
         }
-        list.push({
-          id: 'facility-settings',
-          label: t.adminHub.tabFacilitySettings,
-          icon: Building2,
-        });
+        if (activeProperty !== null) {
+          list.push({
+            id: 'facility-settings',
+            label: t.adminHub.tabFacilitySettings,
+            icon: Building2,
+          });
+        }
       }
     }
     return list;
-  }, [canonicalRole, isActiveOrgCorporation, isInPlatformRootOrg, isPlatformStaff, t.adminHub]);
+  }, [
+    canonicalRole,
+    isActiveOrgCorporation,
+    isClinicalOrg,
+    isActiveFacilityClinical,
+    activeProperty,
+    isInPlatformRootOrg,
+    isPlatformStaff,
+    t.adminHub,
+  ]);
 
   // Normalize legacy deep-links & enforce role-based tab fallback
   const activePrimaryTab: PrimaryAdminTab = useMemo(() => {
@@ -409,6 +425,14 @@ export const AdminRolesView: React.FC = () => {
   const [showCreateStaff, setShowCreateStaff] = useState(false);
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
+  const [newInitialPassword, setNewInitialPassword] = useState('');
+  const [showInitialPassword, setShowInitialPassword] = useState(false);
+  const [mustChangePassword, setMustChangePassword] = useState(true);
+  const [provisionedCredBanner, setProvisionedCredBanner] = useState<{
+    email: string;
+    fullName: string;
+    password: string;
+  } | null>(null);
   const [newCredential, setNewCredential] = useState('');
   const [newWing, setNewWing] = useState('All Floors');
   const [newRoleId, setNewRoleId] = useState(roles[2]?.id ?? roles[0].id);
@@ -735,7 +759,8 @@ export const AdminRolesView: React.FC = () => {
           {
             email: newEmail.trim(),
             full_name: newName.trim(),
-            password: `Synth#${Math.random().toString(36).slice(2, 10)}!9`,
+            initial_password: newInitialPassword.trim() || null,
+            must_change_password: mustChangePassword,
             default_role: roleSlug,
             org_id: liveOrgId ?? liveProfile?.org_id ?? null,
             facility_ids: resolvedFacilityIds,
@@ -743,6 +768,14 @@ export const AdminRolesView: React.FC = () => {
           },
           getApiClientContext()
         );
+        const issuedPassword = res.data.generated_temporary_password || newInitialPassword.trim();
+        if (issuedPassword) {
+          setProvisionedCredBanner({
+            email: res.data.email,
+            fullName: res.data.full_name,
+            password: issuedPassword,
+          });
+        }
         pushToast({
           title: 'Staff Account Provisioned',
           detail:
@@ -753,6 +786,9 @@ export const AdminRolesView: React.FC = () => {
         });
         setNewName('');
         setNewEmail('');
+        setNewInitialPassword('');
+        setShowInitialPassword(false);
+        setMustChangePassword(true);
         setNewCredential('');
         setNewAssignedPropertyIds([]);
         setNewGeoEnabled(false);
@@ -1408,6 +1444,53 @@ export const AdminRolesView: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Initial Password (Optional — auto-generated if blank)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type={showInitialPassword ? 'text' : 'password'}
+                      value={newInitialPassword}
+                      onChange={(e) => setNewInitialPassword(e.target.value)}
+                      placeholder="Min 8 chars or generate"
+                      className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowInitialPassword((v) => !v)}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {showInitialPassword ? 'Hide' : 'Show'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
+                        let gen = 'Tmp!';
+                        for (let i = 0; i < 10; i++) {
+                          gen += chars[Math.floor(Math.random() * chars.length)];
+                        }
+                        setNewInitialPassword(gen);
+                        setShowInitialPassword(true);
+                      }}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-2 text-[11px] font-medium text-[var(--accent-primary)] hover:border-[var(--accent-primary)] cursor-pointer whitespace-nowrap"
+                    >
+                      Generate
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-end pb-1">
+                  <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={mustChangePassword}
+                      onChange={(e) => setMustChangePassword(e.target.checked)}
+                      className="rounded accent-[var(--accent-primary)]"
+                    />
+                    Require password change on first login
+                  </label>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                     Title / Credential
                   </label>
                   <input
@@ -1623,6 +1706,45 @@ export const AdminRolesView: React.FC = () => {
             </form>
           )}
 
+          {provisionedCredBanner && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100">
+              <div className="space-y-0.5">
+                <div className="font-semibold text-emerald-200">
+                  One-Time Initial Credentials Issued for {provisionedCredBanner.fullName}
+                </div>
+                <div className="font-mono text-[11px]">
+                  Email: <strong>{provisionedCredBanner.email}</strong> · Password:{' '}
+                  <strong>{provisionedCredBanner.password}</strong>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(
+                      `Email: ${provisionedCredBanner.email}\nPassword: ${provisionedCredBanner.password}`
+                    );
+                    pushToast({
+                      title: 'Credentials Copied',
+                      detail: provisionedCredBanner.email,
+                      tone: 'matcha',
+                    });
+                  }}
+                  className="rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30 cursor-pointer"
+                >
+                  Copy Credentials
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProvisionedCredBanner(null)}
+                  className="rounded-lg border border-white/15 px-2 py-1 text-[11px] text-slate-300 hover:text-white cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)]">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -1658,8 +1780,11 @@ export const AdminRolesView: React.FC = () => {
                             avatarInitials: initials || 'ST',
                             department: existingMock?.department ?? ('clinical' as StaffDepartment),
                             roleId: existingMock?.roleId ?? roles[0].id,
+                            liveRoleKey: u.role ?? 'org_admin',
                             floorStationIds: existingMock?.floorStationIds ?? [],
-                            passkeyEnrolled: existingMock?.passkeyEnrolled ?? true,
+                            passkeyEnrolled: Boolean(u.webauthn_enrolled),
+                            hasPassword: Boolean(u.has_password),
+                            hasShiftPin: Boolean(u.has_shift_pin),
                             assignedFacilityIds: u.facility_ids,
                             geoPolicy: u.geo_policy,
                           };
@@ -1668,7 +1793,12 @@ export const AdminRolesView: React.FC = () => {
                           (m) =>
                             !m.email.toLowerCase().endsWith('@symphony.io') &&
                             !m.email.toLowerCase().endsWith('@symphony.ai')
-                        );
+                        ).map((m) => ({
+                          ...m,
+                          liveRoleKey: roles.find((r) => r.id === m.roleId)?.shortCode ?? 'RN',
+                          hasPassword: true,
+                          hasShiftPin: Boolean(m.pinCode),
+                        }));
                   if (displayedStaff.length === 0) {
                     return (
                       <tr>
@@ -1777,16 +1907,34 @@ export const AdminRolesView: React.FC = () => {
                           </select>
                         </td>
                         <td className="px-4 py-3">
-                          <span
-                            style={{
-                              backgroundColor: 'var(--accent-success-soft)',
-                              color: 'var(--accent-success)',
-                            }}
-                            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-medium"
-                          >
-                            <Fingerprint className="h-3 w-3" />
-                            {s.passkeyEnrolled ? 'WebAuthn Enrolled' : 'PIN Pending'}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {s.passkeyEnrolled ? (
+                              <span
+                                style={{
+                                  backgroundColor: 'var(--accent-success-soft)',
+                                  color: 'var(--accent-success)',
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-medium"
+                              >
+                                <Fingerprint className="h-3 w-3" />
+                                WebAuthn Enrolled
+                              </span>
+                            ) : s.hasPassword ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                                <Fingerprint className="h-3 w-3" />
+                                Password Only · No Passkey
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                                Pending Setup
+                              </span>
+                            )}
+                            {s.hasShiftPin && (
+                              <span className="inline-flex items-center rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-300">
+                                Shift PIN Set
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
@@ -1807,7 +1955,23 @@ export const AdminRolesView: React.FC = () => {
                             <button
                               type="button"
                               disabled={isSelf}
-                              onClick={() => signInAsStaff(s.id, 'Admin Impersonation Preview')}
+                              data-preview-allow="true"
+                              onClick={() => {
+                                if (isLiveAuthenticated) {
+                                  enterPreviewUser({
+                                    id: s.id,
+                                    fullName: s.name,
+                                    email: s.email,
+                                    role: s.liveRoleKey || rDef?.shortCode || 'rn',
+                                    orgId: liveOrgId ?? liveProfile?.org_id ?? '',
+                                    facilityId: effectiveFacs[0] ?? null,
+                                    facilityIds: effectiveFacs,
+                                    permissions: [],
+                                  });
+                                } else {
+                                  signInAsStaff(s.id, 'Admin Impersonation Preview');
+                                }
+                              }}
                               className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] disabled:opacity-40 cursor-pointer"
                             >
                               {isSelf ? 'Active' : 'Preview HUD'}

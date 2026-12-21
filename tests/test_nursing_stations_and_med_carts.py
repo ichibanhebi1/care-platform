@@ -11,6 +11,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import DateTime
 
+from backend.app.api.v1 import admin as admin_api
 from backend.app.api.v1 import auth as auth_api
 from backend.app.api.v1 import emar as emar_api
 from backend.app.api.v1 import hierarchy as hierarchy_api
@@ -20,6 +21,7 @@ from backend.app.core.rbac import AuthContext
 from backend.app.core.security import TokenPayload, hash_password, verify_password
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.models.core_org import Facility, MedCart, NursingStation
+from backend.app.schemas.admin import CreateUser
 from backend.app.schemas.auth import AuthUnlockPinRequest, ShiftPinUpdateRequest
 
 
@@ -400,3 +402,67 @@ async def test_list_users_with_geo_strict_org_isolation_for_platform_super_admin
     assert users[0].facility_id == FAC_A_ID
     assert users[0].role == "rn"
     assert any("core_auth.users.org_id" in sql or "users.org_id" in sql for sql in db.executed_sql)
+
+
+@pytest.mark.asyncio
+async def test_provision_staff_hashes_initial_password_and_returns_honest_mfa_posture():
+    """POST /api/v1/admin/users hashes initial_password cleanly and GET /platform/users/{org_id} returns webauthn_enrolled=False."""
+    db_create = FakeSession(
+        results=[
+            _FakeResult(scalar=None),  # User email uniqueness check
+        ]
+    )
+    admin_ctx = {
+        "user_id": str(ADMIN_ID),
+        "org_id": str(ORG_ID),
+        "facility_id": None,
+        "session_id": str(uuid4()),
+        "role": "org_admin",
+        "source_channel": "api",
+    }
+    created = await admin_api.create_user(
+        user_data=CreateUser(
+            email="ceo.test@willowbrook.synth",
+            full_name="CEO TEST",
+            initial_password="TempPassword!99",
+            must_change_password=True,
+            default_role="org_admin",
+            facility_ids=[],
+        ),
+        db=db_create,
+        ctx=admin_ctx,
+    )
+    assert created["email"] == "ceo.test@willowbrook.synth"
+    assert created["facility_id"] is None
+    assert created["temporary_password_issued"] is False
+    created_user_obj = next(x for x in db_create.added if hasattr(x, "password_hash"))
+    assert verify_password("TempPassword!99", created_user_obj.password_hash) is True
+    assert created_user_obj.pin_hash is None
+
+    db_list = FakeSession(
+        results=[
+            _FakeResult(scalar="senior_living"),
+            _FakeResult(rows=[(created_user_obj,)]),
+            _FakeResult(rows=[]),  # 0 facility roles (org-wide Corporate staff)
+        ]
+    )
+    super_ctx = _ctx(
+        "platform_super_admin",
+        user_id=PETER_ID,
+        facility_id=None,
+        org_id=ORG_ID,
+        is_platform_staff=True,
+        platform_role="platform_super_admin",
+    )
+    listed = await platform_api.list_users_with_geo(
+        org_id=ORG_ID,
+        facility_id=None,
+        include_org_wide=True,
+        db=db_list,
+        ctx=super_ctx,
+    )
+    assert len(listed) == 1
+    assert listed[0].has_password is True
+    assert listed[0].has_shift_pin is False
+    assert listed[0].webauthn_enrolled is False
+    assert listed[0].must_change_password is True

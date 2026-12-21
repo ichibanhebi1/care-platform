@@ -256,6 +256,10 @@ class UserWithGeo(BaseModel):
     geo_policy: UserGeoPolicy
     password_expires_at: Optional[datetime] = None
     force_password_change: bool = False
+    must_change_password: bool = False
+    has_password: bool = False
+    has_shift_pin: bool = False
+    webauthn_enrolled: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

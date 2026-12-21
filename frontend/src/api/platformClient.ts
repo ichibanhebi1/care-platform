@@ -251,6 +251,10 @@ export interface UserWithGeo {
   geo_policy: UserGeoPolicy;
   password_expires_at?: string | null;
   force_password_change: boolean;
+  must_change_password?: boolean;
+  has_password?: boolean;
+  has_shift_pin?: boolean;
+  webauthn_enrolled?: boolean;
 }
 
 // ============================================================================
@@ -1210,7 +1214,9 @@ export async function provisionOrgStaffUser(
   payload: {
     email: string;
     full_name: string;
-    password: string;
+    password?: string | null;
+    initial_password?: string | null;
+    must_change_password?: boolean;
     phone?: string | null;
     default_role?: string | null;
     org_id?: string | null;
@@ -1230,6 +1236,9 @@ export async function provisionOrgStaffUser(
     role: string;
     is_active: boolean;
     mfa_enabled: boolean;
+    must_change_password?: boolean;
+    temporary_password_issued?: boolean;
+    generated_temporary_password?: string | null;
   }>
 > {
   const data = await requestPlatformJson<{
@@ -1242,6 +1251,9 @@ export async function provisionOrgStaffUser(
     role: string;
     is_active: boolean;
     mfa_enabled: boolean;
+    must_change_password?: boolean;
+    temporary_password_issued?: boolean;
+    generated_temporary_password?: string | null;
   }>(
     '/api/v1/admin/users',
     { method: 'POST', body: JSON.stringify(payload) },

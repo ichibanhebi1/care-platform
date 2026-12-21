@@ -109,6 +109,17 @@ export interface ToastMessage {
   tone: 'indigo' | 'matcha' | 'amber' | 'coral';
 }
 
+export interface PreviewUserState {
+  id: string;
+  fullName: string;
+  email: string;
+  role: string;
+  orgId: string;
+  facilityId: string | null;
+  facilityIds: string[];
+  permissions: string[];
+}
+
 interface SymphonyContextValue {
   // Auth, Lock Screen & RBAC
   isAuthenticated: boolean;
@@ -165,6 +176,11 @@ interface SymphonyContextValue {
   selectedStationId: string | null;
   setSelectedStationId: (id: string | null) => void;
   isActiveOrgCorporation: boolean;
+  isClinicalOrg: boolean;
+  isActiveFacilityClinical: boolean;
+  previewUser: PreviewUserState | null;
+  enterPreviewUser: (target: PreviewUserState) => void;
+  exitPreviewUser: () => void;
   syncCorporateTemplates: () => void;
   updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
   updateCommunityModules: (
@@ -440,6 +456,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
   const [selectedMedCartId, setSelectedMedCartId] = useState<string | null>(null);
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+  const [previewUser, setPreviewUser] = useState<PreviewUserState | null>(null);
 
   // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
   const [stateRulebooks, setStateRulebooks] =
@@ -536,10 +553,34 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [staffAccounts, activeStaffId]
   );
 
-  const activeRole = useMemo(
-    () => roles.find((r) => r.id === activeStaff.roleId) ?? roles[0],
-    [roles, activeStaff]
-  );
+  const activeRole = useMemo(() => {
+    const baseRole = roles.find((r) => r.id === activeStaff.roleId) ?? roles[0];
+    if (!previewUser) return baseRole;
+    const r = previewUser.role.toLowerCase();
+    const matched = roles.find((def) => {
+      const id = def.id.toLowerCase();
+      const sc = def.shortCode.toLowerCase();
+      if (r === 'corp_admin' || r === 'org_admin' || r === 'super_admin' || r === 'platform_super_admin') {
+        return id === 'role-corp-admin' || sc === 'corp' || id === 'role-exec-director';
+      }
+      if (r === 'facility_admin' || r === 'executive_director' || r === 'admin') {
+        return id === 'role-exec-director' || sc === 'admin';
+      }
+      if (r === 'director_nursing' || r === 'don') return sc === 'don' || id === 'role-don';
+      if (r === 'rph' || r === 'pharmacist') return sc === 'rph';
+      if (r === 'rn' || r === 'lpn' || r === 'np' || r === 'pa' || r === 'md' || r === 'do') {
+        return id === 'role-rn-lpn' || sc === 'rn';
+      }
+      if (r === 'med_aide' || r === 'qma' || r === 'med_tech' || r === 'caregiver' || r === 'cna') {
+        return id === 'role-med-tech' || sc === 'qma';
+      }
+      if (r === 'maintenance' || r === 'property' || r === 'property_manager') {
+        return sc === 'prop' || id.includes('property');
+      }
+      return sc === r || id.includes(r);
+    });
+    return matched ?? baseRole;
+  }, [roles, activeStaff, previewUser]);
 
   const activeCommunity = useMemo(
     () => communities.find((c) => c.id === activeCommunityId) ?? communities[0],
@@ -761,10 +802,64 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return true;
   }, [liveOrgId, standaloneCommunities, facilityShiftConfig, platformOrganizations]);
 
+  const isActiveFacilityClinical = useMemo(
+    () => Boolean(activeProperty && activeProperty.clinical_enabled !== false),
+    [activeProperty]
+  );
+
+  const isClinicalOrg = useMemo(() => {
+    if (assignedProperties.some((p) => p.clinical_enabled === true)) {
+      return true;
+    }
+    if (liveOrgId) {
+      const matchedCorp = platformOrganizations.find((o) => o.id === liveOrgId);
+      if (matchedCorp) {
+        const ot = (matchedCorp.org_type || '').toLowerCase();
+        if (ot === 'property_management' || ot === 'residential') {
+          return false;
+        }
+        return true;
+      }
+      const matchedStandalone = standaloneCommunities.find((c) => c.org_id === liveOrgId);
+      if (matchedStandalone) {
+        const pt = (matchedStandalone.property_type || '').toLowerCase();
+        if (pt === 'multifamily' || pt === 'residential' || pt === 'property_management') {
+          return false;
+        }
+        return true;
+      }
+    }
+    if (assignedProperties.length > 0) {
+      return assignedProperties.some((p) => p.clinical_enabled === true);
+    }
+    return true;
+  }, [assignedProperties, liveOrgId, platformOrganizations, standaloneCommunities]);
+
+  const enterPreviewUser = useCallback(
+    (target: PreviewUserState) => {
+      setPreviewUser(target);
+      const targetFac =
+        target.facilityId && assignedProperties.some((p) => p.id === target.facilityId)
+          ? target.facilityId
+          : target.facilityIds.find((fid) => assignedProperties.some((p) => p.id === fid)) ?? null;
+      if (targetFac) {
+        setActivePropertyIdState(targetFac);
+        writeStoredPropertyId(targetFac);
+      }
+      setActiveWorkspace('today');
+    },
+    [assignedProperties]
+  );
+
+  const exitPreviewUser = useCallback(() => {
+    setPreviewUser(null);
+  }, []);
+
   // Strict activeOrg <-> activeFacility coherence guard:
-  // Whenever liveOrgId changes, immediately clear stale facility/cart/station selections
+  // Whenever liveOrgId changes, immediately clear stale facility/cart/station/preview selections
   // from the previous org before new properties resolve.
   useEffect(() => {
+    setPreviewUser(null);
     setAssignedProperties([]);
     setActivePropertyIdState(liveFacilityId ?? '');
     writeStoredPropertyId(liveFacilityId ?? '');
@@ -2591,6 +2686,11 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     selectedStationId,
     setSelectedStationId,
     isActiveOrgCorporation,
+    isClinicalOrg,
+    isActiveFacilityClinical,
+    previewUser,
+    enterPreviewUser,
+    exitPreviewUser,
     syncCorporateTemplates,
     updateCommunityState,
     updateCommunityModules,

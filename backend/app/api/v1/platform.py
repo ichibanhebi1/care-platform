@@ -1755,5 +1755,9 @@ async def list_users_with_geo(
             ),
             password_expires_at=u.password_expires_at,
             force_password_change=u.force_password_change,
+            must_change_password=bool(getattr(u, "force_password_change", False)),
+            has_password=bool(getattr(u, "password_hash", None)),
+            has_shift_pin=bool(getattr(u, "pin_hash", None)),
+            webauthn_enrolled=False,
         ))
     return user_list

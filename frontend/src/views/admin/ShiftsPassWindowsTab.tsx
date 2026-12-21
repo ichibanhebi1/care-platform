@@ -44,16 +44,22 @@ function crossesMidnight(startTime: string, endTime: string): boolean {
 
 export const ShiftsPassWindowsTab: React.FC = () => {
   const {
-    activeCommunity,
     activeProperty,
     activePropertyId,
     facilityShiftConfig,
     refreshFacilityShiftConfig,
     isActiveOrgCorporation,
+    platformOrganizations,
     getApiClientContext,
     pushToast,
   } = useSymphony();
-  const { isPlatformStaff, profile: liveProfile } = useLiveAuth();
+  const { isPlatformStaff, orgId: liveOrgId, enteredOrgName, profile: liveProfile } = useLiveAuth();
+
+  const activeOrgName =
+    (liveOrgId ? platformOrganizations.find((o) => o.id === liveOrgId)?.name : null) ||
+    enteredOrgName ||
+    'Organization';
+  const scopeDisplayName = activeProperty?.name ?? activeOrgName;
 
   const roleLower = (liveProfile?.active_role ?? '').toLowerCase();
   const isCorpAdmin =
@@ -99,17 +105,21 @@ export const ShiftsPassWindowsTab: React.FC = () => {
     }
     setFreqTimes(nextFreq);
     if (isActiveOrgCorporation) {
-      setEditScope(
-        facilityShiftConfig.source === 'facility_override'
-          ? 'facility_override'
-          : isCorpAdmin
-            ? 'org_default'
-            : 'facility_override'
-      );
+      if (!resolvedFacilityId) {
+        setEditScope('org_default');
+      } else {
+        setEditScope(
+          facilityShiftConfig.source === 'facility_override'
+            ? 'facility_override'
+            : isCorpAdmin
+              ? 'org_default'
+              : 'facility_override'
+        );
+      }
     } else {
       setEditScope('facility_override');
     }
-  }, [facilityShiftConfig, isActiveOrgCorporation, isCorpAdmin]);
+  }, [facilityShiftConfig, isActiveOrgCorporation, isCorpAdmin, resolvedFacilityId]);
 
   const addShiftRow = () => {
     setShifts((prev) => [
@@ -183,7 +193,7 @@ export const ShiftsPassWindowsTab: React.FC = () => {
           title: isActiveOrgCorporation
             ? 'Facility shift override saved'
             : 'Community shifts & pass windows saved',
-          detail: `${activeProperty?.name ?? activeCommunity.name} · ${shiftInputs.length} shifts`,
+          detail: `${scopeDisplayName} · ${shiftInputs.length} shifts`,
           tone: 'matcha',
         });
       }
@@ -207,7 +217,7 @@ export const ShiftsPassWindowsTab: React.FC = () => {
       await refreshFacilityShiftConfig();
       pushToast({
         title: 'Reverted to Corporate Defaults',
-        detail: `${activeProperty?.name ?? activeCommunity.name} now inherits organization shift templates.`,
+        detail: `${scopeDisplayName} now inherits organization shift templates.`,
         tone: 'amber',
       });
     } catch (err) {
@@ -232,8 +242,8 @@ export const ShiftsPassWindowsTab: React.FC = () => {
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
               <Clock className="h-4 w-4 text-[var(--accent-primary)]" />
               {isActiveOrgCorporation
-                ? `Shifts & Pass Windows · ${activeProperty?.name ?? activeCommunity.name}`
-                : `Community Shifts & Pass Windows · ${activeProperty?.name ?? activeCommunity.name}`}
+                ? `Shifts & Pass Windows · ${scopeDisplayName}`
+                : `Community Shifts & Pass Windows · ${scopeDisplayName}`}
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
               {isActiveOrgCorporation
@@ -256,17 +266,19 @@ export const ShiftsPassWindowsTab: React.FC = () => {
                 >
                   Corporate Defaults {!isCorpAdmin && '(Read-Only)'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setEditScope('facility_override')}
-                  className={`rounded-lg px-3 py-1 font-medium cursor-pointer ${
-                    editScope === 'facility_override'
-                      ? 'bg-[var(--accent-primary)] text-white'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  Facility Override
-                </button>
+                {resolvedFacilityId && (
+                  <button
+                    type="button"
+                    onClick={() => setEditScope('facility_override')}
+                    className={`rounded-lg px-3 py-1 font-medium cursor-pointer ${
+                      editScope === 'facility_override'
+                        ? 'bg-[var(--accent-primary)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Facility Override
+                  </button>
+                )}
               </div>
 
               {facilityShiftConfig?.source === 'facility_override' && (

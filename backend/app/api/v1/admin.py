@@ -1,6 +1,8 @@
 # backend/app/api/v1/admin.py
 # Symphony (care-platform) - Admin: RBAC role builder and staff provisioning
 
+import secrets
+import string
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -152,7 +154,24 @@ async def create_user(
             detail=f"User with email '{user_data.email}' already exists",
         )
 
-    password_hash = hash_password(user_data.password)
+    raw_password = (user_data.initial_password or user_data.password or "").strip()
+    generated_temp_pw: str | None = None
+    if not raw_password:
+        alphabet_upper = string.ascii_uppercase
+        alphabet_lower = string.ascii_lowercase
+        alphabet_digits = string.digits
+        symbols = "!@#$%^&*"
+        core_chars = (
+            [secrets.choice(alphabet_upper) for _ in range(2)]
+            + [secrets.choice(alphabet_lower) for _ in range(6)]
+            + [secrets.choice(alphabet_digits) for _ in range(3)]
+            + [secrets.choice(symbols) for _ in range(2)]
+        )
+        secrets.SystemRandom().shuffle(core_chars)
+        raw_password = "".join(core_chars)
+        generated_temp_pw = raw_password
+
+    password_hash = hash_password(raw_password)
     new_user_id = uuid4()
     primary_fac_id = requested_fac_ids[0] if requested_fac_ids else None
     role_key = (user_data.default_role or ("org_admin" if not requested_fac_ids else "rn")).strip().lower()
@@ -175,6 +194,7 @@ async def create_user(
             phone=user_data.phone,
             is_active=user_data.is_active,
             mfa_enabled=user_data.mfa_enabled,
+            force_password_change=user_data.must_change_password,
             is_platform_staff=False,
         )
         db.add(new_user)
@@ -208,12 +228,14 @@ async def create_user(
                     "org_id": str(target_org_id),
                     "facility_ids": [str(f) for f in requested_fac_ids],
                     "role": role_key,
+                    "temporary_password_issued": generated_temp_pw is not None,
+                    "must_change_password": user_data.must_change_password,
                 },
             )
         )
         await db.commit()
 
-    return {
+    resp = {
         "id": str(new_user.id),
         "email": new_user.email,
         "full_name": new_user.full_name,
@@ -223,8 +245,13 @@ async def create_user(
         "role": role_key,
         "is_active": new_user.is_active,
         "mfa_enabled": new_user.mfa_enabled,
+        "must_change_password": user_data.must_change_password,
+        "temporary_password_issued": generated_temp_pw is not None,
         "created_at": new_user.created_at.isoformat() if getattr(new_user, "created_at", None) else datetime.now(timezone.utc).isoformat(),
     }
+    if generated_temp_pw is not None:
+        resp["generated_temporary_password"] = generated_temp_pw
+    return resp
 
 
 @router.post("/roles/assign", response_model=dict)

@@ -32,9 +32,23 @@ const SymphonyShell: React.FC = () => {
     setCommandPaletteOpen,
     setAiDrawerOpen,
     pushToast,
+    previewUser,
+    exitPreviewUser,
+    activeStaff,
   } = useSymphony();
   const { isLiveAuthenticated, isLocked, profile, lockTerminal, setSignInModalOpen } =
     useLiveAuth();
+
+  useEffect(() => {
+    if (!previewUser) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        exitPreviewUser();
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [previewUser, exitPreviewUser]);
 
   useEffect(() => {
     if (isLiveAuthenticated && profile && !isAuthenticated) {
@@ -117,6 +131,28 @@ const SymphonyShell: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-200">
+      {/* HIPAA-Safe Read-Only Preview Mode Banner */}
+      {previewUser && (
+        <div className="z-40 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-400/40 bg-amber-500/15 px-4 py-1.5 text-xs text-amber-100">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="rounded bg-amber-500/30 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-200">
+              Preview Mode
+            </span>
+            <span className="truncate">
+              Previewing HUD as <strong>{previewUser.fullName}</strong> ({previewUser.role}) · Read-Only UI Simulation — Real identity:{' '}
+              <span className="font-mono">{profile?.email ?? activeStaff.email}</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={exitPreviewUser}
+            className="shrink-0 rounded-lg border border-amber-300/40 bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-50 hover:bg-amber-500/40 cursor-pointer"
+          >
+            Exit Preview (Esc)
+          </button>
+        </div>
+      )}
+
       {/* Zone 1: Always-On Top Whisper Bar */}
       <TopWhisperBar />
 
@@ -124,7 +160,40 @@ const SymphonyShell: React.FC = () => {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <LeftRail />
 
-        <main className="sanctuary-grain relative min-w-0 flex-1 overflow-y-auto">
+        <main
+          className="sanctuary-grain relative min-w-0 flex-1 overflow-y-auto"
+          onSubmitCapture={(e) => {
+            if (!previewUser) return;
+            e.preventDefault();
+            e.stopPropagation();
+            pushToast({
+              title: 'Read-Only Preview Mode',
+              detail: 'Preview Mode is read-only — exit preview to perform actions as your own account.',
+              tone: 'amber',
+            });
+          }}
+          onClickCapture={(e) => {
+            if (!previewUser) return;
+            const targetEl = (e.target as HTMLElement | null)?.closest('button');
+            if (!targetEl) return;
+            const isSubmitBtn = targetEl.getAttribute('type') === 'submit';
+            const label = (targetEl.textContent || '').trim().toLowerCase();
+            const isWriteAction =
+              isSubmitBtn ||
+              /\b(save|create|provision|administer|give|hold|refuse|approve|decline|delete|deactivate|archive|claim|release|assign|update|submit|revert|sign)\b/.test(
+                label
+              );
+            if (isWriteAction && !targetEl.hasAttribute('data-preview-allow')) {
+              e.preventDefault();
+              e.stopPropagation();
+              pushToast({
+                title: 'Read-Only Preview Mode',
+                detail: 'Preview Mode is read-only — exit preview to perform actions as your own account.',
+                tone: 'amber',
+              });
+            }
+          }}
+        >
           {renderCenterStage()}
         </main>
 

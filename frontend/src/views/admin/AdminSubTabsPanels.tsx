@@ -173,10 +173,10 @@ export const UserSettingsTab: React.FC = () => {
 
   const handlePasswordResetPreview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPassword.trim() && !newShiftPin.trim()) return;
+    if (!newPassword.trim()) return;
     setPasswordError(null);
 
-    if (newPassword.trim() && isLiveAuthenticated && accessToken) {
+    if (isLiveAuthenticated && accessToken) {
       if (!currentPassword.trim()) {
         setPasswordError(t.platformHud.enterCurrentPasswordError);
         return;
@@ -195,7 +195,6 @@ export const UserSettingsTab: React.FC = () => {
         });
         setCurrentPassword('');
         setNewPassword('');
-        setNewShiftPin('');
       } catch (err) {
         setPasswordError(formatFriendlyApiError(err, 'Unable to update password.'));
       } finally {
@@ -206,14 +205,11 @@ export const UserSettingsTab: React.FC = () => {
 
     pushToast({
       title: t.adminHub.credentialsUpdatedToast,
-      detail: newShiftPin.trim()
-        ? 'Argon2id Shift PIN & credential policy request staged.'
-        : 'Password rotation request staged.',
+      detail: 'Password rotation request staged.',
       tone: 'matcha',
     });
     setCurrentPassword('');
     setNewPassword('');
-    setNewShiftPin('');
   };
 
   const handleVerifyPasskeyStatus = async () => {
@@ -236,7 +232,21 @@ export const UserSettingsTab: React.FC = () => {
   };
 
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-400/25 bg-indigo-500/[0.07] px-4 py-2.5 text-xs">
+        <div className="flex items-center gap-2 text-[var(--text-primary)]">
+          <Globe2 className="h-4 w-4 text-indigo-400 shrink-0" />
+          <span className="font-semibold">Personal Preferences &amp; Credentials</span>
+          <span className="text-[var(--text-secondary)]">
+            — Signed in as <span className="font-mono">{profile?.email ?? activeStaff.email}</span>
+          </span>
+        </div>
+        <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-200">
+          Global Personal Account · Applies across Sanctuary &amp; all organizations
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
       {/* Left: UI Theme Switcher & Language / Locale Selector */}
       <div className="lg:col-span-7 space-y-5">
         {/* UI Theme Switcher */}
@@ -483,6 +493,9 @@ export const UserSettingsTab: React.FC = () => {
                 <p className="text-xs text-[var(--text-secondary)]">
                   4–6 digit Argon2id PIN for instant screen lock (Ctrl+L), eMAR witnesses, and Corp affiliations.
                 </p>
+                <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-indigo-200">
+                  Global Personal Account · Applies across Sanctuary &amp; all organizations
+                </div>
               </div>
             </div>
             <span
@@ -565,7 +578,7 @@ export const UserSettingsTab: React.FC = () => {
           </div>
         </form>
 
-        {/* Password Reset Card */}
+        {/* Account Password Card */}
         <form
           onSubmit={(e) => void handlePasswordResetPreview(e)}
           className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3.5"
@@ -574,10 +587,10 @@ export const UserSettingsTab: React.FC = () => {
             <KeyRound className="h-4 w-4 text-[var(--accent-warm)]" />
             <div>
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                {t.adminHub.passwordPinTitle}
+                Account Password
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                {t.adminHub.passwordPinSubtitle}
+                Rotate your Argon2id login password against organization policy.
               </p>
             </div>
           </div>
@@ -671,30 +684,15 @@ export const UserSettingsTab: React.FC = () => {
                 )}
               </div>
             )}
-
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
-                {t.adminHub.newShiftPinLabel}
-              </label>
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={8}
-                value={newShiftPin}
-                onChange={(e) => setNewShiftPin(e.target.value.replace(/\D/g, ''))}
-                placeholder="6-digit Argon2id shift PIN"
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]"
-              />
-            </div>
           </div>
 
           <button
             type="submit"
-            disabled={changingPassword || (!newPassword.trim() && !newShiftPin.trim())}
+            disabled={changingPassword || !newPassword.trim()}
             style={{ backgroundColor: 'var(--accent-primary)' }}
             className="w-full rounded-xl px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-45 cursor-pointer"
           >
-            {changingPassword ? t.common.loading : t.adminHub.updateCredentialsBtn}
+            {changingPassword ? t.common.loading : 'Update Account Password'}
           </button>
         </form>
 
@@ -762,6 +760,7 @@ export const UserSettingsTab: React.FC = () => {
             </div>
           )}
         </section>
+      </div>
       </div>
     </div>
   );
