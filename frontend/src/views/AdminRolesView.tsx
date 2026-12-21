@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Check,
@@ -28,6 +28,7 @@ import {
 import {
   fetchOrgUsersWithGeo,
   formatFriendlyApiError,
+  provisionOrgStaffUser,
   updateOrgUserGeoAndFacilities,
   type UserGeoPolicy,
   type UserWithGeo,
@@ -214,6 +215,7 @@ export const AdminRolesView: React.FC = () => {
     activePropertyId,
     isActivePropertyClinical,
     isActiveOrgCorporation,
+    platformOrganizations,
     getApiClientContext,
     pushToast,
     themes,
@@ -445,67 +447,87 @@ export const AdminRolesView: React.FC = () => {
   const isCorpAdminLevel =
     isPlatformStaff ||
     ['corp_admin', 'org_admin', 'super_admin', 'platform_super_admin'].includes(canonicalRole);
-  const activeScopedFacilityId =
-    activePropertyId && activePropertyId !== 'all'
-      ? activePropertyId
-      : liveFacilityId ?? null;
+  const isZeroFacilityCorp = Boolean(
+    isLiveAuthenticated &&
+      !isInPlatformRootOrg &&
+      isActiveOrgCorporation &&
+      assignedProperties.length === 0
+  );
+  const activeScopedFacilityId = activeProperty?.id ?? null;
 
-  useEffect(() => {
-    if (activePrimaryTab !== 'staff-roles' || isInPlatformRootOrg) return;
-    let cancelled = false;
-    void fetchOrgUsersWithGeo(liveOrgId ?? liveProfile?.org_id, getApiClientContext(), {
-      facilityId: activeScopedFacilityId,
-      includeOrgWide: isCorpAdminLevel && includeOrgWideStaff,
-    })
-      .then((res) => {
-        if (cancelled) return;
-        const filtered = res.data.filter(
-          (u) =>
-            !u.is_platform_staff &&
-            !(
-              u.platform_role &&
-              ['platform_super_admin', 'platform_support', 'platform_impl', 'super_admin'].includes(
-                u.platform_role
-              )
-            )
-        );
-        if (res.source === 'live' || isLiveAuthenticated) {
-          setLiveCustomerUsers(filtered);
-        }
-        const map: Record<string, { id: string; facility_ids: string[]; geo_policy: UserGeoPolicy }> = {};
-        for (const u of filtered) {
-          map[u.email.toLowerCase()] = {
-            id: u.id,
-            facility_ids: u.facility_ids,
-            geo_policy: u.geo_policy,
-          };
-          map[u.id] = {
-            id: u.id,
-            facility_ids: u.facility_ids,
-            geo_policy: u.geo_policy,
-          };
-        }
-        setUserSecurityMap((prev) => ({ ...prev, ...map }));
-      })
-      .catch(() => {
-        if (!cancelled && isLiveAuthenticated) {
-          setLiveCustomerUsers([]);
-        }
+  const refreshCustomerStaff = useCallback(async () => {
+    if (isInPlatformRootOrg) return;
+    const targetOrg = liveOrgId ?? liveProfile?.org_id;
+    if (!targetOrg) return;
+    try {
+      const res = await fetchOrgUsersWithGeo(targetOrg, getApiClientContext(), {
+        facilityId: activeScopedFacilityId,
+        includeOrgWide: isZeroFacilityCorp || (isCorpAdminLevel && includeOrgWideStaff),
       });
-    return () => {
-      cancelled = true;
-    };
+      const filtered = res.data.filter(
+        (u) =>
+          !u.is_platform_staff &&
+          !(
+            u.platform_role &&
+            ['platform_super_admin', 'platform_support', 'platform_impl', 'super_admin'].includes(
+              u.platform_role
+            )
+          )
+      );
+      if (res.source === 'live' || isLiveAuthenticated) {
+        setLiveCustomerUsers(filtered);
+      }
+      const map: Record<string, { id: string; facility_ids: string[]; geo_policy: UserGeoPolicy }> = {};
+      for (const u of filtered) {
+        map[u.email.toLowerCase()] = {
+          id: u.id,
+          facility_ids: u.facility_ids,
+          geo_policy: u.geo_policy,
+        };
+        map[u.id] = {
+          id: u.id,
+          facility_ids: u.facility_ids,
+          geo_policy: u.geo_policy,
+        };
+      }
+      setUserSecurityMap((prev) => ({ ...prev, ...map }));
+    } catch {
+      if (isLiveAuthenticated) {
+        setLiveCustomerUsers([]);
+      }
+    }
   }, [
-    activePrimaryTab,
     isInPlatformRootOrg,
     liveOrgId,
     liveProfile?.org_id,
     activeScopedFacilityId,
+    isZeroFacilityCorp,
     isCorpAdminLevel,
     includeOrgWideStaff,
     isLiveAuthenticated,
     getApiClientContext,
   ]);
+
+  // Clear stale customer users immediately when switching organizations
+  useEffect(() => {
+    setLiveCustomerUsers(null);
+  }, [liveOrgId]);
+
+  useEffect(() => {
+    if (activePrimaryTab !== 'staff-roles' || isInPlatformRootOrg) return;
+    void refreshCustomerStaff();
+  }, [activePrimaryTab, isInPlatformRootOrg, refreshCustomerStaff]);
+
+  const visibleStaffCount = useMemo(() => {
+    if (isLiveAuthenticated && liveCustomerUsers !== null) {
+      return liveCustomerUsers.length;
+    }
+    return staffAccounts.filter(
+      (m) =>
+        !m.email.toLowerCase().endsWith('@symphony.io') &&
+        !m.email.toLowerCase().endsWith('@symphony.ai')
+    ).length;
+  }, [isLiveAuthenticated, liveCustomerUsers, staffAccounts]);
 
   const parseCsvTokens = (raw: string, upper = false): string[] =>
     raw
@@ -695,9 +717,59 @@ export const AdminRolesView: React.FC = () => {
     setIsCreatingNewRole(false);
   };
 
-  const handleCreateStaff = (e: React.FormEvent) => {
+  const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newEmail.trim()) return;
+    const resolvedFacilityIds =
+      newAssignedPropertyIds.length > 0
+        ? newAssignedPropertyIds
+        : activeScopedFacilityId
+          ? [activeScopedFacilityId]
+          : [];
+
+    if (isLiveAuthenticated) {
+      try {
+        const selectedRoleDef = roles.find((r) => r.id === newRoleId);
+        const roleSlug = (selectedRoleDef?.shortCode || (resolvedFacilityIds.length === 0 ? 'org_admin' : 'rn')).toLowerCase();
+        const res = await provisionOrgStaffUser(
+          {
+            email: newEmail.trim(),
+            full_name: newName.trim(),
+            password: `Synth#${Math.random().toString(36).slice(2, 10)}!9`,
+            default_role: roleSlug,
+            org_id: liveOrgId ?? liveProfile?.org_id ?? null,
+            facility_ids: resolvedFacilityIds,
+            mfa_enabled: newPasskey,
+          },
+          getApiClientContext()
+        );
+        pushToast({
+          title: 'Staff Account Provisioned',
+          detail:
+            resolvedFacilityIds.length === 0
+              ? `${res.data.full_name} added as org-wide Corporate staff.`
+              : `${res.data.full_name} assigned to ${resolvedFacilityIds.length} facility(ies).`,
+          tone: 'matcha',
+        });
+        setNewName('');
+        setNewEmail('');
+        setNewCredential('');
+        setNewAssignedPropertyIds([]);
+        setNewGeoEnabled(false);
+        setNewGeoStates('');
+        setNewGeoCidrs('');
+        setShowCreateStaff(false);
+        await refreshCustomerStaff();
+      } catch (err) {
+        pushToast({
+          title: 'Unable to provision staff account',
+          detail: formatFriendlyApiError(err, 'Provisioning failed.'),
+          tone: 'coral',
+        });
+      }
+      return;
+    }
+
     const initials = newName
       .split(/\s+/)
       .filter(Boolean)
@@ -900,7 +972,7 @@ export const AdminRolesView: React.FC = () => {
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            Staff Accounts ({staffAccounts.length})
+            Staff Accounts ({visibleStaffCount})
           </button>
         </div>
       )}
@@ -1246,17 +1318,35 @@ export const AdminRolesView: React.FC = () => {
                 <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
                   chk_sod_role_grant
                 </code>{' '}
-                active — scoped strictly to{' '}
-                <strong className="text-[var(--text-primary)]">
-                  {includeOrgWideStaff && isCorpAdminLevel
-                    ? 'all communities in this corporation'
-                    : activeProperty?.fac_code
-                      ? `${activeProperty.name} (${activeProperty.fac_code})`
-                      : activeProperty?.name ?? 'current community'}
-                </strong>
-                .
+                {isZeroFacilityCorp ? (
+                  <>
+                    active — Organization-wide staff for{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      {(() => {
+                        const matched = liveOrgId
+                          ? platformOrganizations.find((o) => o.id === liveOrgId)
+                          : null;
+                        const orgLabel = matched?.name || enteredOrgName || 'this corporation';
+                        return matched?.corp_code ? `${orgLabel} (${matched.corp_code})` : orgLabel;
+                      })()}
+                    </strong>{' '}
+                    — no properties added yet.
+                  </>
+                ) : (
+                  <>
+                    active — scoped strictly to{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      {includeOrgWideStaff && isCorpAdminLevel
+                        ? 'all communities in this corporation'
+                        : activeProperty?.fac_code
+                          ? `${activeProperty.name} (${activeProperty.fac_code})`
+                          : activeProperty?.name ?? 'current community'}
+                    </strong>
+                    .
+                  </>
+                )}
               </span>
-              {isCorpAdminLevel && (
+              {isCorpAdminLevel && !isZeroFacilityCorp && (
                 <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] cursor-pointer">
                   <input
                     type="checkbox"
@@ -1583,8 +1673,14 @@ export const AdminRolesView: React.FC = () => {
                     return (
                       <tr>
                         <td colSpan={5} className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
-                          No staff accounts assigned to this community yet. Provision a staff account or enable{' '}
-                          <strong>Include org-wide staff</strong> (Corporate Admin).
+                          {isZeroFacilityCorp
+                            ? 'No corporate-wide staff accounts provisioned for this organization yet. Click "Provision Staff Account" to add an org-wide Corporate Admin.'
+                            : (
+                              <>
+                                No staff accounts assigned to this community yet. Provision a staff account or enable{' '}
+                                <strong>Include org-wide staff</strong> (Corporate Admin).
+                              </>
+                            )}
                         </td>
                       </tr>
                     );

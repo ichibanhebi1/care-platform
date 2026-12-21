@@ -249,7 +249,10 @@ class UserWithGeo(BaseModel):
     is_platform_staff: bool = False
     platform_role: Optional[str] = None
     org_id: UUID
+    facility_id: Optional[UUID] = None
     facility_ids: List[UUID] = []
+    assigned_facilities: List[UUID] = []
+    role: Optional[str] = None
     geo_policy: UserGeoPolicy
     password_expires_at: Optional[datetime] = None
     force_password_change: bool = False

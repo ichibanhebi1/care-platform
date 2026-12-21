@@ -41,7 +41,11 @@ class CreateUser(BaseModel):
         None,
         description="Default role preset or custom role name to assign",
     )
+    org_id: Optional[UUID] = Field(None, description="Target organization UUID (defaults to active context org)")
+    facility_id: Optional[UUID] = Field(None, description="Primary facility UUID (None for org-wide corporate staff)")
+    facility_ids: List[UUID] = Field(default_factory=list, description="Assigned facility UUIDs")
     mfa_enabled: bool = Field(False, description="Whether to enable MFA for this user")
+    is_active: bool = Field(True, description="Whether account is active")
 
 
 class AssignRole(BaseModel):

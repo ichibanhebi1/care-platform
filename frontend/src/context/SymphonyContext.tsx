@@ -598,31 +598,13 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     staffAccounts,
   ]);
 
-  const activeProperty = useMemo(
-    () =>
-      activePropertyIdState === 'all'
-        ? null
-        : assignedProperties.find((p) => p.id === activePropertyIdState) ??
-          assignedProperties[0] ??
-          null,
-    [assignedProperties, activePropertyIdState]
-  );
-
-  const isAllPropertiesPortfolioMode = activePropertyIdState === 'all';
-
-  const isActivePropertyClinical = useMemo(() => {
-    if (activeProperty) return Boolean(activeProperty.clinical_enabled);
-    if (isAllPropertiesPortfolioMode && assignedProperties.length > 0) {
-      return assignedProperties.some((p) => p.clinical_enabled);
-    }
-    return true;
-  }, [activeProperty, isAllPropertiesPortfolioMode, assignedProperties]);
-
   const setActivePropertyId = useCallback(
     (nextId: string) => {
       setActivePropertyIdState(nextId);
       writeStoredPropertyId(nextId);
-      if (nextId !== 'all') {
+      setSelectedMedCartId(null);
+      setSelectedStationId(null);
+      if (nextId && nextId !== 'all') {
         const target = assignedProperties.find((p) => p.id === nextId);
         if (target && !target.clinical_enabled) {
           setActiveWorkspace((prev) =>
@@ -634,14 +616,43 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [assignedProperties]
   );
 
+  const activeProperty = useMemo(() => {
+    if (activePropertyIdState === 'all') return null;
+    const isRoot = !liveOrgId || liveOrgId === '00000000-0000-0000-0000-000000000001';
+    const orgScoped =
+      !isRoot && liveOrgId
+        ? assignedProperties.filter((p) => !p.org_id || p.org_id === liveOrgId)
+        : assignedProperties;
+    if (orgScoped.length === 0) return null;
+    return orgScoped.find((p) => p.id === activePropertyIdState) ?? orgScoped[0] ?? null;
+  }, [assignedProperties, activePropertyIdState, liveOrgId]);
+
+  const isAllPropertiesPortfolioMode = activePropertyIdState === 'all';
+
+  const isActivePropertyClinical = useMemo(() => {
+    if (activeProperty) return Boolean(activeProperty.clinical_enabled);
+    if (isAllPropertiesPortfolioMode && assignedProperties.length > 0) {
+      return assignedProperties.some((p) => p.clinical_enabled);
+    }
+    return true;
+  }, [activeProperty, isAllPropertiesPortfolioMode, assignedProperties]);
+
   const refreshAssignedProperties = useCallback(async (): Promise<PropertyRead[]> => {
     setPropertiesLoading(true);
     try {
       const apiCtx = buildApiContext();
       const res = await fetchProperties(apiCtx);
-      const list = res.data;
+      const isRoot = !liveOrgId || liveOrgId === '00000000-0000-0000-0000-000000000001';
+      const list =
+        !isRoot && liveOrgId
+          ? res.data.filter((p) => !p.org_id || p.org_id === liveOrgId)
+          : res.data;
       setAssignedProperties(list);
       setActivePropertyIdState((prev) => {
+        if (list.length === 0) {
+          writeStoredPropertyId('');
+          return '';
+        }
         if (prev === 'all' && list.length > 0) return 'all';
         if (prev && list.some((p) => p.id === prev)) return prev;
         if (liveFacilityId && list.some((p) => p.id === liveFacilityId)) {
@@ -649,7 +660,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return liveFacilityId;
         }
         const firstId = list[0]?.id ?? '';
-        if (firstId) writeStoredPropertyId(firstId);
+        writeStoredPropertyId(firstId);
         return firstId;
       });
       return list;
@@ -658,7 +669,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } finally {
       setPropertiesLoading(false);
     }
-  }, [buildApiContext, liveFacilityId]);
+  }, [buildApiContext, liveFacilityId, liveOrgId]);
 
   const registerCreatedProperty = useCallback((prop: PropertyRead) => {
     setAssignedProperties((prev) =>
@@ -731,6 +742,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setFacilityShiftConfig(res.data);
       return res.data;
     } catch {
+      setFacilityShiftConfig(null);
       return null;
     }
   }, [buildApiContext, liveAccessToken, activePropertyIdState, liveFacilityId]);
@@ -739,15 +751,28 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (liveOrgId && standaloneCommunities.some((c) => c.org_id === liveOrgId)) {
       return false;
     }
-    if (facilityShiftConfig && typeof facilityShiftConfig.is_corporation === 'boolean') {
-      return facilityShiftConfig.is_corporation;
-    }
     if (liveOrgId) {
       const matchedCorp = platformOrganizations.find((o) => o.id === liveOrgId);
       if (matchedCorp) return matchedCorp.is_corporation !== false;
     }
+    if (facilityShiftConfig && typeof facilityShiftConfig.is_corporation === 'boolean') {
+      return facilityShiftConfig.is_corporation;
+    }
     return true;
   }, [liveOrgId, standaloneCommunities, facilityShiftConfig, platformOrganizations]);
+
+  // Strict activeOrg <-> activeFacility coherence guard:
+  // Whenever liveOrgId changes, immediately clear stale facility/cart/station selections
+  // from the previous org before new properties resolve.
+  useEffect(() => {
+    setAssignedProperties([]);
+    setActivePropertyIdState(liveFacilityId ?? '');
+    writeStoredPropertyId(liveFacilityId ?? '');
+    setSelectedMedCartId(null);
+    setSelectedStationId(null);
+    setFacilityShiftConfig(null);
+    setStationsAndCarts(null);
+  }, [liveOrgId, liveFacilityId]);
 
   const activeFacilityId = useMemo(() => {
     if (activePropertyIdState && activePropertyIdState !== 'all') {

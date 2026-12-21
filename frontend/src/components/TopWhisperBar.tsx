@@ -151,11 +151,15 @@ export const TopWhisperBar: React.FC = () => {
 
     setSwitchingOrgId(org.id);
     try {
+      setActivePropertyId('');
+      setSelectedMedCartId(null);
+      setSelectedStationId(null);
       const res = await enterPlatformOrganization(org.id, getApiClientContext());
       await applyEnteredOrgSession(res.data, org.name);
       await refreshAssignedProperties();
       const noFacility = res.data.has_active_facility === false || !res.data.facility_id;
       if (noFacility) {
+        setActivePropertyId('');
         setActiveWorkspace('admin');
       } else if (activeWorkspace === 'platform') {
         setActiveWorkspace('today');
@@ -187,6 +191,9 @@ export const TopWhisperBar: React.FC = () => {
   const handleSelectStandaloneCommunity = async (comm: StandaloneCommunityRead) => {
     setSwitchingOrgId(comm.org_id);
     try {
+      setActivePropertyId('');
+      setSelectedMedCartId(null);
+      setSelectedStationId(null);
       const res = await enterPlatformOrganization(comm.org_id, getApiClientContext());
       await applyEnteredOrgSession(res.data, comm.name);
       await refreshAssignedProperties();
@@ -217,11 +224,23 @@ export const TopWhisperBar: React.FC = () => {
     Boolean(activeStaff.isCorporateAdmin || activeRole.permissions.canManageCorporatePortfolio);
   const activeStation = activeCommunity.floorStations.find((fs) => fs.id === activeFloorStationId);
 
+  const activeCorpRecord = liveOrgId
+    ? platformOrganizations.find((o) => o.id === liveOrgId) ?? null
+    : null;
+  const isZeroFacilityOrg =
+    !isInPlatformRootOrg &&
+    activeWorkspace !== 'platform' &&
+    isLiveAuthenticated &&
+    assignedProperties.length === 0;
+  const zeroFacilityCorpLabel = activeCorpRecord
+    ? `${activeCorpRecord.name}${activeCorpRecord.corp_code ? ` · ${activeCorpRecord.corp_code}` : ''}`
+    : enteredOrgName || 'Organization (0 Properties)';
+
   const topPropertyLabel =
     isInPlatformRootOrg || activeWorkspace === 'platform'
       ? SYMPHONY_ROOT_ORG_NAME
-      : enteredOrgName && assignedProperties.length === 0
-        ? enteredOrgName
+      : isZeroFacilityOrg
+        ? zeroFacilityCorpLabel
         : isAllPropertiesPortfolioMode
           ? t.platformHud.allAssignedProperties
           : activeProperty
@@ -231,8 +250,8 @@ export const TopWhisperBar: React.FC = () => {
   const topModeBadge =
     isInPlatformRootOrg || activeWorkspace === 'platform'
       ? 'PLATFORM'
-      : enteredOrgName && assignedProperties.length === 0
-        ? 'ORG'
+      : isZeroFacilityOrg
+        ? activeCorpRecord?.corp_code || 'CORP'
         : isAllPropertiesPortfolioMode
           ? `${assignedProperties.length}`
           : isActivePropertyClinical

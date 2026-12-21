@@ -14,9 +14,10 @@ from sqlalchemy import DateTime
 from backend.app.api.v1 import auth as auth_api
 from backend.app.api.v1 import emar as emar_api
 from backend.app.api.v1 import hierarchy as hierarchy_api
+from backend.app.api.v1 import platform as platform_api
 from backend.app.api.v1 import reports as reports_api
 from backend.app.core.rbac import AuthContext
-from backend.app.core.security import hash_password, verify_password
+from backend.app.core.security import TokenPayload, hash_password, verify_password
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.models.core_org import Facility, MedCart, NursingStation
 from backend.app.schemas.auth import AuthUnlockPinRequest, ShiftPinUpdateRequest
@@ -93,16 +94,39 @@ class FakeSession:
         return None
 
 
-def _ctx(role: str, user_id: UUID = ADMIN_ID, facility_id: UUID | None = FAC_A_ID, org_id: UUID = ORG_ID) -> AuthContext:
-    return AuthContext(
-        user_id=user_id,
-        session_id=uuid4(),
-        org_id=org_id,
-        facility_id=facility_id,
+def _ctx(
+    role: str,
+    user_id: UUID = ADMIN_ID,
+    facility_id: UUID | None = FAC_A_ID,
+    org_id: UUID = ORG_ID,
+    *,
+    is_platform_staff: bool = False,
+    platform_role: str | None = None,
+) -> AuthContext:
+    token = TokenPayload(
+        sub=str(user_id),
+        session_id=str(uuid4()),
+        org_id=str(org_id),
+        facility_id=str(facility_id) if facility_id else None,
         role=role,
         permissions=["*"],
         source_channel="api",
+        phi_allowed=True,
+        iat=1,
+        exp=9999999999,
+        type="access",
     )
+    user = SimpleNamespace(
+        id=user_id,
+        org_id=org_id,
+        email=f"{role}@test.symphony",
+        full_name=f"Test {role}",
+        is_active=True,
+        is_platform_staff=is_platform_staff,
+        platform_role=platform_role,
+        platform_scope_profile="full",
+    )
+    return AuthContext(token=token, user=user, ufr=None, db=None)
 
 
 def test_new_station_and_cart_models_use_timezone_aware_datetimes():
@@ -135,10 +159,18 @@ async def test_self_service_shift_pin_and_sanctuary_root_org_unlock():
 
     # 1. Self-service Shift PIN setup in Symphony Sanctuary
     db_pin = FakeSession(results=[_FakeResult(scalar=peter)])
+    sanctuary_auth_ctx = _ctx(
+        "platform_super_admin",
+        user_id=PETER_ID,
+        facility_id=None,
+        org_id=ROOT_ORG_ID,
+        is_platform_staff=True,
+        platform_role="platform_super_admin",
+    )
     res = await auth_api.update_my_shift_pin(
         payload=ShiftPinUpdateRequest(new_pin="2468", confirm_pin="2468"),
         db=db_pin,
-        ctx=sanctuary_ctx,
+        ctx=sanctuary_auth_ctx,
     )
     assert res.has_shift_pin is True
     assert peter.pin_hash is not None
@@ -300,9 +332,9 @@ async def test_emar_board_and_missed_variances_apply_med_cart_id_filter():
 
     db_rep = FakeSession(
         results=[
-            _FakeResult(scalar=True),   # _resolve_clinical_facility
-            _FakeResult(rows=[]),       # ord_q (orders joined with residents)
-            _FakeResult(rows=[]),       # admins query
+            _FakeResult(rows=[(True, ORG_ID)]),  # _resolve_clinical_facility -> (clinical_enabled, org_id)
+            _FakeResult(rows=[]),                # ord_q (orders joined with residents)
+            _FakeResult(rows=[]),                # admins query
         ]
     )
     rep = await reports_api.get_missed_variances_report(
@@ -319,3 +351,52 @@ async def test_emar_board_and_missed_variances_apply_med_cart_id_filter():
     )
     assert rep.rows == []
     assert any("med_cart_id" in sql for sql in db_rep.executed_sql)
+
+
+@pytest.mark.asyncio
+async def test_list_users_with_geo_strict_org_isolation_for_platform_super_admin():
+    """platform_super_admin entered into Org A strictly scopes GET /platform/users/{org_id} to Org A."""
+    org_a_user = SimpleNamespace(
+        id=NURSE_ID,
+        org_id=ORG_ID,
+        email="rn@org-a.synth",
+        full_name="Org A Nurse",
+        is_active=True,
+        is_platform_staff=False,
+        platform_role=None,
+        geo_restriction_enabled=False,
+        geo_enforcement_mode="enforce",
+        geo_allowed_countries=["US"],
+        geo_allowed_states=[],
+        geo_allowed_cidrs=[],
+        geo_allow_private_lan=True,
+        password_expires_at=None,
+        force_password_change=False,
+    )
+    db = FakeSession(
+        results=[
+            _FakeResult(scalar="senior_living"),           # target Organization.org_type
+            _FakeResult(rows=[(org_a_user,)]),             # users query scoped to ORG_ID
+            _FakeResult(rows=[(FAC_A_ID, "rn")]),          # user_facility_roles for org_a_user
+        ]
+    )
+    super_ctx = _ctx(
+        "platform_super_admin",
+        user_id=PETER_ID,
+        facility_id=None,
+        org_id=ORG_ID,
+        is_platform_staff=True,
+        platform_role="platform_super_admin",
+    )
+    users = await platform_api.list_users_with_geo(
+        org_id=ORG_ID,
+        facility_id=FAC_A_ID,
+        include_org_wide=False,
+        db=db,
+        ctx=super_ctx,
+    )
+    assert len(users) == 1
+    assert users[0].org_id == ORG_ID
+    assert users[0].facility_id == FAC_A_ID
+    assert users[0].role == "rn"
+    assert any("core_auth.users.org_id" in sql or "users.org_id" in sql for sql in db.executed_sql)

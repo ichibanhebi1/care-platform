@@ -244,7 +244,10 @@ export interface UserWithGeo {
   is_platform_staff: boolean;
   platform_role?: string | null;
   org_id: string;
+  facility_id?: string | null;
   facility_ids: string[];
+  assigned_facilities?: string[];
+  role?: string | null;
   geo_policy: UserGeoPolicy;
   password_expires_at?: string | null;
   force_password_change: boolean;
@@ -1198,6 +1201,50 @@ export async function removePharmacyFromResident(
   const data = await requestPlatformJson<{ resident_id: string; pharmacy_org_id: string; is_active: boolean }>(
     `/api/v1/residents/${encodeURIComponent(residentId)}/pharmacies/${encodeURIComponent(pharmacyOrgId)}`,
     { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function provisionOrgStaffUser(
+  payload: {
+    email: string;
+    full_name: string;
+    password: string;
+    phone?: string | null;
+    default_role?: string | null;
+    org_id?: string | null;
+    facility_id?: string | null;
+    facility_ids?: string[];
+    mfa_enabled?: boolean;
+  },
+  ctx?: ApiClientContext
+): Promise<
+  ApiResult<{
+    id: string;
+    email: string;
+    full_name: string;
+    org_id: string;
+    facility_id: string | null;
+    facility_ids: string[];
+    role: string;
+    is_active: boolean;
+    mfa_enabled: boolean;
+  }>
+> {
+  const data = await requestPlatformJson<{
+    id: string;
+    email: string;
+    full_name: string;
+    org_id: string;
+    facility_id: string | null;
+    facility_ids: string[];
+    role: string;
+    is_active: boolean;
+    mfa_enabled: boolean;
+  }>(
+    '/api/v1/admin/users',
+    { method: 'POST', body: JSON.stringify(payload) },
     ctx
   );
   return { data, source: 'live' };

@@ -1711,12 +1711,21 @@ async def list_users_with_geo(
 
     user_list = []
     for u in users:
-        # Get facility assignments
+        # Get facility assignments & primary role
         fac_result = await db.execute(
-            text("SELECT facility_id FROM core_auth.user_facility_roles WHERE user_id = :uid AND is_active"),
+            text(
+                """
+                SELECT facility_id, role
+                FROM core_auth.user_facility_roles
+                WHERE user_id = :uid AND is_active
+                ORDER BY granted_at ASC NULLS LAST
+                """
+            ),
             {"uid": u.id},
         )
-        facility_ids = [UUID(str(row[0])) for row in fac_result.all() if row and row[0] is not None]
+        ufr_rows = fac_result.all()
+        facility_ids = [UUID(str(row[0])) for row in ufr_rows if row and row[0] is not None]
+        primary_role = next((str(row[1]) for row in ufr_rows if row and row[1]), None)
 
         # Strict per-property isolation: when scoped to a FAC ID (unless Corp Admin opted into org-wide),
         # only include users actively assigned to that exact FAC ID.
@@ -1732,7 +1741,10 @@ async def list_users_with_geo(
             is_platform_staff=u.is_platform_staff,
             platform_role=u.platform_role,
             org_id=u.org_id,
+            facility_id=facility_ids[0] if facility_ids else None,
             facility_ids=facility_ids,
+            assigned_facilities=facility_ids,
+            role=primary_role,
             geo_policy=UserGeoPolicy(
                 geo_restriction_enabled=u.geo_restriction_enabled,
                 geo_enforcement_mode=u.geo_enforcement_mode,
