@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Building2,
   Inbox,
+  KeyRound,
   RefreshCw,
   Shield,
   ShieldCheck,
@@ -12,38 +13,79 @@ import {
 import {
   enterPlatformOrganization,
   fetchPlatformTodaySummary,
+  fetchSupportAccessRequests,
   formatFriendlyApiError,
+  type PlatformOrganizationRead,
   type PlatformTodaySummaryRead,
   type PlatformTodayZeroFacilityOrg,
+  type SupportAccessRequestRead,
 } from '../../api';
+import { RadialCooldownRing, formatGrantCountdown } from '../../components/RadialCooldownRing';
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
+import { RequestSoxAccessModal } from './RequestSoxAccessModal';
 
 export const PlatformTodayHub: React.FC = () => {
   const {
     getApiClientContext,
     setActiveWorkspace,
     openAdminTab,
+    platformOrganizations,
     refreshAssignedProperties,
+    openUserSettingsPasswordSection,
     pushToast,
   } = useSymphony();
   const { applyEnteredOrgSession, profile } = useLiveAuth();
 
   const [summary, setSummary] = useState<PlatformTodaySummaryRead | null>(null);
+  const [myGrants, setMyGrants] = useState<SupportAccessRequestRead[]>([]);
   const [loading, setLoading] = useState(true);
   const [enteringId, setEnteringId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [extendModalState, setExtendModalState] = useState<{
+    org: PlatformOrganizationRead;
+    reason: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const loadSummary = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetchPlatformTodaySummary(getApiClientContext());
-      setSummary(res.data);
+      const ctx = getApiClientContext();
+      const [sumRes, grantsRes] = await Promise.all([
+        fetchPlatformTodaySummary(ctx),
+        fetchSupportAccessRequests(ctx).catch(() => ({ data: [] as SupportAccessRequestRead[] })),
+      ]);
+      setSummary(sumRes.data);
+      setMyGrants(grantsRes.data);
     } catch {
       // fallback silently
     } finally {
       setLoading(false);
     }
   }, [getApiClientContext]);
+
+  const expiringSoonGrants = myGrants.filter((g) => {
+    if (g.status !== 'approved' || !g.expires_at) return false;
+    if (profile?.id && g.platform_user_id !== profile.id) return false;
+    const remainMs = new Date(g.expires_at).getTime() - nowMs;
+    return remainMs > 0 && remainMs <= 72 * 3600 * 1000;
+  });
+
+  const pwDaysRemaining =
+    typeof profile?.days_until_expiry === 'number' ? profile.days_until_expiry : null;
+  const forcePwReset = Boolean(
+    (profile as { force_password_change?: boolean; must_change_password?: boolean } | null)
+      ?.force_password_change ||
+      (profile as { force_password_change?: boolean; must_change_password?: boolean } | null)
+        ?.must_change_password
+  );
+  const showPasswordExpiryAlert =
+    forcePwReset || (pwDaysRemaining !== null && pwDaysRemaining <= 10);
 
   useEffect(() => {
     void loadSummary();
@@ -108,6 +150,94 @@ export const PlatformTodayHub: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Personal Actionable Expiration Alerts */}
+      {(showPasswordExpiryAlert || expiringSoonGrants.length > 0) && (
+        <div className="space-y-2.5">
+          {showPasswordExpiryAlert && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-amber-500/[0.08] px-4 py-3 text-xs">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300">
+                  <KeyRound className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-semibold text-amber-100">
+                    {forcePwReset
+                      ? 'Password Reset Required'
+                      : `Account Password Expiring in ${Math.max(0, pwDaysRemaining ?? 0)} Day${pwDaysRemaining === 1 ? '' : 's'}`}
+                  </div>
+                  <div className="text-[11px] text-amber-200/80">
+                    {forcePwReset
+                      ? 'Your administrator or security policy requires a password rotation.'
+                      : 'Rotate your Argon2id password before it expires to avoid sign-in interruption.'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={openUserSettingsPasswordSection}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Reset Password
+              </button>
+            </div>
+          )}
+
+          {expiringSoonGrants.map((grant) => {
+            const targetOrg = platformOrganizations.find((o) => o.id === grant.target_org_id);
+            const fallbackOrg: PlatformOrganizationRead = targetOrg ?? {
+              id: grant.target_org_id,
+              name: grant.target_org_name ?? 'Customer Organization',
+              org_type: 'senior_living',
+              is_active: true,
+              is_corporation: true,
+              sox_access_gate_enabled: true,
+              sox_max_grant_days: 30,
+              has_active_support_access: true,
+              active_grant_expires_at: grant.expires_at,
+              created_at: grant.created_at,
+            };
+            const remainMs = Math.max(0, new Date(grant.expires_at).getTime() - nowMs);
+            const totalMs = Math.max(1, grant.duration_hours * 3600 * 1000);
+            return (
+              <div
+                key={grant.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/35 bg-indigo-500/[0.08] px-4 py-3 text-xs"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <RadialCooldownRing
+                    expiresAt={grant.expires_at}
+                    totalSeconds={totalMs / 1000}
+                    size={32}
+                    nowMs={nowMs}
+                  />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">
+                      SOX Support Access Expiring · {grant.target_org_name ?? 'Customer Organization'}
+                    </div>
+                    <div className="font-mono text-[11px] text-indigo-200">
+                      {formatGrantCountdown(remainMs / 1000)} remaining · {grant.reason}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExtendModalState({
+                      org: fallbackOrg,
+                      reason: `Extension requested for active support grant (prior reason: ${grant.reason})`,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3 py-1.5 text-xs font-semibold text-indigo-100 hover:bg-indigo-500/30 cursor-pointer"
+                >
+                  Re-Request Extension
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -234,6 +364,12 @@ export const PlatformTodayHub: React.FC = () => {
           <Users className="h-4 w-4 text-emerald-300 shrink-0" />
         </button>
       </div>
+      <RequestSoxAccessModal
+        org={extendModalState?.org ?? null}
+        initialReason={extendModalState?.reason}
+        onClose={() => setExtendModalState(null)}
+        onSubmitted={() => void loadSummary()}
+      />
     </div>
   );
 };

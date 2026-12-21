@@ -94,6 +94,7 @@ export interface StandaloneCommunityRead {
 export interface AssignFacilityCorpRequest {
   corp_id?: string | null;
   corp_code?: string | null;
+  reason_note?: string | null;
 }
 
 export interface AssignFacilityCorpResponse {
@@ -901,11 +902,13 @@ export async function fetchPlatformTodaySummary(
 
 export async function enterPlatformOrganization(
   orgId: string,
-  ctx?: ApiClientContext
+  ctx?: ApiClientContext,
+  facilityId?: string | null
 ): Promise<ApiResult<EnterOrgResponse>> {
   try {
+    const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
     const data = await requestPlatformJson<EnterOrgResponse>(
-      `/api/v1/platform/enter-org/${encodeURIComponent(orgId)}`,
+      `/api/v1/platform/enter-org/${encodeURIComponent(orgId)}${qs}`,
       { method: 'POST' },
       ctx
     );
@@ -919,7 +922,8 @@ export async function enterPlatformOrganization(
           token_type: 'bearer',
           expires_in: 900,
           org_id: orgId,
-          facility_id: orgId === RIVERSTONE_ORG_ID ? RIVERSTONE_FAC_ID : WILLOW_FAC_ID,
+          facility_id:
+            facilityId ?? (orgId === RIVERSTONE_ORG_ID ? RIVERSTONE_FAC_ID : WILLOW_FAC_ID),
           role: 'platform_super_admin',
         },
         source: 'fallback',
@@ -1365,6 +1369,32 @@ export async function assignFacilityToCorp(
   const data = await requestPlatformJson<AssignFacilityCorpResponse>(
     `/api/v1/facilities/${encodeURIComponent(facilityId)}/assign-corp`,
     { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export interface DetachFacilityResponse {
+  facility_id: string;
+  fac_code?: string | null;
+  name: string;
+  from_org_id: string;
+  new_org_id: string;
+  is_corporation: boolean;
+  reparented_tables: Record<string, number>;
+}
+
+export async function detachFacilityToStandalone(
+  facilityId: string,
+  reasonNote?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<DetachFacilityResponse>> {
+  const data = await requestPlatformJson<DetachFacilityResponse>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/detach-to-standalone`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason_note: reasonNote ?? null }),
+    },
     ctx
   );
   return { data, source: 'live' };

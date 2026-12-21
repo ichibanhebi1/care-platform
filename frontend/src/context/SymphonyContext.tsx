@@ -183,6 +183,10 @@ interface SymphonyContextValue {
   exitPreviewUser: () => void;
   personalProfileDrawerOpen: boolean;
   setPersonalProfileDrawerOpen: (open: boolean) => void;
+  focusAccountPasswordSection: boolean;
+  setFocusAccountPasswordSection: (focus: boolean) => void;
+  openUserSettingsPasswordSection: () => void;
+  beginAtomicOrgSwitch: (targetFacilityId?: string | null) => number;
   syncCorporateTemplates: () => void;
   updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
   updateCommunityModules: (
@@ -460,6 +464,32 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
   const [previewUser, setPreviewUser] = useState<PreviewUserState | null>(null);
   const [personalProfileDrawerOpen, setPersonalProfileDrawerOpen] = useState(false);
+  const [focusAccountPasswordSection, setFocusAccountPasswordSection] = useState(false);
+  const switchEpochRef = React.useRef(0);
+  const switchAbortRef = React.useRef<AbortController | null>(null);
+
+  const openUserSettingsPasswordSection = useCallback(() => {
+    setFocusAccountPasswordSection(true);
+    setPersonalProfileDrawerOpen(true);
+  }, []);
+
+  const beginAtomicOrgSwitch = useCallback((targetFacilityId?: string | null): number => {
+    switchEpochRef.current += 1;
+    if (switchAbortRef.current) {
+      switchAbortRef.current.abort();
+    }
+    switchAbortRef.current = new AbortController();
+    const nextFac = targetFacilityId ?? '';
+    setPreviewUser(null);
+    setAssignedProperties([]);
+    setActivePropertyIdState(nextFac);
+    writeStoredPropertyId(nextFac);
+    setSelectedMedCartId(null);
+    setSelectedStationId(null);
+    setFacilityShiftConfig(null);
+    setStationsAndCarts(null);
+    return switchEpochRef.current;
+  }, []);
 
   // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
   const [stateRulebooks, setStateRulebooks] =
@@ -682,10 +712,12 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [activeProperty, isAllPropertiesPortfolioMode, assignedProperties]);
 
   const refreshAssignedProperties = useCallback(async (): Promise<PropertyRead[]> => {
+    const epoch = switchEpochRef.current;
     setPropertiesLoading(true);
     try {
       const apiCtx = buildApiContext();
       const res = await fetchProperties(apiCtx);
+      if (epoch !== switchEpochRef.current) return [];
       const isRoot = !liveOrgId || liveOrgId === '00000000-0000-0000-0000-000000000001';
       const list =
         !isRoot && liveOrgId
@@ -711,7 +743,9 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       return [];
     } finally {
-      setPropertiesLoading(false);
+      if (epoch === switchEpochRef.current) {
+        setPropertiesLoading(false);
+      }
     }
   }, [buildApiContext, liveFacilityId, liveOrgId]);
 
@@ -773,6 +807,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const refreshFacilityShiftConfig = useCallback(async (): Promise<
     FacilityShiftConfigRead | null
   > => {
+    const epoch = switchEpochRef.current;
     if (!liveAccessToken) {
       setFacilityShiftConfig(null);
       return null;
@@ -783,10 +818,11 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ? activePropertyIdState
           : liveFacilityId ?? null;
       const res = await fetchFacilityShifts(buildApiContext(), fid);
+      if (epoch !== switchEpochRef.current) return null;
       setFacilityShiftConfig(res.data);
       return res.data;
     } catch {
-      setFacilityShiftConfig(null);
+      if (epoch === switchEpochRef.current) setFacilityShiftConfig(null);
       return null;
     }
   }, [buildApiContext, liveAccessToken, activePropertyIdState, liveFacilityId]);
@@ -859,18 +895,11 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   // Strict activeOrg <-> activeFacility coherence guard:
-  // Whenever liveOrgId changes, immediately clear stale facility/cart/station/preview selections
-  // from the previous org before new properties resolve.
+  // Whenever liveOrgId changes, bump switchEpoch & abort stale fetches while clearing
+  // facility/cart/station/preview selections from the previous org before new properties resolve.
   useEffect(() => {
-    setPreviewUser(null);
-    setAssignedProperties([]);
-    setActivePropertyIdState(liveFacilityId ?? '');
-    writeStoredPropertyId(liveFacilityId ?? '');
-    setSelectedMedCartId(null);
-    setSelectedStationId(null);
-    setFacilityShiftConfig(null);
-    setStationsAndCarts(null);
-  }, [liveOrgId, liveFacilityId]);
+    beginAtomicOrgSwitch(liveFacilityId ?? '');
+  }, [liveOrgId, liveFacilityId, beginAtomicOrgSwitch]);
 
   const activeFacilityId = useMemo(() => {
     if (activePropertyIdState && activePropertyIdState !== 'all') {
@@ -882,12 +911,14 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const refreshStationsAndCarts = useCallback(async (): Promise<
     FacilityStationsCartsResponse | null
   > => {
+    const epoch = switchEpochRef.current;
     if (!liveAccessToken || !activeFacilityId) {
       setStationsAndCarts(null);
       return null;
     }
     try {
       const res = await fetchFacilityStationsCarts(activeFacilityId, buildApiContext());
+      if (epoch !== switchEpochRef.current) return null;
       setStationsAndCarts(res.data);
       return res.data;
     } catch {
@@ -2696,6 +2727,10 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     exitPreviewUser,
     personalProfileDrawerOpen,
     setPersonalProfileDrawerOpen,
+    focusAccountPasswordSection,
+    setFocusAccountPasswordSection,
+    openUserSettingsPasswordSection,
+    beginAtomicOrgSwitch,
     syncCorporateTemplates,
     updateCommunityState,
     updateCommunityModules,

@@ -509,3 +509,50 @@ async def test_end_sox_grant_early_owner_allowed_and_unrelated_user_403():
     with pytest.raises(HTTPException) as exc:
         await end_sox_grant_early(grant_id=SOX_GRANT_ID, db=db_forbidden, ctx=unrelated_ctx)
     assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_enter_org_zero_facility_and_inactive_org_stability():
+    zero_org_id = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
+    zero_org = SimpleNamespace(
+        id=zero_org_id,
+        name="Empty Corp",
+        org_type="senior_living",
+        is_active=True,
+        sox_access_gate_enabled=False,
+    )
+    inactive_org = SimpleNamespace(
+        id=CUSTOMER_ORG_ID,
+        name="Deactivated Corp",
+        org_type="senior_living",
+        is_active=False,
+        sox_access_gate_enabled=False,
+    )
+    ctx = SimpleNamespace(
+        user_id=PETER_ID,
+        org_id=ROOT_ORG_ID,
+        facility_id=None,
+        role="platform_super_admin",
+        session_id=uuid4(),
+        source_channel="web",
+        user=SimpleNamespace(
+            id=PETER_ID,
+            is_platform_staff=True,
+            platform_role="platform_super_admin",
+            platform_scope_profile="full",
+        ),
+    )
+
+    # 0-facility active corp succeeds cleanly with has_active_facility=False
+    db_zero = FakeSession(execute_rows=[[zero_org], []])
+    resp = await enter_org(org_id=zero_org_id, facility_id=None, db=db_zero, ctx=ctx)
+    assert resp.org_id == zero_org_id
+    assert resp.facility_id is None
+    assert resp.has_active_facility is False
+    assert db_zero.committed is True
+
+    # Inactive org returns clean HTTP 400
+    db_inactive = FakeSession(execute_rows=[[inactive_org]])
+    with pytest.raises(HTTPException) as exc:
+        await enter_org(org_id=CUSTOMER_ORG_ID, facility_id=None, db=db_inactive, ctx=ctx)
+    assert exc.value.status_code == 400

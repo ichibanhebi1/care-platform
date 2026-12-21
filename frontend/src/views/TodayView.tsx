@@ -8,6 +8,7 @@ import {
   CreditCard,
   FileHeart,
   Inbox,
+  KeyRound,
   Sparkles,
   Watch,
   Wrench,
@@ -53,6 +54,49 @@ const SHIFT_WINDOWS: EmarShiftWindow[] = [
   'all',
 ];
 
+const PasswordExpiryAlertCard: React.FC = () => {
+  const { openUserSettingsPasswordSection } = useSymphony();
+  const { profile } = useLiveAuth();
+  const daysRemaining =
+    typeof profile?.days_until_expiry === 'number' ? profile.days_until_expiry : null;
+  const forceReset = Boolean(
+    (profile as { force_password_change?: boolean; must_change_password?: boolean } | null)
+      ?.force_password_change ||
+      (profile as { force_password_change?: boolean; must_change_password?: boolean } | null)
+        ?.must_change_password
+  );
+  if (!forceReset && (daysRemaining === null || daysRemaining > 10)) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-amber-500/[0.08] px-4 py-3 text-xs">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300">
+          <KeyRound className="h-4 w-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="font-semibold text-amber-100">
+            {forceReset
+              ? 'Password Reset Required'
+              : `Account Password Expiring in ${Math.max(0, daysRemaining ?? 0)} Day${daysRemaining === 1 ? '' : 's'}`}
+          </div>
+          <div className="text-[11px] text-amber-200/80">
+            {forceReset
+              ? 'Your organization security policy requires rotating your password now.'
+              : 'Rotate your Argon2id password before expiry to avoid sign-in interruption.'}
+          </div>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={openUserSettingsPasswordSection}
+        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+      >
+        <KeyRound className="h-3.5 w-3.5" />
+        Reset Password
+      </button>
+    </div>
+  );
+};
+
 /** Strict mode gate: residential campuses never mount clinical hooks. */
 export const TodayView: React.FC = () => {
   const { isActivePropertyClinical } = useSymphony();
@@ -65,6 +109,7 @@ export const TodayView: React.FC = () => {
   if (isInPlatformRootOrg) return <PlatformTodayHub />;
   return (
     <div className="space-y-4">
+      <PasswordExpiryAlertCard />
       <CorpAffiliationApprovalsBanner />
       {!isActivePropertyClinical ? <ResidentialOperationsHome /> : <ClinicalTodayView />}
     </div>

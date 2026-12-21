@@ -1,15 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowRightLeft,
   Building2,
   Link2,
   Loader2,
   MapPin,
   Plus,
   Trash2,
+  Unlink,
   X,
 } from 'lucide-react';
 import {
+  assignFacilityToCorp,
   createOrgFacility,
+  detachFacilityToStandalone,
   fetchFacilityPharmacies,
   fetchOrgFacilities,
   fetchPlatformOrganizations,
@@ -21,6 +25,7 @@ import {
   type PlatformOrganizationRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import { useLiveAuth } from '../../features/auth/LiveAuthContext';
 import { InviteCommunityPanel } from '../../features/platform/CorpAffiliationPanel';
 
 interface CommunitiesPropertiesTabProps {
@@ -45,7 +50,20 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
   corpCode,
   onFacilityCreated,
 }) => {
-  const { getApiClientContext, refreshAssignedProperties, pushToast } = useSymphony();
+  const {
+    getApiClientContext,
+    platformOrganizations,
+    refreshAssignedProperties,
+    refreshPlatformOrganizations,
+    refreshStandaloneCommunities,
+    pushToast,
+  } = useSymphony();
+  const { isPlatformStaff, profile: liveProfile } = useLiveAuth();
+  const canTransferOrDetach =
+    isPlatformStaff ||
+    ['corp_admin', 'org_admin', 'super_admin', 'platform_super_admin'].includes(
+      (liveProfile?.active_role ?? '').toLowerCase()
+    );
 
   const [facilities, setFacilities] = useState<OrgFacilityRead[]>([]);
   const [loading, setLoading] = useState(false);
@@ -68,6 +86,85 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
   const [pharmacySourceCode, setPharmacySourceCode] = useState('');
   const [loadingPharm, setLoadingPharm] = useState(false);
   const [savingPharm, setSavingPharm] = useState(false);
+
+  // Transfer Corp / Detach to Independent modal state
+  const [transferringFac, setTransferringFac] = useState<OrgFacilityRead | null>(null);
+  const [targetCorpId, setTargetCorpId] = useState('');
+  const [lifecycleNote, setLifecycleNote] = useState('');
+  const [detachingFac, setDetachingFac] = useState<OrgFacilityRead | null>(null);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+
+  const otherCorps = platformOrganizations.filter(
+    (o) => o.is_corporation !== false && o.id !== orgId
+  );
+
+  const handleConfirmTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferringFac || !targetCorpId) return;
+    setLifecycleBusy(true);
+    try {
+      const res = await assignFacilityToCorp(
+        transferringFac.id,
+        { corp_id: targetCorpId, reason_note: lifecycleNote.trim() || null },
+        getApiClientContext()
+      );
+      setFacilities((prev) => prev.filter((f) => f.id !== transferringFac.id));
+      await Promise.all([
+        refreshAssignedProperties(),
+        refreshPlatformOrganizations(),
+        refreshStandaloneCommunities(),
+      ]);
+      pushToast({
+        title: `Transferred ${res.data.name}`,
+        detail: `${res.data.fac_code ?? 'FAC ID'} → ${res.data.target_corp_name} (${res.data.corp_code ?? 'CORP'})`,
+        tone: 'matcha',
+      });
+      setTransferringFac(null);
+      setLifecycleNote('');
+    } catch (err) {
+      pushToast({
+        title: 'Unable to transfer community',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setLifecycleBusy(false);
+    }
+  };
+
+  const handleConfirmDetach = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detachingFac) return;
+    setLifecycleBusy(true);
+    try {
+      const res = await detachFacilityToStandalone(
+        detachingFac.id,
+        lifecycleNote.trim() || null,
+        getApiClientContext()
+      );
+      setFacilities((prev) => prev.filter((f) => f.id !== detachingFac.id));
+      await Promise.all([
+        refreshAssignedProperties(),
+        refreshPlatformOrganizations(),
+        refreshStandaloneCommunities(),
+      ]);
+      pushToast({
+        title: `Detached ${res.data.name}`,
+        detail: `${res.data.fac_code ?? 'FAC ID'} is now an Independent Community (no CORP ID).`,
+        tone: 'amber',
+      });
+      setDetachingFac(null);
+      setLifecycleNote('');
+    } catch (err) {
+      pushToast({
+        title: 'Unable to detach community',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setLifecycleBusy(false);
+    }
+  };
 
   const loadFacilities = useCallback(async () => {
     if (!orgId) return;
@@ -431,14 +528,45 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => void openPharmacyManager(fac)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)] cursor-pointer"
-                    >
-                      <Link2 className="h-3 w-3 text-indigo-300" />
-                      Pharmacies
-                    </button>
+                    <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void openPharmacyManager(fac)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)] cursor-pointer"
+                      >
+                        <Link2 className="h-3 w-3 text-indigo-300" />
+                        Pharmacies
+                      </button>
+                      {isPlatformStaff && otherCorps.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTransferringFac(fac);
+                            setTargetCorpId(otherCorps[0]?.id ?? '');
+                            setLifecycleNote('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/20 cursor-pointer"
+                          title="Transfer facility to another corporation"
+                        >
+                          <ArrowRightLeft className="h-3 w-3" />
+                          Transfer Corp
+                        </button>
+                      )}
+                      {canTransferOrDetach && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetachingFac(fac);
+                            setLifecycleNote('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                          title="Detach into an Independent Community (no CORP ID)"
+                        >
+                          <Unlink className="h-3 w-3" />
+                          Detach
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))
@@ -552,6 +680,150 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Transfer to Another Corporation Modal */}
+      {transferringFac && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setTransferringFac(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleConfirmTransfer(e)}
+            className="w-full max-w-md rounded-2xl border border-indigo-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <ArrowRightLeft className="h-4 w-4 text-indigo-400" />
+                  Transfer to Another Corporation
+                </h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Move <strong className="text-slate-100">{transferringFac.name}</strong> ({transferringFac.fac_code}) and all facility-scoped residents, orders, staff, and stations to a new CORP ID. Facility AI overrides reset cleanly to the target Corp default.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTransferringFac(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                  Target Corporation
+                </label>
+                <select
+                  required
+                  value={targetCorpId}
+                  onChange={(e) => setTargetCorpId(e.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                >
+                  {otherCorps.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.corp_code || c.account_number})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                  Reason / Audit Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={lifecycleNote}
+                  onChange={(e) => setLifecycleNote(e.target.value)}
+                  placeholder="e.g., Acquisition or portfolio realignment"
+                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTransferringFac(null)}
+                className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={lifecycleBusy || !targetCorpId}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer"
+              >
+                {lifecycleBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Confirm Transfer
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Detach to Independent Community Modal */}
+      {detachingFac && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setDetachingFac(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleConfirmDetach(e)}
+            className="w-full max-w-md rounded-2xl border border-amber-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <Unlink className="h-4 w-4 text-amber-400" />
+                  Detach to Independent Community
+                </h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Provisions a fresh standalone tenant container (no CORP ID) for{' '}
+                  <strong className="text-slate-100">{detachingFac.name}</strong> ({detachingFac.fac_code}). All residents, orders, staff, and carts move cleanly and it will appear under <strong>Independent Communities</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetachingFac(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                Reason / Audit Note (Optional)
+              </label>
+              <input
+                type="text"
+                value={lifecycleNote}
+                onChange={(e) => setLifecycleNote(e.target.value)}
+                placeholder="e.g., Spun off as standalone operator"
+                className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDetachingFac(null)}
+                className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={lifecycleBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
+              >
+                {lifecycleBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Detach Community
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

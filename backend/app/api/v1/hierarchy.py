@@ -783,14 +783,18 @@ async def execute_facility_corp_transfer(
                     {"to_org_id": target_corp.id, "from_org_id": old_org_id},
                 )
 
-        # 5. Auto-cancel any other stale pending affiliation requests for this facility
+        # 5. Auto-supersede any other stale pending affiliation requests for this facility
+        #    (uses status='cancelled' + review_note='superseded_by_manual_transfer' to stay
+        #    compatible with migration 037's CHECK constraint without schema mutation)
         try:
             if approval_request_id is not None:
-                await db.execute(
+                sup_res = await db.execute(
                     text(
                         """
                         UPDATE core_org.corp_affiliation_requests
-                        SET status = 'cancelled', updated_at = NOW()
+                        SET status = 'cancelled',
+                            review_note = COALESCE(review_note, 'superseded_by_approval'),
+                            updated_at = NOW()
                         WHERE facility_id = :fid
                           AND status = 'pending'
                           AND id <> :req_id
@@ -799,16 +803,39 @@ async def execute_facility_corp_transfer(
                     {"fid": fac.id, "req_id": approval_request_id},
                 )
             else:
-                await db.execute(
+                sup_res = await db.execute(
                     text(
                         """
                         UPDATE core_org.corp_affiliation_requests
-                        SET status = 'cancelled', updated_at = NOW()
+                        SET status = 'cancelled',
+                            review_note = COALESCE(review_note, 'superseded_by_manual_transfer'),
+                            updated_at = NOW()
                         WHERE facility_id = :fid
                           AND status = 'pending'
                         """
                     ),
                     {"fid": fac.id},
+                )
+            sup_count = int(getattr(sup_res, "rowcount", 0) or 0)
+            if sup_count > 0:
+                db.add(
+                    LedgerEntry(
+                        event_type="corp_affiliation_superseded",
+                        actor_id=ctx.user_id,
+                        actor_role=ctx.role,
+                        session_id=ctx.session_id,
+                        org_id=target_corp.id,
+                        facility_id=fac.id,
+                        source_channel=ctx.source_channel,
+                        table_name="core_org.corp_affiliation_requests",
+                        record_id=fac.id,
+                        operation="UPDATE",
+                        new_values={
+                            "facility_id": str(fac.id),
+                            "superseded_count": sup_count,
+                            "to_org_id": str(target_corp.id),
+                        },
+                    )
                 )
         except Exception:
             pass
@@ -878,6 +905,236 @@ async def assign_facility_to_corp(
         ctx=ctx,
         reason_note=payload.reason_note,
         commit=True,
+    )
+
+
+class DetachFacilityRequest(BaseModel):
+    reason_note: Optional[str] = None
+
+
+class DetachFacilityResponse(BaseModel):
+    facility_id: UUID
+    fac_code: Optional[str] = None
+    name: str
+    from_org_id: UUID
+    new_org_id: UUID
+    is_corporation: bool = False
+    reparented_tables: dict[str, int] = Field(default_factory=dict)
+
+
+@router.post("/facilities/{facility_id}/detach-to-standalone", response_model=DetachFacilityResponse)
+async def detach_facility_to_standalone(
+    facility_id: UUID,
+    payload: Optional[DetachFacilityRequest] = None,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Detach an affiliated Community (FAC ID) from its Corporation into a fresh
+    Standalone Independent Community tenant container (is_corporation = FALSE).
+
+    Callable by Symphony platform_super_admin/platform_impl or authorized Corporate
+    Admins (corp_admin, org_admin, super_admin) of the owning corporation.
+    """
+    fac_res = await db.execute(select(Facility).where(Facility.id == facility_id))
+    fac = fac_res.scalar_one_or_none()
+    if not fac or not getattr(fac, "is_active", True):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+
+    old_org_id = fac.org_id
+    old_org_res = await db.execute(select(Organization).where(Organization.id == old_org_id))
+    old_org = old_org_res.scalar_one_or_none()
+    if not old_org:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Owning organization not found")
+    if not bool(getattr(old_org, "is_corporation", False)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Facility is already a standalone independent community",
+        )
+
+    platform_role = str(getattr(ctx.user, "platform_role", "") or "").strip().lower()
+    is_plat = bool(getattr(ctx.user, "is_platform_staff", False)) and platform_role in (
+        "platform_super_admin",
+        "platform_impl",
+        "super_admin",
+    )
+    caller_role = str(getattr(ctx, "role", "") or "").strip().lower()
+    is_corp_owner_admin = (
+        str(getattr(ctx, "org_id", "")) == str(old_org_id)
+        and caller_role in ("corp_admin", "org_admin", "super_admin")
+    )
+    if not (is_plat or is_corp_owner_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Symphony Platform Staff or owning Corporate Admin required to detach a community",
+        )
+
+    new_org_id = uuid4()
+    new_org_type = getattr(old_org, "org_type", None) or "senior_living"
+    reason_note = ((payload.reason_note if payload else None) or "").strip() or None
+    reparented_tables: dict[str, int] = {}
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(new_org_id),
+        facility_id=str(fac.id),
+        source_channel=ctx.source_channel,
+    ):
+        new_org = Organization(
+            id=new_org_id,
+            name=fac.name,
+            org_type=new_org_type,
+            is_corporation=False,
+            corp_code=None,
+            is_active=True,
+        )
+        db.add(new_org)
+        await db.flush()
+
+        fac.org_id = new_org_id
+        fac.updated_at = func.now()
+        await db.flush()
+
+        tables_to_update: list[tuple[str, str]] = []
+        try:
+            col_res = await db.execute(
+                text(
+                    """
+                    SELECT table_schema, table_name
+                    FROM information_schema.columns
+                    WHERE table_schema NOT IN ('core_audit', 'pg_catalog', 'information_schema')
+                    GROUP BY table_schema, table_name
+                    HAVING bool_or(column_name = 'facility_id')
+                       AND bool_or(column_name = 'org_id')
+                    ORDER BY table_schema, table_name
+                    """
+                )
+            )
+            for row in col_res.all():
+                if row and len(row) >= 2:
+                    schema_name, table_name = str(row[0]), str(row[1])
+                    if (
+                        schema_name != "core_audit"
+                        and not (schema_name == "core_org" and table_name in ("facilities", "corp_affiliation_requests"))
+                        and not (schema_name == "core_settings" and table_name == "org_ai_settings")
+                        and _SAFE_SQL_IDENT.match(schema_name)
+                        and _SAFE_SQL_IDENT.match(table_name)
+                    ):
+                        tables_to_update.append((schema_name, table_name))
+        except Exception:
+            tables_to_update = []
+
+        if not tables_to_update:
+            tables_to_update = list(_FALLBACK_FACILITY_ORG_TABLES)
+
+        for schema_name, table_name in tables_to_update:
+            fq = f"{schema_name}.{table_name}"
+            res = await db.execute(
+                text(
+                    f"UPDATE {fq} SET org_id = :to_org_id "
+                    f"WHERE facility_id = :fid AND org_id = :from_org_id"
+                ),
+                {"to_org_id": new_org_id, "fid": fac.id, "from_org_id": old_org_id},
+            )
+            rc = int(getattr(res, "rowcount", 0) or 0)
+            if rc > 0:
+                reparented_tables[fq] = rc
+
+        user_res = await db.execute(
+            text(
+                """
+                UPDATE core_auth.users
+                SET org_id = :to_org_id, updated_at = now()
+                WHERE org_id = :from_org_id
+                  AND is_platform_staff = FALSE
+                  AND id IN (
+                      SELECT user_id
+                      FROM core_auth.user_facility_roles
+                      WHERE facility_id = :fid
+                  )
+                """
+            ),
+            {"to_org_id": new_org_id, "from_org_id": old_org_id, "fid": fac.id},
+        )
+        u_rc = int(getattr(user_res, "rowcount", 0) or 0)
+        if u_rc > 0:
+            reparented_tables["core_auth.users"] = u_rc
+
+        # Clear any facility-specific AI overrides so no stale corp override leaks
+        await db.execute(
+            text("DELETE FROM core_settings.org_ai_settings WHERE facility_id = :fid"),
+            {"fid": fac.id},
+        )
+
+        # Preserve platform_staff_scopes on the newly detached standalone org
+        try:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO core_platform.platform_staff_scopes (platform_user_id, target_org_id, granted_by)
+                    SELECT platform_user_id, :to_org_id, granted_by
+                    FROM core_platform.platform_staff_scopes
+                    WHERE target_org_id = :from_org_id
+                    ON CONFLICT (platform_user_id, target_org_id) DO NOTHING
+                    """
+                ),
+                {"to_org_id": new_org_id, "from_org_id": old_org_id},
+            )
+        except Exception:
+            pass
+
+        # Auto-supersede any open pending affiliation requests for this facility
+        try:
+            await db.execute(
+                text(
+                    """
+                    UPDATE core_org.corp_affiliation_requests
+                    SET status = 'cancelled',
+                        review_note = COALESCE(review_note, 'superseded_by_detach'),
+                        updated_at = NOW()
+                    WHERE facility_id = :fid
+                      AND status = 'pending'
+                    """
+                ),
+                {"fid": fac.id},
+            )
+        except Exception:
+            pass
+
+        db.add(
+            LedgerEntry(
+                event_type="facility_detached_to_standalone",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=new_org_id,
+                facility_id=fac.id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.facilities",
+                record_id=fac.id,
+                operation="UPDATE",
+                new_values={
+                    "facility_id": str(fac.id),
+                    "fac_code": getattr(fac, "fac_code", None),
+                    "from_org_id": str(old_org_id),
+                    "from_corp_code": getattr(old_org, "corp_code", None),
+                    "new_org_id": str(new_org_id),
+                    "reason_note": reason_note,
+                },
+            )
+        )
+        await db.commit()
+
+    return DetachFacilityResponse(
+        facility_id=fac.id,
+        fac_code=getattr(fac, "fac_code", None),
+        name=fac.name,
+        from_org_id=old_org_id,
+        new_org_id=new_org_id,
+        is_corporation=False,
+        reparented_tables=reparented_tables,
     )
 
 
@@ -1547,12 +1804,13 @@ async def decline_affiliation_request(
 
 
 @router.post("/affiliation-requests/{request_id}/cancel")
+@router.post("/affiliations/{request_id}/cancel")
 async def cancel_affiliation_request(
     request_id: UUID,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """Initiating party cancels their own pending affiliation request (zero data moved)."""
+    """Initiating party withdraws/cancels their own pending affiliation request (zero data moved)."""
     req = await _fetch_affiliation_row(db, request_id)
     if not _is_platform_staff(ctx):
         initiating_org_id = (
@@ -1582,7 +1840,9 @@ async def cancel_affiliation_request(
             text(
                 """
                 UPDATE core_org.corp_affiliation_requests
-                SET status = 'cancelled', updated_at = NOW()
+                SET status = 'cancelled',
+                    review_note = COALESCE(review_note, 'withdrawn_by_initiator'),
+                    updated_at = NOW()
                 WHERE id = :rid
                 """
             ),
@@ -1590,7 +1850,7 @@ async def cancel_affiliation_request(
         )
         db.add(
             LedgerEntry(
-                event_type="corp_affiliation_cancelled",
+                event_type="corp_affiliation_withdrawn",
                 actor_id=ctx.user_id,
                 actor_role=ctx.role,
                 session_id=ctx.session_id,
@@ -1600,7 +1860,10 @@ async def cancel_affiliation_request(
                 table_name="core_org.corp_affiliation_requests",
                 record_id=request_id,
                 operation="UPDATE",
-                new_values={"request_id": str(request_id)},
+                new_values={
+                    "request_id": str(request_id),
+                    "reason": "withdrawn_by_initiator",
+                },
             )
         )
         await db.commit()

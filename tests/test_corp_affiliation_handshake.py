@@ -15,10 +15,13 @@ from backend.app.api.v1.hierarchy import (
     AffiliationDeclineRequest,
     CommunityAffiliationRequestCreate,
     CorpAffiliationInviteCreate,
+    DetachFacilityRequest,
     approve_affiliation_request,
+    cancel_affiliation_request,
     create_community_affiliation_request,
     create_corp_affiliation_invite,
     decline_affiliation_request,
+    detach_facility_to_standalone,
     execute_facility_corp_transfer,
 )
 from backend.app.core.security import hash_password
@@ -316,3 +319,145 @@ async def test_expired_request_returns_409_and_invalid_pin_returns_403():
         )
     assert exc_exp.value.status_code == 409
     assert "expired" in str(exc_exp.value.detail).lower()
+
+
+# ---------------------------------------------------------------------------
+# 5. Initiator Withdraws Pending Request & Manual Transfer Auto-Supersedes
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_initiator_withdraws_pending_request_and_manual_transfer_supersedes():
+    comm_ctx = _ctx(COMM_ADMIN_ID, STANDALONE_ORG_ID, "facility_admin", facility_id=FAC_ID)
+    future_exp = datetime.now(timezone.utc) + timedelta(days=5)
+    pending_row = (REQ_ID, FAC_ID, STANDALONE_ORG_ID, CORP_ID, "community_request", "pending", COMM_ADMIN_ID, "Join", future_exp)
+
+    db_cancel = FakeSession(execute_results=[[pending_row], FakeResult([], rowcount=1)])
+    res = await cancel_affiliation_request(request_id=REQ_ID, db=db_cancel, ctx=comm_ctx)
+    assert res["status"] == "cancelled"
+    assert db_cancel.committed is True
+    assert any(
+        isinstance(e, LedgerEntry) and e.event_type == "corp_affiliation_withdrawn"
+        for e in db_cancel.added
+    )
+
+    # Unrelated org cannot withdraw
+    other_ctx = _ctx(CORP_ADMIN_ID, CORP_ID, "corp_admin", facility_id=None)
+    with pytest.raises(HTTPException) as exc:
+        await cancel_affiliation_request(
+            request_id=REQ_ID,
+            db=FakeSession(execute_results=[[pending_row]]),
+            ctx=other_ctx,
+        )
+    assert exc.value.status_code == 403
+
+    # Manual assign/transfer auto-supersedes open pending affiliation requests
+    fac = SimpleNamespace(id=FAC_ID, org_id=STANDALONE_ORG_ID, name="Willowbrook", fac_code="FAC-10001", is_active=True, updated_at=None)
+    target_corp = SimpleNamespace(id=CORP_ID, name="Riverstone", org_type="senior_living", is_corporation=True, is_active=True, corp_code="CORP-10003")
+    old_org = SimpleNamespace(id=STANDALONE_ORG_ID, name="Willowbrook", org_type="senior_living", is_corporation=False, is_active=True, updated_at=None)
+    plat_ctx = _ctx(uuid4(), UUID("00000000-0000-0000-0000-000000000001"), "platform_super_admin", facility_id=None)
+    plat_ctx.user.is_platform_staff = True
+    plat_ctx.user.platform_role = "platform_super_admin"
+
+    db_sup = FakeSession(
+        execute_results=[
+            [fac],
+            [target_corp],
+            [old_org],
+            [],  # information_schema
+            *([FakeResult([], rowcount=0)] * 21),  # fallback tables
+            FakeResult([], rowcount=0),  # users update
+            FakeResult([], rowcount=0),  # delete org_ai_settings override
+            [0],  # remaining facilities count
+            FakeResult([], rowcount=0),  # platform_staff_scopes merge
+            FakeResult([], rowcount=1),  # supersede 1 pending affiliation request
+        ]
+    )
+    await execute_facility_corp_transfer(
+        db=db_sup,
+        facility_id=FAC_ID,
+        target_corp_id=CORP_ID,
+        ctx=plat_ctx,
+        reason_note="Manual platform transfer",
+        commit=True,
+    )
+    assert any(
+        isinstance(e, LedgerEntry) and e.event_type == "corp_affiliation_superseded"
+        for e in db_sup.added
+    )
+
+
+# ---------------------------------------------------------------------------
+# 6. Transfer CORP A -> CORP B & Detach CORP -> Standalone Independent
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_transfer_between_corps_and_detach_to_standalone():
+    corp_b_id = UUID("dddddddd-dddd-dddd-dddd-dddddddddddd")
+    fac = SimpleNamespace(id=FAC_ID, org_id=CORP_ID, name="Cedar Pines", fac_code="FAC-10009", is_active=True, updated_at=None)
+    corp_a = SimpleNamespace(id=CORP_ID, name="Corp Alpha", org_type="senior_living", is_corporation=True, is_active=True, corp_code="CORP-10001", updated_at=None)
+    corp_b = SimpleNamespace(id=corp_b_id, name="Corp Beta", org_type="senior_living", is_corporation=True, is_active=True, corp_code="CORP-10002", updated_at=None)
+
+    plat_ctx = _ctx(uuid4(), UUID("00000000-0000-0000-0000-000000000001"), "platform_super_admin", facility_id=None)
+    plat_ctx.user.is_platform_staff = True
+    plat_ctx.user.platform_role = "platform_super_admin"
+
+    # Transfer CORP A -> CORP B
+    db_xfer = FakeSession(
+        execute_results=[
+            [fac],
+            [corp_b],
+            [corp_a],
+            [],  # information_schema
+            *([FakeResult([], rowcount=0)] * 21),  # fallback tables
+            FakeResult([], rowcount=2),  # users update
+            FakeResult([], rowcount=1),  # clear AI override
+            FakeResult([], rowcount=0),  # pending affiliations supersede
+        ]
+    )
+    xfer_res = await execute_facility_corp_transfer(
+        db=db_xfer,
+        facility_id=FAC_ID,
+        target_corp_id=corp_b_id,
+        ctx=plat_ctx,
+        reason_note="Acquisition",
+        commit=True,
+    )
+    assert xfer_res.from_org_id == CORP_ID
+    assert xfer_res.org_id == corp_b_id
+    assert xfer_res.corp_code == "CORP-10002"
+    assert fac.org_id == corp_b_id
+
+    # Detach CORP B -> Standalone Independent Community (is_corporation = False)
+    db_detach = FakeSession(
+        execute_results=[
+            [fac],
+            [corp_b],
+            [],  # information_schema
+            *([FakeResult([], rowcount=0)] * 21),  # fallback tables
+            FakeResult([], rowcount=2),  # users update
+            FakeResult([], rowcount=0),  # delete AI override
+            FakeResult([], rowcount=0),  # copy platform_staff_scopes
+            FakeResult([], rowcount=0),  # supersede pending affiliations
+        ]
+    )
+    detach_res = await detach_facility_to_standalone(
+        facility_id=FAC_ID,
+        payload=DetachFacilityRequest(reason_note="Spun off independent"),
+        db=db_detach,
+        ctx=plat_ctx,
+    )
+    assert detach_res.is_corporation is False
+    assert detach_res.from_org_id == corp_b_id
+    assert detach_res.new_org_id != corp_b_id
+    assert fac.org_id == detach_res.new_org_id
+    assert db_detach.committed is True
+    assert any(
+        isinstance(e, Organization) and e.is_corporation is False and e.corp_code is None
+        for e in db_detach.added
+    )
+    assert any(
+        isinstance(e, LedgerEntry) and e.event_type == "facility_detached_to_standalone"
+        for e in db_detach.added
+    )

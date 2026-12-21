@@ -1,9 +1,12 @@
 # backend/app/api/v1/platform.py
 # Symphony (care-platform) - Platform Console, SOX Support Access Requests (Step 8D-A)
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from uuid import UUID, uuid4
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -1297,10 +1300,10 @@ async def exit_org(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """Return a Symphony platform employee's active session to Symphony Sanctuary (Root Org)."""
+    """Return a Symphony platform employee's active session to Symphony Orchestrator (Root Org)."""
     _require_platform_staff(ctx)
 
-    role = ctx.user.platform_role or "platform_support"
+    role = getattr(ctx.user, "platform_role", None) or "platform_support"
     scope_profile = getattr(ctx.user, "platform_scope_profile", "full") or "full"
     effective_permissions = compute_effective_platform_permissions(role, scope_profile, "platform")
     phi_allowed = scope_profile != "property_only"
@@ -1323,44 +1326,57 @@ async def exit_org(
         session_id=session_id,
     )
 
-    async with apply_audit_context(
-        db,
-        actor_id=str(ctx.user_id),
-        actor_role=role,
-        session_id=str(session_id),
-        org_id=str(SYMPHONY_ROOT_ORG_ID),
-        facility_id=None,
-        source_channel=ctx.source_channel,
-    ):
-        db_session = AuthSession(
-            id=session_id,
-            user_id=ctx.user_id,
-            token_hash=None,
-            source_channel=ctx.source_channel,
-            phi_allowed=phi_allowed,
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
-        )
-        db.add(db_session)
-
-        ledger_entry = LedgerEntry(
-            event_type="platform_exit_org",
-            actor_id=ctx.user_id,
+    try:
+        async with apply_audit_context(
+            db,
+            actor_id=str(ctx.user_id),
             actor_role=role,
-            session_id=session_id,
-            org_id=SYMPHONY_ROOT_ORG_ID,
+            session_id=str(session_id),
+            org_id=str(SYMPHONY_ROOT_ORG_ID),
             facility_id=None,
             source_channel=ctx.source_channel,
-            table_name="core_org.organizations",
-            record_id=SYMPHONY_ROOT_ORG_ID,
-            operation="READ",
-            new_values={
-                "action": "exit_org",
-                "from_org_id": str(ctx.org_id),
-                "target_org_id": str(SYMPHONY_ROOT_ORG_ID),
-            },
-        )
-        db.add(ledger_entry)
-        await db.commit()
+        ):
+            db_session = AuthSession(
+                id=session_id,
+                user_id=ctx.user_id,
+                token_hash=None,
+                source_channel=ctx.source_channel,
+                phi_allowed=phi_allowed,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+            )
+            db.add(db_session)
+
+            ledger_entry = LedgerEntry(
+                event_type="platform_exit_org",
+                actor_id=ctx.user_id,
+                actor_role=role,
+                session_id=session_id,
+                org_id=SYMPHONY_ROOT_ORG_ID,
+                facility_id=None,
+                source_channel=ctx.source_channel,
+                table_name="core_org.organizations",
+                record_id=SYMPHONY_ROOT_ORG_ID,
+                operation="READ",
+                new_values={
+                    "action": "exit_org",
+                    "from_org_id": str(ctx.org_id) if ctx.org_id else None,
+                    "target_org_id": str(SYMPHONY_ROOT_ORG_ID),
+                },
+            )
+            db.add(ledger_entry)
+            await db.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("exit_org failed for user_id=%s", ctx.user_id)
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to return to Symphony Orchestrator right now. Please retry.",
+        ) from exc
 
     return EnterOrgResponse(
         access_token=access_token,
@@ -1378,6 +1394,7 @@ async def exit_org(
 @router.post("/enter-org/{org_id}", response_model=EnterOrgResponse)
 async def enter_org(
     org_id: UUID,
+    facility_id: Optional[UUID] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
@@ -1388,133 +1405,166 @@ async def enter_org(
     if org_id == SYMPHONY_ROOT_ORG_ID:
         return await exit_org(db=db, ctx=ctx)
 
-    async with apply_audit_context(
-        db,
-        actor_id=str(ctx.user_id),
-        actor_role=ctx.role,
-        session_id=str(ctx.session_id),
-        org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
-        source_channel=ctx.source_channel,
-    ):
-        # Get target org (needed for SOX gate check)
-        org_result = await db.execute(select(Organization).where(Organization.id == org_id))
-        target_org = org_result.scalar_one_or_none()
-        if not target_org:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Organization not found",
-            )
-
-        # SOX gate logic (Step 8F-A)
-        sox_grant_id: Optional[UUID] = None
-        if target_org.sox_access_gate_enabled:
-            # Gate is ON: require an active approved break-glass grant and stamp sox_grant_id
-            req_result = await db.execute(
-                text("""
-                    SELECT id FROM core_platform.support_access_requests
-                    WHERE platform_user_id = :uid
-                      AND target_org_id = :oid
-                      AND status = 'approved'
-                      AND expires_at > now()
-                    ORDER BY expires_at DESC
-                    LIMIT 1
-                """),
-                {"uid": ctx.user_id, "oid": org_id},
-            )
-            grant_row = req_result.first()
-            if not grant_row:
+    try:
+        async with apply_audit_context(
+            db,
+            actor_id=str(ctx.user_id),
+            actor_role=ctx.role,
+            session_id=str(ctx.session_id),
+            org_id=str(ctx.org_id) if ctx.org_id else str(SYMPHONY_ROOT_ORG_ID),
+            facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+            source_channel=ctx.source_channel,
+        ):
+            # Get target org (needed for SOX gate check)
+            org_result = await db.execute(select(Organization).where(Organization.id == org_id))
+            target_org = org_result.scalar_one_or_none()
+            if not target_org:
                 raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="sox_access_required",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Organization not found",
                 )
-            sox_grant_id = UUID(str(grant_row[0]))
-        else:
-            # Gate is OFF: allow platform_super_admin and scoped staff directly
-            if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
-                pass  # Super admin can always enter
-            else:
-                # Scoped staff must have a scope entry
-                scope_result = await db.execute(
+            if not bool(getattr(target_org, "is_active", True)):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Organization is inactive and cannot be entered",
+                )
+
+            # SOX gate logic (Step 8F-A)
+            sox_grant_id: Optional[UUID] = None
+            if bool(getattr(target_org, "sox_access_gate_enabled", False)):
+                # Gate is ON: require an active approved break-glass grant and stamp sox_grant_id
+                req_result = await db.execute(
                     text("""
-                        SELECT 1 FROM core_platform.platform_staff_scopes
-                        WHERE platform_user_id = :uid AND target_org_id = :oid
+                        SELECT id FROM core_platform.support_access_requests
+                        WHERE platform_user_id = :uid
+                          AND target_org_id = :oid
+                          AND status = 'approved'
+                          AND expires_at > now()
+                        ORDER BY expires_at DESC
+                        LIMIT 1
                     """),
                     {"uid": ctx.user_id, "oid": org_id},
                 )
-                if not scope_result.first():
+                grant_row = req_result.first()
+                if not grant_row:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Not scoped to enter this organization",
+                        detail="sox_access_required",
                     )
+                sox_grant_id = UUID(str(grant_row[0]))
+            else:
+                # Gate is OFF: allow platform_super_admin and scoped staff directly
+                if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
+                    pass  # Super admin can always enter
+                else:
+                    # Scoped staff must have a scope entry
+                    scope_result = await db.execute(
+                        text("""
+                            SELECT 1 FROM core_platform.platform_staff_scopes
+                            WHERE platform_user_id = :uid AND target_org_id = :oid
+                        """),
+                        {"uid": ctx.user_id, "oid": org_id},
+                    )
+                    if not scope_result.first():
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Not scoped to enter this organization",
+                        )
 
-        # Get a facility in the target org (may be None for newly created / zero-facility orgs)
-        fac_result = await db.execute(
-            select(Facility).where(Facility.org_id == org_id, Facility.is_active == True).limit(1)
-        )
-        target_fac = fac_result.scalar_one_or_none()
-        target_facility_id = target_fac.id if target_fac else None
-        has_active_facility = target_fac is not None
+            # Prefer explicit requested facility_id if active in target org; else first active facility
+            target_fac = None
+            if facility_id is not None:
+                explicit_res = await db.execute(
+                    select(Facility).where(
+                        Facility.id == facility_id,
+                        Facility.org_id == org_id,
+                        Facility.is_active == True,  # noqa: E712
+                    )
+                )
+                target_fac = explicit_res.scalar_one_or_none()
+            if target_fac is None:
+                fac_result = await db.execute(
+                    select(Facility).where(
+                        Facility.org_id == org_id,
+                        Facility.is_active == True,  # noqa: E712
+                    ).limit(1)
+                )
+                target_fac = fac_result.scalar_one_or_none()
+            target_facility_id = target_fac.id if target_fac else None
+            has_active_facility = target_fac is not None
 
-        # Effective permission intersection: Symphony Role Matrix ∩ Target Org Modules
-        scope_profile = getattr(ctx.user, "platform_scope_profile", "full") or "full"
-        effective_permissions = compute_effective_platform_permissions(
-            ctx.user.platform_role, scope_profile, getattr(target_org, "org_type", "senior_living")
-        )
-        phi_allowed = scope_profile != "property_only"
+            # Effective permission intersection: Symphony Role Matrix ∩ Target Org Modules
+            scope_profile = getattr(ctx.user, "platform_scope_profile", "full") or "full"
+            effective_permissions = compute_effective_platform_permissions(
+                ctx.user.platform_role, scope_profile, getattr(target_org, "org_type", None) or "senior_living"
+            )
+            phi_allowed = scope_profile != "property_only"
 
-        # Create a platform-scoped session token for the target org
-        session_id = uuid4()
-        access_token = create_access_token(
-            user_id=ctx.user_id,
-            session_id=session_id,
-            org_id=org_id,
-            facility_id=target_facility_id,
-            role=ctx.user.platform_role or "platform_support",
-            permissions=effective_permissions,
-            source_channel=ctx.source_channel,
-            phi_allowed=phi_allowed,
-            sox_grant_id=sox_grant_id,
-            platform_scope_profile=scope_profile,
-        )
-        refresh_token = create_refresh_token(
-            user_id=ctx.user_id,
-            session_id=session_id,
-        )
+            # Create a platform-scoped session token for the target org
+            session_id = uuid4()
+            access_token = create_access_token(
+                user_id=ctx.user_id,
+                session_id=session_id,
+                org_id=org_id,
+                facility_id=target_facility_id,
+                role=ctx.user.platform_role or "platform_support",
+                permissions=effective_permissions,
+                source_channel=ctx.source_channel,
+                phi_allowed=phi_allowed,
+                sox_grant_id=sox_grant_id,
+                platform_scope_profile=scope_profile,
+            )
+            refresh_token = create_refresh_token(
+                user_id=ctx.user_id,
+                session_id=session_id,
+            )
 
-        # Log enter-org to audit ledger with sox_grant_id provenance
-        db_session = AuthSession(
-            id=session_id,
-            user_id=ctx.user_id,
-            token_hash=None,
-            source_channel=ctx.source_channel,
-            phi_allowed=phi_allowed,
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
-        )
-        db.add(db_session)
+            # Log enter-org to audit ledger with sox_grant_id provenance
+            db_session = AuthSession(
+                id=session_id,
+                user_id=ctx.user_id,
+                token_hash=None,
+                source_channel=ctx.source_channel,
+                phi_allowed=phi_allowed,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+            )
+            db.add(db_session)
 
-        ledger_entry = LedgerEntry(
-            event_type="platform_enter_org",
-            actor_id=ctx.user_id,
-            actor_role=ctx.role,
-            session_id=session_id,
-            org_id=org_id,
-            facility_id=target_facility_id,
-            source_channel=ctx.source_channel,
-            table_name="core_org.organizations",
-            record_id=org_id,
-            operation="READ",
-            sox_grant_id=sox_grant_id,
-            new_values={
-                "action": "enter_org",
-                "target_org_id": str(org_id),
-                "has_active_facility": has_active_facility,
-                "sox_grant_id": str(sox_grant_id) if sox_grant_id else None,
-                "platform_scope_profile": scope_profile,
-            },
-        )
-        db.add(ledger_entry)
-        await db.commit()
+            ledger_entry = LedgerEntry(
+                event_type="platform_enter_org",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=session_id,
+                org_id=org_id,
+                facility_id=target_facility_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.organizations",
+                record_id=org_id,
+                operation="READ",
+                sox_grant_id=sox_grant_id,
+                new_values={
+                    "action": "enter_org",
+                    "target_org_id": str(org_id),
+                    "target_facility_id": str(target_facility_id) if target_facility_id else None,
+                    "has_active_facility": has_active_facility,
+                    "sox_grant_id": str(sox_grant_id) if sox_grant_id else None,
+                    "platform_scope_profile": scope_profile,
+                },
+            )
+            db.add(ledger_entry)
+            await db.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("enter_org failed for user_id=%s org_id=%s", ctx.user_id, org_id)
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to enter organization right now. Please retry.",
+        ) from exc
 
     return EnterOrgResponse(
         access_token=access_token,

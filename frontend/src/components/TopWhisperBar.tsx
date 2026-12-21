@@ -3,6 +3,7 @@ import {
   Building2,
   Check,
   ChevronDown,
+  ChevronRight,
   Clock,
   Coffee,
   Command,
@@ -19,10 +20,14 @@ import {
 } from 'lucide-react';
 import {
   enterPlatformOrganization,
+  fetchFacilityStationsCarts,
+  fetchOrgFacilities,
   formatFriendlyApiError,
   SYMPHONY_ROOT_ORG_ID,
   SYMPHONY_ROOT_ORG_NAME,
   SymphonyApiError,
+  type FacilityStationsCartsResponse,
+  type OrgFacilityRead,
   type PlatformOrganizationRead,
   type StandaloneCommunityRead,
 } from '../api';
@@ -105,6 +110,7 @@ export const TopWhisperBar: React.FC = () => {
     setSelectedMedCartId,
     selectedStationId,
     setSelectedStationId,
+    beginAtomicOrgSwitch,
     getApiClientContext,
     pushToast,
     t,
@@ -128,8 +134,47 @@ export const TopWhisperBar: React.FC = () => {
   const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
   const [soxPromptOrg, setSoxPromptOrg] = useState<PlatformOrganizationRead | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [expandedCorpIds, setExpandedCorpIds] = useState<Record<string, boolean>>({});
+  const [expandedFacIds, setExpandedFacIds] = useState<Record<string, boolean>>({});
+  const [corpFacilitiesCache, setCorpFacilitiesCache] = useState<Record<string, OrgFacilityRead[]>>({});
+  const [facStationsCache, setFacStationsCache] = useState<Record<string, FacilityStationsCartsResponse>>({});
+  const [loadingExpandId, setLoadingExpandId] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const switcherSearchRef = useRef<HTMLInputElement>(null);
+
+  const toggleExpandCorp = async (org: PlatformOrganizationRead, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const nextOpen = !expandedCorpIds[org.id];
+    setExpandedCorpIds((prev) => ({ ...prev, [org.id]: nextOpen }));
+    if (nextOpen && !corpFacilitiesCache[org.id]) {
+      setLoadingExpandId(`corp:${org.id}`);
+      try {
+        const res = await fetchOrgFacilities(org.id, getApiClientContext());
+        setCorpFacilitiesCache((prev) => ({ ...prev, [org.id]: res.data }));
+      } catch {
+        setCorpFacilitiesCache((prev) => ({ ...prev, [org.id]: [] }));
+      } finally {
+        setLoadingExpandId(null);
+      }
+    }
+  };
+
+  const toggleExpandFac = async (facId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const nextOpen = !expandedFacIds[facId];
+    setExpandedFacIds((prev) => ({ ...prev, [facId]: nextOpen }));
+    if (nextOpen && !facStationsCache[facId]) {
+      setLoadingExpandId(`fac:${facId}`);
+      try {
+        const res = await fetchFacilityStationsCarts(facId, getApiClientContext());
+        setFacStationsCache((prev) => ({ ...prev, [facId]: res.data }));
+      } catch {
+        // leave empty on error
+      } finally {
+        setLoadingExpandId(null);
+      }
+    }
+  };
 
   const activeEnteredSoxOrg =
     isPlatformStaff && !isInPlatformRootOrg && liveOrgId
@@ -161,31 +206,45 @@ export const TopWhisperBar: React.FC = () => {
     return t.platformHud.orgTypeSeniorLivingShort;
   };
 
-  const handleSelectCustomerOrg = async (org: PlatformOrganizationRead) => {
+  const handleSelectCustomerOrg = async (
+    org: PlatformOrganizationRead,
+    opts?: { facilityId?: string; facilityName?: string; stationId?: string; medCartId?: string }
+  ) => {
     if (org.sox_access_gate_enabled && !org.has_active_support_access) {
       setOpenMenu(null);
       setSoxPromptOrg(org);
       return;
     }
 
-    setSwitchingOrgId(org.id);
+    setSwitchingOrgId(opts?.facilityId ? `${org.id}:${opts.facilityId}` : org.id);
     try {
-      setActivePropertyId('');
-      setSelectedMedCartId(null);
-      setSelectedStationId(null);
-      const res = await enterPlatformOrganization(org.id, getApiClientContext());
+      beginAtomicOrgSwitch(opts?.facilityId ?? null);
+      const res = await enterPlatformOrganization(
+        org.id,
+        getApiClientContext(),
+        opts?.facilityId ?? null
+      );
       await applyEnteredOrgSession(res.data, org.name);
       await refreshAssignedProperties();
+      if (opts?.facilityId) {
+        setActivePropertyId(opts.facilityId);
+      }
+      if (opts?.stationId) setSelectedStationId(opts.stationId);
+      if (opts?.medCartId) setSelectedMedCartId(opts.medCartId);
       const noFacility = res.data.has_active_facility === false || !res.data.facility_id;
       if (noFacility) {
         setActivePropertyId('');
         setActiveWorkspace('admin');
+      } else if (opts?.stationId || opts?.medCartId) {
+        setActiveWorkspace('emar');
       } else if (activeWorkspace === 'platform') {
         setActiveWorkspace('today');
       }
       setOpenMenu(null);
       pushToast({
-        title: `${t.platformHud.enteredOrgToast}: ${org.name}`,
+        title: opts?.facilityName
+          ? `Entered ${opts.facilityName}`
+          : `${t.platformHud.enteredOrgToast}: ${org.name}`,
         detail: noFacility
           ? `${res.data.role} · No facilities yet — add this organization's first property in Admin & Security.`
           : `${res.data.role} · Audited SOX session`,
@@ -207,16 +266,26 @@ export const TopWhisperBar: React.FC = () => {
     }
   };
 
-  const handleSelectStandaloneCommunity = async (comm: StandaloneCommunityRead) => {
+  const handleSelectStandaloneCommunity = async (
+    comm: StandaloneCommunityRead,
+    opts?: { stationId?: string; medCartId?: string }
+  ) => {
     setSwitchingOrgId(comm.org_id);
     try {
-      setActivePropertyId('');
-      setSelectedMedCartId(null);
-      setSelectedStationId(null);
-      const res = await enterPlatformOrganization(comm.org_id, getApiClientContext());
+      beginAtomicOrgSwitch(comm.facility_id);
+      const res = await enterPlatformOrganization(
+        comm.org_id,
+        getApiClientContext(),
+        comm.facility_id
+      );
       await applyEnteredOrgSession(res.data, comm.name);
       await refreshAssignedProperties();
-      if (activeWorkspace === 'platform') {
+      setActivePropertyId(comm.facility_id);
+      if (opts?.stationId) setSelectedStationId(opts.stationId);
+      if (opts?.medCartId) setSelectedMedCartId(opts.medCartId);
+      if (opts?.stationId || opts?.medCartId) {
+        setActiveWorkspace('emar');
+      } else if (activeWorkspace === 'platform') {
         setActiveWorkspace('today');
       }
       setOpenMenu(null);
@@ -413,6 +482,7 @@ export const TopWhisperBar: React.FC = () => {
                       onClick={() => {
                         void (async () => {
                           if (!isInPlatformRootOrg) {
+                            beginAtomicOrgSwitch(null);
                             await exitEnteredOrgSession();
                             await refreshAssignedProperties();
                           }
@@ -478,56 +548,191 @@ export const TopWhisperBar: React.FC = () => {
                           ? formatRemainingWindow(org.active_grant_expires_at)
                           : '';
 
+                        const isCorpExpanded = Boolean(expandedCorpIds[org.id]);
+                        const corpFacs = corpFacilitiesCache[org.id];
+                        const isCorpLoadingExpand = loadingExpandId === `corp:${org.id}`;
+
                         return (
-                          <button
-                            key={org.id}
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleSelectCustomerOrg(org)}
-                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
-                              isCurrentOrg
-                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
-                                : 'border-transparent hover:bg-[var(--bg-subtle)]'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-semibold text-[var(--text-primary)] truncate">
-                                {org.name}
-                              </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
-                                {(org.corp_code || org.account_number) && (
-                                  <span className="font-mono text-slate-300">
-                                    {org.corp_code || org.account_number}
-                                  </span>
-                                )}
-                                <span className="rounded bg-white/[0.04] px-1 py-px text-[9.5px] text-slate-400">
-                                  {orgTypeShortLabel(org.org_type)}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {isBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
-                              ) : isLockedSox ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-amber-300">
-                                  <Lock className="h-2.5 w-2.5" />
-                                  {t.platformHud.soxLockedBadge}
-                                </span>
-                              ) : isUnlockedSox ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-300">
-                                  <Unlock className="h-2.5 w-2.5" />
-                                  {t.platformHud.soxUnlockedBadge}
-                                  {remainingStr ? ` · ${remainingStr}` : ''}
-                                </span>
-                              ) : isCurrentOrg ? (
-                                <Check className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                          <div key={org.id} className="space-y-0.5">
+                            <div
+                              className={`flex w-full items-center gap-1 rounded-lg border px-1.5 py-1.5 transition ${
+                                isCurrentOrg
+                                  ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                                  : 'border-transparent hover:bg-[var(--bg-subtle)]'
+                              }`}
+                            >
+                              {!isLockedSox ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => void toggleExpandCorp(org, e)}
+                                  className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-white/10 hover:text-[var(--text-primary)] cursor-pointer"
+                                  title="Expand facilities"
+                                  aria-label={`Expand facilities for ${org.name}`}
+                                >
+                                  {isCorpLoadingExpand ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : isCorpExpanded ? (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
                               ) : (
-                                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
-                                  {t.platformHud.enterOrgBtn}
-                                </span>
+                                <span className="w-5 shrink-0" />
                               )}
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleSelectCustomerOrg(org)}
+                                className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left text-xs cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-[var(--text-primary)] truncate">
+                                    {org.name}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                                    {(org.corp_code || org.account_number) && (
+                                      <span className="font-mono text-slate-300">
+                                        {org.corp_code || org.account_number}
+                                      </span>
+                                    )}
+                                    <span className="rounded bg-white/[0.04] px-1 py-px text-[9.5px] text-slate-400">
+                                      {orgTypeShortLabel(org.org_type)}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {isBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
+                                  ) : isLockedSox ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-amber-300">
+                                      <Lock className="h-2.5 w-2.5" />
+                                      {t.platformHud.soxLockedBadge}
+                                    </span>
+                                  ) : isUnlockedSox ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-300">
+                                      <Unlock className="h-2.5 w-2.5" />
+                                      {t.platformHud.soxUnlockedBadge}
+                                      {remainingStr ? ` · ${remainingStr}` : ''}
+                                    </span>
+                                  ) : isCurrentOrg ? (
+                                    <Check className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                                  ) : (
+                                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
+                                      {t.platformHud.enterOrgBtn}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
                             </div>
-                          </button>
+                            {isCorpExpanded && (
+                              <div className="ml-5 border-l border-[var(--border-subtle)]/70 pl-2 space-y-0.5 py-0.5">
+                                {isCorpLoadingExpand && !corpFacs && (
+                                  <div className="px-2 py-1 text-[10px] text-[var(--text-muted)]">Loading communities…</div>
+                                )}
+                                {corpFacs && corpFacs.length === 0 && (
+                                  <div className="px-2 py-1 text-[10px] text-[var(--text-muted)]">No facilities yet (Corporate HQ)</div>
+                                )}
+                                {(corpFacs ?? []).map((fac) => {
+                                  const isFacExpanded = Boolean(expandedFacIds[fac.id]);
+                                  const facStations = facStationsCache[fac.id];
+                                  const isFacLoading = loadingExpandId === `fac:${fac.id}`;
+                                  return (
+                                    <div key={fac.id} className="space-y-0.5">
+                                      <div className="flex items-center gap-1 rounded-md px-1 py-1 hover:bg-[var(--bg-subtle)]">
+                                        {fac.clinical_enabled ? (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => void toggleExpandFac(fac.id, e)}
+                                            className="flex h-5 w-4 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                                            title="Expand floors / carts"
+                                          >
+                                            {isFacLoading ? (
+                                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                            ) : isFacExpanded ? (
+                                              <ChevronDown className="h-3 w-3" />
+                                            ) : (
+                                              <ChevronRight className="h-3 w-3" />
+                                            )}
+                                          </button>
+                                        ) : (
+                                          <span className="w-4 shrink-0" />
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleSelectCustomerOrg(org, {
+                                              facilityId: fac.id,
+                                              facilityName: fac.name,
+                                            })
+                                          }
+                                          className="flex min-w-0 flex-1 items-center justify-between gap-1.5 text-left text-[11px] cursor-pointer"
+                                        >
+                                          <span className="truncate font-medium text-[var(--text-primary)]">
+                                            {fac.name}
+                                          </span>
+                                          {fac.fac_code && (
+                                            <span className="shrink-0 font-mono text-[9.5px] text-emerald-300">
+                                              {fac.fac_code}
+                                            </span>
+                                          )}
+                                        </button>
+                                      </div>
+                                      {isFacExpanded && facStations && (
+                                        <div className="ml-4 border-l border-[var(--border-subtle)]/50 pl-2 space-y-0.5 py-0.5">
+                                          {facStations.stations.length === 0 && (
+                                            <div className="px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                                              No stations configured
+                                            </div>
+                                          )}
+                                          {facStations.stations.map((st) => (
+                                            <div key={st.id} className="space-y-0.5">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  void handleSelectCustomerOrg(org, {
+                                                    facilityId: fac.id,
+                                                    facilityName: fac.name,
+                                                    stationId: st.id,
+                                                  })
+                                                }
+                                                className="flex w-full items-center justify-between rounded px-1.5 py-0.5 text-left text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                                              >
+                                                <span className="truncate">{st.name}</span>
+                                                <span className="shrink-0 font-mono text-[9px] text-[var(--text-muted)]">
+                                                  Station
+                                                </span>
+                                              </button>
+                                              {(st.carts ?? []).map((cart) => (
+                                                <button
+                                                  key={cart.id}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    void handleSelectCustomerOrg(org, {
+                                                      facilityId: fac.id,
+                                                      facilityName: fac.name,
+                                                      stationId: st.id,
+                                                      medCartId: cart.id,
+                                                    })
+                                                  }
+                                                  className="ml-2 flex w-[calc(100%-0.5rem)] items-center justify-between rounded px-1.5 py-0.5 text-left text-[10px] text-emerald-300/90 hover:bg-emerald-500/10 cursor-pointer"
+                                                >
+                                                  <span className="truncate">• {cart.name}</span>
+                                                  <span className="shrink-0 font-mono text-[9px] text-emerald-300/70">
+                                                    Cart
+                                                  </span>
+                                                </button>
+                                              ))}
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
                         );
                       })}
                       {hiddenOrgsCount > 0 && (
@@ -561,45 +766,110 @@ export const TopWhisperBar: React.FC = () => {
                           activeWorkspace !== 'platform' &&
                           (liveOrgId === comm.org_id || enteredOrgName === comm.name);
                         const isBusy = switchingOrgId === comm.org_id;
+                        const isFacExpanded = Boolean(expandedFacIds[comm.facility_id]);
+                        const facStations = facStationsCache[comm.facility_id];
+                        const isFacLoading = loadingExpandId === `fac:${comm.facility_id}`;
                         return (
-                          <button
-                            key={comm.facility_id}
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleSelectStandaloneCommunity(comm)}
-                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
-                              isCurrentComm
-                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
-                                : 'border-transparent hover:bg-[var(--bg-subtle)]'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-semibold text-[var(--text-primary)] truncate">
-                                {comm.name}
-                              </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
-                                {comm.fac_code && (
-                                  <span className="font-mono text-emerald-300">
-                                    {comm.fac_code}
-                                  </span>
+                          <div key={comm.facility_id} className="space-y-0.5">
+                            <div
+                              className={`flex w-full items-center gap-1 rounded-lg border px-1.5 py-1.5 transition ${
+                                isCurrentComm
+                                  ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                                  : 'border-transparent hover:bg-[var(--bg-subtle)]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => void toggleExpandFac(comm.facility_id, e)}
+                                className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-white/10 hover:text-[var(--text-primary)] cursor-pointer"
+                                title="Expand floors / carts"
+                              >
+                                {isFacLoading ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : isFacExpanded ? (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5" />
                                 )}
-                                <span className="rounded bg-white/[0.04] px-1 py-px text-[9.5px] text-slate-400">
-                                  {comm.property_type.replace(/_/g, ' ')}
-                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleSelectStandaloneCommunity(comm)}
+                                className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left text-xs cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-[var(--text-primary)] truncate">
+                                    {comm.name}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                                    {comm.fac_code && (
+                                      <span className="font-mono text-emerald-300">
+                                        {comm.fac_code}
+                                      </span>
+                                    )}
+                                    <span className="rounded bg-white/[0.04] px-1 py-px text-[9.5px] text-slate-400">
+                                      {comm.property_type.replace(/_/g, ' ')}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {isBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
+                                  ) : isCurrentComm ? (
+                                    <Check className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                                  ) : (
+                                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
+                                      Enter Community
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            </div>
+                            {isFacExpanded && facStations && (
+                              <div className="ml-5 border-l border-[var(--border-subtle)]/60 pl-2 space-y-0.5 py-0.5">
+                                {facStations.stations.length === 0 && (
+                                  <div className="px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                                    No stations configured
+                                  </div>
+                                )}
+                                {facStations.stations.map((st) => (
+                                  <div key={st.id} className="space-y-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleSelectStandaloneCommunity(comm, { stationId: st.id })
+                                      }
+                                      className="flex w-full items-center justify-between rounded px-1.5 py-0.5 text-left text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                                    >
+                                      <span className="truncate">{st.name}</span>
+                                      <span className="shrink-0 font-mono text-[9px] text-[var(--text-muted)]">
+                                        Station
+                                      </span>
+                                    </button>
+                                    {(st.carts ?? []).map((cart) => (
+                                      <button
+                                        key={cart.id}
+                                        type="button"
+                                        onClick={() =>
+                                          void handleSelectStandaloneCommunity(comm, {
+                                            stationId: st.id,
+                                            medCartId: cart.id,
+                                          })
+                                        }
+                                        className="ml-2 flex w-[calc(100%-0.5rem)] items-center justify-between rounded px-1.5 py-0.5 text-left text-[10px] text-emerald-300/90 hover:bg-emerald-500/10 cursor-pointer"
+                                      >
+                                        <span className="truncate">• {cart.name}</span>
+                                        <span className="shrink-0 font-mono text-[9px] text-emerald-300/70">
+                                          Cart
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                ))}
                               </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {isBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
-                              ) : isCurrentComm ? (
-                                <Check className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                              ) : (
-                                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
-                                  Enter Community
-                                </span>
-                              )}
-                            </div>
-                          </button>
+                            )}
+                          </div>
                         );
                       })}
                       {hiddenStandaloneCount > 0 && (

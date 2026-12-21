@@ -80,6 +80,7 @@ export const ModulesAndPharmacyTab: React.FC = () => {
     isActiveOrgCorporation,
     isClinicalOrg,
     platformOrganizations,
+    standaloneCommunities,
     setAdminActiveTab,
     refreshAssignedProperties,
     getApiClientContext,
@@ -91,7 +92,7 @@ export const ModulesAndPharmacyTab: React.FC = () => {
     auditLedger,
     pushToast,
   } = useSymphony();
-  const { profile: liveProfile, orgId: liveOrgId, enteredOrgName, isPlatformStaff } = useLiveAuth();
+  const { profile: liveProfile, orgId: liveOrgId, enteredOrgName, isPlatformStaff, isInPlatformRootOrg } = useLiveAuth();
 
   const roleLower = (liveProfile?.active_role ?? '').toLowerCase();
   const isReadOnlyRole =
@@ -237,7 +238,61 @@ export const ModulesAndPharmacyTab: React.FC = () => {
         </div>
       )}
 
-      {isCorpHqMode ? (
+      {isInPlatformRootOrg ? (
+        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-widest text-indigo-300">
+                <Globe2 className="h-3.5 w-3.5" />
+                Symphony Orchestrator · SYM-00000
+              </div>
+              <h2 className="mt-1 text-base font-semibold text-[var(--text-primary)]">
+                Platform Fleet Integration &amp; Module Health Overview
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Read-only readiness across all active customer organizations. Live pharmacy interfaces (QS/1, PioneerRx, FrameworkLTC) and module toggles are configured per community (<span className="font-mono">FAC ID</span>) or Corporate HQ.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Read-Only Fleet View
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-indigo-400/25 bg-indigo-500/[0.06] p-4">
+              <div className="text-[11px] font-medium text-indigo-200">Active Customer Corporations</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
+                {platformOrganizations.length}
+              </div>
+              <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">CORP IDs under management</div>
+            </div>
+            <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.06] p-4">
+              <div className="text-[11px] font-medium text-emerald-200">Independent Communities</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
+                {standaloneCommunities.length}
+              </div>
+              <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">Standalone FAC IDs (no CORP ID)</div>
+            </div>
+            <div className="rounded-xl border border-sky-400/25 bg-sky-500/[0.06] p-4">
+              <div className="text-[11px] font-medium text-sky-200">AI &amp; Interop Guardrail</div>
+              <div className="mt-1 text-sm font-semibold text-[var(--text-primary)]">
+                Governed HITL Staging
+              </div>
+              <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
+                HL7 v2.5.1 · FHIR R4 · NCPDP SCRIPT
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-4 text-xs text-[var(--text-secondary)]">
+            <div className="font-semibold text-[var(--text-primary)] mb-1">
+              Where to Configure Live Interfaces
+            </div>
+            Use the top-left org switcher to enter a specific Corporation HQ (<span className="font-mono">CORP ID</span>) for its portfolio module matrix, or expand any Corporation / Independent Community to enter a specific <span className="font-mono">FAC ID</span> for live pharmacy bindings and HL7/Mirth settings.
+          </div>
+        </section>
+      ) : isCorpHqMode ? (
         <>
           {/* Corporate HQ: Portfolio Module Matrix */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">

@@ -405,7 +405,7 @@ export const JoinCorporationCard: React.FC = () => {
   const handleCancel = async (reqId: string) => {
     try {
       await cancelAffiliationRequest(reqId, getApiClientContext());
-      pushToast({ title: 'Affiliation request cancelled', detail: 'No data moved.', tone: 'amber' });
+      pushToast({ title: 'Affiliation request withdrawn', detail: 'No data moved · Logged to audit ledger.', tone: 'amber' });
       await load();
     } catch (err) {
       setError(formatFriendlyApiError(err));
@@ -494,7 +494,7 @@ export const JoinCorporationCard: React.FC = () => {
             onClick={() => void handleCancel(req.id)}
             className="rounded-lg border border-white/15 px-2.5 py-1 text-xs text-slate-300 hover:text-white cursor-pointer"
           >
-            Cancel Request
+            Withdraw Request
           </button>
         </div>
       ))}
@@ -643,7 +643,7 @@ export const InviteCommunityPanel: React.FC<{ onTransferred?: () => void }> = ({
   const handleCancel = async (reqId: string) => {
     try {
       await cancelAffiliationRequest(reqId, getApiClientContext());
-      pushToast({ title: 'Invite cancelled', detail: 'No data moved.', tone: 'amber' });
+      pushToast({ title: 'Invite withdrawn', detail: 'No data moved · Logged to audit ledger.', tone: 'amber' });
       await load();
     } catch (err) {
       setError(formatFriendlyApiError(err));
@@ -815,7 +815,7 @@ export const InviteCommunityPanel: React.FC<{ onTransferred?: () => void }> = ({
                 onClick={() => void handleCancel(req.id)}
                 className="rounded-lg border border-white/15 px-2.5 py-1 text-xs text-slate-300 hover:text-white cursor-pointer"
               >
-                Cancel
+                Withdraw
               </button>
             </div>
           ))}

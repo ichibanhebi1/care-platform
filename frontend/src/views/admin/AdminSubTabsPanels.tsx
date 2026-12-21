@@ -58,6 +58,8 @@ export const UserSettingsTab: React.FC = () => {
     activeRole,
     getApiClientContext,
     pushToast,
+    focusAccountPasswordSection,
+    setFocusAccountPasswordSection,
     t,
   } = useSymphony();
   const {
@@ -86,6 +88,19 @@ export const UserSettingsTab: React.FC = () => {
   const [orgPolicy, setOrgPolicy] = useState<SecurityPolicyRead | null>(null);
   const [passkeyCheckStatus, setPasskeyCheckStatus] = useState<string | null>(null);
   const [checkingPasskey, setCheckingPasskey] = useState(false);
+
+  const accountPasswordRef = React.useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (!focusAccountPasswordSection) return;
+    const tId = window.setTimeout(() => {
+      accountPasswordRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const firstInput = accountPasswordRef.current?.querySelector('input');
+      firstInput?.focus();
+      setFocusAccountPasswordSection(false);
+    }, 120);
+    return () => window.clearTimeout(tId);
+  }, [focusAccountPasswordSection, setFocusAccountPasswordSection]);
 
   useEffect(() => {
     let cancelled = false;
@@ -574,6 +589,8 @@ export const UserSettingsTab: React.FC = () => {
 
         {/* Account Password Card */}
         <form
+          id="account-password-section"
+          ref={accountPasswordRef}
           onSubmit={(e) => void handlePasswordResetPreview(e)}
           className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3.5"
         >
