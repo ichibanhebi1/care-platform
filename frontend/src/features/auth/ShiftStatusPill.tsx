@@ -211,14 +211,14 @@ export const ShiftStatusPill: React.FC = () => {
         >
           {initialsFor(displayName)}
         </div>
-        <div className="hidden lg:flex flex-col leading-tight min-w-0 max-w-[140px]">
+        <div className="hidden lg:flex flex-col leading-tight min-w-0 max-w-[165px]">
           <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
             {displayName}
           </span>
           <div className="flex items-center gap-1 text-[10px]">
             <span
               style={{ backgroundColor: catSpec.bg, color: catSpec.fg }}
-              className="truncate rounded px-1 py-px font-mono font-semibold"
+              className="rounded px-1 py-px font-mono font-semibold whitespace-nowrap"
               title={displayRole}
             >
               {displayRole}
@@ -424,7 +424,7 @@ export const ShiftStatusPill: React.FC = () => {
                 className="flex w-full items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
               >
                 <Globe2 className="h-3.5 w-3.5 text-amber-300" />
-                Return to Symphony Sanctuary
+                Return to Symphony Orchestrator
               </button>
             )}
 

@@ -32,6 +32,7 @@ import { ShiftStatusPill } from '../features/auth/ShiftStatusPill';
 import { RequestSoxAccessModal } from '../features/platform/RequestSoxAccessModal';
 import { LanguageRegionSwitcher } from './LanguageRegionSwitcher';
 import { LyricWisp } from './LyricWisp';
+import { RadialCooldownRing, formatGrantCountdown } from './RadialCooldownRing';
 
 function formatRemainingWindow(expiresIso: string | null | undefined): string {
   if (!expiresIso) return '';
@@ -126,8 +127,26 @@ export const TopWhisperBar: React.FC = () => {
   const [switcherQuery, setSwitcherQuery] = useState<string>('');
   const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
   const [soxPromptOrg, setSoxPromptOrg] = useState<PlatformOrganizationRead | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const barRef = useRef<HTMLDivElement>(null);
   const switcherSearchRef = useRef<HTMLInputElement>(null);
+
+  const activeEnteredSoxOrg =
+    isPlatformStaff && !isInPlatformRootOrg && liveOrgId
+      ? platformOrganizations.find(
+          (o) =>
+            o.id === liveOrgId &&
+            o.sox_access_gate_enabled &&
+            o.has_active_support_access &&
+            o.active_grant_expires_at
+        ) ?? null
+      : null;
+
+  useEffect(() => {
+    if (!activeEnteredSoxOrg?.active_grant_expires_at) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [activeEnteredSoxOrg?.active_grant_expires_at]);
 
   useEffect(() => {
     if (openMenu === 'facility') {
@@ -861,8 +880,30 @@ export const TopWhisperBar: React.FC = () => {
         </button>
       </div>
 
-      {/* Right Cluster: Time Clock, + Ticket, Lyric Companion, Security, i18n, Lock, Unified User/Shift Pill */}
+      {/* Right Cluster: SOX Grant Cooldown Pill, Time Clock, + Ticket, Lyric Companion, Security, i18n, Lock, Unified User/Shift Pill */}
       <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+        {activeEnteredSoxOrg?.active_grant_expires_at && (() => {
+          const remSec = Math.max(
+            0,
+            Math.floor((new Date(activeEnteredSoxOrg.active_grant_expires_at!).getTime() - nowMs) / 1000)
+          );
+          const totalSec = Math.max(remSec, (activeEnteredSoxOrg.sox_max_grant_days || 1) * 86400);
+          return (
+            <div
+              className="hidden lg:inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-mono text-emerald-200"
+              title={`Active SOX support grant for ${activeEnteredSoxOrg.name}`}
+            >
+              <RadialCooldownRing
+                expiresAt={activeEnteredSoxOrg.active_grant_expires_at}
+                totalSeconds={totalSec}
+                size={18}
+                strokeWidth={2.5}
+                nowMs={nowMs}
+              />
+              <span className="tabular-nums">{formatGrantCountdown(remSec)}</span>
+            </div>
+          );
+        })()}
         {/* Ambient Shift Time Clock Pill */}
         {featureFlags.ENABLE_TIME_TRACKING && (
           <div className="relative">

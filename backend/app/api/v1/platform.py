@@ -1017,6 +1017,21 @@ async def list_support_access_requests(
                     ORDER BY sar.created_at DESC
                 """)
             )
+        elif ctx.user.is_platform_staff:
+            result = await db.execute(
+                text("""
+                    SELECT sar.id, sar.platform_user_id, u.email, sar.target_org_id,
+                           o.name, sar.reason, sar.duration_hours, sar.status,
+                           sar.reviewed_by, sar.reviewed_at, sar.expires_at, sar.created_at
+                    FROM core_platform.support_access_requests sar
+                    JOIN core_auth.users u ON u.id = sar.platform_user_id
+                    JOIN core_org.organizations o ON o.id = sar.target_org_id
+                    WHERE sar.platform_user_id = :uid
+                      AND sar.status IN ('pending', 'approved')
+                    ORDER BY sar.created_at DESC
+                """),
+                {"uid": ctx.user_id},
+            )
         else:
             # org_admin: only requests for their org
             result = await db.execute(
@@ -1095,20 +1110,24 @@ async def review_support_access_request(
                     detail="Not authorized to review requests for this organization",
                 )
 
-        if req_row[3] != "pending":
+        new_status = review.status
+        if new_status not in ("approved", "denied", "revoked"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Status must be 'approved', 'denied', or 'revoked'",
+            )
+
+        if req_row[3] != "pending" and not (req_row[3] == "approved" and new_status == "revoked"):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Request already {req_row[3]}",
             )
 
-        new_status = review.status
-        if new_status not in ("approved", "denied"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Status must be 'approved' or 'denied'",
-            )
-
-        new_expires = review.expires_at or req_row[4]
+        new_expires = (
+            datetime.now(timezone.utc)
+            if new_status == "revoked"
+            else (review.expires_at or req_row[4])
+        )
         if new_status == "approved" and not new_expires:
             new_expires = datetime.now(timezone.utc) + timedelta(hours=8)
 
@@ -1119,6 +1138,21 @@ async def review_support_access_request(
                 WHERE id = :rid
             """),
             {"status": new_status, "rb": ctx.user_id, "expires": new_expires, "rid": request_id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type=f"sox_grant_{new_status}",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=UUID(str(req_row[2])),
+                facility_id=None,
+                source_channel=ctx.source_channel,
+                table_name="core_platform.support_access_requests",
+                record_id=request_id,
+                operation="UPDATE",
+                new_values={"status": new_status, "request_id": str(request_id)},
+            )
         )
         await db.commit()
 
@@ -1134,6 +1168,108 @@ async def review_support_access_request(
                 WHERE sar.id = :rid
             """),
             {"rid": request_id},
+        )
+        urow = updated.first()
+
+    return SupportAccessRequestRead(
+        id=urow[0],
+        platform_user_id=urow[1],
+        platform_user_email=urow[2],
+        target_org_id=urow[3],
+        target_org_name=urow[4],
+        reason=urow[5],
+        duration_hours=urow[6],
+        status=urow[7],
+        reviewed_by=urow[8],
+        reviewed_at=urow[9],
+        expires_at=urow[10],
+        created_at=urow[11],
+    )
+
+
+@router.post("/sox-grants/{grant_id}/end-early", response_model=SupportAccessRequestRead)
+async def end_sox_grant_early(
+    grant_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """End an active/pending SOX support access grant early (grant owner, platform_super_admin, or target org admin)."""
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        req_result = await db.execute(
+            text("""
+                SELECT id, platform_user_id, target_org_id, status
+                FROM core_platform.support_access_requests
+                WHERE id = :rid
+            """),
+            {"rid": grant_id},
+        )
+        req_row = req_result.first()
+        if not req_row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SOX grant not found")
+
+        is_owner = str(req_row[1]) == str(ctx.user_id)
+        is_super = bool(ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin")
+        is_target_admin = str(req_row[2]) == str(ctx.org_id) and str(ctx.role or "").lower() in (
+            "corp_admin",
+            "org_admin",
+            "super_admin",
+        )
+        if not (is_owner or is_super or is_target_admin):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to end this SOX support access grant",
+            )
+
+        if req_row[3] not in ("pending", "approved"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Grant already {req_row[3]}",
+            )
+
+        await db.execute(
+            text("""
+                UPDATE core_platform.support_access_requests
+                SET status = 'revoked', reviewed_by = :rb, reviewed_at = now(), expires_at = now()
+                WHERE id = :rid
+            """),
+            {"rb": ctx.user_id, "rid": grant_id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="sox_grant_ended_early",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=UUID(str(req_row[2])),
+                facility_id=None,
+                source_channel=ctx.source_channel,
+                table_name="core_platform.support_access_requests",
+                record_id=grant_id,
+                operation="UPDATE",
+                new_values={"status": "revoked", "grant_id": str(grant_id), "ended_early": True},
+            )
+        )
+        await db.commit()
+
+        updated = await db.execute(
+            text("""
+                SELECT sar.id, sar.platform_user_id, u.email, sar.target_org_id,
+                       o.name, sar.reason, sar.duration_hours, sar.status,
+                       sar.reviewed_by, sar.reviewed_at, sar.expires_at, sar.created_at
+                FROM core_platform.support_access_requests sar
+                JOIN core_auth.users u ON u.id = sar.platform_user_id
+                JOIN core_org.organizations o ON o.id = sar.target_org_id
+                WHERE sar.id = :rid
+            """),
+            {"rid": grant_id},
         )
         urow = updated.first()
 

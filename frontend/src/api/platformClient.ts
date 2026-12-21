@@ -6,7 +6,7 @@ import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regul
 // ============================================================================
 
 export const SYMPHONY_ROOT_ORG_ID = '00000000-0000-0000-0000-000000000001';
-export const SYMPHONY_ROOT_ORG_NAME = 'Symphony Sanctuary';
+export const SYMPHONY_ROOT_ORG_NAME = 'Symphony Orchestrator';
 
 export type OrgType = 'senior_living' | 'property_management' | 'ltc_pharmacy';
 
@@ -167,7 +167,7 @@ export interface SupportAccessRequestCreate {
 }
 
 export interface SupportAccessRequestReview {
-  status: 'approved' | 'denied';
+  status: 'approved' | 'denied' | 'revoked';
   expires_at?: string | null;
 }
 
@@ -819,6 +819,18 @@ export async function reviewSupportAccessRequest(
     }
     throw err;
   }
+}
+
+export async function endSoxGrantEarly(
+  grantId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<SupportAccessRequestRead>> {
+  const data = await requestPlatformJson<SupportAccessRequestRead>(
+    `/api/v1/platform/sox-grants/${encodeURIComponent(grantId)}/end-early`,
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
 }
 
 export async function patchOrganizationSoxGate(

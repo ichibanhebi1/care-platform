@@ -383,6 +383,7 @@ async def test_merge_standalone_into_corp_clears_facility_ai_without_collision()
     old_org_obj = SimpleNamespace(id=standalone_org_id, is_corporation=False, org_type="senior_living")
     target_corp_obj = SimpleNamespace(
         id=CORP_ORG_ID,
+        name="Riverstone Residential Group",
         is_corporation=True,
         org_type="senior_living",
         is_active=True,
@@ -403,7 +404,7 @@ async def test_merge_standalone_into_corp_clears_facility_ai_without_collision()
         target_corp_id=CORP_ORG_ID,
         ctx=platform_ctx,
     )
-    assert result["to_org_id"] == str(CORP_ORG_ID)
+    assert result.org_id == CORP_ORG_ID
     ai_deletes = [sql for sql, _p in db_merge.executed if "core_settings.org_ai_settings" in sql]
     assert len(ai_deletes) == 1
     assert "WHERE facility_id = :fid" in ai_deletes[0]

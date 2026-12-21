@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import {
   authChangePassword,
+  endSoxGrantEarly,
+  enterPlatformOrganization,
   fetchSecurityPolicy,
   fetchSupportAccessRequests,
   formatFriendlyApiError,
@@ -32,19 +34,11 @@ import {
   type SecurityPolicyRead,
   type SupportAccessRequestRead,
 } from '../../api';
+import { RadialCooldownRing, formatGrantCountdown } from '../../components/RadialCooldownRing';
 import { useSymphony } from '../../context/SymphonyContext';
 import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../../data/themes';
 import { useLiveAuth } from '../../features/auth/LiveAuthContext';
 import { LOCALE_LIST } from '../../i18n';
-
-function formatCountdown(expiresIso: string, nowMs: number): string {
-  const diffSec = Math.max(0, Math.floor((new Date(expiresIso).getTime() - nowMs) / 1000));
-  if (diffSec === 0) return 'Expired';
-  const h = Math.floor(diffSec / 3600);
-  const m = Math.floor((diffSec % 3600) / 60);
-  const s = diffSec % 60;
-  return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
-}
 
 export const UserSettingsTab: React.FC = () => {
   const {
@@ -242,7 +236,7 @@ export const UserSettingsTab: React.FC = () => {
           </span>
         </div>
         <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-200">
-          Global Personal Account · Applies across Sanctuary &amp; all organizations
+          Global Personal Account · Applies across Orchestrator &amp; all organizations
         </span>
       </div>
 
@@ -494,7 +488,7 @@ export const UserSettingsTab: React.FC = () => {
                   4–6 digit Argon2id PIN for instant screen lock (Ctrl+L), eMAR witnesses, and Corp affiliations.
                 </p>
                 <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-indigo-200">
-                  Global Personal Account · Applies across Sanctuary &amp; all organizations
+                  Global Personal Account · Applies across Orchestrator &amp; all organizations
                 </div>
               </div>
             </div>
@@ -851,23 +845,37 @@ export const RegulatoryLogPlaceholderTab: React.FC = () => {
 export const SecurityPoliciesPreviewTab: React.FC = () => {
   const {
     activeProperty,
-    activeCommunity,
     platformOrganizations,
     refreshPlatformOrganizations,
+    refreshAssignedProperties,
+    setActiveWorkspace,
     getApiClientContext,
     pushToast,
     t,
   } = useSymphony();
-  const { orgId, profile } = useLiveAuth();
+  const {
+    orgId,
+    profile,
+    isPlatformStaff,
+    isPlatformSuperAdmin,
+    isInPlatformRootOrg,
+    enteredOrgName,
+    applyEnteredOrgSession,
+  } = useLiveAuth();
 
   const targetOrgId = orgId ?? profile?.org_id ?? null;
   const matchedOrg = platformOrganizations.find((o) => o.id === targetOrgId) ?? null;
+  const scopeHeaderLabel = isInPlatformRootOrg
+    ? 'SYMPHONY ORCHESTRATOR · SYM-00000'
+    : activeProperty?.name ?? matchedOrg?.name ?? enteredOrgName ?? 'Customer Organization';
 
   const [policy, setPolicy] = useState<SecurityPolicyRead | null>(null);
   const [policySource, setPolicySource] = useState<'live' | 'fallback'>('fallback');
   const [loadingPolicy, setLoadingPolicy] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
+  const [showAllTeamGrants, setShowAllTeamGrants] = useState(false);
+  const [enteringOrgId, setEnteringOrgId] = useState<string | null>(null);
 
   // Opt-In SOX Support Access Gate state
   const [soxGateEnabled, setSoxGateEnabled] = useState<boolean>(
@@ -878,6 +886,24 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
   );
   const [savingSoxGate, setSavingSoxGate] = useState(false);
   const [soxGateError, setSoxGateError] = useState<string | null>(null);
+
+  // Incoming SOX Support Access Requests / Platform Team Grants
+  const [soxRequests, setSoxRequests] = useState<SupportAccessRequestRead[]>([]);
+  const [loadingSox, setLoadingSox] = useState(false);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [soxError, setSoxError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Clear stale org data immediately when switching organizations
+  useEffect(() => {
+    setPolicy(null);
+    setSoxRequests([]);
+    setPolicyError(null);
+    setSoxError(null);
+    setSoxGateError(null);
+    setSoxGateEnabled(false);
+    setSoxMaxGrantDays(180);
+  }, [targetOrgId]);
 
   useEffect(() => {
     if (matchedOrg) {
@@ -917,13 +943,6 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
       setSavingSoxGate(false);
     }
   };
-
-  // Incoming SOX Support Access Requests
-  const [soxRequests, setSoxRequests] = useState<SupportAccessRequestRead[]>([]);
-  const [loadingSox, setLoadingSox] = useState(false);
-  const [reviewingId, setReviewingId] = useState<string | null>(null);
-  const [soxError, setSoxError] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -994,7 +1013,7 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
     }
   };
 
-  const handleReviewSox = async (reqId: string, decision: 'approved' | 'denied') => {
+  const handleReviewSox = async (reqId: string, decision: 'approved' | 'denied' | 'revoked') => {
     setReviewingId(reqId);
     setSoxError(null);
     try {
@@ -1003,12 +1022,19 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
         { status: decision },
         getApiClientContext()
       );
-      setSoxRequests((prev) => prev.map((r) => (r.id === reqId ? res.data : r)));
+      setSoxRequests((prev) =>
+        decision === 'revoked'
+          ? prev.filter((r) => r.id !== reqId)
+          : prev.map((r) => (r.id === reqId ? res.data : r))
+      );
+      void refreshPlatformOrganizations();
       pushToast({
         title:
           decision === 'approved'
             ? t.platformHud.soxApprovedToast
-            : t.platformHud.soxDeniedToast,
+            : decision === 'revoked'
+              ? 'SOX Access Grant Revoked'
+              : t.platformHud.soxDeniedToast,
         detail: res.data.platform_user_email,
         tone: decision === 'approved' ? 'matcha' : 'amber',
       });
@@ -1018,6 +1044,49 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
       setReviewingId(null);
     }
   };
+
+  const handleEndGrantEarly = async (req: SupportAccessRequestRead) => {
+    setReviewingId(req.id);
+    setSoxError(null);
+    try {
+      await endSoxGrantEarly(req.id, getApiClientContext());
+      setSoxRequests((prev) => prev.filter((r) => r.id !== req.id));
+      void refreshPlatformOrganizations();
+      pushToast({
+        title: 'Support Access Ended Early',
+        detail: `${req.target_org_name} · grant revoked immediately.`,
+        tone: 'indigo',
+      });
+    } catch (err) {
+      setSoxError(formatFriendlyApiError(err, 'Unable to end support access grant early.'));
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
+  const handleEnterGrantOrg = async (req: SupportAccessRequestRead) => {
+    setEnteringOrgId(req.target_org_id);
+    setSoxError(null);
+    try {
+      const res = await enterPlatformOrganization(req.target_org_id, getApiClientContext());
+      await applyEnteredOrgSession(res.data, req.target_org_name);
+      await refreshAssignedProperties();
+      setActiveWorkspace(res.data.has_active_facility === false ? 'admin' : 'today');
+    } catch (err) {
+      setSoxError(formatFriendlyApiError(err, 'Unable to enter organization.'));
+    } finally {
+      setEnteringOrgId(null);
+    }
+  };
+
+  const displayedSoxRequests = isInPlatformRootOrg
+    ? soxRequests.filter(
+        (r) =>
+          (isPlatformSuperAdmin && showAllTeamGrants) ||
+          r.platform_user_id === profile?.id ||
+          r.platform_user_email.toLowerCase() === (profile?.email ?? '').toLowerCase()
+      )
+    : soxRequests.filter((r) => !targetOrgId || r.target_org_id === targetOrgId);
 
   return (
     <div className="space-y-5">
@@ -1036,13 +1105,17 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
           <div>
             <div className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-success)]">
               <Lock className="h-3 w-3" />
-              core_org.security_policies · {activeProperty?.name ?? activeCommunity.name}
+              core_org.security_policies · {scopeHeaderLabel}
             </div>
             <h2 className="mt-1 font-serif text-2xl text-[var(--text-primary)]">
-              {t.adminHub.securityPoliciesTitle}
+              {isInPlatformRootOrg
+                ? 'Platform Security & Access Policies'
+                : t.adminHub.securityPoliciesTitle}
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              {t.adminHub.securityPoliciesDesc}
+              {isInPlatformRootOrg
+                ? 'Manage password rotation, idle lock, MFA for Symphony Orchestrator staff, and active JIT support access grants.'
+                : t.adminHub.securityPoliciesDesc}
             </p>
           </div>
         </div>
@@ -1201,94 +1274,140 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
         )}
       </form>
 
-      {/* Section 2: Opt-In SOX Support Access Gate */}
-      <form
-        onSubmit={(e) => void handleSaveSoxGate(e)}
-        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-          <div className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-[var(--accent-warm)]" />
-            <div>
-              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                {t.platformHud.soxGateTitle}
-              </h3>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {t.platformHud.soxGateSubtitle}
-              </p>
-            </div>
-          </div>
-          <button
-            type="submit"
-            disabled={savingSoxGate}
-            style={{ backgroundColor: 'var(--accent-primary)' }}
-            className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
-          >
-            <Save className="h-3.5 w-3.5" />
-            {savingSoxGate ? t.common.loading : t.platformHud.saveSoxGateBtn}
-          </button>
-        </div>
-
-        {soxGateError && (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-            <span>{soxGateError}</span>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-          <label className="md:col-span-8 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-4 py-3.5 cursor-pointer">
-            <div>
-              <div className="text-xs font-semibold text-[var(--text-primary)]">
-                {soxGateEnabled ? t.platformHud.soxGateOnShort : t.platformHud.soxGateOffShort}
-              </div>
-              <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                {soxGateEnabled ? t.platformHud.soxGateOnDesc : t.platformHud.soxGateOffDesc}
+      {/* Section 2: Opt-In SOX Support Access Gate (Customer Organizations ONLY) */}
+      {!isInPlatformRootOrg && (
+        <form
+          onSubmit={(e) => void handleSaveSoxGate(e)}
+          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-[var(--accent-warm)]" />
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                  {t.platformHud.soxGateTitle}
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {t.platformHud.soxGateSubtitle}
+                </p>
               </div>
             </div>
-            <input
-              type="checkbox"
-              checked={soxGateEnabled}
-              onChange={(e) => setSoxGateEnabled(e.target.checked)}
-              className="h-4 w-4 accent-amber-500 shrink-0"
-            />
-          </label>
+            <button
+              type="submit"
+              disabled={savingSoxGate}
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingSoxGate ? t.common.loading : t.platformHud.saveSoxGateBtn}
+            </button>
+          </div>
 
-          <div className="md:col-span-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-4 py-3">
-            <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-              {t.platformHud.soxMaxGrantDaysLabel} (1–180)
+          {soxGateError && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>{soxGateError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+            <label className="md:col-span-7 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-4 py-3.5 cursor-pointer">
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  {soxGateEnabled ? 'On · Explicit Customer Approval Required' : 'Off · Direct Symphony Support'}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  {soxGateEnabled ? t.platformHud.soxGateOnDesc : t.platformHud.soxGateOffDesc}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={soxGateEnabled}
+                onChange={(e) => setSoxGateEnabled(e.target.checked)}
+                className="h-4 w-4 accent-amber-500 shrink-0"
+              />
             </label>
-            <input
-              type="number"
-              min={1}
-              max={180}
-              value={soxMaxGrantDays}
-              onChange={(e) =>
-                setSoxMaxGrantDays(Math.min(180, Math.max(1, Number(e.target.value) || 1)))
-              }
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 font-mono text-xs text-[var(--text-primary)] tabular-nums"
-            />
-          </div>
-        </div>
-      </form>
 
-      {/* Section 3: Incoming SOX Support Access Requests */}
+            <div className="md:col-span-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-4 py-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  Max Grant Window
+                </label>
+                <div className="flex flex-wrap gap-1">
+                  {[
+                    { label: '1h', days: 1 },
+                    { label: '4h', days: 1 },
+                    { label: '8h', days: 1 },
+                    { label: '24h', days: 1 },
+                    { label: '72h', days: 3 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setSoxMaxGrantDays(preset.days)}
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold cursor-pointer ${
+                        soxMaxGrantDays === preset.days && (preset.label === '24h' || preset.label === '72h')
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={soxMaxGrantDays}
+                  onChange={(e) =>
+                    setSoxMaxGrantDays(Math.min(180, Math.max(1, Number(e.target.value) || 1)))
+                  }
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 font-mono text-xs text-[var(--text-primary)] tabular-nums"
+                />
+                <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-muted)]">days (1–180)</span>
+              </div>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Section 3: My & Team Support Access Grants (Orchestrator) OR Incoming SOX Requests (Customer Org) */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
           <div className="flex items-center gap-2">
             <ShieldAlert className="h-4 w-4 text-[var(--accent-warm)]" />
             <div>
               <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                {t.platformHud.soxRequestsTitle}
+                {isInPlatformRootOrg
+                  ? 'My & Team Support Access Grants'
+                  : t.platformHud.soxRequestsTitle}
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
-                {t.platformHud.soxRequestsSubtitle}
+                {isInPlatformRootOrg
+                  ? 'Active and pending JIT SOX break-glass grants across customer organizations.'
+                  : t.platformHud.soxRequestsSubtitle}
               </p>
             </div>
           </div>
-          <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)] tabular-nums">
-            {soxRequests.length}
-          </span>
+          <div className="flex items-center gap-2">
+            {isInPlatformRootOrg && isPlatformSuperAdmin && (
+              <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showAllTeamGrants}
+                  onChange={(e) => setShowAllTeamGrants(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+                />
+                Show All Team Grants
+              </label>
+            )}
+            <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)] tabular-nums">
+              {displayedSoxRequests.length}
+            </span>
+          </div>
         </div>
 
         {soxError && (
@@ -1298,74 +1417,130 @@ export const SecurityPoliciesPreviewTab: React.FC = () => {
           </div>
         )}
 
-        {soxRequests.length === 0 ? (
+        {displayedSoxRequests.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-[var(--text-muted)]">
-            {t.platformHud.soxRequestsEmpty}
+            {isInPlatformRootOrg
+              ? 'No active or pending support access grants.'
+              : t.platformHud.soxRequestsEmpty}
           </div>
         ) : (
           <div className="space-y-3">
-            {soxRequests.map((req) => {
+            {displayedSoxRequests.map((req) => {
               const isPending = req.status === 'pending';
               const isApproved = req.status === 'approved';
-              const countdown = formatCountdown(req.expires_at, nowMs);
+              const remainingSec = Math.max(
+                0,
+                Math.floor((new Date(req.expires_at).getTime() - nowMs) / 1000)
+              );
+              const totalGrantSec = Math.max(remainingSec, (req.duration_hours || 8) * 3600);
+              const countdown = formatGrantCountdown(remainingSec);
 
               return (
                 <div
                   key={req.id}
                   className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[var(--bg-subtle)]/60 p-4"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
-                        {req.platform_user_email}
-                      </span>
-                      <span className="text-xs text-[var(--text-muted)]">→ {req.target_org_name}</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                          isPending
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : isApproved
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-300'
-                        }`}
-                      >
-                        {req.status}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[var(--text-secondary)]">{req.reason}</p>
-                    <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] text-[var(--text-muted)] tabular-nums">
-                      <span>{req.duration_hours}h requested</span>
-                      {isApproved && (
-                        <span className="inline-flex items-center gap-1 text-emerald-300">
-                          <Clock className="h-3 w-3" />
-                          {t.platformHud.soxTimeRemaining}: {countdown}
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    {isApproved && (
+                      <RadialCooldownRing
+                        expiresAt={req.expires_at}
+                        totalSeconds={totalGrantSec}
+                        size={36}
+                        strokeWidth={3.5}
+                        nowMs={nowMs}
+                      />
+                    )}
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                          {req.platform_user_email}
                         </span>
-                      )}
+                        <span className="text-xs text-[var(--text-muted)]">→ {req.target_org_name}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                            isPending
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : isApproved
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-rose-500/15 text-rose-300'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[var(--text-secondary)]">{req.reason}</p>
+                      <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                        <span>{req.duration_hours}h window</span>
+                        {isApproved && (
+                          <span className="inline-flex items-center gap-1 text-emerald-300">
+                            <Clock className="h-3 w-3" />
+                            {countdown}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  {isPending && (
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isInPlatformRootOrg && isApproved && isPlatformStaff && (
                       <button
                         type="button"
-                        disabled={reviewingId === req.id}
-                        onClick={() => void handleReviewSox(req.id, 'approved')}
-                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                        disabled={enteringOrgId === req.target_org_id}
+                        onClick={() => void handleEnterGrantOrg(req)}
+                        style={{ backgroundColor: 'var(--accent-primary)' }}
+                        className="inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
                       >
-                        <Check className="h-3.5 w-3.5" />
-                        {t.platformHud.approveBtn}
+                        Enter Org
                       </button>
+                    )}
+
+                    {isInPlatformRootOrg && (isApproved || isPending) && (
                       <button
                         type="button"
                         disabled={reviewingId === req.id}
-                        onClick={() => void handleReviewSox(req.id, 'denied')}
+                        onClick={() => void handleEndGrantEarly(req)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        End Access Early
+                      </button>
+                    )}
+
+                    {!isInPlatformRootOrg && isPending && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={reviewingId === req.id}
+                          onClick={() => void handleReviewSox(req.id, 'approved')}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {t.platformHud.approveBtn}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reviewingId === req.id}
+                          onClick={() => void handleReviewSox(req.id, 'denied')}
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          {t.platformHud.denyBtn}
+                        </button>
+                      </>
+                    )}
+
+                    {!isInPlatformRootOrg && isApproved && (
+                      <button
+                        type="button"
+                        disabled={reviewingId === req.id}
+                        onClick={() => void handleReviewSox(req.id, 'revoked')}
                         className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" />
-                        {t.platformHud.denyBtn}
+                        Revoke
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               );
             })}

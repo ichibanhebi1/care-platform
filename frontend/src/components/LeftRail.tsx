@@ -220,7 +220,9 @@ export const LeftRail: React.FC = () => {
             <div className="font-serif text-lg leading-none text-[var(--text-primary)]">
               Symphony
             </div>
-            <div className="text-[10px] text-[var(--text-muted)] font-mono">SANCTUARY HUD</div>
+            <div className="text-[10px] text-[var(--text-muted)] font-mono">
+              {isInPlatformRootOrg ? 'ORCHESTRATOR HUD' : 'SANCTUARY HUD'}
+            </div>
           </div>
         </div>
 

@@ -78,7 +78,7 @@ export const PlatformTodayHub: React.FC = () => {
         <div>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-indigo-300">
             <Shield className="h-3.5 w-3.5" />
-            Symphony Sanctuary · SYM-00000
+            Symphony Orchestrator · SYM-00000
           </div>
           <h1 className="mt-1 font-serif text-3xl text-[var(--text-primary)]">
             Platform Operator Today Hub
