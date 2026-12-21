@@ -23,6 +23,8 @@ import {
   createEmarOrder,
   createRelatedMedication,
   evaluateVitalsHoldRule,
+  fetchClinicalOrderTemplates,
+  fetchCustomDropdowns,
   fetchEmarBoard,
   fetchVitalDefinitions,
   createVitalDefinition,
@@ -39,10 +41,13 @@ import {
   dedupeTimes,
   parseOrder,
   type AdminVitalReadingInput,
+  type ClinicalOrderTemplateRead,
+  type CustomDropdownOptionRead,
   type EmarAdminStatus,
   type EmarOrderType,
   type EmarPartType,
   type InboundPharmacyOrderRead,
+  type OrderTimingMode,
   type MarBoardOrder,
   type MedAdministrationRead,
   type MedicationOrderPartCreate,
@@ -1443,6 +1448,19 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   const [prnBaselineScore, setPrnBaselineScore] = useState<string>('');
   const [prnFollowupMinutes, setPrnFollowupMinutes] = useState<number>(60);
   const [notes, setNotes] = useState<string>('');
+  const [customDropdowns, setCustomDropdowns] = useState<CustomDropdownOptionRead[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchCustomDropdowns({}, getApiClientContext())
+      .then((res) => {
+        if (!cancelled) setCustomDropdowns(res.data ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [getApiClientContext]);
 
   const eligibleWitnesses = useMemo(() => {
     const roleMap = new Map(roles.map((r) => [r.id, r]));
@@ -2025,6 +2043,22 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
               <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
                 {eh.prnReasonLabel} {status === 'given' ? '*' : ''}
               </label>
+              {customDropdowns.some((d) => d.list_type === 'prn_indication') && (
+                <div className="flex flex-wrap gap-1">
+                  {customDropdowns
+                    .filter((d) => d.list_type === 'prn_indication')
+                    .map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPrnReason(opt.label)}
+                        className="rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] text-indigo-200 hover:bg-indigo-500/20 cursor-pointer"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                </div>
+              )}
               <input
                 type="text"
                 required={status === 'given'}
@@ -2072,11 +2106,37 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
             </div>
           )}
 
-          {/* Notes */}
-          <div>
-            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+          {/* Notes + Custom Hold / Refusal / Late Reason Dropdown Chips */}
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
               {eh.notesLabel}
             </label>
+            {(() => {
+              const targetListType =
+                status === 'held'
+                  ? 'hold_reason'
+                  : status === 'refused'
+                    ? 'refusal_reason'
+                    : 'late_reason';
+              const opts = customDropdowns.filter((d) => d.list_type === targetListType);
+              if (opts.length === 0) return null;
+              return (
+                <div className="flex flex-wrap gap-1">
+                  {opts.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        setNotes((prev) => (prev.trim() ? `${prev.trim()} · ${opt.label}` : opt.label))
+                      }
+                      className="rounded-full border border-white/15 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-200 hover:border-indigo-400/50 hover:text-white cursor-pointer"
+                    >
+                      + {opt.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
             <textarea
               rows={2}
               value={notes}
@@ -4503,8 +4563,29 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
   onClose,
   onCreated,
 }) => {
-  const { getApiClientContext, pushToast, t } = useSymphony();
+  const { activeProperty, getApiClientContext, pushToast, t } = useSymphony();
   const eh = t.emarHub;
+  const isMissouriFacility = (activeProperty?.state ?? '').trim().toUpperCase() === 'MO';
+
+  const [orderTemplates, setOrderTemplates] = useState<ClinicalOrderTemplateRead[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [timingMode, setTimingMode] = useState<OrderTimingMode>('standard');
+  const [liberalBeforeMin, setLiberalBeforeMin] = useState<number | null>(null);
+  const [liberalAfterMin, setLiberalAfterMin] = useState<number | null>(null);
+  const [prnMaxFrequency, setPrnMaxFrequency] = useState<string>('');
+  const [prnReasonForAdmin, setPrnReasonForAdmin] = useState<string>('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchClinicalOrderTemplates({ facility_id: facilityId }, getApiClientContext())
+      .then((res) => {
+        if (!cancelled) setOrderTemplates(res.data ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [facilityId, getApiClientContext]);
 
   const [residentId, setResidentId] = useState<string>(residents[0]?.id ?? '');
   const [modalResidentSearch, setModalResidentSearch] = useState('');
@@ -4970,6 +5051,12 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
           parts: apiParts,
           lyric_assisted: lyricAssisted,
           required_vital_ids: mrequireVitalsEnabled ? mrequireVitalIds : [],
+          timing_mode: timingMode,
+          liberal_window_before_min: timingMode === 'standard' ? null : liberalBeforeMin,
+          liberal_window_after_min: timingMode === 'standard' ? null : liberalAfterMin,
+          prn_max_frequency: prnMaxFrequency.trim() || null,
+          prn_reason_for_admin: prnReasonForAdmin.trim() || null,
+          template_id: selectedTemplateId || null,
         },
         getApiClientContext()
       );
@@ -5085,6 +5172,126 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
             {errorMsg}
           </div>
         )}
+
+        {/* Apply Clinical Order Template + Timing Mode + Missouri CSR PRN Controls */}
+        <div className="rounded-2xl border border-indigo-400/25 bg-indigo-500/[0.06] p-4 space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-indigo-200">
+                Apply Order Template (Corporate / Facility Library)
+              </label>
+              <select
+                value={selectedTemplateId}
+                onChange={(e) => {
+                  const tid = e.target.value;
+                  setSelectedTemplateId(tid);
+                  const tpl = orderTemplates.find((x) => x.id === tid);
+                  if (!tpl) return;
+                  setMedicationName(tpl.medication_name);
+                  if (tpl.strength) setStrength(tpl.strength);
+                  if (tpl.dose) setDosage(tpl.dose);
+                  if (tpl.route) setRoute(tpl.route);
+                  if (tpl.frequency) setFrequency(tpl.frequency);
+                  if (tpl.category === 'prn') setOrderType('prn');
+                  else if (tpl.category === 'sliding_scale') setOrderType('sliding_scale');
+                  else setOrderType('scheduled');
+                  setTimingMode(tpl.timing_mode);
+                  setLiberalBeforeMin(tpl.liberal_window_before_min ?? null);
+                  setLiberalAfterMin(tpl.liberal_window_after_min ?? null);
+                  if (tpl.default_prn_indication) setPrnReasonForAdmin(tpl.default_prn_indication);
+                  if (tpl.default_prn_max_frequency) setPrnMaxFrequency(tpl.default_prn_max_frequency);
+                  if (tpl.instructions) setInstructions(tpl.instructions);
+                  pushToast({
+                    title: 'Order Template Applied',
+                    detail: `${tpl.template_name} pre-filled into order form.`,
+                    tone: 'indigo',
+                  });
+                }}
+                className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white"
+              >
+                <option value="">Select a clinical order template…</option>
+                {orderTemplates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    [{tpl.scope === 'corporate' ? 'CORP' : 'FAC'}] {tpl.template_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-indigo-200">
+                Pass-Window Timing Mode
+              </label>
+              <select
+                value={timingMode}
+                onChange={(e) => {
+                  const next = e.target.value as OrderTimingMode;
+                  setTimingMode(next);
+                  if (next === 'liberal') {
+                    setLiberalBeforeMin(120);
+                    setLiberalAfterMin(120);
+                  } else if (next === 'strict_time_critical') {
+                    setLiberalBeforeMin(30);
+                    setLiberalAfterMin(30);
+                  } else {
+                    setLiberalBeforeMin(null);
+                    setLiberalAfterMin(null);
+                  }
+                }}
+                className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white"
+              >
+                <option value="standard">Standard (Facility Grace Window)</option>
+                <option value="liberal">Liberal (±120m Routine / Supplement)</option>
+                <option value="strict_time_critical">Time-Critical (±30m Strict)</option>
+              </select>
+            </div>
+          </div>
+
+          {(orderType === 'prn' || orderParts.some((p) => p.part_type === 'prn')) && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 border-t border-white/10 pt-3">
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-medium text-slate-200">
+                    PRN Max Frequency {isMissouriFacility ? '*' : ''}
+                  </label>
+                  {isMissouriFacility && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-px font-mono text-[9.5px] font-semibold text-amber-200">
+                      MO CSR Required
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  required={isMissouriFacility}
+                  value={prnMaxFrequency}
+                  onChange={(e) => setPrnMaxFrequency(e.target.value)}
+                  placeholder="e.g., q6h max 3000 mg/24h"
+                  className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-medium text-slate-200">
+                    PRN Reason for Administration {isMissouriFacility ? '*' : ''}
+                  </label>
+                  {isMissouriFacility && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-px font-mono text-[9.5px] font-semibold text-amber-200">
+                      MO CSR Required
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  required={isMissouriFacility}
+                  value={prnReasonForAdmin}
+                  onChange={(e) => setPrnReasonForAdmin(e.target.value)}
+                  placeholder="e.g., Mild pain (1–5/10) or fever >= 100.4°F"
+                  className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Lyric Free-Text Order Extraction Bar */}
         <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-4 space-y-2.5">

@@ -31,6 +31,10 @@ from backend.app.core.domain_events import (
     emit_domain_event,
 )
 from backend.app.api.v1.hierarchy import auto_link_resident_pharmacy
+from backend.app.api.v1.clinical_libraries import (
+    resolve_order_timing_window,
+    validate_missouri_csr_prn_order,
+)
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import User, UserFacilityRole, Facility
 from backend.app.models.core_org import MedCart, NursingStation
@@ -1171,7 +1175,14 @@ async def emar_board(
                 now=now,
             )
 
-            # Compute per-part due_bucket & cooldown metadata
+            # Compute per-part due_bucket & cooldown metadata (respecting per-order timing_mode)
+            eff_early_grace, eff_late_grace = resolve_order_timing_window(
+                getattr(order, "timing_mode", "standard"),
+                early_grace_minutes,
+                late_grace_minutes,
+                getattr(order, "liberal_window_before_min", None),
+                getattr(order, "liberal_window_after_min", None),
+            )
             part_reads = []
             order_due_bucket = "future_step"
             for p in parts:
@@ -1180,8 +1191,8 @@ async def emar_board(
                     local_hour,
                     now,
                     administered_part_ids_today,
-                    early_grace_minutes=early_grace_minutes,
-                    late_grace_minutes=late_grace_minutes,
+                    early_grace_minutes=eff_early_grace,
+                    late_grace_minutes=eff_late_grace,
                 )
                 part_min_interval = (
                     getattr(p, "min_interval_minutes", None)
@@ -1315,6 +1326,12 @@ async def emar_board(
                     required_vital_ids=list(order.required_vital_ids or []),
                     min_interval_minutes=order_cd["min_interval_minutes"],
                     max_doses_per_24h=order_cd["max_doses_per_24h"],
+                    timing_mode=getattr(order, "timing_mode", "standard") or "standard",
+                    liberal_window_before_min=getattr(order, "liberal_window_before_min", None),
+                    liberal_window_after_min=getattr(order, "liberal_window_after_min", None),
+                    prn_max_frequency=getattr(order, "prn_max_frequency", None),
+                    prn_reason_for_admin=getattr(order, "prn_reason_for_admin", None),
+                    template_id=getattr(order, "template_id", None),
                     last_given_at=order_cd["last_given_at"],
                     last_given_by=order_cd["last_given_by"],
                     next_eligible_at=order_cd["next_eligible_at"],
@@ -2033,16 +2050,32 @@ async def create_medication_order(
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
     facility_id = UUID(facility_id_raw)
 
-    # Verify facility is clinical
+    # Verify facility is clinical and load state code for Missouri CSR PRN validation
     fac_result = await db.execute(
-        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+        select(Facility.clinical_enabled, Facility.state).where(Facility.id == facility_id)
     )
-    clinical_enabled = fac_result.scalar_one_or_none()
+    fac_row = fac_result.first()
+    if not fac_row:
+        clinical_enabled, fac_state = None, None
+    elif isinstance(fac_row, (tuple, list)) or hasattr(fac_row, "__len__"):
+        clinical_enabled = fac_row[0]
+        fac_state = fac_row[1] if len(fac_row) > 1 else None
+    else:
+        clinical_enabled, fac_state = fac_row, None
+
     if not clinical_enabled:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="eMAR endpoints are not available for non-clinical properties",
         )
+
+    # Missouri CSR (2026-06-30) PRN order validation guardrail
+    validate_missouri_csr_prn_order(
+        state_code=fac_state,
+        order_type=order_data.order_type,
+        prn_max_frequency=order_data.prn_max_frequency,
+        prn_reason_for_admin=order_data.prn_reason_for_admin,
+    )
 
     async with apply_audit_context(
         db,
@@ -2095,6 +2128,12 @@ async def create_medication_order(
                 or parse_interval_minutes(order_data.instructions)
             ),
             max_doses_per_24h=order_data.max_doses_per_24h,
+            timing_mode=(order_data.timing_mode or "standard").strip().lower(),
+            liberal_window_before_min=order_data.liberal_window_before_min,
+            liberal_window_after_min=order_data.liberal_window_after_min,
+            prn_max_frequency=(order_data.prn_max_frequency or "").strip() or None,
+            prn_reason_for_admin=(order_data.prn_reason_for_admin or "").strip() or None,
+            template_id=order_data.template_id,
             created_by=UUID(user_id_raw),
         )
         db.add(new_order)

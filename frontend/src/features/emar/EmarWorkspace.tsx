@@ -1811,6 +1811,16 @@ export const EmarWorkspace: React.FC = () => {
                                   STAT
                                 </span>
                               )}
+                              {order.timing_mode === 'liberal' && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-200">
+                                  Liberal ±{order.liberal_window_after_min ?? order.liberal_window_before_min ?? 120}m
+                                </span>
+                              )}
+                              {order.timing_mode === 'strict_time_critical' && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/45 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
+                                  Time-Critical ±{order.liberal_window_after_min ?? order.liberal_window_before_min ?? 30}m
+                                </span>
+                              )}
                               {order.vitals_hold_rule && (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
                                   <AlertTriangle className="h-3 w-3" />

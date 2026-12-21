@@ -251,6 +251,12 @@ class CreateMedicationOrder(BaseModel):
     required_vital_ids: list[UUID] = []
     min_interval_minutes: Optional[int] = Field(None, ge=1)
     max_doses_per_24h: Optional[int] = Field(None, ge=1)
+    timing_mode: str = "standard"
+    liberal_window_before_min: Optional[int] = Field(None, ge=5, le=360)
+    liberal_window_after_min: Optional[int] = Field(None, ge=5, le=360)
+    prn_max_frequency: Optional[str] = None
+    prn_reason_for_admin: Optional[str] = None
+    template_id: Optional[UUID] = None
 
 
 class MedicationOrderRead(BaseModel):
@@ -289,6 +295,12 @@ class MedicationOrderRead(BaseModel):
     required_vital_ids: list[UUID] = []
     min_interval_minutes: Optional[int] = None
     max_doses_per_24h: Optional[int] = None
+    timing_mode: str = "standard"
+    liberal_window_before_min: Optional[int] = None
+    liberal_window_after_min: Optional[int] = None
+    prn_max_frequency: Optional[str] = None
+    prn_reason_for_admin: Optional[str] = None
+    template_id: Optional[UUID] = None
     created_by: UUID
     created_at: datetime
     updated_at: datetime
@@ -495,6 +507,12 @@ class MarBoardOrder(BaseModel):
     required_vital_ids: list[UUID] = []
     min_interval_minutes: Optional[int] = None
     max_doses_per_24h: Optional[int] = None
+    timing_mode: str = "standard"
+    liberal_window_before_min: Optional[int] = None
+    liberal_window_after_min: Optional[int] = None
+    prn_max_frequency: Optional[str] = None
+    prn_reason_for_admin: Optional[str] = None
+    template_id: Optional[UUID] = None
     last_given_at: Optional[datetime] = None
     last_given_by: Optional[str] = None
     next_eligible_at: Optional[datetime] = None

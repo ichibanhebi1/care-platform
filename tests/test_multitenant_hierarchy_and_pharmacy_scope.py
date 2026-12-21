@@ -263,6 +263,7 @@ async def test_corp_admin_and_platform_staff_can_add_multiple_facilities_while_c
 async def test_pharmacy_fac_scoping_and_many_to_many_resident_isolation():
     fac1_obj = SimpleNamespace(
         id=FAC_1_ID, org_id=CORP_ID, name="Boise West", fac_code="FAC-10001",
+        enable_controlled_inventory_count=True, enable_ekits=False,
         property_type="assisted_living", clinical_enabled=True, is_active=True,
         address_line1=None, city="Boise", state="ID", zip_code=None, phone=None, email=None,
         timezone="America/Denver", created_at=datetime.now(timezone.utc),

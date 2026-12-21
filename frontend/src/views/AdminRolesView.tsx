@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Check,
+  ClipboardList,
   Clock,
   Cpu,
   Eye,
@@ -57,6 +58,7 @@ import { SanctuaryStaffRolesPanel } from './admin/SanctuaryStaffRolesPanel';
 import { CommunitiesPropertiesTab } from './admin/CommunitiesPropertiesTab';
 import { ShiftsPassWindowsTab } from './admin/ShiftsPassWindowsTab';
 import { StationsMedCartsTab } from './admin/StationsMedCartsTab';
+import { ClinicalLibrariesTab } from './admin/ClinicalLibrariesTab';
 import { JoinCorporationCard } from '../features/platform/CorpAffiliationPanel';
 
 type PrimaryAdminTab =
@@ -66,6 +68,7 @@ type PrimaryAdminTab =
   | 'communities-properties'
   | 'shifts-pass-windows'
   | 'stations-carts'
+  | 'clinical-libraries'
   | 'modules-integrations'
   | 'ai-models'
   | 'regulatory-log'
@@ -335,6 +338,11 @@ export const AdminRolesView: React.FC = () => {
             id: 'shifts-pass-windows',
             label: 'Shifts & Pass Windows',
             icon: Clock,
+          });
+          list.push({
+            id: 'clinical-libraries',
+            label: 'Clinical Libraries',
+            icon: ClipboardList,
           });
         }
         if (activeProperty !== null && isActiveFacilityClinical) {
@@ -972,6 +980,12 @@ export const AdminRolesView: React.FC = () => {
       {activePrimaryTab === 'stations-carts' && !isInPlatformRootOrg && isActivePropertyClinical && (
         <StationsMedCartsTab />
       )}
+
+      {/* SUB-TAB: Clinical Order Libraries, Custom Dropdowns & Liberal Timing (Clinical Orgs & Communities) */}
+      {activePrimaryTab === 'clinical-libraries' &&
+        !isInPlatformRootOrg &&
+        isClinicalOrg &&
+        (activeProperty === null || isActiveFacilityClinical) && <ClinicalLibrariesTab />}
 
       {/* SUB-TAB: Staff & Roles — Isolated Symphony Sanctuary vs Customer Community */}
       {activePrimaryTab === 'staff-roles' && isInPlatformRootOrg && <SanctuaryStaffRolesPanel />}

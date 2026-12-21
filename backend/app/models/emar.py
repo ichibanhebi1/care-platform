@@ -120,6 +120,12 @@ class EmarMedicationOrder(Base):
     )  # e.g. ['Mon'] for "once weekly on Monday"
     min_interval_minutes: Mapped[int | None] = mapped_column(nullable=True)
     max_doses_per_24h: Mapped[int | None] = mapped_column(nullable=True)
+    timing_mode: Mapped[str] = mapped_column(Text, nullable=False, default="standard")
+    liberal_window_before_min: Mapped[int | None] = mapped_column(nullable=True)
+    liberal_window_after_min: Mapped[int | None] = mapped_column(nullable=True)
+    prn_max_frequency: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prn_reason_for_admin: Mapped[str | None] = mapped_column(Text, nullable=True)
+    template_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="active",
     )  # 'active', 'held', 'discontinued', 'completed'

@@ -8,7 +8,7 @@ from typing import Any, List, Optional
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -236,6 +236,16 @@ class OrgFacilityRead(BaseModel):
     timezone: str = "America/Denver"
     is_active: bool = True
     created_at: Optional[datetime] = None
+
+    @field_validator("enable_controlled_inventory_count", mode="before")
+    @classmethod
+    def _default_enable_vault(cls, v: Any) -> bool:
+        return True if v is None else bool(v)
+
+    @field_validator("enable_ekits", mode="before")
+    @classmethod
+    def _default_enable_ekits(cls, v: Any) -> bool:
+        return False if v is None else bool(v)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -494,6 +504,8 @@ async def create_org_facility(
             fac_code=fac_code,
             property_type=payload.property_type,
             clinical_enabled=clinical_enabled,
+            enable_controlled_inventory_count=True,
+            enable_ekits=False,
             address_line1=payload.address_line1,
             city=payload.city,
             state=payload.state,
@@ -559,6 +571,8 @@ _FALLBACK_FACILITY_ORG_TABLES = (
     ("core_emar", "controlled_shift_counts"),
     ("core_emar", "controlled_discrepancies"),
     ("core_emar", "facility_ekits"),
+    ("core_emar", "clinical_order_templates"),
+    ("core_emar", "custom_dropdown_options"),
     ("core_compliance", "regulatory_attestations"),
     ("core_iam", "user_custom_roles"),
 )

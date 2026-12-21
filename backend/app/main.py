@@ -30,6 +30,7 @@ from backend.app.api.v1.settings import router as settings_router
 from backend.app.api.v1.reports import router as reports_router
 from backend.app.api.v1.hierarchy import router as hierarchy_router
 from backend.app.api.v1.controlled_vault import router as controlled_vault_router
+from backend.app.api.v1.clinical_libraries import router as clinical_libraries_router
 
 
 @asynccontextmanager
@@ -69,6 +70,7 @@ app.include_router(settings_router)
 app.include_router(reports_router)
 app.include_router(hierarchy_router)
 app.include_router(controlled_vault_router)
+app.include_router(clinical_libraries_router)
 
 
 @app.get("/api/v1/healthz", tags=["health"])

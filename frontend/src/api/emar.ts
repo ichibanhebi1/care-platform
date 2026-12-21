@@ -63,6 +63,12 @@ export interface MedicationOrderPartRead extends MedicationOrderPartCreate {
   weekly_weekdays?: string[] | null;
   min_interval_minutes?: number | null;
   max_doses_per_24h?: number | null;
+  timing_mode?: 'standard' | 'liberal' | 'strict_time_critical';
+  liberal_window_before_min?: number | null;
+  liberal_window_after_min?: number | null;
+  prn_max_frequency?: string | null;
+  prn_reason_for_admin?: string | null;
+  template_id?: string | null;
   last_given_at?: string | null;
   last_given_by?: string | null;
   next_eligible_at?: string | null;
@@ -202,6 +208,12 @@ export interface CreateMedicationOrder {
   rx_number?: string | null;
   lyric_assisted?: boolean;
   required_vital_ids?: string[] | null;
+  timing_mode?: 'standard' | 'liberal' | 'strict_time_critical';
+  liberal_window_before_min?: number | null;
+  liberal_window_after_min?: number | null;
+  prn_max_frequency?: string | null;
+  prn_reason_for_admin?: string | null;
+  template_id?: string | null;
 }
 
 export interface MedicationOrderRead {
@@ -389,6 +401,12 @@ export interface MarBoardOrder {
   required_vital_ids?: string[];
   min_interval_minutes?: number | null;
   max_doses_per_24h?: number | null;
+  timing_mode?: 'standard' | 'liberal' | 'strict_time_critical';
+  liberal_window_before_min?: number | null;
+  liberal_window_after_min?: number | null;
+  prn_max_frequency?: string | null;
+  prn_reason_for_admin?: string | null;
+  template_id?: string | null;
   last_given_at?: string | null;
   last_given_by?: string | null;
   next_eligible_at?: string | null;
