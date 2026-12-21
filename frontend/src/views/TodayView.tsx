@@ -9,6 +9,7 @@ import {
   FileHeart,
   Inbox,
   KeyRound,
+  ShieldAlert,
   Sparkles,
   Watch,
   Wrench,
@@ -16,10 +17,12 @@ import {
 import {
   fetchCensusResidents,
   fetchCensusSummary,
+  fetchControlledDiscrepancies,
   fetchEmarBoard,
   fetchReceiveMedsQueue,
   fetchWings,
   type CensusSummary,
+  type ControlledDiscrepancyRead,
   type EmarShiftWindow,
   type InboundPharmacyOrderRead,
   type MarBoardOrder,
@@ -97,6 +100,68 @@ const PasswordExpiryAlertCard: React.FC = () => {
   );
 };
 
+const OpenControlledDiscrepanciesBanner: React.FC = () => {
+  const {
+    activeProperty,
+    activeFacilityId,
+    isActiveFacilityClinical,
+    setActiveWorkspace,
+    getApiClientContext,
+  } = useSymphony();
+  const { facilityId: liveFacilityId, isLiveAuthenticated } = useLiveAuth();
+  const facId = activeProperty?.id ?? activeFacilityId ?? liveFacilityId ?? null;
+  const [openItems, setOpenItems] = useState<ControlledDiscrepancyRead[]>([]);
+
+  useEffect(() => {
+    if (!isLiveAuthenticated || !isActiveFacilityClinical || !facId) {
+      setOpenItems([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchControlledDiscrepancies({ facility_id: facId, status: 'open' }, getApiClientContext())
+      .then((res) => {
+        if (!cancelled) setOpenItems(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setOpenItems([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [facId, getApiClientContext, isActiveFacilityClinical, isLiveAuthenticated]);
+
+  if (openItems.length === 0) return null;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-400/45 bg-rose-500/[0.09] px-4 py-3 text-xs">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-300">
+          <ShieldAlert className="h-4 w-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="font-semibold text-rose-100">
+            {openItems.length} Open Controlled Substance Discrepanc{openItems.length === 1 ? 'y' : 'ies'} Requiring Investigation
+          </div>
+          <div className="text-[11px] text-rose-200/80 truncate">
+            {openItems
+              .slice(0, 2)
+              .map((d) => `${d.medication_name ?? 'Controlled Card'} (${d.variance > 0 ? `+${d.variance}` : d.variance})`)
+              .join(' · ')}
+          </div>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => setActiveWorkspace('pharmacy')}
+        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 cursor-pointer"
+      >
+        <ShieldAlert className="h-3.5 w-3.5" />
+        Inspect C-II Vault
+      </button>
+    </div>
+  );
+};
+
 /** Strict mode gate: residential campuses never mount clinical hooks. */
 export const TodayView: React.FC = () => {
   const { isActivePropertyClinical } = useSymphony();
@@ -110,6 +175,7 @@ export const TodayView: React.FC = () => {
   return (
     <div className="space-y-4">
       <PasswordExpiryAlertCard />
+      <OpenControlledDiscrepanciesBanner />
       <CorpAffiliationApprovalsBanner />
       {!isActivePropertyClinical ? <ResidentialOperationsHome /> : <ClinicalTodayView />}
     </div>

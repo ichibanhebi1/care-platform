@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
+  Check,
   CheckCircle2,
   Lock,
+  Pencil,
   Pill,
   Plus,
   RefreshCw,
@@ -11,6 +13,7 @@ import {
   Trash2,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import {
   createMedCart,
@@ -19,6 +22,8 @@ import {
   deactivateNursingStation,
   fetchFacilityStationsCarts,
   formatFriendlyApiError,
+  updateMedCart,
+  updateNursingStation,
   type FacilityStationsCartsResponse,
   type MedCartType,
   type StationCareLevel,
@@ -61,6 +66,54 @@ export const StationsMedCartsTab: React.FC = () => {
   const [cartLockSerial, setCartLockSerial] = useState('');
   const [cartControlled, setCartControlled] = useState(true);
   const [savingCart, setSavingCart] = useState(false);
+
+  // Inline Rename state (immutable UUID rename)
+  const [renamingTarget, setRenamingTarget] = useState<{
+    kind: 'station' | 'cart';
+    id: string;
+    name: string;
+    code: string;
+  } | null>(null);
+  const [savingRename, setSavingRename] = useState(false);
+
+  const handleSaveRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renamingTarget || !renamingTarget.name.trim()) return;
+    setSavingRename(true);
+    setError(null);
+    try {
+      if (renamingTarget.kind === 'station') {
+        await updateNursingStation(
+          renamingTarget.id,
+          { name: renamingTarget.name.trim(), code: renamingTarget.code.trim() || undefined },
+          getApiClientContext()
+        );
+        pushToast({
+          title: 'Station Renamed',
+          detail: `Updated to "${renamingTarget.name.trim()}" (historical links preserved).`,
+          tone: 'matcha',
+        });
+      } else {
+        await updateMedCart(
+          renamingTarget.id,
+          { name: renamingTarget.name.trim(), code: renamingTarget.code.trim() || undefined },
+          getApiClientContext()
+        );
+        pushToast({
+          title: 'Med Cart Renamed',
+          detail: `Updated to "${renamingTarget.name.trim()}" (historical links preserved).`,
+          tone: 'matcha',
+        });
+      }
+      setRenamingTarget(null);
+      await load();
+      await refreshStationsAndCarts();
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to rename item.'));
+    } finally {
+      setSavingRename(false);
+    }
+  };
 
   const load = useCallback(async () => {
     if (!effectiveFacilityId) return;
@@ -498,10 +551,49 @@ export const StationsMedCartsTab: React.FC = () => {
                     {st.care_level}
                   </span>
                   <div>
-                    <div className="text-sm font-semibold text-[var(--text-primary)]">{st.name}</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
-                      {[st.code, st.floor_label, st.wing_label].filter(Boolean).join(' · ')}
-                    </div>
+                    {renamingTarget?.kind === 'station' && renamingTarget.id === st.id ? (
+                      <form onSubmit={(e) => void handleSaveRename(e)} className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="text"
+                          required
+                          autoFocus
+                          value={renamingTarget.name}
+                          onChange={(e) => setRenamingTarget({ ...renamingTarget, name: e.target.value })}
+                          className="rounded-lg border border-[var(--accent-primary)] bg-[var(--bg-input)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)]"
+                          placeholder="Station name"
+                        />
+                        <input
+                          type="text"
+                          value={renamingTarget.code}
+                          onChange={(e) => setRenamingTarget({ ...renamingTarget, code: e.target.value })}
+                          className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)]"
+                          placeholder="Code"
+                        />
+                        <button
+                          type="submit"
+                          disabled={savingRename || !renamingTarget.name.trim()}
+                          className="rounded-lg bg-emerald-600 p-1.5 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                          title="Save name"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRenamingTarget(null)}
+                          className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                          title="Cancel"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <div className="text-sm font-semibold text-[var(--text-primary)]">{st.name}</div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          {[st.code, st.floor_label, st.wing_label].filter(Boolean).join(' · ')}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -509,6 +601,14 @@ export const StationsMedCartsTab: React.FC = () => {
                     <Users className="h-3 w-3" />
                     {st.resident_count} residents
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setRenamingTarget({ kind: 'station', id: st.id, name: st.name, code: st.code })}
+                    title="Rename Station"
+                    className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleDeactivateStation(st.id, st.name)}
@@ -527,7 +627,43 @@ export const StationsMedCartsTab: React.FC = () => {
                       key={cart.id}
                       className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 flex items-start justify-between gap-3"
                     >
-                      <div className="space-y-1 min-w-0">
+                      <div className="space-y-1 min-w-0 flex-1">
+                        {renamingTarget?.kind === 'cart' && renamingTarget.id === cart.id ? (
+                          <form onSubmit={(e) => void handleSaveRename(e)} className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              required
+                              autoFocus
+                              value={renamingTarget.name}
+                              onChange={(e) => setRenamingTarget({ ...renamingTarget, name: e.target.value })}
+                              className="min-w-0 flex-1 rounded-lg border border-[var(--accent-primary)] bg-[var(--bg-input)] px-2 py-1 text-xs font-semibold text-[var(--text-primary)]"
+                              placeholder="e.g., Cart 1 - Narcotics"
+                            />
+                            <input
+                              type="text"
+                              value={renamingTarget.code}
+                              onChange={(e) => setRenamingTarget({ ...renamingTarget, code: e.target.value })}
+                              className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-[10.5px] text-[var(--text-primary)]"
+                              placeholder="Code"
+                            />
+                            <button
+                              type="submit"
+                              disabled={savingRename || !renamingTarget.name.trim()}
+                              className="rounded-lg bg-emerald-600 p-1 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                              title="Save name"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRenamingTarget(null)}
+                              className="rounded-lg border border-[var(--border-subtle)] p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                              title="Cancel"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </form>
+                        ) : (
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-semibold text-[var(--text-primary)]">
                             {cart.name}
@@ -542,6 +678,7 @@ export const StationsMedCartsTab: React.FC = () => {
                             </span>
                           )}
                         </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
                           <span>{cart.resident_count} residents</span>
                           <span>·</span>
@@ -567,14 +704,24 @@ export const StationsMedCartsTab: React.FC = () => {
                           )}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeactivateCart(cart.id, cart.name)}
-                        title="Deactivate Cart"
-                        className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-rose-400/50 hover:text-rose-400 cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setRenamingTarget({ kind: 'cart', id: cart.id, name: cart.name, code: cart.code })}
+                          title="Rename Cart"
+                          className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeactivateCart(cart.id, cart.name)}
+                          title="Deactivate Cart"
+                          className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-rose-400/50 hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -612,13 +759,23 @@ export const StationsMedCartsTab: React.FC = () => {
                           : 'Available'}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeactivateCart(cart.id, cart.name)}
-                      className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-rose-400/50 hover:text-rose-400 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setRenamingTarget({ kind: 'cart', id: cart.id, name: cart.name, code: cart.code })}
+                        title="Rename Cart"
+                        className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeactivateCart(cart.id, cart.name)}
+                        className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-rose-400/50 hover:text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

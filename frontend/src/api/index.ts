@@ -9,4 +9,5 @@ export * from './lyric';
 export * from './compliance';
 export * from './emar';
 export * from './reports';
+export * from './controlledVaultClient';
 export { appendFallbackOrderAudit } from './inventoryNarcoticsMockStore';

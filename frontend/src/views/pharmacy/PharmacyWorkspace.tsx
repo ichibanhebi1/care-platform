@@ -50,9 +50,11 @@ import {
   ResolveDiscrepancyModal,
   ShiftNarcoticCountModal,
 } from './NarcoticsModals';
+import { ControlledVaultView } from './ControlledVaultView';
 
 type PharmacySubTab =
   | 'inventory'
+  | 'controlled-vault'
   | 'cycle-fill'
   | 'narcotics'
   | 'diversion'
@@ -295,6 +297,11 @@ export const PharmacyWorkspace: React.FC = () => {
                 icon: Package,
               },
               {
+                id: 'controlled-vault',
+                label: 'C-II Narcotics Vault',
+                icon: ShieldAlert,
+              },
+              {
                 id: 'narcotics',
                 label: `Narcotics & Waste (${discrepancySummary?.unresolved_count ?? 0})`,
                 icon: Lock,
@@ -340,6 +347,9 @@ export const PharmacyWorkspace: React.FC = () => {
           })}
         </div>
       </div>
+
+      {/* TAB: Controlled Substances & C-II Narcotics Vault (Migration 039) */}
+      {subTab === 'controlled-vault' && <ControlledVaultView />}
 
       {/* TAB 1: Inventory & Reorder Alerts */}
       {subTab === 'inventory' && (

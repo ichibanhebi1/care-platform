@@ -552,6 +552,10 @@ _FALLBACK_FACILITY_ORG_TABLES = (
     ("core_emar", "narcotic_shift_counts"),
     ("core_emar", "narcotic_waste_events"),
     ("core_emar", "diversion_alerts"),
+    ("core_emar", "controlled_inventory_cards"),
+    ("core_emar", "controlled_count_ledger"),
+    ("core_emar", "controlled_shift_counts"),
+    ("core_emar", "controlled_discrepancies"),
     ("core_compliance", "regulatory_attestations"),
     ("core_iam", "user_custom_roles"),
 )
@@ -2625,20 +2629,25 @@ async def create_nursing_station(
 
 
 @router.patch("/facilities/stations/{station_id}", response_model=NursingStationRead)
+@router.patch("/facilities/{facility_id}/stations/{station_id}", response_model=NursingStationRead)
 async def update_nursing_station(
     station_id: UUID,
     payload: NursingStationUpdate,
+    facility_id: Optional[UUID] = None,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """Update a nursing station (Community Admin / DON / Corp Admin / Platform Staff)."""
+    """Update or rename a nursing station by immutable UUID (Community Admin / DON / Corp Admin / Platform Staff)."""
     _require_station_cart_admin(ctx)
     st_res = await db.execute(select(NursingStation).where(NursingStation.id == station_id))
     station = st_res.scalar_one_or_none()
     if not station:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nursing station not found")
+    if facility_id is not None and str(station.facility_id) != str(facility_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nursing station not found in this facility")
     _resolve_target_facility_id(ctx, station.facility_id)
 
+    old_name = station.name
     if payload.care_level is not None:
         cl = payload.care_level.strip().upper()
         if cl not in VALID_CARE_LEVELS:
@@ -2648,7 +2657,13 @@ async def update_nursing_station(
             )
         station.care_level = cl
     if payload.name is not None:
-        station.name = payload.name.strip()
+        cleaned_name = payload.name.strip()
+        if not cleaned_name:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Station name cannot be empty.",
+            )
+        station.name = cleaned_name
     if payload.code is not None:
         station.code = payload.code.strip().upper()
     if payload.floor_label is not None:
@@ -2661,6 +2676,8 @@ async def update_nursing_station(
         station.is_active = payload.is_active
     station.updated_at = datetime.now(timezone.utc)
 
+    was_renamed = payload.name is not None and station.name != old_name
+
     async with apply_audit_context(
         db,
         actor_id=str(ctx.user_id),
@@ -2672,7 +2689,7 @@ async def update_nursing_station(
     ):
         db.add(
             LedgerEntry(
-                event_type="nursing_station_updated",
+                event_type="station_renamed" if was_renamed else "nursing_station_updated",
                 actor_id=ctx.user_id,
                 actor_role=ctx.role,
                 session_id=ctx.session_id,
@@ -2682,7 +2699,13 @@ async def update_nursing_station(
                 table_name="core_org.nursing_stations",
                 record_id=station.id,
                 operation="UPDATE",
-                new_values={"name": station.name, "code": station.code, "is_active": station.is_active},
+                new_values={
+                    "old_name": old_name,
+                    "new_name": station.name,
+                    "name": station.name,
+                    "code": station.code,
+                    "is_active": station.is_active,
+                },
             )
         )
         await db.commit()
@@ -2860,20 +2883,25 @@ async def create_med_cart(
 
 
 @router.patch("/facilities/med-carts/{cart_id}", response_model=MedCartRead)
+@router.patch("/facilities/{facility_id}/carts/{cart_id}", response_model=MedCartRead)
 async def update_med_cart(
     cart_id: UUID,
     payload: MedCartUpdate,
+    facility_id: Optional[UUID] = None,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """Update a medication cart."""
+    """Update or rename a medication cart by immutable UUID."""
     _require_station_cart_admin(ctx)
     cart_res = await db.execute(select(MedCart).where(MedCart.id == cart_id))
     cart = cart_res.scalar_one_or_none()
     if not cart:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Med cart not found")
+    if facility_id is not None and str(cart.facility_id) != str(facility_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Med cart not found in this facility")
     _resolve_target_facility_id(ctx, cart.facility_id)
 
+    old_name = cart.name
     if payload.cart_type is not None:
         ct = payload.cart_type.strip().lower()
         if ct not in VALID_CART_TYPES:
@@ -2896,7 +2924,13 @@ async def update_med_cart(
             )
         cart.station_id = payload.station_id
     if payload.name is not None:
-        cart.name = payload.name.strip()
+        cleaned_name = payload.name.strip()
+        if not cleaned_name:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Med cart name cannot be empty.",
+            )
+        cart.name = cleaned_name
     if payload.code is not None:
         cart.code = payload.code.strip().upper()
     if payload.lock_serial is not None:
@@ -2906,6 +2940,8 @@ async def update_med_cart(
     if payload.is_active is not None:
         cart.is_active = payload.is_active
     cart.updated_at = datetime.now(timezone.utc)
+
+    was_renamed = payload.name is not None and cart.name != old_name
 
     async with apply_audit_context(
         db,
@@ -2918,7 +2954,7 @@ async def update_med_cart(
     ):
         db.add(
             LedgerEntry(
-                event_type="med_cart_updated",
+                event_type="cart_renamed" if was_renamed else "med_cart_updated",
                 actor_id=ctx.user_id,
                 actor_role=ctx.role,
                 session_id=ctx.session_id,
@@ -2928,7 +2964,13 @@ async def update_med_cart(
                 table_name="core_org.med_carts",
                 record_id=cart.id,
                 operation="UPDATE",
-                new_values={"name": cart.name, "code": cart.code, "is_active": cart.is_active},
+                new_values={
+                    "old_name": old_name,
+                    "new_name": cart.name,
+                    "name": cart.name,
+                    "code": cart.code,
+                    "is_active": cart.is_active,
+                },
             )
         )
         await db.commit()

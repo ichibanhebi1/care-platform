@@ -1631,12 +1631,23 @@ async def get_platform_today_summary(
               AND event_type IN (
                   'narcotic_count_discrepancy',
                   'controlled_count_discrepancy',
+                  'controlled_discrepancy_flagged',
                   'diversion_alert',
                   'domain_event:prn.followup_overdue'
               )
         """)
     )
     audit_alerts = int(audit_alerts_res.scalar() or 0)
+    try:
+        open_disc_res = await db.execute(
+            text("""
+                SELECT COUNT(*) FROM core_emar.controlled_discrepancies
+                WHERE status IN ('open', 'under_investigation')
+            """)
+        )
+        audit_alerts += int(open_disc_res.scalar() or 0)
+    except Exception:
+        pass
 
     return PlatformTodaySummaryRead(
         root_org_id=root_org_id,
