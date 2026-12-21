@@ -336,16 +336,18 @@ export const TopWhisperBar: React.FC = () => {
     ? `${activeCorpRecord.name}${activeCorpRecord.corp_code ? ` · ${activeCorpRecord.corp_code}` : ''}`
     : enteredOrgName || 'Organization (0 Properties)';
 
+  const activeCorpDisplayName = activeCorpRecord?.name ?? enteredOrgName ?? activeCommunity.name;
+
   const topPropertyLabel =
     isInPlatformRootOrg || activeWorkspace === 'platform'
       ? SYMPHONY_ROOT_ORG_NAME
       : isZeroFacilityOrg
         ? zeroFacilityCorpLabel
         : isAllPropertiesPortfolioMode
-          ? t.platformHud.allAssignedProperties
+          ? `${activeCorpDisplayName} · Corporate HQ`
           : activeProperty
             ? `${activeProperty.name}${activeProperty.state ? ` (${activeProperty.state})` : ''}`
-            : `${activeCommunity.name} (${activeCommunity.stateCode})`;
+            : `${activeCorpDisplayName} · Corporate HQ`;
 
   const topModeBadge =
     isInPlatformRootOrg || activeWorkspace === 'platform'
@@ -353,7 +355,7 @@ export const TopWhisperBar: React.FC = () => {
       : isZeroFacilityOrg
         ? activeCorpRecord?.corp_code || 'CORP'
         : isAllPropertiesPortfolioMode
-          ? `${assignedProperties.length}`
+          ? activeCorpRecord?.corp_code || 'CORP HQ'
           : isActivePropertyClinical
             ? activeStation
               ? activeStation.careLevelTag

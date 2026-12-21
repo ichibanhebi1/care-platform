@@ -3,19 +3,27 @@ import {
   ArrowDown,
   ArrowUp,
   Clock,
+  Copy,
   Loader2,
   Moon,
   Plus,
   RotateCcw,
   Save,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import {
+  copyClinicalPolicyToFacilities,
   copyCorpShiftDefaultsToCommunities,
   deleteFacilityOverrideShifts,
+  fetchClinicalPassPolicy,
   formatFriendlyApiError,
   putFacilityOverrideShifts,
   putOrgDefaultShifts,
+  resetFacilityPolicyToCorp,
+  saveClinicalPassPolicy,
+  type ClinicalPassPolicyRead,
+  type PassTimeBucket,
   type ShiftTemplateInput,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
@@ -73,7 +81,48 @@ export const ShiftsPassWindowsTab: React.FC = () => {
   const resolvedFacilityId =
     activePropertyId && activePropertyId !== 'all' ? activePropertyId : activeProperty?.id ?? null;
 
+  const [activeSubTab, setActiveSubTab] = useState<'shifts' | 'pass_rounds'>('shifts');
   const [editScope, setEditScope] = useState<'org_default' | 'facility_override'>('facility_override');
+
+  // Pass Rounds & Timing Windows state (moved from Clinical Libraries)
+  const [passPolicy, setPassPolicy] = useState<ClinicalPassPolicyRead | null>(null);
+  const [polBuckets, setPolBuckets] = useState<PassTimeBucket[]>([
+    { id: 'am', label: 'AM', start: '06:00', end: '10:59' },
+    { id: 'midday', label: 'Midday', start: '11:00', end: '15:59' },
+    { id: 'pm', label: 'PM', start: '16:00', end: '20:59' },
+    { id: 'hs', label: 'HS', start: '21:00', end: '05:59' },
+  ]);
+  const [useShiftsAsRounds, setUseShiftsAsRounds] = useState(false);
+  const [polStdBefore, setPolStdBefore] = useState('60');
+  const [polStdAfter, setPolStdAfter] = useState('60');
+  const [polLibBefore, setPolLibBefore] = useState('120');
+  const [polLibAfter, setPolLibAfter] = useState('120');
+  const [polTcBefore, setPolTcBefore] = useState('30');
+  const [polTcAfter, setPolTcAfter] = useState('30');
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
+  const loadPassPolicy = async () => {
+    try {
+      const res = await fetchClinicalPassPolicy(resolvedFacilityId, getApiClientContext());
+      const p = res.data;
+      setPassPolicy(p);
+      setUseShiftsAsRounds(Boolean(p.use_shifts_as_pass_rounds));
+      if (p.pass_time_buckets?.length) setPolBuckets(p.pass_time_buckets);
+      setPolStdBefore(String(p.timing_windows?.standard?.before_min ?? 60));
+      setPolStdAfter(String(p.timing_windows?.standard?.after_min ?? 60));
+      setPolLibBefore(String(p.timing_windows?.liberal?.before_min ?? 120));
+      setPolLibAfter(String(p.timing_windows?.liberal?.after_min ?? 120));
+      setPolTcBefore(String(p.timing_windows?.strict_time_critical?.before_min ?? 30));
+      setPolTcAfter(String(p.timing_windows?.strict_time_critical?.after_min ?? 30));
+    } catch {
+      // ignore initial fetch failure on mock/0-facility org
+    }
+  };
+
+  useEffect(() => {
+    void loadPassPolicy();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedFacilityId]);
   const [shifts, setShifts] = useState<EditableShiftRow[]>([]);
   const [earlyGrace, setEarlyGrace] = useState(60);
   const [lateGrace, setLateGrace] = useState(60);
@@ -272,7 +321,37 @@ export const ShiftsPassWindowsTab: React.FC = () => {
     !isActiveOrgCorporation || editScope === 'facility_override' || isCorpAdmin;
 
   return (
-    <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
+    <div className="space-y-5">
+      {/* Sub-tab switcher: Staff Shifts vs Pass Rounds & Timing Windows */}
+      <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs gap-1">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('shifts')}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
+            activeSubTab === 'shifts'
+              ? 'bg-[var(--accent-primary)] text-white'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Clock className="h-3.5 w-3.5" />
+          Staff Shifts
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('pass_rounds')}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
+            activeSubTab === 'pass_rounds'
+              ? 'bg-[var(--accent-primary)] text-white'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          Pass Rounds &amp; Timing Windows
+        </button>
+      </div>
+
+      {activeSubTab === 'shifts' && (
+      <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -693,5 +772,238 @@ export const ShiftsPassWindowsTab: React.FC = () => {
         </div>
       )}
     </form>
+      )}
+
+      {activeSubTab === 'pass_rounds' && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setSavingPolicy(true);
+            const scope: 'corporate' | 'facility' = resolvedFacilityId ? 'facility' : 'corporate';
+            void saveClinicalPassPolicy(
+              {
+                scope,
+                facility_id: scope === 'facility' ? resolvedFacilityId : null,
+                library_source_mode: passPolicy?.library_source_mode ?? 'both',
+                use_shifts_as_pass_rounds: useShiftsAsRounds,
+                pass_time_buckets: polBuckets,
+                timing_windows: {
+                  standard: {
+                    before_min: Math.max(5, Number(polStdBefore) || 60),
+                    after_min: Math.max(5, Number(polStdAfter) || 60),
+                  },
+                  liberal: {
+                    before_min: Math.max(5, Number(polLibBefore) || 120),
+                    after_min: Math.max(5, Number(polLibAfter) || 120),
+                  },
+                  strict_time_critical: {
+                    before_min: Math.max(5, Number(polTcBefore) || 30),
+                    after_min: Math.max(5, Number(polTcAfter) || 30),
+                  },
+                },
+              },
+              getApiClientContext()
+            )
+              .then(() => {
+                pushToast({
+                  title: 'Pass Rounds & Timing Windows Saved',
+                  detail: useShiftsAsRounds
+                    ? 'Today pass-round filters now mirror your active Staff Shifts.'
+                    : 'Custom pass-round buckets and timing grace windows updated.',
+                  tone: 'matcha',
+                });
+                return loadPassPolicy();
+              })
+              .catch((err) =>
+                pushToast({
+                  title: 'Unable to save pass policy',
+                  detail: formatFriendlyApiError(err),
+                  tone: 'coral',
+                })
+              )
+              .finally(() => setSavingPolicy(false));
+          }}
+          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Pass Rounds &amp; Timing Windows · {scopeDisplayName}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Customize AM/Midday/PM/HS labels and clock bounds, mirror Staff Shifts as pass rounds, and tune Standard / Liberal / Time-Critical grace minutes.
+              </p>
+            </div>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                resolvedFacilityId && passPolicy?.source !== 'facility_override'
+                  ? 'border-indigo-400/35 bg-indigo-500/15 text-indigo-200'
+                  : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+              }`}
+            >
+              {resolvedFacilityId
+                ? passPolicy?.source === 'facility_override'
+                  ? 'Custom Facility Override'
+                  : 'Inheriting Corporate Defaults'
+                : 'Corporate Default Policy'}
+            </span>
+          </div>
+
+          {/* Use Staff Shifts as Pass Rounds toggle */}
+          <label className="flex items-start gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={useShiftsAsRounds}
+              onChange={(e) => setUseShiftsAsRounds(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[var(--accent-primary)]"
+            />
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                Use Staff Shifts as Pass Rounds
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                When enabled, the Today Med Pass filter bar automatically mirrors this community&apos;s active Staff Shifts (e.g., Day / Evening / Night) instead of separate AM/Midday/PM/HS buckets.
+              </div>
+            </div>
+          </label>
+
+          {!useShiftsAsRounds && (
+            <div className="space-y-2">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Pass Time Buckets (Labels &amp; Clock Boundaries)
+              </label>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {polBuckets.map((b, idx) => (
+                  <div
+                    key={b.id}
+                    className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5"
+                  >
+                    <input
+                      type="text"
+                      value={b.label}
+                      onChange={(e) =>
+                        setPolBuckets((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
+                        )
+                      }
+                      className="w-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-xs font-semibold text-[var(--text-primary)]"
+                    />
+                    <input
+                      type="text"
+                      value={b.start}
+                      onChange={(e) =>
+                        setPolBuckets((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, start: e.target.value } : x))
+                        )
+                      }
+                      className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                    <span className="text-xs text-[var(--text-muted)]">→</span>
+                    <input
+                      type="text"
+                      value={b.end}
+                      onChange={(e) =>
+                        setPolBuckets((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, end: e.target.value } : x))
+                        )
+                      }
+                      className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Timing Mode Grace Windows (Before / After Minutes)
+            </label>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 space-y-2">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">Standard</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="number" value={polStdBefore} onChange={(e) => setPolStdBefore(e.target.value)} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="Before" />
+                  <input type="number" value={polStdAfter} onChange={(e) => setPolStdAfter(e.target.value)} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="After" />
+                </div>
+              </div>
+              <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/[0.06] p-3 space-y-2">
+                <div className="text-xs font-semibold text-emerald-200">Liberal (±120m default)</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="number" value={polLibBefore} onChange={(e) => setPolLibBefore(e.target.value)} className="rounded-lg border border-emerald-400/25 bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="Before" />
+                  <input type="number" value={polLibAfter} onChange={(e) => setPolLibAfter(e.target.value)} className="rounded-lg border border-emerald-400/25 bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="After" />
+                </div>
+              </div>
+              <div className="rounded-xl border border-rose-400/30 bg-rose-500/[0.06] p-3 space-y-2">
+                <div className="text-xs font-semibold text-rose-200">Time-Critical (±30m default)</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="number" value={polTcBefore} onChange={(e) => setPolTcBefore(e.target.value)} className="rounded-lg border border-rose-400/25 bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="Before" />
+                  <input type="number" value={polTcAfter} onChange={(e) => setPolTcAfter(e.target.value)} className="rounded-lg border border-rose-400/25 bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="After" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {isCorpAdmin && isActiveOrgCorporation && !resolvedFacilityId && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyClinicalPolicyToFacilities(getApiClientContext())
+                      .then((r) =>
+                        pushToast({
+                          title: 'Copied Policy to All Communities',
+                          detail: `${r.data.reset_overrides_count} community override(s) reset to Corporate Defaults.`,
+                          tone: 'matcha',
+                        })
+                      )
+                      .catch((err) =>
+                        pushToast({ title: 'Copy failed', detail: formatFriendlyApiError(err), tone: 'coral' })
+                      )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy Policy to All Communities
+                </button>
+              )}
+              {resolvedFacilityId && isActiveOrgCorporation && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void resetFacilityPolicyToCorp(resolvedFacilityId, getApiClientContext())
+                      .then(() => {
+                        pushToast({
+                          title: 'Reverted to Corporate Defaults',
+                          detail: 'Facility now inherits the Corporate pass rounds & timing windows.',
+                          tone: 'amber',
+                        });
+                        return loadPassPolicy();
+                      })
+                      .catch((err) =>
+                        pushToast({ title: 'Reset failed', detail: formatFriendlyApiError(err), tone: 'coral' })
+                      )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Use Corporate Defaults
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={savingPolicy}
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            >
+              {savingPolicy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Save Pass Policy
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 };

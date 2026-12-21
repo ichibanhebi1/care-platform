@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { safeRandomUUID } from '../../utils/uuid';
 import { createPortal } from 'react-dom';
 import {
   Activity,
@@ -1530,7 +1531,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   }, [staffAccounts, roles, actorId, actorName]);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [idempotencyKey] = useState<string>(() => crypto.randomUUID());
+  const [idempotencyKey] = useState<string>(() => safeRandomUUID());
   const prevHoldViolatedRef = React.useRef<boolean>(false);
   const autoFilledHoldNoteRef = React.useRef<string | null>(null);
 

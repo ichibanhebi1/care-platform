@@ -7,12 +7,10 @@ import {
   Loader2,
   Plus,
   RefreshCw,
-  RotateCcw,
-  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import {
-  copyClinicalPolicyToFacilities,
+  copyCorpItemsToFacility,
   createClinicalOrderTemplate,
   createCustomDropdown,
   deactivateClinicalOrderTemplate,
@@ -21,7 +19,6 @@ import {
   fetchClinicalPassPolicy,
   fetchCustomDropdowns,
   formatFriendlyApiError,
-  resetFacilityPolicyToCorp,
   saveClinicalPassPolicy,
   type ClinicalOrderTemplateRead,
   type ClinicalPassPolicyRead,
@@ -30,7 +27,6 @@ import {
   type LibrarySourceMode,
   type OrderTemplateCategory,
   type OrderTimingMode,
-  type PassTimeBucket,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../../features/auth/LiveAuthContext';
@@ -89,28 +85,22 @@ export const ClinicalLibrariesTab: React.FC = () => {
   const roleLower = (profile?.platform_role || profile?.active_role || '').toLowerCase();
   const canWriteCorp = isPlatformStaff || CORP_WRITE_ROLES.has(roleLower);
 
-  const [panel, setPanel] = useState<'templates' | 'dropdowns' | 'policy'>('templates');
+  const [panel, setPanel] = useState<'templates' | 'dropdowns'>('templates');
   const [listType, setListType] = useState<CustomDropdownListType>('hold_reason');
 
   const [templates, setTemplates] = useState<ClinicalOrderTemplateRead[]>([]);
   const [dropdowns, setDropdowns] = useState<CustomDropdownOptionRead[]>([]);
   const [policy, setPolicy] = useState<ClinicalPassPolicyRead | null>(null);
-  const [polSourceMode, setPolSourceMode] = useState<LibrarySourceMode>('both');
-  const [polBuckets, setPolBuckets] = useState<PassTimeBucket[]>([
-    { id: 'am', label: 'AM', start: '06:00', end: '10:59' },
-    { id: 'midday', label: 'Midday', start: '11:00', end: '15:59' },
-    { id: 'pm', label: 'PM', start: '16:00', end: '20:59' },
-    { id: 'hs', label: 'HS', start: '21:00', end: '05:59' },
-  ]);
-  const [polStdBefore, setPolStdBefore] = useState('60');
-  const [polStdAfter, setPolStdAfter] = useState('60');
-  const [polLibBefore, setPolLibBefore] = useState('120');
-  const [polLibAfter, setPolLibAfter] = useState('120');
-  const [polTcBefore, setPolTcBefore] = useState('30');
-  const [polTcAfter, setPolTcAfter] = useState('30');
-  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [polSourceMode, setPolSourceMode] = useState<LibrarySourceMode>('corp_only');
+  const [switchingSource, setSwitchingSource] = useState(false);
+  const [copyingCorp, setCopyingCorp] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // DrugDB typeahead state for Order Template medication name
+  const [drugResults, setDrugResults] = useState<Array<{ name: string; strength?: string; route?: string; rxcui?: string }>>([]);
+  const [drugSearchOpen, setDrugSearchOpen] = useState(false);
+  const [drugSearching, setDrugSearching] = useState(false);
 
   // Add Template state
   const [showAddTemplate, setShowAddTemplate] = useState(false);
@@ -156,14 +146,7 @@ export const ClinicalLibrariesTab: React.FC = () => {
       if (polRes?.data) {
         const p = polRes.data;
         setPolicy(p);
-        setPolSourceMode(p.library_source_mode);
-        if (p.pass_time_buckets?.length) setPolBuckets(p.pass_time_buckets);
-        setPolStdBefore(String(p.timing_windows?.standard?.before_min ?? 60));
-        setPolStdAfter(String(p.timing_windows?.standard?.after_min ?? 60));
-        setPolLibBefore(String(p.timing_windows?.liberal?.before_min ?? 120));
-        setPolLibAfter(String(p.timing_windows?.liberal?.after_min ?? 120));
-        setPolTcBefore(String(p.timing_windows?.strict_time_critical?.before_min ?? 30));
-        setPolTcAfter(String(p.timing_windows?.strict_time_critical?.after_min ?? 30));
+        setPolSourceMode(p.library_source_mode === 'facility_only' ? 'facility_only' : 'corp_only');
       }
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to load clinical libraries.'));
@@ -255,6 +238,99 @@ export const ClinicalLibrariesTab: React.FC = () => {
     }
   };
 
+  const handleSwitchSourceMode = async (nextMode: 'corp_only' | 'facility_only') => {
+    setSwitchingSource(true);
+    setPolSourceMode(nextMode);
+    try {
+      const scope: 'corporate' | 'facility' = effectiveFacilityId ? 'facility' : 'corporate';
+      await saveClinicalPassPolicy(
+        {
+          scope,
+          facility_id: scope === 'facility' ? effectiveFacilityId : null,
+          library_source_mode: nextMode,
+          use_shifts_as_pass_rounds: Boolean(policy?.use_shifts_as_pass_rounds),
+          pass_time_buckets: policy?.pass_time_buckets ?? [
+            { id: 'am', label: 'AM', start: '06:00', end: '10:59' },
+            { id: 'midday', label: 'Midday', start: '11:00', end: '15:59' },
+            { id: 'pm', label: 'PM', start: '16:00', end: '20:59' },
+            { id: 'hs', label: 'HS', start: '21:00', end: '05:59' },
+          ],
+          timing_windows: policy?.timing_windows ?? {
+            standard: { before_min: 60, after_min: 60 },
+            liberal: { before_min: 120, after_min: 120 },
+            strict_time_critical: { before_min: 30, after_min: 30 },
+          },
+        },
+        getApiClientContext()
+      );
+      pushToast({
+        title: 'Library Source Updated',
+        detail:
+          nextMode === 'corp_only'
+            ? 'Showing Corporate Library items.'
+            : 'Showing Custom Facility Library items.',
+        tone: 'matcha',
+      });
+      await load();
+    } catch (err) {
+      pushToast({ title: 'Unable to switch source', detail: formatFriendlyApiError(err), tone: 'coral' });
+    } finally {
+      setSwitchingSource(false);
+    }
+  };
+
+  const handleCopyCorpToFacility = async () => {
+    if (!effectiveFacilityId) return;
+    setCopyingCorp(true);
+    try {
+      const res = await copyCorpItemsToFacility(effectiveFacilityId, getApiClientContext());
+      pushToast({
+        title: 'Corporate Library Copied to Facility',
+        detail: `Cloned ${res.data.templates_copied} template(s) and ${res.data.dropdowns_copied} dropdown option(s).`,
+        tone: 'matcha',
+      });
+      await load();
+    } catch (err) {
+      pushToast({ title: 'Copy failed', detail: formatFriendlyApiError(err), tone: 'coral' });
+    } finally {
+      setCopyingCorp(false);
+    }
+  };
+
+  // Debounced DrugDB typeahead lookup for Order Template medication name
+  useEffect(() => {
+    const q = tplMedName.trim();
+    if (!showAddTemplate || q.length < 2) {
+      setDrugResults([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDrugSearching(true);
+      const ctx = getApiClientContext();
+      const headers: Record<string, string> = {};
+      if (ctx.authToken) headers.Authorization = `Bearer ${ctx.authToken}`;
+      void fetch(`/api/v1/medication-library/rxnorm/search?q=${encodeURIComponent(q)}`, { headers })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { results?: Array<{ name?: string; display_name?: string; strength?: string; route?: string; rxcui?: string }> } | Array<{ name?: string; display_name?: string; strength?: string; route?: string; rxcui?: string }> | null) => {
+          const list = Array.isArray(data) ? data : Array.isArray(data?.results) ? data.results : [];
+          setDrugResults(
+            list
+              .map((item) => ({
+                name: String(item.name || item.display_name || '').trim(),
+                strength: item.strength ? String(item.strength) : undefined,
+                route: item.route ? String(item.route) : undefined,
+                rxcui: item.rxcui ? String(item.rxcui) : undefined,
+              }))
+              .filter((x) => x.name.length > 0)
+              .slice(0, 8)
+          );
+        })
+        .catch(() => setDrugResults([]))
+        .finally(() => setDrugSearching(false));
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [tplMedName, showAddTemplate, getApiClientContext]);
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -263,14 +339,53 @@ export const ClinicalLibrariesTab: React.FC = () => {
           <div className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-[var(--accent-primary)]" />
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Clinical Order Libraries, Custom Dropdowns &amp; Liberal Timing
+              Clinical Order Libraries &amp; Custom Dropdowns
             </h2>
           </div>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Standardize corporate-inheritable medication order templates, liberal (±120m) or time-critical (±30m) pass windows, and clinical picklists.
+            Standardize medication order templates and clinical picklists. Pass rounds &amp; timing grace windows live under Shifts &amp; Pass Windows.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {effectiveFacilityId && isActiveOrgCorporation && (
+            <>
+              <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  disabled={switchingSource}
+                  onClick={() => void handleSwitchSourceMode('corp_only')}
+                  className={`rounded-lg px-2.5 py-1 font-semibold cursor-pointer ${
+                    polSourceMode === 'corp_only'
+                      ? 'bg-[var(--accent-primary)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Corporate Library
+                </button>
+                <button
+                  type="button"
+                  disabled={switchingSource}
+                  onClick={() => void handleSwitchSourceMode('facility_only')}
+                  className={`rounded-lg px-2.5 py-1 font-semibold cursor-pointer ${
+                    polSourceMode === 'facility_only'
+                      ? 'bg-[var(--accent-primary)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Custom Facility Library
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={copyingCorp}
+                onClick={() => void handleCopyCorpToFacility()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                {copyingCorp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />}
+                Copy Corporate Items to Facility
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => void load()}
@@ -307,18 +422,6 @@ export const ClinicalLibrariesTab: React.FC = () => {
         >
           <ListChecks className="h-3.5 w-3.5" />
           Custom Dropdowns ({dropdowns.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setPanel('policy')}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
-            panel === 'policy'
-              ? 'bg-[var(--accent-primary)] text-white'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          Pass Times, Windows &amp; Source
         </button>
       </div>
 
@@ -387,16 +490,53 @@ export const ClinicalLibrariesTab: React.FC = () => {
                     <option value="sliding_scale">Sliding Scale</option>
                   </select>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">Medication Name</label>
+                <div className="relative">
+                  <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                    Medication Name <span className="text-[10px] text-[var(--text-muted)]">(DrugDB or custom)</span>
+                  </label>
                   <input
                     type="text"
                     required
                     value={tplMedName}
-                    onChange={(e) => setTplMedName(e.target.value)}
-                    placeholder="Acetaminophen"
+                    onFocus={() => setDrugSearchOpen(true)}
+                    onBlur={() => window.setTimeout(() => setDrugSearchOpen(false), 180)}
+                    onChange={(e) => {
+                      setTplMedName(e.target.value);
+                      setDrugSearchOpen(true);
+                    }}
+                    placeholder="Type to search RxNorm or enter custom..."
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
                   />
+                  {drugSearchOpen && (drugSearching || drugResults.length > 0) && (
+                    <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-48 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-xl">
+                      {drugSearching && (
+                        <div className="px-3 py-2 text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+                          <Loader2 className="h-3 w-3 animate-spin" /> Searching RxNorm…
+                        </div>
+                      )}
+                      {drugResults.map((d, i) => (
+                        <button
+                          key={`${d.rxcui ?? d.name}-${i}`}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setTplMedName(d.name);
+                            if (d.strength && !tplStrength) setTplStrength(d.strength);
+                            if (d.route) setTplRoute(d.route);
+                            setDrugSearchOpen(false);
+                          }}
+                          className="w-full px-3 py-2 text-left text-xs hover:bg-[var(--bg-subtle)] cursor-pointer border-b border-[var(--border-subtle)]/50 last:border-b-0"
+                        >
+                          <div className="font-semibold text-[var(--text-primary)]">{d.name}</div>
+                          {(d.strength || d.route || d.rxcui) && (
+                            <div className="text-[10px] text-[var(--text-muted)] font-mono">
+                              {[d.strength, d.route, d.rxcui ? `RxCUI ${d.rxcui}` : null].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">Strength / Dose</label>
@@ -718,244 +858,6 @@ export const ClinicalLibrariesTab: React.FC = () => {
             )}
           </div>
         </div>
-      )}
-
-      {/* PANEL 3: PASS TIMES, TIMING WINDOWS & LIBRARY SOURCE POLICY */}
-      {panel === 'policy' && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setSavingPolicy(true);
-            const scope: 'corporate' | 'facility' = effectiveFacilityId ? 'facility' : 'corporate';
-            void saveClinicalPassPolicy(
-              {
-                scope,
-                facility_id: scope === 'facility' ? effectiveFacilityId : null,
-                library_source_mode: polSourceMode,
-                pass_time_buckets: polBuckets,
-                timing_windows: {
-                  standard: {
-                    before_min: Math.max(5, Number(polStdBefore) || 60),
-                    after_min: Math.max(5, Number(polStdAfter) || 60),
-                  },
-                  liberal: {
-                    before_min: Math.max(5, Number(polLibBefore) || 120),
-                    after_min: Math.max(5, Number(polLibAfter) || 120),
-                  },
-                  strict_time_critical: {
-                    before_min: Math.max(5, Number(polTcBefore) || 30),
-                    after_min: Math.max(5, Number(polTcAfter) || 30),
-                  },
-                },
-              },
-              getApiClientContext()
-            )
-              .then(() => {
-                pushToast({
-                  title: 'Clinical Pass Policy Saved',
-                  detail: 'Library source mode, pass time buckets, and timing windows updated.',
-                  tone: 'matcha',
-                });
-                return load();
-              })
-              .catch((err) =>
-                pushToast({
-                  title: 'Unable to save policy',
-                  detail: formatFriendlyApiError(err),
-                  tone: 'coral',
-                })
-              )
-              .finally(() => setSavingPolicy(false));
-          }}
-          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-5"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                Pass Times, Timing Windows &amp; Library Source
-              </h3>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Configure whether templates &amp; dropdowns pull from Corporate, Facility, or Both, customize AM/Midday/PM/HS labels and clock bounds, and tune Standard / Liberal / Time-Critical grace minutes.
-              </p>
-            </div>
-            <span
-              className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
-                effectiveFacilityId && policy?.source !== 'facility_override'
-                  ? 'border-indigo-400/35 bg-indigo-500/15 text-indigo-200'
-                  : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
-              }`}
-            >
-              {effectiveFacilityId
-                ? policy?.source === 'facility_override'
-                  ? 'Custom Facility Override'
-                  : 'Inheriting Corporate Defaults'
-                : 'Corporate Default Policy'}
-            </span>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Template &amp; Dropdown Source Mode
-            </label>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {(
-                [
-                  { id: 'both', label: 'Corporate + Facility (Both)', desc: 'Merge inherited Corp & local options' },
-                  { id: 'corp_only', label: 'Corporate Only', desc: 'Enforce standardized Corp library' },
-                  { id: 'facility_only', label: 'Facility Only', desc: 'Show only local community items' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPolSourceMode(m.id)}
-                  className={`rounded-xl border p-3 text-left transition cursor-pointer ${
-                    polSourceMode === m.id
-                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
-                  }`}
-                >
-                  <div className="text-xs font-semibold text-[var(--text-primary)]">{m.label}</div>
-                  <div className="text-[10.5px] text-[var(--text-muted)]">{m.desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Pass Time Buckets (Labels &amp; Clock Boundaries)
-            </label>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {polBuckets.map((b, idx) => (
-                <div
-                  key={b.id}
-                  className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5"
-                >
-                  <input
-                    type="text"
-                    value={b.label}
-                    onChange={(e) =>
-                      setPolBuckets((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
-                      )
-                    }
-                    className="w-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-xs font-semibold text-[var(--text-primary)]"
-                  />
-                  <input
-                    type="text"
-                    value={b.start}
-                    onChange={(e) =>
-                      setPolBuckets((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, start: e.target.value } : x))
-                      )
-                    }
-                    className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
-                  />
-                  <span className="text-xs text-[var(--text-muted)]">→</span>
-                  <input
-                    type="text"
-                    value={b.end}
-                    onChange={(e) =>
-                      setPolBuckets((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, end: e.target.value } : x))
-                      )
-                    }
-                    className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Timing Mode Grace Windows (Before / After Minutes)
-            </label>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 space-y-2">
-                <div className="text-xs font-semibold text-[var(--text-primary)]">Standard</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input type="number" value={polStdBefore} onChange={(e) => setPolStdBefore(e.target.value)} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="Before" />
-                  <input type="number" value={polStdAfter} onChange={(e) => setPolStdAfter(e.target.value)} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="After" />
-                </div>
-              </div>
-              <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/[0.06] p-3 space-y-2">
-                <div className="text-xs font-semibold text-emerald-200">Liberal (±120m default)</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input type="number" value={polLibBefore} onChange={(e) => setPolLibBefore(e.target.value)} className="rounded-lg border border-emerald-400/25 bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="Before" />
-                  <input type="number" value={polLibAfter} onChange={(e) => setPolLibAfter(e.target.value)} className="rounded-lg border border-emerald-400/25 bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="After" />
-                </div>
-              </div>
-              <div className="rounded-xl border border-rose-400/30 bg-rose-500/[0.06] p-3 space-y-2">
-                <div className="text-xs font-semibold text-rose-200">Time-Critical (±30m default)</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input type="number" value={polTcBefore} onChange={(e) => setPolTcBefore(e.target.value)} className="rounded-lg border border-rose-400/25 bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="Before" />
-                  <input type="number" value={polTcAfter} onChange={(e) => setPolTcAfter(e.target.value)} className="rounded-lg border border-rose-400/25 bg-[var(--bg-input)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]" placeholder="After" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {canWriteCorp && isActiveOrgCorporation && !effectiveFacilityId && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyClinicalPolicyToFacilities(getApiClientContext())
-                      .then((r) =>
-                        pushToast({
-                          title: 'Copied Policy to All Communities',
-                          detail: `${r.data.reset_overrides_count} community override(s) reset to Corporate Defaults.`,
-                          tone: 'matcha',
-                        })
-                      )
-                      .catch((err) =>
-                        pushToast({ title: 'Copy failed', detail: formatFriendlyApiError(err), tone: 'coral' })
-                      )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  Copy Policy to All Communities
-                </button>
-              )}
-              {effectiveFacilityId && isActiveOrgCorporation && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void resetFacilityPolicyToCorp(effectiveFacilityId, getApiClientContext())
-                      .then(() => {
-                        pushToast({
-                          title: 'Reverted to Corporate Defaults',
-                          detail: 'Facility now inherits the Corporate clinical pass policy.',
-                          tone: 'amber',
-                        });
-                        return load();
-                      })
-                      .catch((err) =>
-                        pushToast({ title: 'Reset failed', detail: formatFriendlyApiError(err), tone: 'coral' })
-                      )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Use Corporate Defaults
-                </button>
-              )}
-            </div>
-            <button
-              type="submit"
-              disabled={savingPolicy}
-              style={{ backgroundColor: 'var(--accent-primary)' }}
-              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
-            >
-              {savingPolicy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Save Pass Policy
-            </button>
-          </div>
-        </form>
       )}
     </div>
   );

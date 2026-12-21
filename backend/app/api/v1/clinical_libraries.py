@@ -147,18 +147,22 @@ async def resolve_effective_clinical_policy(
             "source": "default",
             "inherit_from_corp": True,
             "library_source_mode": "both",
+            "use_shifts_as_pass_rounds": False,
             "pass_time_buckets": list(DEFAULT_PASS_TIME_BUCKETS),
             "timing_windows": dict(DEFAULT_TIMING_WINDOWS),
             "updated_at": None,
         }
+    raw_windows = dict(chosen[4]) if isinstance(chosen[4], dict) and chosen[4] else dict(DEFAULT_TIMING_WINDOWS)
+    use_shifts = bool(raw_windows.pop("use_shifts_as_pass_rounds", False))
     return {
         "org_id": org_id,
         "facility_id": facility_id,
         "source": "facility_override" if (fac_row is not None and chosen is fac_row and not bool(fac_row[1])) else "corporate_default",
         "inherit_from_corp": bool(chosen[1]) if fac_row is not None else True,
         "library_source_mode": str(chosen[2] or "both"),
+        "use_shifts_as_pass_rounds": use_shifts,
         "pass_time_buckets": list(chosen[3]) if isinstance(chosen[3], list) and chosen[3] else list(DEFAULT_PASS_TIME_BUCKETS),
-        "timing_windows": dict(chosen[4]) if isinstance(chosen[4], dict) and chosen[4] else dict(DEFAULT_TIMING_WINDOWS),
+        "timing_windows": raw_windows if raw_windows else dict(DEFAULT_TIMING_WINDOWS),
         "updated_at": chosen[5],
     }
 
@@ -290,6 +294,7 @@ class ClinicalPassPolicyRead(BaseModel):
     source: str = "default"
     inherit_from_corp: bool = True
     library_source_mode: str = "both"
+    use_shifts_as_pass_rounds: bool = False
     pass_time_buckets: List[dict[str, Any]] = Field(default_factory=list)
     timing_windows: dict[str, dict[str, int]] = Field(default_factory=dict)
     updated_at: Optional[datetime] = None
@@ -300,8 +305,14 @@ class ClinicalPassPolicyUpdate(BaseModel):
     facility_id: Optional[UUID] = None
     inherit_from_corp: bool = False
     library_source_mode: str = "both"
+    use_shifts_as_pass_rounds: bool = False
     pass_time_buckets: Optional[List[dict[str, Any]]] = None
     timing_windows: Optional[dict[str, dict[str, int]]] = None
+
+
+class CopyCorpItemsResponse(BaseModel):
+    templates_copied: int = 0
+    dropdowns_copied: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -1070,7 +1081,8 @@ async def upsert_clinical_pass_policy(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="facility_id required for facility policy.")
 
     buckets = payload.pass_time_buckets if payload.pass_time_buckets else list(DEFAULT_PASS_TIME_BUCKETS)
-    windows = payload.timing_windows if payload.timing_windows else dict(DEFAULT_TIMING_WINDOWS)
+    windows: dict[str, Any] = dict(payload.timing_windows) if payload.timing_windows else dict(DEFAULT_TIMING_WINDOWS)
+    windows_to_store = {**windows, "use_shifts_as_pass_rounds": bool(payload.use_shifts_as_pass_rounds)}
     now = datetime.now(timezone.utc)
 
     async with apply_audit_context(
@@ -1113,7 +1125,7 @@ async def upsert_clinical_pass_policy(
                     "inherit": False if not is_corp else True,
                     "mode": mode,
                     "buckets": json.dumps(buckets),
-                    "windows": json.dumps(windows),
+                    "windows": json.dumps(windows_to_store),
                     "now": now,
                     "pid": pid,
                 },
@@ -1142,7 +1154,7 @@ async def upsert_clinical_pass_policy(
                     "inherit": False if not is_corp else True,
                     "mode": mode,
                     "buckets": json.dumps(buckets),
-                    "windows": json.dumps(windows),
+                    "windows": json.dumps(windows_to_store),
                     "now": now,
                 },
             )
@@ -1175,10 +1187,163 @@ async def upsert_clinical_pass_policy(
         source="corporate_default" if is_corp else "facility_override",
         inherit_from_corp=True if is_corp else False,
         library_source_mode=mode,
+        use_shifts_as_pass_rounds=bool(payload.use_shifts_as_pass_rounds),
         pass_time_buckets=buckets,
         timing_windows=windows,
         updated_at=now,
     )
+
+
+@router.post("/copy-corp-to-facility", response_model=CopyCorpItemsResponse)
+async def copy_corp_items_to_facility(
+    facility_id: Optional[UUID] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Clone Corporate order templates and custom dropdown options into a target facility."""
+    _require_library_write(ctx, is_corporate_scope=False)
+    target_fac_id = facility_id or getattr(ctx, "facility_id", None)
+    if not target_fac_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="facility_id required.")
+
+    now = datetime.now(timezone.utc)
+    templates_copied = 0
+    dropdowns_copied = 0
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(target_fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        ex_t_res = await db.execute(
+            text("SELECT LOWER(template_name) FROM core_emar.clinical_order_templates WHERE org_id = :org_id AND facility_id = :fac_id AND is_active = TRUE"),
+            {"org_id": ctx.org_id, "fac_id": target_fac_id},
+        )
+        existing_tpl_names = {str(r[0]) for r in ex_t_res.all()}
+
+        corp_t_res = await db.execute(
+            text(
+                """
+                SELECT template_name, category, medication_name, strength, dose, route, frequency,
+                       timing_mode, liberal_window_before_min, liberal_window_after_min,
+                       default_prn_indication, default_prn_max_frequency, hold_parameters_json, instructions
+                FROM core_emar.clinical_order_templates
+                WHERE org_id = :org_id AND facility_id IS NULL AND is_active = TRUE
+                """
+            ),
+            {"org_id": ctx.org_id},
+        )
+        for r in corp_t_res.all():
+            if str(r[0]).lower() in existing_tpl_names:
+                continue
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO core_emar.clinical_order_templates (
+                        id, org_id, facility_id, template_name, category, medication_name,
+                        strength, dose, route, frequency, timing_mode,
+                        liberal_window_before_min, liberal_window_after_min,
+                        default_prn_indication, default_prn_max_frequency,
+                        hold_parameters_json, instructions, is_active, created_by, created_at, updated_at
+                    )
+                    VALUES (
+                        :id, :org_id, :fac_id, :name, :cat, :med,
+                        :strength, :dose, :route, :freq, :tm,
+                        :wb, :wa, :ind, :max_f,
+                        CAST(:hold_json AS jsonb), :inst, TRUE, :uid, :now, :now
+                    )
+                    """
+                ),
+                {
+                    "id": uuid4(),
+                    "org_id": ctx.org_id,
+                    "fac_id": target_fac_id,
+                    "name": r[0],
+                    "cat": r[1],
+                    "med": r[2],
+                    "strength": r[3],
+                    "dose": r[4],
+                    "route": r[5],
+                    "freq": r[6],
+                    "tm": r[7],
+                    "wb": r[8],
+                    "wa": r[9],
+                    "ind": r[10],
+                    "max_f": r[11],
+                    "hold_json": json.dumps(r[12]) if r[12] is not None else None,
+                    "inst": r[13],
+                    "uid": ctx.user_id,
+                    "now": now,
+                },
+            )
+            templates_copied += 1
+
+        ex_d_res = await db.execute(
+            text("SELECT list_type, code FROM core_emar.custom_dropdown_options WHERE org_id = :org_id AND facility_id = :fac_id"),
+            {"org_id": ctx.org_id, "fac_id": target_fac_id},
+        )
+        existing_dd = {(str(r[0]), str(r[1])) for r in ex_d_res.all()}
+
+        corp_d_res = await db.execute(
+            text(
+                """
+                SELECT list_type, code, label, sort_order, requires_note
+                FROM core_emar.custom_dropdown_options
+                WHERE org_id = :org_id AND facility_id IS NULL AND is_active = TRUE
+                """
+            ),
+            {"org_id": ctx.org_id},
+        )
+        for r in corp_d_res.all():
+            if (str(r[0]), str(r[1])) in existing_dd:
+                continue
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO core_emar.custom_dropdown_options (
+                        id, org_id, facility_id, list_type, code, label, sort_order, requires_note, is_active, created_at, updated_at
+                    )
+                    VALUES (
+                        :id, :org_id, :fac_id, :lt, :code, :label, :sort_order, :req_note, TRUE, :now, :now
+                    )
+                    """
+                ),
+                {
+                    "id": uuid4(),
+                    "org_id": ctx.org_id,
+                    "fac_id": target_fac_id,
+                    "lt": r[0],
+                    "code": r[1],
+                    "label": r[2],
+                    "sort_order": int(r[3] or 100),
+                    "req_note": bool(r[4]),
+                    "now": now,
+                },
+            )
+            dropdowns_copied += 1
+
+        db.add(
+            LedgerEntry(
+                event_type="corp_clinical_library_copied_to_facility",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=ctx.org_id,
+                facility_id=target_fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_emar.clinical_order_templates",
+                record_id=target_fac_id,
+                operation="INSERT",
+                new_values={"templates_copied": templates_copied, "dropdowns_copied": dropdowns_copied},
+            )
+        )
+        await db.commit()
+
+    return CopyCorpItemsResponse(templates_copied=templates_copied, dropdowns_copied=dropdowns_copied)
 
 
 @router.post("/policy/copy-to-facilities", status_code=status.HTTP_200_OK)

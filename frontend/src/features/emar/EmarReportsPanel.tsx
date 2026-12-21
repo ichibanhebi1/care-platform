@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { safeRandomUUID } from '../../utils/uuid';
 import {
   Activity,
   AlertTriangle,
@@ -169,7 +170,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
           order_id: resolvingHole.order_id,
           order_part_id: resolvingHole.order_part_id ?? null,
           scheduled_time: scheduledIso,
-          idempotency_key: crypto.randomUUID(),
+          idempotency_key: safeRandomUUID(),
           status: lateStatus,
           is_late_entry: true,
           late_entry_reason: lateReason.trim(),

@@ -172,6 +172,54 @@ class ReplaceEkitSealRequest(BaseModel):
     witness_pin: Optional[str] = None
 
 
+class PullEkitDoseRequest(BaseModel):
+    card_id: UUID
+    resident_id: UUID
+    quantity: float = Field(..., gt=0)
+    new_seal_number: str = Field(..., min_length=1, max_length=80)
+    witness_user_id: Optional[UUID] = None
+    witness_email: Optional[str] = None
+    witness_pin: Optional[str] = None
+    mar_administration_id: Optional[UUID] = None
+    notes: Optional[str] = None
+
+
+class PullEkitDoseResponse(BaseModel):
+    ekit_id: UUID
+    card_id: UUID
+    resident_id: UUID
+    quantity_pulled: float
+    previous_balance: float
+    new_balance: float
+    card_status: str
+    old_seal_number: Optional[str] = None
+    new_seal_number: str
+    needs_restock: bool
+    witness_user_id: Optional[UUID] = None
+    pulled_at: datetime
+
+
+class EkitLogEntryRead(BaseModel):
+    id: UUID
+    ekit_id: UUID
+    event_type: str  # 'ekit_dose_pulled' | 'ekit_seal_replaced'
+    actor_id: Optional[UUID] = None
+    actor_name: Optional[str] = None
+    witness_user_id: Optional[UUID] = None
+    witness_name: Optional[str] = None
+    card_id: Optional[UUID] = None
+    medication_name: Optional[str] = None
+    resident_id: Optional[UUID] = None
+    resident_name: Optional[str] = None
+    quantity_pulled: Optional[float] = None
+    new_balance: Optional[float] = None
+    old_seal_number: Optional[str] = None
+    new_seal_number: Optional[str] = None
+    needs_restock: bool = False
+    notes: Optional[str] = None
+    created_at: datetime
+
+
 class ShiftReadinessRead(BaseModel):
     enabled: bool
     enable_ekits: bool = False
@@ -1872,6 +1920,331 @@ async def replace_ekit_seal(
         created_at=row[10],
         updated_at=now,
     )
+
+
+@router.post("/ekits/{ekit_id}/pull-dose", response_model=PullEkitDoseResponse)
+async def pull_ekit_dose(
+    ekit_id: UUID,
+    payload: PullEkitDoseRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Pull an emergency dose from a named E-Kit for a resident, updating balance, seal #, and audit logs."""
+    _require_clinical_vault_access(ctx)
+
+    ek_res = await db.execute(
+        text(
+            """
+            SELECT id, org_id, facility_id, cart_id, name, kit_type, current_seal_number, is_active
+            FROM core_emar.facility_ekits
+            WHERE id = :eid
+            """
+        ),
+        {"eid": ekit_id},
+    )
+    ek_row = ek_res.first()
+    if not ek_row or not bool(ek_row[7]):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active E-Kit not found")
+
+    org_id = UUID(str(ek_row[1]))
+    fac_id = UUID(str(ek_row[2]))
+    ekit_cart_id = UUID(str(ek_row[3])) if ek_row[3] else None
+    ekit_name = str(ek_row[4])
+    ekit_type = str(ek_row[5] or "controlled").lower()
+    old_seal = ek_row[6]
+
+    await _require_ekits_enabled(db, fac_id)
+
+    card_res = await db.execute(
+        text(
+            """
+            SELECT id, cart_id, ekit_id, medication_name, dea_schedule, current_balance, initial_quantity, status
+            FROM core_emar.controlled_inventory_cards
+            WHERE id = :cid
+            """
+        ),
+        {"cid": payload.card_id},
+    )
+    c_row = card_res.first()
+    if not c_row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Controlled card not found")
+    if str(c_row[2] or "") != str(ekit_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selected inventory card does not belong to this E-Kit.",
+        )
+    if str(c_row[7]) != "active":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot pull from card with status '{c_row[7]}'.",
+        )
+
+    dea_schedule = str(c_row[4] or "").upper()
+    is_controlled = ekit_type in ("controlled", "mixed") or dea_schedule in VALID_DEA_SCHEDULES
+    witness: Optional[User] = None
+    if is_controlled:
+        witness = await _verify_witness_shift_pin(
+            db,
+            ctx,
+            witness_user_id=payload.witness_user_id,
+            witness_email=payload.witness_email,
+            witness_pin=payload.witness_pin or "",
+        )
+    elif payload.witness_pin or payload.witness_user_id or payload.witness_email:
+        witness = await _verify_witness_shift_pin(
+            db,
+            ctx,
+            witness_user_id=payload.witness_user_id,
+            witness_email=payload.witness_email,
+            witness_pin=payload.witness_pin or "",
+        )
+
+    prev_bal = Decimal(str(c_row[5]))
+    init_qty = Decimal(str(c_row[6] or prev_bal))
+    qty = Decimal(str(round(payload.quantity, 2)))
+    if qty > prev_bal:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot pull {float(qty)} from balance {float(prev_bal)} (would result in negative balance).",
+        )
+
+    new_bal = prev_bal - qty
+    new_status = "depleted" if new_bal == Decimal("0") else "active"
+    needs_restock = new_bal < init_qty
+    new_seal = payload.new_seal_number.strip()
+    now = datetime.now(timezone.utc)
+    resolved_cart_id = UUID(str(c_row[1])) if c_row[1] else ekit_cart_id
+
+    note_parts = [
+        f"E-Kit emergency pull from {ekit_name} for resident {payload.resident_id}",
+        f"Seal {old_seal or 'none'} -> {new_seal}",
+    ]
+    if needs_restock:
+        note_parts.append("Pharmacy restock needed")
+    if (payload.notes or "").strip():
+        note_parts.append((payload.notes or "").strip())
+    combined_note = " · ".join(note_parts)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(org_id),
+        facility_id=str(fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                UPDATE core_emar.controlled_inventory_cards
+                SET current_balance = :new_bal,
+                    status = :new_status,
+                    updated_at = :now
+                WHERE id = :cid
+                """
+            ),
+            {"new_bal": new_bal, "new_status": new_status, "now": now, "cid": payload.card_id},
+        )
+        await db.execute(
+            text(
+                """
+                UPDATE core_emar.facility_ekits
+                SET current_seal_number = :new_seal,
+                    last_seal_changed_at = :now,
+                    last_seal_changed_by = :uid,
+                    updated_at = :now
+                WHERE id = :eid
+                """
+            ),
+            {"new_seal": new_seal, "now": now, "uid": ctx.user_id, "eid": ekit_id},
+        )
+
+        if resolved_cart_id is not None:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO core_emar.controlled_count_ledger (
+                        id, org_id, facility_id, cart_id, card_id, event_type,
+                        previous_balance, delta, new_balance,
+                        primary_user_id, witness_user_id, mar_administration_id,
+                        notes, created_at
+                    )
+                    VALUES (
+                        :lid, :org_id, :fac_id, :cart_id, :card_id, 'administered',
+                        :prev_bal, :delta, :new_bal,
+                        :primary_uid, :witness_uid, :mar_admin_id,
+                        :notes, :now
+                    )
+                    """
+                ),
+                {
+                    "lid": uuid4(),
+                    "org_id": org_id,
+                    "fac_id": fac_id,
+                    "cart_id": resolved_cart_id,
+                    "card_id": payload.card_id,
+                    "prev_bal": prev_bal,
+                    "delta": -qty,
+                    "new_bal": new_bal,
+                    "primary_uid": ctx.user_id,
+                    "witness_uid": witness.id if witness else None,
+                    "mar_admin_id": payload.mar_administration_id,
+                    "notes": combined_note,
+                    "now": now,
+                },
+            )
+
+        db.add(
+            LedgerEntry(
+                event_type="ekit_dose_pulled",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=org_id,
+                facility_id=fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_emar.facility_ekits",
+                record_id=ekit_id,
+                operation="UPDATE",
+                new_values={
+                    "ekit_id": str(ekit_id),
+                    "ekit_name": ekit_name,
+                    "card_id": str(payload.card_id),
+                    "medication_name": str(c_row[3]),
+                    "resident_id": str(payload.resident_id),
+                    "quantity_pulled": float(qty),
+                    "previous_balance": float(prev_bal),
+                    "new_balance": float(new_bal),
+                    "old_seal_number": old_seal,
+                    "new_seal_number": new_seal,
+                    "needs_restock": needs_restock,
+                    "witness_user_id": str(witness.id) if witness else None,
+                    "notes": (payload.notes or "").strip() or None,
+                },
+            )
+        )
+        await db.commit()
+
+    return PullEkitDoseResponse(
+        ekit_id=ekit_id,
+        card_id=payload.card_id,
+        resident_id=payload.resident_id,
+        quantity_pulled=float(qty),
+        previous_balance=float(prev_bal),
+        new_balance=float(new_bal),
+        card_status=new_status,
+        old_seal_number=old_seal,
+        new_seal_number=new_seal,
+        needs_restock=needs_restock,
+        witness_user_id=witness.id if witness else None,
+        pulled_at=now,
+    )
+
+
+@router.get("/ekits/{ekit_id}/log", response_model=List[EkitLogEntryRead])
+async def get_ekit_activity_log(
+    ekit_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Chronological E-Kit Activity & Seal Log (pulls + seal replacements) for a named E-Kit."""
+    _require_clinical_vault_access(ctx)
+    ek_res = await db.execute(
+        text("SELECT facility_id FROM core_emar.facility_ekits WHERE id = :eid"),
+        {"eid": ekit_id},
+    )
+    ek_row = ek_res.first()
+    if not ek_row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="E-Kit not found")
+    fac_id = UUID(str(ek_row[0]))
+    await _require_ekits_enabled(db, fac_id)
+
+    res = await db.execute(
+        text(
+            """
+            SELECT
+                al.id,
+                al.event_type,
+                al.actor_id,
+                u1.full_name AS actor_name,
+                al.new_values,
+                al.created_at
+            FROM core_audit.ledger al
+            LEFT JOIN core_auth.users u1 ON u1.id = al.actor_id
+            WHERE al.table_name = 'core_emar.facility_ekits'
+              AND al.record_id = :eid
+              AND al.event_type IN ('ekit_dose_pulled', 'ekit_seal_replaced')
+            ORDER BY al.created_at DESC
+            LIMIT 100
+            """
+        ),
+        {"eid": ekit_id},
+    )
+    rows = res.all()
+
+    user_ids: set[str] = set()
+    resident_ids: set[str] = set()
+    for r in rows:
+        nv = r[4] if isinstance(r[4], dict) else {}
+        if nv.get("witness_user_id"):
+            user_ids.add(str(nv["witness_user_id"]))
+        if nv.get("resident_id"):
+            resident_ids.add(str(nv["resident_id"]))
+
+    user_map: dict[str, str] = {}
+    if user_ids:
+        try:
+            u_res = await db.execute(
+                text("SELECT id, full_name FROM core_auth.users WHERE id = ANY(CAST(:ids AS uuid[]))"),
+                {"ids": list(user_ids)},
+            )
+            for ur in u_res.all():
+                user_map[str(ur[0])] = str(ur[1])
+        except Exception:
+            pass
+
+    res_map: dict[str, str] = {}
+    if resident_ids:
+        try:
+            r_res = await db.execute(
+                text("SELECT id, first_name, last_name FROM core_census.residents WHERE id = ANY(CAST(:ids AS uuid[]))"),
+                {"ids": list(resident_ids)},
+            )
+            for rr in r_res.all():
+                res_map[str(rr[0])] = f"{rr[1] or ''} {rr[2] or ''}".strip()
+        except Exception:
+            pass
+
+    entries: List[EkitLogEntryRead] = []
+    for r in rows:
+        nv = r[4] if isinstance(r[4], dict) else {}
+        wit_id = str(nv["witness_user_id"]) if nv.get("witness_user_id") else None
+        res_id = str(nv["resident_id"]) if nv.get("resident_id") else None
+        card_id_str = str(nv["card_id"]) if nv.get("card_id") else None
+        entries.append(
+            EkitLogEntryRead(
+                id=UUID(str(r[0])),
+                ekit_id=ekit_id,
+                event_type=str(r[1]),
+                actor_id=UUID(str(r[2])) if r[2] else None,
+                actor_name=str(r[3]) if r[3] else None,
+                witness_user_id=UUID(wit_id) if wit_id else None,
+                witness_name=user_map.get(wit_id) if wit_id else None,
+                card_id=UUID(card_id_str) if card_id_str else None,
+                medication_name=nv.get("medication_name"),
+                resident_id=UUID(res_id) if res_id else None,
+                resident_name=res_map.get(res_id) if res_id else None,
+                quantity_pulled=float(nv["quantity_pulled"]) if nv.get("quantity_pulled") is not None else None,
+                new_balance=float(nv["new_balance"]) if nv.get("new_balance") is not None else None,
+                old_seal_number=nv.get("old_seal_number"),
+                new_seal_number=nv.get("new_seal_number"),
+                needs_restock=bool(nv.get("needs_restock", False)),
+                notes=nv.get("notes") or nv.get("reason"),
+                created_at=r[5],
+            )
+        )
+    return entries
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regulatoryClient';
+import { safeRandomUUID } from '../utils/uuid';
 
 // ============================================================================
 // Step 10A/10B: eMAR Pass, Receive Meds HL7 Intake Queue, PID-3 Resident Linking,
@@ -712,7 +713,7 @@ function makeFallbackParts(
         ];
 
   return sourceParts.map((p, idx) => ({
-    id: crypto.randomUUID(),
+    id: safeRandomUUID(),
     org_id: FALLBACK_ORG_ID,
     facility_id: FALLBACK_FACILITY_ID,
     order_id: orderId,
@@ -1490,7 +1491,7 @@ export async function ingestReceiveMedOrder(
       const linkKey = `${payload.pharmacy_source}::${payload.external_patient_id}`;
       const matchedResidentId = FALLBACK_PID3_LINKS.get(linkKey) ?? null;
       const created: InboundPharmacyOrderRead = {
-        id: crypto.randomUUID(),
+        id: safeRandomUUID(),
         org_id: FALLBACK_ORG_ID,
         facility_id: FALLBACK_FACILITY_ID,
         pharmacy_source: payload.pharmacy_source,
@@ -1561,7 +1562,7 @@ export async function linkAndAcceptInboundOrder(
           ? { ...o, status: 'accepted', resident_id: payload.resident_id, reviewed_at: nowIso }
           : o
       );
-      const orderId = crypto.randomUUID();
+      const orderId = safeRandomUUID();
       const createdParts = makeFallbackParts(orderId, payload.parts, {
         dose: payload.dosage || inbound.dosage,
         frequency: payload.frequency || inbound.frequency,
@@ -1656,7 +1657,7 @@ export async function createEmarOrder(
   } catch (err) {
     if (isOfflineFallback(err, ctx)) {
       const nowIso = new Date().toISOString();
-      const orderId = crypto.randomUUID();
+      const orderId = safeRandomUUID();
       const createdParts = makeFallbackParts(orderId, payload.parts, {
         dose: payload.dosage,
         frequency: payload.frequency,
@@ -1774,7 +1775,7 @@ export async function recordEmarAdministration(
       const isPrnPart = (matchedPart?.part_type ?? order.order_type) === 'prn';
       const nowIso = new Date().toISOString();
       const rec: MedAdministrationRead = {
-        id: crypto.randomUUID(),
+        id: safeRandomUUID(),
         org_id: FALLBACK_ORG_ID,
         facility_id: FALLBACK_FACILITY_ID,
         resident_id: order.resident_id,
@@ -1784,7 +1785,7 @@ export async function recordEmarAdministration(
         administered_at: nowIso,
         client_recorded_at: payload.client_recorded_at ?? null,
         offline_recorded: Boolean(payload.offline_recorded),
-        idempotency_key: payload.idempotency_key ?? crypto.randomUUID(),
+        idempotency_key: payload.idempotency_key ?? safeRandomUUID(),
         status: effectiveStatus,
         dose_given: payload.dose_given ?? matchedPart?.dose ?? order.dosage,
         vitals_snapshot: payload.vitals_snapshot ?? null,

@@ -139,6 +139,54 @@ export interface ReplaceEkitSealPayload {
   witness_pin?: string | null;
 }
 
+export interface PullEkitDosePayload {
+  card_id: string;
+  resident_id: string;
+  quantity: number;
+  new_seal_number: string;
+  witness_user_id?: string | null;
+  witness_email?: string | null;
+  witness_pin?: string | null;
+  mar_administration_id?: string | null;
+  notes?: string | null;
+}
+
+export interface PullEkitDoseResponse {
+  ekit_id: string;
+  card_id: string;
+  resident_id: string;
+  quantity_pulled: number;
+  previous_balance: number;
+  new_balance: number;
+  card_status: string;
+  old_seal_number?: string | null;
+  new_seal_number: string;
+  needs_restock: boolean;
+  witness_user_id?: string | null;
+  pulled_at: string;
+}
+
+export interface EkitLogEntryRead {
+  id: string;
+  ekit_id: string;
+  event_type: 'ekit_dose_pulled' | 'ekit_seal_replaced' | string;
+  actor_id?: string | null;
+  actor_name?: string | null;
+  witness_user_id?: string | null;
+  witness_name?: string | null;
+  card_id?: string | null;
+  medication_name?: string | null;
+  resident_id?: string | null;
+  resident_name?: string | null;
+  quantity_pulled?: number | null;
+  new_balance?: number | null;
+  old_seal_number?: string | null;
+  new_seal_number?: string | null;
+  needs_restock: boolean;
+  notes?: string | null;
+  created_at: string;
+}
+
 export interface ShiftReadinessRead {
   enabled: boolean;
   enable_ekits: boolean;
@@ -416,6 +464,31 @@ export async function fetchShiftReadiness(
   const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
   const data = await requestVaultJson<ShiftReadinessRead>(
     `/api/v1/controlled-vault/shift-readiness${qs}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function pullEkitDose(
+  ekitId: string,
+  payload: PullEkitDosePayload,
+  ctx?: ApiClientContext
+): Promise<ApiResult<PullEkitDoseResponse>> {
+  const data = await requestVaultJson<PullEkitDoseResponse>(
+    `/api/v1/controlled-vault/ekits/${encodeURIComponent(ekitId)}/pull-dose`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchEkitLog(
+  ekitId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<EkitLogEntryRead[]>> {
+  const data = await requestVaultJson<EkitLogEntryRead[]>(
+    `/api/v1/controlled-vault/ekits/${encodeURIComponent(ekitId)}/log`,
     { method: 'GET' },
     ctx
   );

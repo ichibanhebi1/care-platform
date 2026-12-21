@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 from backend.app.api.v1.controlled_vault import (
     FacilityEkitCreate,
+    PullEkitDoseRequest,
     ReceiveControlledCardRequest,
     ReplaceEkitSealRequest,
     ResolveDiscrepancyRequest,
@@ -24,8 +25,10 @@ from backend.app.api.v1.controlled_vault import (
     ShiftCountSubmitRequest,
     WasteControlledCardRequest,
     create_facility_ekit,
+    get_ekit_activity_log,
     get_shift_readiness,
     list_controlled_cards,
+    pull_ekit_dose,
     receive_controlled_card,
     record_controlled_waste,
     replace_ekit_seal,
@@ -652,3 +655,110 @@ async def test_shift_readiness_prompts_on_complete_or_ending_soon_and_flips_when
     assert r_counted.shift_count_completed_this_shift is True
     assert r_counted.should_prompt_shift_count is False
     assert r_counted.prompt_reason is None
+
+
+# ---------------------------------------------------------------------------
+# 9. E-Kit Emergency Pull & Activity Log
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_ekit_pull_dose_deducts_balance_updates_seal_and_enforces_sod_and_bounds():
+    rn_ctx = _make_ctx(RN_USER_ID, "rn")
+    ekit_id = uuid4()
+    card_id = uuid4()
+    witness = _make_witness_user()
+    now = datetime.now(timezone.utc)
+
+    # Case A: Valid emergency pull deducts balance, updates seal, logs ekit_dose_pulled
+    db_ok = FakeSession(
+        execute_results=[
+            [(ekit_id, ORG_ID, FAC_ID, CART_ID, "Main Med Room E-Kit", "controlled", "SEAL-100", True)],
+            [(True, True)],  # enable_controlled_inventory_count, enable_ekits
+            [(card_id, CART_ID, ekit_id, "Morphine Sulfate", "II", Decimal("10"), Decimal("10"), "active")],
+            [witness],  # witness lookup
+        ]
+    )
+    res = await pull_ekit_dose(
+        ekit_id=ekit_id,
+        payload=PullEkitDoseRequest(
+            card_id=card_id,
+            resident_id=RESIDENT_ID,
+            quantity=2,
+            new_seal_number="SEAL-200",
+            witness_user_id=WITNESS_USER_ID,
+            witness_pin="1357",
+            notes="STAT hospice comfort dose",
+        ),
+        db=db_ok,
+        ctx=rn_ctx,
+    )
+    assert res.previous_balance == 10.0
+    assert res.new_balance == 8.0
+    assert res.old_seal_number == "SEAL-100"
+    assert res.new_seal_number == "SEAL-200"
+    assert res.needs_restock is True
+    assert res.card_status == "active"
+    assert any(isinstance(x, LedgerEntry) and x.event_type == "ekit_dose_pulled" for x in db_ok.added)
+
+    # Case B: Negative balance rejected with 400
+    db_neg = FakeSession(
+        execute_results=[
+            [(ekit_id, ORG_ID, FAC_ID, CART_ID, "Main Med Room E-Kit", "controlled", "SEAL-200", True)],
+            [(True, True)],
+            [(card_id, CART_ID, ekit_id, "Morphine Sulfate", "II", Decimal("1"), Decimal("10"), "active")],
+            [witness],
+        ]
+    )
+    with pytest.raises(HTTPException) as exc_neg:
+        await pull_ekit_dose(
+            ekit_id=ekit_id,
+            payload=PullEkitDoseRequest(
+                card_id=card_id,
+                resident_id=RESIDENT_ID,
+                quantity=3,
+                new_seal_number="SEAL-300",
+                witness_user_id=WITNESS_USER_ID,
+                witness_pin="1357",
+            ),
+            db=db_neg,
+            ctx=rn_ctx,
+        )
+    assert exc_neg.value.status_code == 400
+
+    # Case C: Activity log returns pull & seal replacement entries
+    db_log = FakeSession(
+        execute_results=[
+            [(FAC_ID,)],
+            [(True, True)],
+            [
+                (
+                    uuid4(),
+                    "ekit_dose_pulled",
+                    RN_USER_ID,
+                    "RN One",
+                    {
+                        "witness_user_id": str(WITNESS_USER_ID),
+                        "card_id": str(card_id),
+                        "medication_name": "Morphine Sulfate",
+                        "resident_id": str(RESIDENT_ID),
+                        "quantity_pulled": 2,
+                        "new_balance": 8,
+                        "old_seal_number": "SEAL-100",
+                        "new_seal_number": "SEAL-200",
+                        "needs_restock": True,
+                        "notes": "STAT hospice comfort dose",
+                    },
+                    now,
+                )
+            ],
+            [(WITNESS_USER_ID, "Witness RN")],
+            [(RESIDENT_ID, "SYNTH-0001", "Resident")],
+        ]
+    )
+    log_entries = await get_ekit_activity_log(ekit_id=ekit_id, db=db_log, ctx=rn_ctx)
+    assert len(log_entries) == 1
+    assert log_entries[0].event_type == "ekit_dose_pulled"
+    assert log_entries[0].witness_name == "Witness RN"
+    assert log_entries[0].resident_name == "SYNTH-0001 Resident"
+    assert log_entries[0].needs_restock is True

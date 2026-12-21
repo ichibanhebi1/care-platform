@@ -209,7 +209,7 @@ async def test_corporate_and_facility_libraries_inheritance_and_rbac():
         list_type="late_reason",
         facility_id=FAC_ID,
         include_inactive=False,
-        db=FakeSession(execute_results=[dd_rows]),
+        db=FakeSession(execute_results=[[], dd_rows]),
         ctx=rn_ctx,
     )
     assert [m.scope for m in merged] == ["corporate", "facility"]

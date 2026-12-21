@@ -219,6 +219,7 @@ export interface ClinicalPassPolicyRead {
   source: string;
   inherit_from_corp: boolean;
   library_source_mode: LibrarySourceMode;
+  use_shifts_as_pass_rounds?: boolean;
   pass_time_buckets: PassTimeBucket[];
   timing_windows: {
     standard: TimingWindowBounds;
@@ -233,6 +234,7 @@ export interface ClinicalPassPolicyUpdatePayload {
   facility_id?: string | null;
   inherit_from_corp?: boolean;
   library_source_mode: LibrarySourceMode;
+  use_shifts_as_pass_rounds?: boolean;
   pass_time_buckets: PassTimeBucket[];
   timing_windows: {
     standard: TimingWindowBounds;
@@ -284,6 +286,19 @@ export async function resetFacilityPolicyToCorp(
   const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
   const data = await requestLibJson<ClinicalPassPolicyRead>(
     `/api/v1/clinical-libraries/policy/reset-to-corp${qs}`,
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function copyCorpItemsToFacility(
+  facilityId?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ templates_copied: number; dropdowns_copied: number }>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestLibJson<{ templates_copied: number; dropdowns_copied: number }>(
+    `/api/v1/clinical-libraries/copy-corp-to-facility${qs}`,
     { method: 'POST' },
     ctx
   );

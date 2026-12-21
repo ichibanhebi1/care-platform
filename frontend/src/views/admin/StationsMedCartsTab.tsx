@@ -11,14 +11,12 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
-  Tag,
   Trash2,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import {
-  createFacilityEkit,
   createMedCart,
   createNursingStation,
   deactivateMedCart,
@@ -26,7 +24,6 @@ import {
   fetchFacilityEkits,
   fetchFacilityStationsCarts,
   formatFriendlyApiError,
-  replaceEkitSeal,
   updateMedCart,
   updateNursingStation,
   type FacilityEkitRead,
@@ -46,17 +43,12 @@ const CART_TYPES: Array<{ value: MedCartType; label: string }> = [
 ];
 
 export const StationsMedCartsTab: React.FC = () => {
-  const { activeFacilityId, isEkitsEnabled, getApiClientContext, pushToast, refreshStationsAndCarts } = useSymphony();
+  const { activeFacilityId, isEkitsEnabled, setActiveWorkspace, getApiClientContext, pushToast, refreshStationsAndCarts } = useSymphony();
   const { facilityId: liveFacilityId } = useLiveAuth();
   const effectiveFacilityId = liveFacilityId || activeFacilityId;
 
   const [data, setData] = useState<FacilityStationsCartsResponse | null>(null);
   const [ekits, setEkits] = useState<FacilityEkitRead[]>([]);
-  const [showAddEkit, setShowAddEkit] = useState(false);
-  const [newEkitName, setNewEkitName] = useState('');
-  const [newEkitStationId, setNewEkitStationId] = useState('');
-  const [newEkitSeal, setNewEkitSeal] = useState('');
-  const [savingEkit, setSavingEkit] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -805,150 +797,28 @@ export const StationsMedCartsTab: React.FC = () => {
         </div>
       )}
 
-      {/* Emergency Medication Kits (E-Kits) — shown when enabled for this FAC ID */}
+      {/* Compact Summary Link to E-Kits in Pharmacy Vault */}
       {isEkitsEnabled && (
-        <div className="rounded-2xl border border-amber-400/35 bg-[var(--bg-card)] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="rounded-2xl border border-amber-400/35 bg-[var(--bg-card)] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <BriefcaseMedical className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-                <BriefcaseMedical className="h-4 w-4 text-amber-400" />
-                Emergency Medication Kits (E-Kits)
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                Emergency Medication Kits (E-Kits) · {ekits.length} Active
               </div>
               <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                Manage floor/station E-Kits and tamper-evident breakaway seal numbers alongside carts.
+                E-Kit stock, emergency resident pulls, breakaway seal swaps, and activity logs are managed in{' '}
+                <strong>Pharmacy → C-II Narcotics Vault → E-Kits</strong>.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAddEkit((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add E-Kit
-            </button>
           </div>
-
-          {showAddEkit && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newEkitName.trim() || !effectiveFacilityId) return;
-                setSavingEkit(true);
-                void createFacilityEkit(
-                  {
-                    facility_id: effectiveFacilityId,
-                    station_id: newEkitStationId || null,
-                    name: newEkitName.trim(),
-                    kit_type: 'controlled',
-                    current_seal_number: newEkitSeal.trim() || null,
-                  },
-                  getApiClientContext()
-                )
-                  .then(() => {
-                    pushToast({
-                      title: 'E-Kit Created',
-                      detail: `${newEkitName.trim()} added to this community.`,
-                      tone: 'matcha',
-                    });
-                    setNewEkitName('');
-                    setNewEkitStationId('');
-                    setNewEkitSeal('');
-                    setShowAddEkit(false);
-                    return load();
-                  })
-                  .catch((err) => setError(formatFriendlyApiError(err, 'Unable to create E-Kit.')))
-                  .finally(() => setSavingEkit(false));
-              }}
-              className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 rounded-xl border border-amber-400/25 bg-[var(--bg-subtle)] p-3"
-            >
-              <input
-                type="text"
-                required
-                value={newEkitName}
-                onChange={(e) => setNewEkitName(e.target.value)}
-                placeholder="e.g., 2nd Floor Maple AL E-Kit"
-                className="sm:col-span-5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
-              />
-              <select
-                value={newEkitStationId}
-                onChange={(e) => setNewEkitStationId(e.target.value)}
-                className="sm:col-span-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
-              >
-                <option value="">Central Med Room</option>
-                {allStations.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={newEkitSeal}
-                onChange={(e) => setNewEkitSeal(e.target.value)}
-                placeholder="Seal #"
-                className="sm:col-span-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1.5 font-mono text-xs text-[var(--text-primary)]"
-              />
-              <button
-                type="submit"
-                disabled={savingEkit}
-                className="sm:col-span-2 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
-              >
-                {savingEkit ? 'Saving…' : 'Create'}
-              </button>
-            </form>
-          )}
-
-          {ekits.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-4 text-center text-[11px] text-[var(--text-muted)]">
-              No E-Kits configured yet. Click <strong>Add E-Kit</strong> to create one.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {ekits.map((ek) => (
-                <div
-                  key={ek.id}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 flex items-start justify-between gap-2"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                      {ek.name}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">
-                      {ek.station_name || 'Central Med Room'} · {ek.active_card_count} card
-                      {ek.active_card_count === 1 ? '' : 's'}
-                    </div>
-                    <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
-                      <Tag className="h-2.5 w-2.5" />
-                      {ek.current_seal_number ? `Seal #${ek.current_seal_number}` : 'Unsealed'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextSeal = window.prompt(
-                        `Enter new breakaway seal # for ${ek.name}:`,
-                        ek.current_seal_number ?? ''
-                      );
-                      if (!nextSeal || !nextSeal.trim()) return;
-                      void replaceEkitSeal(ek.id, { new_seal_number: nextSeal.trim() }, getApiClientContext())
-                        .then(() => {
-                          pushToast({
-                            title: 'Seal Replaced',
-                            detail: `${ek.name} → Seal #${nextSeal.trim()}`,
-                            tone: 'matcha',
-                          });
-                          return load();
-                        })
-                        .catch((err) => setError(formatFriendlyApiError(err, 'Unable to replace seal.')));
-                    }}
-                    className="shrink-0 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2 py-1 text-[10.5px] font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
-                  >
-                    Replace Seal
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => setActiveWorkspace('pharmacy')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+          >
+            Open E-Kits in Pharmacy Vault →
+          </button>
         </div>
       )}
     </div>

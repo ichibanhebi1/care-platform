@@ -11,8 +11,10 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  ScrollText,
   ShieldAlert,
   ShieldCheck,
+  Syringe,
   Tag,
   X,
 } from 'lucide-react';
@@ -21,8 +23,10 @@ import {
   fetchControlledCardLedger,
   fetchControlledCards,
   fetchControlledDiscrepancies,
+  fetchEkitLog,
   fetchFacilityEkits,
   formatFriendlyApiError,
+  pullEkitDose,
   receiveControlledCard,
   recordControlledWaste,
   replaceEkitSeal,
@@ -32,6 +36,7 @@ import {
   type ControlledDiscrepancyRead,
   type ControlledLedgerEntryRead,
   type DeaSchedule,
+  type EkitLogEntryRead,
   type FacilityEkitRead,
   type MedCartRead,
 } from '../../api';
@@ -156,6 +161,75 @@ export const ControlledVaultView: React.FC = () => {
   const [newSealNumber, setNewSealNumber] = useState('');
   const [sealReason, setSealReason] = useState('');
   const [savingSeal, setSavingSeal] = useState(false);
+
+  // E-Kit Emergency Pull Modal state
+  const [pullTargetEkit, setPullTargetEkit] = useState<FacilityEkitRead | null>(null);
+  const [pullCardId, setPullCardId] = useState('');
+  const [pullResidentId, setPullResidentId] = useState('');
+  const [pullQty, setPullQty] = useState('1');
+  const [pullNewSeal, setPullNewSeal] = useState('');
+  const [pullWitnessEmail, setPullWitnessEmail] = useState('');
+  const [pullWitnessPin, setPullWitnessPin] = useState('');
+  const [pullNotes, setPullNotes] = useState('');
+  const [pullSubmitting, setPullSubmitting] = useState(false);
+
+  // E-Kit Activity & Seal Log Drawer state
+  const [logTargetEkit, setLogTargetEkit] = useState<FacilityEkitRead | null>(null);
+  const [ekitLogEntries, setEkitLogEntries] = useState<EkitLogEntryRead[]>([]);
+  const [loadingEkitLog, setLoadingEkitLog] = useState(false);
+
+  const openEkitLog = async (ek: FacilityEkitRead) => {
+    setLogTargetEkit(ek);
+    setLoadingEkitLog(true);
+    try {
+      const res = await fetchEkitLog(ek.id, getApiClientContext());
+      setEkitLogEntries(res.data);
+    } catch (err) {
+      pushToast({ title: 'Unable to load E-Kit log', detail: formatFriendlyApiError(err), tone: 'coral' });
+      setEkitLogEntries([]);
+    } finally {
+      setLoadingEkitLog(false);
+    }
+  };
+
+  const handlePullEkitDose = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pullTargetEkit || !pullCardId || !pullResidentId || !pullNewSeal.trim()) return;
+    setPullSubmitting(true);
+    try {
+      const res = await pullEkitDose(
+        pullTargetEkit.id,
+        {
+          card_id: pullCardId,
+          resident_id: pullResidentId,
+          quantity: Number(pullQty) || 1,
+          new_seal_number: pullNewSeal.trim(),
+          witness_email: pullWitnessEmail.trim() || null,
+          witness_pin: pullWitnessPin.trim() || null,
+          notes: pullNotes.trim() || null,
+        },
+        getApiClientContext()
+      );
+      pushToast({
+        title: 'Emergency Dose Pulled',
+        detail: `${res.data.quantity_pulled} unit(s) pulled · New Seal #${res.data.new_seal_number}${res.data.needs_restock ? ' · Restock Needed' : ''}`,
+        tone: res.data.needs_restock ? 'amber' : 'matcha',
+      });
+      setPullTargetEkit(null);
+      setPullCardId('');
+      setPullResidentId('');
+      setPullQty('1');
+      setPullNewSeal('');
+      setPullWitnessEmail('');
+      setPullWitnessPin('');
+      setPullNotes('');
+      await loadVault();
+    } catch (err) {
+      pushToast({ title: 'Unable to pull dose', detail: formatFriendlyApiError(err), tone: 'coral' });
+    } finally {
+      setPullSubmitting(false);
+    }
+  };
   const [recMedName, setRecMedName] = useState('');
   const [recStrength, setRecStrength] = useState('');
   const [recForm] = useState('Tablet (Blister Pack)');
@@ -991,19 +1065,272 @@ export const ControlledVaultView: React.FC = () => {
                     )}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSealTargetEkit(ek);
-                    setNewSealNumber('');
-                    setSealReason('');
-                  }}
-                  className="shrink-0 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
-                >
-                  Replace Seal #
-                </button>
+                <div className="flex flex-col gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ekCards = cards.filter((c) => c.ekit_id === ek.id && c.status === 'active');
+                      setPullTargetEkit(ek);
+                      setPullCardId(ekCards[0]?.id ?? '');
+                      setPullResidentId(residents[0]?.id ?? '');
+                      setPullQty('1');
+                      setPullNewSeal('');
+                      setPullWitnessEmail('');
+                      setPullWitnessPin('');
+                      setPullNotes('');
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                  >
+                    <Syringe className="h-3 w-3" />
+                    Pull Dose for Resident
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSealTargetEkit(ek);
+                      setNewSealNumber('');
+                      setSealReason('');
+                    }}
+                    className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                  >
+                    Replace Seal #
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openEkitLog(ek)}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <ScrollText className="h-3 w-3" />
+                    Pull &amp; Seal Log
+                  </button>
+                </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Pull Dose for Resident Modal */}
+      {pullTargetEkit && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setPullTargetEkit(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handlePullEkitDose(e)}
+            className="w-full max-w-md rounded-2xl border border-emerald-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-3.5"
+          >
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Pull Emergency Dose from E-Kit</h3>
+                <p className="text-[11px] text-slate-400">
+                  {pullTargetEkit.name} · Current Seal:{' '}
+                  <strong className="font-mono text-amber-200">{pullTargetEkit.current_seal_number || 'Unsealed'}</strong>
+                </p>
+              </div>
+              <button type="button" onClick={() => setPullTargetEkit(null)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-300">E-Kit Medication Card</label>
+                <select
+                  required
+                  value={pullCardId}
+                  onChange={(e) => setPullCardId(e.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                >
+                  <option value="">Select active card…</option>
+                  {cards
+                    .filter((c) => c.ekit_id === pullTargetEkit.id && c.status === 'active')
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.medication_name} {c.strength || ''} · DEA {c.dea_schedule} (Bal: {c.current_balance} {c.unit})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-300">Resident</label>
+                <select
+                  required
+                  value={pullResidentId}
+                  onChange={(e) => setPullResidentId(e.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                >
+                  <option value="">Select resident…</option>
+                  {residents.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.displayName} ({r.room})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-300">Quantity Pulled</label>
+                  <input
+                    type="number"
+                    min="0.5"
+                    step="0.5"
+                    required
+                    value={pullQty}
+                    onChange={(e) => setPullQty(e.target.value)}
+                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-300">New Breakaway Seal #</label>
+                  <input
+                    type="text"
+                    required
+                    value={pullNewSeal}
+                    onChange={(e) => setPullNewSeal(e.target.value)}
+                    placeholder="SEAL-NEW-01"
+                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-300">Witness Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={pullWitnessEmail}
+                    onChange={(e) => setPullWitnessEmail(e.target.value)}
+                    placeholder="witness@community.org"
+                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-300">Witness Shift PIN</label>
+                  <input
+                    type="password"
+                    required
+                    value={pullWitnessPin}
+                    onChange={(e) => setPullWitnessPin(e.target.value)}
+                    placeholder="4–6 digits"
+                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-300">Notes (Optional)</label>
+                <input
+                  type="text"
+                  value={pullNotes}
+                  onChange={(e) => setPullNotes(e.target.value)}
+                  placeholder="Clinical reason or pharmacy restock ticket…"
+                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPullTargetEkit(null)}
+                className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={pullSubmitting}
+                className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+              >
+                {pullSubmitting ? 'Recording…' : 'Confirm Pull & Reseal'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* E-Kit Pull & Seal Log Drawer */}
+      {logTargetEkit && (
+        <div
+          className="fixed inset-0 z-[100] flex justify-end bg-black/70 backdrop-blur-sm"
+          onClick={() => setLogTargetEkit(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="h-full w-full max-w-lg overflow-y-auto border-l border-white/15 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <ScrollText className="h-4 w-4 text-amber-400" />
+                  E-Kit Pull &amp; Seal Log
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {logTargetEkit.name} · Current Seal:{' '}
+                  <strong className="font-mono text-amber-200">{logTargetEkit.current_seal_number || 'Unsealed'}</strong>
+                </p>
+              </div>
+              <button type="button" onClick={() => setLogTargetEkit(null)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {loadingEkitLog ? (
+              <div className="py-10 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading E-Kit activity log…
+              </div>
+            ) : ekitLogEntries.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/15 p-6 text-center text-xs text-slate-400">
+                No emergency pulls or seal changes recorded for this E-Kit yet.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {ekitLogEntries.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="rounded-xl border border-white/10 bg-[#151D2E] p-3 space-y-1.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          entry.event_type === 'ekit_dose_pulled'
+                            ? 'bg-emerald-500/20 text-emerald-200'
+                            : 'bg-amber-500/20 text-amber-200'
+                        }`}
+                      >
+                        {entry.event_type === 'ekit_dose_pulled' ? 'Emergency Pull' : 'Seal Replaced'}
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-400">
+                        {new Date(entry.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    {entry.medication_name && (
+                      <div className="font-semibold text-white">
+                        {entry.medication_name}
+                        {entry.quantity_pulled != null ? ` · -${entry.quantity_pulled} (Bal: ${entry.new_balance ?? '—'})` : ''}
+                      </div>
+                    )}
+                    {entry.resident_name && (
+                      <div className="text-[11px] text-slate-300">Resident: {entry.resident_name}</div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2 text-[10.5px] font-mono text-amber-200">
+                      <span>
+                        Seal: {entry.old_seal_number || 'None'} → {entry.new_seal_number || '—'}
+                      </span>
+                      {entry.needs_restock && (
+                        <span className="rounded bg-rose-500/25 px-1.5 py-0.5 text-[9.5px] font-sans font-semibold text-rose-200">
+                          Restock Needed
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] text-slate-400">
+                      By: {entry.actor_name || 'Staff'}
+                      {entry.witness_name ? ` · Witness: ${entry.witness_name}` : ''}
+                    </div>
+                    {entry.notes && <div className="text-[10.5px] text-slate-300 italic">{entry.notes}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
