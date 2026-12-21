@@ -573,6 +573,7 @@ _FALLBACK_FACILITY_ORG_TABLES = (
     ("core_emar", "facility_ekits"),
     ("core_emar", "clinical_order_templates"),
     ("core_emar", "custom_dropdown_options"),
+    ("core_emar", "clinical_pass_policies"),
     ("core_compliance", "regulatory_attestations"),
     ("core_iam", "user_custom_roles"),
 )

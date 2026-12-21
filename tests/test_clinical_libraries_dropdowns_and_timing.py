@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 
+from backend.app.api.v1.adt import ADT_CLINICAL_ROLES, adt_transfer
 from backend.app.api.v1.clinical_libraries import (
     ClinicalOrderTemplateCreate,
     CustomDropdownOptionCreate,
@@ -23,6 +24,7 @@ from backend.app.api.v1.clinical_libraries import (
     resolve_order_timing_window,
     validate_missouri_csr_prn_order,
 )
+from backend.app.schemas.adt import TransferRequest
 from backend.app.api.v1.emar import _part_due_bucket
 from backend.app.models.core_audit import LedgerEntry
 
@@ -289,3 +291,115 @@ def test_missouri_csr_prn_validation_enforced_in_mo_and_optional_elsewhere():
         prn_max_frequency=None,
         prn_reason_for_admin=None,
     )
+
+
+# ---------------------------------------------------------------------------
+# 4. Track 2 Polish: Custom Policy timing_windows & library_source_mode
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_policy_library_source_mode_and_custom_timing_windows():
+    # Custom policy timing_windows override default liberal/time-critical bounds
+    custom_tw = {
+        "standard": {"before_min": 45, "after_min": 45},
+        "liberal": {"before_min": 180, "after_min": 150},
+        "strict_time_critical": {"before_min": 15, "after_min": 20},
+    }
+    assert resolve_order_timing_window("standard", 60, 60, policy_timing_windows=custom_tw) == (45, 45)
+    assert resolve_order_timing_window("liberal", 60, 60, policy_timing_windows=custom_tw) == (180, 150)
+    assert resolve_order_timing_window("strict_time_critical", 60, 60, policy_timing_windows=custom_tw) == (15, 20)
+    # Explicit per-order override beats policy
+    assert resolve_order_timing_window("liberal", 60, 60, 90, 90, policy_timing_windows=custom_tw) == (90, 90)
+
+    # list_clinical_order_templates applies library_source_mode='corp_only' SQL clause
+    class CapturingSession(FakeSession):
+        def __init__(self, execute_results=None):
+            super().__init__(execute_results)
+            self.sqls = []
+
+        async def execute(self, stmt, params=None):
+            self.sqls.append(str(stmt))
+            return await super().execute(stmt, params)
+
+    policy_row = (
+        FAC_ID,
+        False,  # inherit_from_corp=False
+        "corp_only",
+        [{"id": "am", "label": "Breakfast", "start": "06:00", "end": "10:59"}],
+        custom_tw,
+        datetime.now(timezone.utc),
+    )
+    cap_db = CapturingSession(execute_results=[[policy_row], []])
+    await list_clinical_order_templates(
+        facility_id=FAC_ID,
+        category=None,
+        include_inactive=False,
+        db=cap_db,
+        ctx=_ctx(RN_ID, "rn"),
+    )
+    assert any("facility_id IS NULL" in s for s in cap_db.sqls[-1:])
+
+
+# ---------------------------------------------------------------------------
+# 5. Bed Transfer (A02): platform_super_admin Allowed & Unassigned Resident
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_adt_transfer_a02_allows_platform_super_admin_and_unassigned_resident():
+    assert "platform_super_admin" in ADT_CLINICAL_ROLES
+    assert "corp_admin" in ADT_CLINICAL_ROLES
+    assert "executive_director" in ADT_CLINICAL_ROLES
+
+    now = datetime.now(timezone.utc)
+    res_id = uuid4()
+    to_bed_id = uuid4()
+    resident = SimpleNamespace(
+        id=res_id,
+        facility_id=FAC_ID,
+        current_bed_id=None,  # Unassigned!
+        updated_at=now,
+    )
+    target_bed = SimpleNamespace(
+        id=to_bed_id,
+        status="available",
+        updated_at=now,
+    )
+
+    class ScalarFakeSession(FakeSession):
+        async def execute(self, stmt, params=None):
+            res = await super().execute(stmt, params)
+            res.scalar_one_or_none = lambda: res.rows[0] if res.rows else None
+            res.scalar_one = lambda: res.rows[0]
+            return res
+
+        async def flush(self):
+            return None
+
+        async def refresh(self, obj):
+            if getattr(obj, "id", None) is None:
+                obj.id = uuid4()
+            if getattr(obj, "created_at", None) is None:
+                obj.created_at = now
+
+    db = ScalarFakeSession(execute_results=[[resident], [True], [target_bed]])
+    plat_ctx = {
+        "user_id": str(uuid4()),
+        "org_id": str(ORG_ID),
+        "facility_id": str(FAC_ID),
+        "role": "platform_super_admin",
+        "session_id": str(uuid4()),
+        "source_channel": "web",
+    }
+    res_ev = await adt_transfer(
+        transfer=TransferRequest(resident_id=res_id, to_bed_id=to_bed_id, reason="Room assignment"),
+        db=db,
+        ctx=plat_ctx,
+    )
+    assert resident.current_bed_id == to_bed_id
+    assert target_bed.status == "occupied"
+    assert res_ev.hl7_adt_trigger == "A02"
+    assert res_ev.from_bed_id is None
+    assert res_ev.to_bed_id == to_bed_id
+    assert db.committed is True

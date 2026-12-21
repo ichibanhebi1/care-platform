@@ -198,3 +198,94 @@ export async function deactivateCustomDropdown(
   );
   return { data, source: 'live' };
 }
+
+export type LibrarySourceMode = 'both' | 'corp_only' | 'facility_only';
+
+export interface PassTimeBucket {
+  id: string;
+  label: string;
+  start: string;
+  end: string;
+}
+
+export interface TimingWindowBounds {
+  before_min: number;
+  after_min: number;
+}
+
+export interface ClinicalPassPolicyRead {
+  org_id: string;
+  facility_id?: string | null;
+  source: string;
+  inherit_from_corp: boolean;
+  library_source_mode: LibrarySourceMode;
+  pass_time_buckets: PassTimeBucket[];
+  timing_windows: {
+    standard: TimingWindowBounds;
+    liberal: TimingWindowBounds;
+    strict_time_critical: TimingWindowBounds;
+  };
+  updated_at?: string | null;
+}
+
+export interface ClinicalPassPolicyUpdatePayload {
+  scope: 'corporate' | 'facility';
+  facility_id?: string | null;
+  inherit_from_corp?: boolean;
+  library_source_mode: LibrarySourceMode;
+  pass_time_buckets: PassTimeBucket[];
+  timing_windows: {
+    standard: TimingWindowBounds;
+    liberal: TimingWindowBounds;
+    strict_time_critical: TimingWindowBounds;
+  };
+}
+
+export async function fetchClinicalPassPolicy(
+  facilityId?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<ClinicalPassPolicyRead>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestLibJson<ClinicalPassPolicyRead>(
+    `/api/v1/clinical-libraries/policy${qs}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function saveClinicalPassPolicy(
+  payload: ClinicalPassPolicyUpdatePayload,
+  ctx?: ApiClientContext
+): Promise<ApiResult<ClinicalPassPolicyRead>> {
+  const data = await requestLibJson<ClinicalPassPolicyRead>(
+    '/api/v1/clinical-libraries/policy',
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function copyClinicalPolicyToFacilities(
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ reset_overrides_count: number }>> {
+  const data = await requestLibJson<{ reset_overrides_count: number }>(
+    '/api/v1/clinical-libraries/policy/copy-to-facilities',
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function resetFacilityPolicyToCorp(
+  facilityId?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<ClinicalPassPolicyRead>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestLibJson<ClinicalPassPolicyRead>(
+    `/api/v1/clinical-libraries/policy/reset-to-corp${qs}`,
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
+}

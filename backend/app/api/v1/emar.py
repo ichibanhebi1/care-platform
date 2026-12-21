@@ -32,6 +32,7 @@ from backend.app.core.domain_events import (
 )
 from backend.app.api.v1.hierarchy import auto_link_resident_pharmacy
 from backend.app.api.v1.clinical_libraries import (
+    resolve_effective_clinical_policy,
     resolve_order_timing_window,
     validate_missouri_csr_prn_order,
 )
@@ -1052,6 +1053,8 @@ async def emar_board(
 
     # Resolve active FAC ID's custom shifts and early/late pass grace windows
     shift_cfg = await resolve_facility_shift_config(db, org_id, target_facility_id)
+    clinical_policy = await resolve_effective_clinical_policy(db, org_id, target_facility_id)
+    policy_timing_windows = clinical_policy.get("timing_windows") or {}
     early_grace_minutes = int(shift_cfg.get("early_grace_minutes", 60))
     late_grace_minutes = int(shift_cfg.get("late_grace_minutes", 60))
     shift_by_code = {
@@ -1175,13 +1178,14 @@ async def emar_board(
                 now=now,
             )
 
-            # Compute per-part due_bucket & cooldown metadata (respecting per-order timing_mode)
+            # Compute per-part due_bucket & cooldown metadata (respecting per-order timing_mode + live policy)
             eff_early_grace, eff_late_grace = resolve_order_timing_window(
                 getattr(order, "timing_mode", "standard"),
                 early_grace_minutes,
                 late_grace_minutes,
                 getattr(order, "liberal_window_before_min", None),
                 getattr(order, "liberal_window_after_min", None),
+                policy_timing_windows=policy_timing_windows,
             )
             part_reads = []
             order_due_bucket = "future_step"

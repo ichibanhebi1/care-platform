@@ -226,6 +226,7 @@ export const EmarWorkspace: React.FC = () => {
     setSelectedStationId,
     activeStaff,
     setActiveWorkspace,
+    openResidentChart,
     emarActiveTab: activeTab,
     setEmarActiveTab: setActiveTab,
     getApiClientContext,
@@ -1692,7 +1693,12 @@ export const EmarWorkspace: React.FC = () => {
                   {/* Resident Group Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-2xl border-b border-white/[0.07] bg-white/[0.02] px-5 py-3">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <h2 className="text-sm font-semibold text-white flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openResidentChart(group.residentId)}
+                        className="text-sm font-semibold text-white hover:text-indigo-200 hover:underline flex items-center gap-1.5 cursor-pointer text-left"
+                        title={`Open Face Sheet for ${group.legalName}`}
+                      >
                         {group.preferredName ? (
                           <>
                             <span className="text-amber-200">
@@ -1703,7 +1709,7 @@ export const EmarWorkspace: React.FC = () => {
                         ) : (
                           <span>{group.legalName}</span>
                         )}
-                      </h2>
+                      </button>
                       <span className="text-[var(--text-muted)]">·</span>
                       <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-200">
                         {group.mrn}
@@ -1918,7 +1924,7 @@ export const EmarWorkspace: React.FC = () => {
                                         <span className="text-xs text-[var(--text-secondary)]">
                                           {row.dose} · {row.frequency}
                                         </span>
-                                        {row.times.length > 0 && (
+                                        {row.times.length > 0 ? (
                                           <span className="inline-flex flex-wrap items-center gap-1">
                                             {row.times.map((slot) => (
                                               <span
@@ -1928,6 +1934,15 @@ export const EmarWorkspace: React.FC = () => {
                                                 {slot}
                                               </span>
                                             ))}
+                                          </span>
+                                        ) : (
+                                          <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                                            {row.partType === 'sliding_scale' ||
+                                            /insulin/i.test(order.medication_name)
+                                              ? 'AC Meals · BG Check'
+                                              : row.partType === 'prn'
+                                                ? 'PRN · As Needed'
+                                                : row.frequency || 'Scheduled'}
                                           </span>
                                         )}
                                         {/* Clinical / Lab Hold badge — non-vital holds on this part */}

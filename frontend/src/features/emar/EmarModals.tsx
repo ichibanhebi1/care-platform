@@ -24,6 +24,7 @@ import {
   createRelatedMedication,
   evaluateVitalsHoldRule,
   fetchClinicalOrderTemplates,
+  fetchClinicalPassPolicy,
   fetchCustomDropdowns,
   fetchEmarBoard,
   fetchVitalDefinitions,
@@ -42,6 +43,7 @@ import {
   parseOrder,
   type AdminVitalReadingInput,
   type ClinicalOrderTemplateRead,
+  type ClinicalPassPolicyRead,
   type CustomDropdownOptionRead,
   type EmarAdminStatus,
   type EmarOrderType,
@@ -4568,6 +4570,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
   const isMissouriFacility = (activeProperty?.state ?? '').trim().toUpperCase() === 'MO';
 
   const [orderTemplates, setOrderTemplates] = useState<ClinicalOrderTemplateRead[]>([]);
+  const [passPolicy, setPassPolicy] = useState<ClinicalPassPolicyRead | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [timingMode, setTimingMode] = useState<OrderTimingMode>('standard');
   const [liberalBeforeMin, setLiberalBeforeMin] = useState<number | null>(null);
@@ -4580,6 +4583,11 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
     fetchClinicalOrderTemplates({ facility_id: facilityId }, getApiClientContext())
       .then((res) => {
         if (!cancelled) setOrderTemplates(res.data ?? []);
+      })
+      .catch(() => {});
+    fetchClinicalPassPolicy(facilityId, getApiClientContext())
+      .then((res) => {
+        if (!cancelled) setPassPolicy(res.data);
       })
       .catch(() => {});
     return () => {
@@ -5227,12 +5235,13 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 onChange={(e) => {
                   const next = e.target.value as OrderTimingMode;
                   setTimingMode(next);
+                  const tw = passPolicy?.timing_windows;
                   if (next === 'liberal') {
-                    setLiberalBeforeMin(120);
-                    setLiberalAfterMin(120);
+                    setLiberalBeforeMin(tw?.liberal?.before_min ?? 120);
+                    setLiberalAfterMin(tw?.liberal?.after_min ?? 120);
                   } else if (next === 'strict_time_critical') {
-                    setLiberalBeforeMin(30);
-                    setLiberalAfterMin(30);
+                    setLiberalBeforeMin(tw?.strict_time_critical?.before_min ?? 30);
+                    setLiberalAfterMin(tw?.strict_time_critical?.after_min ?? 30);
                   } else {
                     setLiberalBeforeMin(null);
                     setLiberalAfterMin(null);
@@ -5240,9 +5249,15 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 }}
                 className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white"
               >
-                <option value="standard">Standard (Facility Grace Window)</option>
-                <option value="liberal">Liberal (±120m Routine / Supplement)</option>
-                <option value="strict_time_critical">Time-Critical (±30m Strict)</option>
+                <option value="standard">
+                  Standard (±{passPolicy?.timing_windows?.standard?.after_min ?? 60}m Facility Grace)
+                </option>
+                <option value="liberal">
+                  Liberal (±{passPolicy?.timing_windows?.liberal?.after_min ?? 120}m Routine / Supplement)
+                </option>
+                <option value="strict_time_critical">
+                  Time-Critical (±{passPolicy?.timing_windows?.strict_time_critical?.after_min ?? 30}m Strict)
+                </option>
               </select>
             </div>
           </div>

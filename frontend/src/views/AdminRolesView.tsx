@@ -395,7 +395,8 @@ export const AdminRolesView: React.FC = () => {
       adminActiveTab === 'security-policies' ||
       (adminActiveTab as string) === 'communities-properties' ||
       (adminActiveTab as string) === 'shifts-pass-windows' ||
-      (adminActiveTab as string) === 'stations-carts'
+      (adminActiveTab as string) === 'stations-carts' ||
+      (adminActiveTab as string) === 'clinical-libraries'
     ) {
       mapped = adminActiveTab as PrimaryAdminTab;
     }

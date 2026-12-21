@@ -277,6 +277,10 @@ const ClinicalTodayView: React.FC = () => {
     activeRole,
     activeProperty,
     activePropertyId,
+    stationsAndCarts,
+    selectedMedCartId,
+    setSelectedMedCartId,
+    openResidentChart,
     triageItems,
     tickets,
     openStagingItem,
@@ -315,14 +319,34 @@ const ClinicalTodayView: React.FC = () => {
     totalParts: number;
   } | null>(null);
 
+  // Live facility carts from DB (matches top-left 3-level switcher)
+  const liveCarts = useMemo(() => {
+    if (!stationsAndCarts) return [];
+    return [
+      ...stationsAndCarts.stations.flatMap((s) => s.carts ?? []),
+      ...(stationsAndCarts.unassigned_carts ?? []),
+    ];
+  }, [stationsAndCarts]);
+
+  // Sync cart pill when top-left 3-level switcher selects a med cart
+  useEffect(() => {
+    if (selectedMedCartId && liveCarts.some((c) => c.id === selectedMedCartId)) {
+      setMedCart(selectedMedCartId);
+    } else if (!selectedMedCartId && medCart !== 'ALL' && liveCarts.some((c) => c.id === medCart)) {
+      // keep explicit local click
+    }
+  }, [selectedMedCartId, liveCarts, medCart]);
+
   const loadMedPass = useCallback(async () => {
     setPassLoading(true);
     try {
+      const isUuidCart = medCart !== 'ALL' && liveCarts.some((c) => c.id === medCart);
       const res = await fetchEmarBoard(
         {
           facility_id: resolvedFacilityId,
           shift_window: shiftWindow,
-          med_cart: medCart === 'ALL' ? null : medCart,
+          med_cart_id: isUuidCart ? medCart : null,
+          med_cart: !isUuidCart && medCart !== 'ALL' ? medCart : null,
           local_hour: new Date().getHours(),
         },
         getApiClientContext()
@@ -333,7 +357,7 @@ const ClinicalTodayView: React.FC = () => {
     } finally {
       setPassLoading(false);
     }
-  }, [getApiClientContext, medCart, resolvedFacilityId, shiftWindow]);
+  }, [getApiClientContext, liveCarts, medCart, resolvedFacilityId, shiftWindow]);
 
   useEffect(() => {
     void loadMedPass();
@@ -356,10 +380,28 @@ const ClinicalTodayView: React.FC = () => {
   }, [getApiClientContext, resolvedFacilityId]);
 
   const cartOptions = useMemo(() => {
+    const dueOrders = marBoard?.orders ?? [];
+    if (liveCarts.length > 0) {
+      return liveCarts.map((c) => ({
+        id: c.id,
+        label: c.name,
+        count: dueOrders.filter(
+          (o) =>
+            o.med_cart_id === c.id ||
+            (!o.med_cart_id && (o.med_cart_name ?? '').trim().toLowerCase() === c.name.trim().toLowerCase())
+        ).length,
+      }));
+    }
     const names = new Set<string>();
-    wings.forEach((w) => names.add((w.med_cart_name ?? w.name).trim()));
-    return Array.from(names).filter(Boolean);
-  }, [wings]);
+    dueOrders.forEach((o) => {
+      if (o.med_cart_name) names.add(o.med_cart_name.trim());
+    });
+    return Array.from(names).map((n) => ({
+      id: n,
+      label: n,
+      count: dueOrders.filter((o) => (o.med_cart_name ?? '').trim() === n).length,
+    }));
+  }, [liveCarts, marBoard]);
 
   const residentInfo = useCallback(
     (order: MarBoardOrder) => {
@@ -689,19 +731,43 @@ const ClinicalTodayView: React.FC = () => {
             <span className="mr-1 text-[11px] text-[var(--text-muted)]">
               {t.medPass.cartFilterLabel}
             </span>
-            {['ALL', ...cartOptions].map((cart) => (
+            <button
+              type="button"
+              onClick={() => {
+                setMedCart('ALL');
+                setSelectedMedCartId(null);
+              }}
+              aria-pressed={medCart === 'ALL'}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                medCart === 'ALL'
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                  : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+              }`}
+            >
+              <span>{t.medPass.allCarts}</span>
+              <span className="rounded-full bg-white/10 px-1.5 py-px font-mono text-[9.5px] tabular-nums">
+                {marBoard?.orders.length ?? passCards.length}
+              </span>
+            </button>
+            {cartOptions.map((cart) => (
               <button
-                key={cart}
+                key={cart.id}
                 type="button"
-                onClick={() => setMedCart(cart)}
-                aria-pressed={medCart === cart}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                  medCart === cart
+                onClick={() => {
+                  setMedCart(cart.id);
+                  if (liveCarts.some((c) => c.id === cart.id)) setSelectedMedCartId(cart.id);
+                }}
+                aria-pressed={medCart === cart.id}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  medCart === cart.id
                     ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
                     : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
                 }`}
               >
-                {cart === 'ALL' ? t.medPass.allCarts : cart}
+                <span>{cart.label}</span>
+                <span className="rounded-full bg-white/10 px-1.5 py-px font-mono text-[9.5px] tabular-nums">
+                  {cart.count}
+                </span>
               </button>
             ))}
           </div>
@@ -744,17 +810,29 @@ const ClinicalTodayView: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <ResidentAvatar
-                      residentId={order.resident_id}
-                      name={info.legal}
-                      hasPhoto={info.hasPhoto}
-                      size="md"
-                    />
+                    <button
+                      type="button"
+                      onClick={() => openResidentChart(order.resident_id)}
+                      className="shrink-0 cursor-pointer"
+                      title={`Open Face Sheet for ${info.legal}`}
+                    >
+                      <ResidentAvatar
+                        residentId={order.resident_id}
+                        name={info.legal}
+                        hasPhoto={info.hasPhoto}
+                        size="md"
+                      />
+                    </button>
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-white truncate">
+                        <button
+                          type="button"
+                          onClick={() => openResidentChart(order.resident_id)}
+                          className="text-sm font-semibold text-white hover:text-indigo-200 hover:underline truncate cursor-pointer text-left"
+                          title={`Open Face Sheet for ${info.legal}`}
+                        >
                           {info.formatted}
-                        </span>
+                        </button>
                         {isOverdue && (
                           <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                             {t.medPass.overdueBadge}
@@ -790,14 +868,25 @@ const ClinicalTodayView: React.FC = () => {
                           {order.dea_schedule ?? 'DEA'}
                         </span>
                       )}
-                      {times.map((slot) => (
-                        <span
-                          key={slot}
-                          className="rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-                        >
-                          {slot}
+                      {times.length > 0 ? (
+                        times.map((slot) => (
+                          <span
+                            key={slot}
+                            className="rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+                          >
+                            {slot}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                          {(part?.part_type ?? order.order_type) === 'sliding_scale' ||
+                          /insulin/i.test(order.medication_name)
+                            ? 'AC Meals · BG Check'
+                            : (part?.part_type ?? order.order_type) === 'prn'
+                              ? 'PRN · As Needed'
+                              : order.frequency || 'Scheduled'}
                         </span>
-                      ))}
+                      )}
                     </div>
                     {part?.part_instructions && (
                       <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">

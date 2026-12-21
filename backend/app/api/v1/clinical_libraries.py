@@ -41,25 +41,126 @@ CLINICAL_READ_ROLES = FACILITY_LIBRARY_ADMIN_ROLES | {"rn", "lpn", "np", "pa", "
 # ---------------------------------------------------------------------------
 
 
+DEFAULT_PASS_TIME_BUCKETS: list[dict[str, str]] = [
+    {"id": "am", "label": "AM", "start": "06:00", "end": "10:59"},
+    {"id": "midday", "label": "Midday", "start": "11:00", "end": "15:59"},
+    {"id": "pm", "label": "PM", "start": "16:00", "end": "20:59"},
+    {"id": "hs", "label": "HS", "start": "21:00", "end": "05:59"},
+]
+
+DEFAULT_TIMING_WINDOWS: dict[str, dict[str, int]] = {
+    "standard": {"before_min": 60, "after_min": 60},
+    "liberal": {"before_min": 120, "after_min": 120},
+    "strict_time_critical": {"before_min": 30, "after_min": 30},
+}
+
+VALID_LIBRARY_SOURCE_MODES = {"both", "corp_only", "facility_only"}
+
+
 def resolve_order_timing_window(
     timing_mode: Optional[str],
     facility_early_grace: int = 60,
     facility_late_grace: int = 60,
     liberal_before: Optional[int] = None,
     liberal_after: Optional[int] = None,
+    *,
+    policy_timing_windows: Optional[dict[str, Any]] = None,
 ) -> tuple[int, int]:
     """Return (early_grace_minutes, late_grace_minutes) for an order's timing_mode.
 
-    - 'standard': facility's configured pass window (e.g., ±60m)
-    - 'liberal': liberal_before/after (defaulting to ±120m)
-    - 'strict_time_critical': liberal_before/after (defaulting to ±30m)
+    Per-order explicit liberal_before/after take precedence; otherwise pulls from
+    the facility's effective `timing_windows` policy (falling back to defaults:
+    standard=facility grace, liberal=±120m, strict_time_critical=±30m).
     """
     mode = (timing_mode or "standard").strip().lower()
+    tw = policy_timing_windows or {}
     if mode == "liberal":
-        return (int(liberal_before) if liberal_before is not None else 120, int(liberal_after) if liberal_after is not None else 120)
+        win = tw.get("liberal") or DEFAULT_TIMING_WINDOWS["liberal"]
+        default_b = int(win.get("before_min", 120))
+        default_a = int(win.get("after_min", 120))
+        return (
+            int(liberal_before) if liberal_before is not None else default_b,
+            int(liberal_after) if liberal_after is not None else default_a,
+        )
     if mode == "strict_time_critical":
-        return (int(liberal_before) if liberal_before is not None else 30, int(liberal_after) if liberal_after is not None else 30)
+        win = tw.get("strict_time_critical") or DEFAULT_TIMING_WINDOWS["strict_time_critical"]
+        default_b = int(win.get("before_min", 30))
+        default_a = int(win.get("after_min", 30))
+        return (
+            int(liberal_before) if liberal_before is not None else default_b,
+            int(liberal_after) if liberal_after is not None else default_a,
+        )
+    if "standard" in tw and isinstance(tw["standard"], dict):
+        return (
+            int(tw["standard"].get("before_min", facility_early_grace)),
+            int(tw["standard"].get("after_min", facility_late_grace)),
+        )
     return (int(facility_early_grace), int(facility_late_grace))
+
+
+async def resolve_effective_clinical_policy(
+    db: AsyncSession,
+    org_id: UUID,
+    facility_id: Optional[UUID] = None,
+) -> dict[str, Any]:
+    """Resolve effective clinical pass policy (library_source_mode, pass_time_buckets, timing_windows)."""
+    try:
+        if facility_id is not None:
+            res = await db.execute(
+                text(
+                    """
+                    SELECT facility_id, inherit_from_corp, library_source_mode,
+                           pass_time_buckets, timing_windows, updated_at
+                    FROM core_emar.clinical_pass_policies
+                    WHERE org_id = :org_id
+                      AND (facility_id = :fac_id OR facility_id IS NULL)
+                    ORDER BY CASE WHEN facility_id = :fac_id THEN 0 ELSE 1 END
+                    """
+                ),
+                {"org_id": org_id, "fac_id": facility_id},
+            )
+        else:
+            res = await db.execute(
+                text(
+                    """
+                    SELECT facility_id, inherit_from_corp, library_source_mode,
+                           pass_time_buckets, timing_windows, updated_at
+                    FROM core_emar.clinical_pass_policies
+                    WHERE org_id = :org_id AND facility_id IS NULL
+                    LIMIT 1
+                    """
+                ),
+                {"org_id": org_id},
+            )
+        rows = res.all()
+    except Exception:
+        rows = []
+
+    fac_row = next((r for r in rows if r and r[0] is not None), None)
+    corp_row = next((r for r in rows if r and r[0] is None), None)
+    chosen = fac_row if (fac_row is not None and not bool(fac_row[1])) else (corp_row or fac_row)
+
+    if chosen is None:
+        return {
+            "org_id": org_id,
+            "facility_id": facility_id,
+            "source": "default",
+            "inherit_from_corp": True,
+            "library_source_mode": "both",
+            "pass_time_buckets": list(DEFAULT_PASS_TIME_BUCKETS),
+            "timing_windows": dict(DEFAULT_TIMING_WINDOWS),
+            "updated_at": None,
+        }
+    return {
+        "org_id": org_id,
+        "facility_id": facility_id,
+        "source": "facility_override" if (fac_row is not None and chosen is fac_row and not bool(fac_row[1])) else "corporate_default",
+        "inherit_from_corp": bool(chosen[1]) if fac_row is not None else True,
+        "library_source_mode": str(chosen[2] or "both"),
+        "pass_time_buckets": list(chosen[3]) if isinstance(chosen[3], list) and chosen[3] else list(DEFAULT_PASS_TIME_BUCKETS),
+        "timing_windows": dict(chosen[4]) if isinstance(chosen[4], dict) and chosen[4] else dict(DEFAULT_TIMING_WINDOWS),
+        "updated_at": chosen[5],
+    }
 
 
 def validate_missouri_csr_prn_order(
@@ -183,6 +284,26 @@ class CustomDropdownOptionUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
+class ClinicalPassPolicyRead(BaseModel):
+    org_id: UUID
+    facility_id: Optional[UUID] = None
+    source: str = "default"
+    inherit_from_corp: bool = True
+    library_source_mode: str = "both"
+    pass_time_buckets: List[dict[str, Any]] = Field(default_factory=list)
+    timing_windows: dict[str, dict[str, int]] = Field(default_factory=dict)
+    updated_at: Optional[datetime] = None
+
+
+class ClinicalPassPolicyUpdate(BaseModel):
+    scope: str = Field(default="facility", description="'corporate' or 'facility'")
+    facility_id: Optional[UUID] = None
+    inherit_from_corp: bool = False
+    library_source_mode: str = "both"
+    pass_time_buckets: Optional[List[dict[str, Any]]] = None
+    timing_windows: Optional[dict[str, dict[str, int]]] = None
+
+
 # ---------------------------------------------------------------------------
 # RBAC Helpers
 # ---------------------------------------------------------------------------
@@ -233,17 +354,25 @@ async def list_clinical_order_templates(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """Return effective active order templates (Corporate-inherited + Facility-specific when inside a FAC ID)."""
+    """Return effective active order templates honoring the facility's library_source_mode."""
     _require_clinical_read(ctx)
     target_fac_id = facility_id or getattr(ctx, "facility_id", None)
+    eff_policy = await resolve_effective_clinical_policy(db, ctx.org_id, target_fac_id)
+    src_mode = str(eff_policy.get("library_source_mode", "both"))
 
     clauses = ["org_id = :org_id"]
     params: dict[str, Any] = {"org_id": ctx.org_id}
     if not include_inactive:
         clauses.append("is_active = TRUE")
     if target_fac_id is not None:
-        clauses.append("(facility_id IS NULL OR facility_id = :fac_id)")
-        params["fac_id"] = target_fac_id
+        if src_mode == "corp_only":
+            clauses.append("facility_id IS NULL")
+        elif src_mode == "facility_only":
+            clauses.append("facility_id = :fac_id")
+            params["fac_id"] = target_fac_id
+        else:
+            clauses.append("(facility_id IS NULL OR facility_id = :fac_id)")
+            params["fac_id"] = target_fac_id
     else:
         clauses.append("facility_id IS NULL")
     if category:
@@ -616,17 +745,25 @@ async def list_custom_dropdowns(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """Return merged Corporate + Facility active clinical dropdown options ordered by sort_order, label."""
+    """Return merged Corporate + Facility active clinical dropdown options honoring library_source_mode."""
     _require_clinical_read(ctx)
     target_fac_id = facility_id or getattr(ctx, "facility_id", None)
+    eff_policy = await resolve_effective_clinical_policy(db, ctx.org_id, target_fac_id)
+    src_mode = str(eff_policy.get("library_source_mode", "both"))
 
     clauses = ["org_id = :org_id"]
     params: dict[str, Any] = {"org_id": ctx.org_id}
     if not include_inactive:
         clauses.append("is_active = TRUE")
     if target_fac_id is not None:
-        clauses.append("(facility_id IS NULL OR facility_id = :fac_id)")
-        params["fac_id"] = target_fac_id
+        if src_mode == "corp_only":
+            clauses.append("facility_id IS NULL")
+        elif src_mode == "facility_only":
+            clauses.append("facility_id = :fac_id")
+            params["fac_id"] = target_fac_id
+        else:
+            clauses.append("(facility_id IS NULL OR facility_id = :fac_id)")
+            params["fac_id"] = target_fac_id
     else:
         clauses.append("facility_id IS NULL")
     if list_type:
@@ -891,3 +1028,254 @@ async def deactivate_custom_dropdown(
         )
         await db.commit()
     return {"id": str(option_id), "is_active": False}
+
+
+# ---------------------------------------------------------------------------
+# Clinical Pass Policy: Library Source Mode, Pass Time Buckets & Timing Windows
+# ---------------------------------------------------------------------------
+
+
+@router.get("/policy", response_model=ClinicalPassPolicyRead)
+async def get_clinical_pass_policy(
+    facility_id: Optional[UUID] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Return effective clinical pass policy for Corporate HQ or an active FAC ID."""
+    _require_clinical_read(ctx)
+    target_fac_id = facility_id or getattr(ctx, "facility_id", None)
+    eff = await resolve_effective_clinical_policy(db, ctx.org_id, target_fac_id)
+    return ClinicalPassPolicyRead(**eff)
+
+
+@router.put("/policy", response_model=ClinicalPassPolicyRead)
+async def upsert_clinical_pass_policy(
+    payload: ClinicalPassPolicyUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Save Corporate default or Facility override clinical pass policy."""
+    is_corp = (payload.scope or "facility").strip().lower() == "corporate"
+    _require_library_write(ctx, is_corporate_scope=is_corp)
+
+    mode = (payload.library_source_mode or "both").strip().lower()
+    if mode not in VALID_LIBRARY_SOURCE_MODES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid library_source_mode '{mode}'. Must be both, corp_only, or facility_only.",
+        )
+
+    target_fac_id: Optional[UUID] = None if is_corp else (payload.facility_id or getattr(ctx, "facility_id", None))
+    if not is_corp and target_fac_id is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="facility_id required for facility policy.")
+
+    buckets = payload.pass_time_buckets if payload.pass_time_buckets else list(DEFAULT_PASS_TIME_BUCKETS)
+    windows = payload.timing_windows if payload.timing_windows else dict(DEFAULT_TIMING_WINDOWS)
+    now = datetime.now(timezone.utc)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(target_fac_id) if target_fac_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        existing_res = await db.execute(
+            text(
+                """
+                SELECT id FROM core_emar.clinical_pass_policies
+                WHERE org_id = :org_id
+                  AND COALESCE(facility_id, '00000000-0000-0000-0000-000000000000'::UUID)
+                      = COALESCE(:fac_id, '00000000-0000-0000-0000-000000000000'::UUID)
+                LIMIT 1
+                """
+            ),
+            {"org_id": ctx.org_id, "fac_id": target_fac_id},
+        )
+        ex_row = existing_res.first()
+        if ex_row:
+            pid = UUID(str(ex_row[0]))
+            await db.execute(
+                text(
+                    """
+                    UPDATE core_emar.clinical_pass_policies
+                    SET inherit_from_corp = :inherit,
+                        library_source_mode = :mode,
+                        pass_time_buckets = CAST(:buckets AS jsonb),
+                        timing_windows = CAST(:windows AS jsonb),
+                        updated_at = :now
+                    WHERE id = :pid
+                    """
+                ),
+                {
+                    "inherit": False if not is_corp else True,
+                    "mode": mode,
+                    "buckets": json.dumps(buckets),
+                    "windows": json.dumps(windows),
+                    "now": now,
+                    "pid": pid,
+                },
+            )
+        else:
+            pid = uuid4()
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO core_emar.clinical_pass_policies (
+                        id, org_id, facility_id, inherit_from_corp,
+                        library_source_mode, pass_time_buckets, timing_windows,
+                        created_at, updated_at
+                    )
+                    VALUES (
+                        :pid, :org_id, :fac_id, :inherit,
+                        :mode, CAST(:buckets AS jsonb), CAST(:windows AS jsonb),
+                        :now, :now
+                    )
+                    """
+                ),
+                {
+                    "pid": pid,
+                    "org_id": ctx.org_id,
+                    "fac_id": target_fac_id,
+                    "inherit": False if not is_corp else True,
+                    "mode": mode,
+                    "buckets": json.dumps(buckets),
+                    "windows": json.dumps(windows),
+                    "now": now,
+                },
+            )
+
+        db.add(
+            LedgerEntry(
+                event_type="clinical_pass_policy_updated",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=ctx.org_id,
+                facility_id=target_fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_emar.clinical_pass_policies",
+                record_id=pid,
+                operation="UPDATE" if ex_row else "INSERT",
+                new_values={
+                    "scope": "corporate" if is_corp else "facility",
+                    "library_source_mode": mode,
+                    "pass_time_buckets": buckets,
+                    "timing_windows": windows,
+                },
+            )
+        )
+        await db.commit()
+
+    return ClinicalPassPolicyRead(
+        org_id=ctx.org_id,
+        facility_id=target_fac_id,
+        source="corporate_default" if is_corp else "facility_override",
+        inherit_from_corp=True if is_corp else False,
+        library_source_mode=mode,
+        pass_time_buckets=buckets,
+        timing_windows=windows,
+        updated_at=now,
+    )
+
+
+@router.post("/policy/copy-to-facilities", status_code=status.HTTP_200_OK)
+async def copy_clinical_policy_to_facilities(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Reset all clinical facilities under the active Corporation to inherit the Corporate policy."""
+    _require_library_write(ctx, is_corporate_scope=True)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=None,
+        source_channel=ctx.source_channel,
+    ):
+        res = await db.execute(
+            text(
+                """
+                UPDATE core_emar.clinical_pass_policies
+                SET inherit_from_corp = TRUE, updated_at = NOW()
+                WHERE org_id = :org_id AND facility_id IS NOT NULL
+                """
+            ),
+            {"org_id": ctx.org_id},
+        )
+        affected = int(getattr(res, "rowcount", 0) or 0)
+        db.add(
+            LedgerEntry(
+                event_type="clinical_pass_policy_copied_to_facilities",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=ctx.org_id,
+                facility_id=None,
+                source_channel=ctx.source_channel,
+                table_name="core_emar.clinical_pass_policies",
+                record_id=ctx.org_id,
+                operation="UPDATE",
+                new_values={"reset_overrides_count": affected},
+            )
+        )
+        await db.commit()
+
+    return {"reset_overrides_count": affected}
+
+
+@router.post("/policy/reset-to-corp", response_model=ClinicalPassPolicyRead)
+async def reset_facility_policy_to_corp(
+    facility_id: Optional[UUID] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Revert a single facility's clinical pass policy back to Corporate defaults."""
+    _require_library_write(ctx, is_corporate_scope=False)
+    target_fac_id = facility_id or getattr(ctx, "facility_id", None)
+    if not target_fac_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="facility_id required.")
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(target_fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                UPDATE core_emar.clinical_pass_policies
+                SET inherit_from_corp = TRUE, updated_at = NOW()
+                WHERE org_id = :org_id AND facility_id = :fac_id
+                """
+            ),
+            {"org_id": ctx.org_id, "fac_id": target_fac_id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="clinical_pass_policy_reset_to_corp",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=ctx.org_id,
+                facility_id=target_fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_emar.clinical_pass_policies",
+                record_id=target_fac_id,
+                operation="UPDATE",
+                new_values={"facility_id": str(target_fac_id), "inherit_from_corp": True},
+            )
+        )
+        await db.commit()
+
+    eff = await resolve_effective_clinical_policy(db, ctx.org_id, target_fac_id)
+    return ClinicalPassPolicyRead(**eff)
