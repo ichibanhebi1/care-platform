@@ -11,6 +11,7 @@ from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.rbac import (
+    AuthContext,
     require_any_role,
     get_current_context,
     _build_permissions,
