@@ -41,8 +41,11 @@ export interface ControlledCardRead {
   id: string;
   org_id: string;
   facility_id: string;
-  cart_id: string;
+  cart_id?: string | null;
   cart_name?: string | null;
+  ekit_id?: string | null;
+  ekit_name?: string | null;
+  ekit_seal_number?: string | null;
   resident_id?: string | null;
   resident_name?: string | null;
   order_id?: string | null;
@@ -66,7 +69,9 @@ export interface ControlledCardRead {
 
 export interface ReceiveControlledCardPayload {
   facility_id?: string | null;
-  cart_id: string;
+  cart_id?: string | null;
+  assignment_target?: 'resident' | 'ekit';
+  ekit_id?: string | null;
   resident_id?: string | null;
   order_id?: string | null;
   medication_name: string;
@@ -83,6 +88,70 @@ export interface ReceiveControlledCardPayload {
   witness_email?: string | null;
   witness_pin: string;
   notes?: string | null;
+}
+
+export interface FacilityEkitRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  station_id?: string | null;
+  station_name?: string | null;
+  cart_id?: string | null;
+  cart_name?: string | null;
+  name: string;
+  kit_type: 'controlled' | 'non_controlled' | 'mixed';
+  pharmacy_name?: string | null;
+  current_seal_number?: string | null;
+  last_seal_changed_at?: string | null;
+  last_seal_changed_by?: string | null;
+  active_card_count: number;
+  is_active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface FacilityEkitCreate {
+  facility_id?: string | null;
+  station_id?: string | null;
+  cart_id?: string | null;
+  name: string;
+  kit_type?: 'controlled' | 'non_controlled' | 'mixed';
+  pharmacy_name?: string | null;
+  current_seal_number?: string | null;
+}
+
+export interface FacilityEkitUpdate {
+  station_id?: string | null;
+  clear_station?: boolean;
+  cart_id?: string | null;
+  name?: string;
+  kit_type?: 'controlled' | 'non_controlled' | 'mixed';
+  pharmacy_name?: string | null;
+  current_seal_number?: string | null;
+  is_active?: boolean;
+}
+
+export interface ReplaceEkitSealPayload {
+  new_seal_number: string;
+  reason?: string | null;
+  witness_user_id?: string | null;
+  witness_email?: string | null;
+  witness_pin?: string | null;
+}
+
+export interface ShiftReadinessRead {
+  enabled: boolean;
+  enable_ekits: boolean;
+  checked_out_cart_id?: string | null;
+  checked_out_cart_name?: string | null;
+  active_controlled_card_count: number;
+  shift_label?: string | null;
+  shift_ends_at?: string | null;
+  minutes_until_shift_end?: number | null;
+  remaining_scheduled_meds_on_cart: number;
+  shift_count_completed_this_shift: boolean;
+  should_prompt_shift_count: boolean;
+  prompt_reason?: 'shift_ending_soon' | 'med_pass_complete' | 'shift_overdue' | null;
 }
 
 export interface WasteControlledCardPayload {
@@ -280,6 +349,73 @@ export async function fetchControlledCardLedger(
 ): Promise<ApiResult<ControlledLedgerEntryRead[]>> {
   const data = await requestVaultJson<ControlledLedgerEntryRead[]>(
     `/api/v1/controlled-vault/cards/${encodeURIComponent(cardId)}/ledger`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchFacilityEkits(
+  params: { facility_id?: string | null; include_inactive?: boolean },
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityEkitRead[]>> {
+  const qs = new URLSearchParams();
+  if (params.facility_id) qs.set('facility_id', params.facility_id);
+  if (params.include_inactive) qs.set('include_inactive', 'true');
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const data = await requestVaultJson<FacilityEkitRead[]>(
+    `/api/v1/controlled-vault/ekits${query}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createFacilityEkit(
+  payload: FacilityEkitCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityEkitRead>> {
+  const data = await requestVaultJson<FacilityEkitRead>(
+    '/api/v1/controlled-vault/ekits',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateFacilityEkit(
+  ekitId: string,
+  payload: FacilityEkitUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityEkitRead>> {
+  const data = await requestVaultJson<FacilityEkitRead>(
+    `/api/v1/controlled-vault/ekits/${encodeURIComponent(ekitId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function replaceEkitSeal(
+  ekitId: string,
+  payload: ReplaceEkitSealPayload,
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityEkitRead>> {
+  const data = await requestVaultJson<FacilityEkitRead>(
+    `/api/v1/controlled-vault/ekits/${encodeURIComponent(ekitId)}/replace-seal`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchShiftReadiness(
+  facilityId?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<ShiftReadinessRead>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestVaultJson<ShiftReadinessRead>(
+    `/api/v1/controlled-vault/shift-readiness${qs}`,
     { method: 'GET' },
     ctx
   );

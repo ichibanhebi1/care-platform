@@ -71,6 +71,8 @@ export const PharmacyWorkspace: React.FC = () => {
   const {
     activeCommunity,
     activeRole,
+    isControlledVaultEnabled,
+    pendingShiftCountCartId,
     getApiClientContext,
     tickets,
     advanceTicketStatus,
@@ -84,6 +86,18 @@ export const PharmacyWorkspace: React.FC = () => {
   } = useSymphony();
 
   const [subTab, setSubTab] = useState<PharmacySubTab>('inventory');
+
+  useEffect(() => {
+    if (pendingShiftCountCartId && isControlledVaultEnabled) {
+      setSubTab('controlled-vault');
+    }
+  }, [pendingShiftCountCartId, isControlledVaultEnabled]);
+
+  useEffect(() => {
+    if (!isControlledVaultEnabled && subTab === 'controlled-vault') {
+      setSubTab('inventory');
+    }
+  }, [isControlledVaultEnabled, subTab]);
   const [storageFilter, setStorageFilter] = useState<string>('all');
   const [apiSource, setApiSource] = useState<'live' | 'fallback'>('fallback');
   const [loading, setLoading] = useState(false);
@@ -296,11 +310,15 @@ export const PharmacyWorkspace: React.FC = () => {
                 label: `Cycle-Fill (${batches.filter((b) => b.status !== 'reconciled').length})`,
                 icon: Package,
               },
-              {
-                id: 'controlled-vault',
-                label: 'C-II Narcotics Vault',
-                icon: ShieldAlert,
-              },
+              ...(isControlledVaultEnabled
+                ? [
+                    {
+                      id: 'controlled-vault' as const,
+                      label: 'C-II Narcotics Vault',
+                      icon: ShieldAlert,
+                    },
+                  ]
+                : []),
               {
                 id: 'narcotics',
                 label: `Narcotics & Waste (${discrepancySummary?.unresolved_count ?? 0})`,

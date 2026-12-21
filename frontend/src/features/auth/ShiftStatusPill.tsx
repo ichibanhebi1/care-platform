@@ -14,7 +14,12 @@ import {
   UserCheck,
   UserCog,
 } from 'lucide-react';
-import { formatFriendlyApiError } from '../../api';
+import {
+  fetchShiftReadiness,
+  formatFriendlyApiError,
+  releaseMedCart,
+  type ShiftReadinessRead,
+} from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from './LiveAuthContext';
 
@@ -63,6 +68,10 @@ export const ShiftStatusPill: React.FC = () => {
     activeStaff,
     activeRole,
     activeProperty,
+    activeFacilityId,
+    isControlledVaultEnabled,
+    openControlledVaultForShiftCount,
+    getApiClientContext,
     isActiveFacilityClinical,
     stationsAndCarts,
     setPersonalProfileDrawerOpen,
@@ -149,10 +158,32 @@ export const ShiftStatusPill: React.FC = () => {
     }
   };
 
+  const [checkoutInterlock, setCheckoutInterlock] = useState<ShiftReadinessRead | null>(null);
+  const [bypassReason, setBypassReason] = useState('');
+
   const handleCheckOut = async () => {
     setBusy(true);
     setError(null);
     try {
+      if (isActiveFacilityClinical && isControlledVaultEnabled && activeFacilityId) {
+        try {
+          const readinessRes = await fetchShiftReadiness(activeFacilityId, getApiClientContext());
+          const r = readinessRes.data;
+          if (
+            r.enabled &&
+            r.checked_out_cart_id &&
+            r.active_controlled_card_count > 0 &&
+            !r.shift_count_completed_this_shift
+          ) {
+            setCheckoutInterlock(r);
+            setBypassReason('');
+            setBusy(false);
+            return;
+          }
+        } catch {
+          // Proceed if readiness lookup is unavailable
+        }
+      }
       await checkOutShift();
       pushToast({
         title: t.authLive.shiftPillCheckOut,
@@ -161,6 +192,31 @@ export const ShiftStatusPill: React.FC = () => {
       });
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to complete shift check-out.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReleaseWithoutCount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!checkoutInterlock?.checked_out_cart_id || !bypassReason.trim()) return;
+    setBusy(true);
+    try {
+      await releaseMedCart(
+        checkoutInterlock.checked_out_cart_id,
+        getApiClientContext(),
+        bypassReason.trim()
+      );
+      await checkOutShift();
+      pushToast({
+        title: 'Cart Released Without Count (Audited)',
+        detail: `${checkoutInterlock.checked_out_cart_name} · Bypass reason recorded in core_audit.ledger.`,
+        tone: 'amber',
+      });
+      setCheckoutInterlock(null);
+      setOpen(false);
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to release cart.'));
     } finally {
       setBusy(false);
     }
@@ -454,6 +510,76 @@ export const ShiftStatusPill: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Cart Check-Out Controlled Count Interlock Modal */}
+      {checkoutInterlock && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setCheckoutInterlock(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleReleaseWithoutCount(e)}
+            className="w-full max-w-md rounded-2xl border border-amber-400/40 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+                <AlertTriangle className="h-4 w-4 text-amber-400" />
+                Controlled Shift-Change Count Pending
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                <strong>{checkoutInterlock.checked_out_cart_name}</strong> has{' '}
+                <strong>{checkoutInterlock.active_controlled_card_count}</strong> active controlled
+                substance card{checkoutInterlock.active_controlled_card_count === 1 ? '' : 's'} with no
+                completed shift-change count yet.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const targetCart = checkoutInterlock.checked_out_cart_id;
+                setCheckoutInterlock(null);
+                setOpen(false);
+                openControlledVaultForShiftCount(targetCart);
+              }}
+              className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+            >
+              Run Shift-Change Count Now
+            </button>
+
+            <div className="border-t border-white/10 pt-3 space-y-2">
+              <label className="block text-[11px] text-slate-400">
+                Or release cart without count (logged to <span className="font-mono">core_audit.ledger</span>):
+              </label>
+              <input
+                type="text"
+                required
+                value={bypassReason}
+                onChange={(e) => setBypassReason(e.target.value)}
+                placeholder="Reason (e.g., Emergency handoff to oncoming RN)"
+                className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCheckoutInterlock(null)}
+                  className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || !bypassReason.trim()}
+                  className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-45 cursor-pointer"
+                >
+                  Release Without Count
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
     </div>

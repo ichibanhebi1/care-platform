@@ -27,6 +27,8 @@ export interface PropertyRead {
   fac_code?: string | null;
   property_type: string;
   clinical_enabled: boolean;
+  enable_controlled_inventory_count?: boolean;
+  enable_ekits?: boolean;
   license_number?: string | null;
   cms_certification_number?: string | null;
   address_line1?: string | null;

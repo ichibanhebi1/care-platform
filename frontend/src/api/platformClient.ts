@@ -1801,11 +1801,15 @@ export async function checkoutMedCart(
 
 export async function releaseMedCart(
   cartId: string,
-  ctx?: ApiClientContext
+  ctx?: ApiClientContext,
+  bypassReason?: string | null
 ): Promise<ApiResult<MedCartRead>> {
   const data = await requestPlatformJson<MedCartRead>(
     `/api/v1/facilities/med-carts/${encodeURIComponent(cartId)}/release`,
-    { method: 'POST' },
+    {
+      method: 'POST',
+      body: JSON.stringify({ bypass_reason: bypassReason ?? null }),
+    },
     ctx
   );
   return { data, source: 'live' };
@@ -1830,12 +1834,27 @@ export async function assignResidentMedCart(
 
 export async function updateFacilityModules(
   facilityId: string,
-  payload: { clinical_enabled?: boolean; modules?: Record<string, boolean> },
+  payload: {
+    clinical_enabled?: boolean;
+    enable_controlled_inventory_count?: boolean;
+    enable_ekits?: boolean;
+    modules?: Record<string, boolean>;
+  },
   ctx?: ApiClientContext
-): Promise<ApiResult<{ facility_id: string; clinical_enabled: boolean; modules: Record<string, boolean> }>> {
+): Promise<
+  ApiResult<{
+    facility_id: string;
+    clinical_enabled: boolean;
+    enable_controlled_inventory_count?: boolean;
+    enable_ekits?: boolean;
+    modules: Record<string, boolean>;
+  }>
+> {
   const data = await requestPlatformJson<{
     facility_id: string;
     clinical_enabled: boolean;
+    enable_controlled_inventory_count?: boolean;
+    enable_ekits?: boolean;
     modules: Record<string, boolean>;
   }>(
     `/api/v1/facilities/${encodeURIComponent(facilityId)}/modules`,

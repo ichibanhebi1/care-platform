@@ -20,6 +20,7 @@ import {
   fetchControlledDiscrepancies,
   fetchEmarBoard,
   fetchReceiveMedsQueue,
+  fetchShiftReadiness,
   fetchWings,
   type CensusSummary,
   type ControlledDiscrepancyRead,
@@ -29,6 +30,7 @@ import {
   type MarBoardRead,
   type MedicationOrderPartRead,
   type ResidentRead,
+  type ShiftReadinessRead,
   type WingWithBeds,
 } from '../api';
 import { ResidentAvatar } from '../components/ResidentAvatar';
@@ -162,6 +164,92 @@ const OpenControlledDiscrepanciesBanner: React.FC = () => {
   );
 };
 
+const ShiftChangeCountReadinessCard: React.FC = () => {
+  const {
+    activeProperty,
+    activeFacilityId,
+    isActiveFacilityClinical,
+    isControlledVaultEnabled,
+    openControlledVaultForShiftCount,
+    getApiClientContext,
+  } = useSymphony();
+  const { facilityId: liveFacilityId, isLiveAuthenticated } = useLiveAuth();
+  const facId = activeProperty?.id ?? activeFacilityId ?? liveFacilityId ?? null;
+  const [readiness, setReadiness] = useState<ShiftReadinessRead | null>(null);
+
+  useEffect(() => {
+    if (!isLiveAuthenticated || !isActiveFacilityClinical || !isControlledVaultEnabled || !facId) {
+      setReadiness(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchShiftReadiness(facId, getApiClientContext())
+      .then((res) => {
+        if (!cancelled) setReadiness(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setReadiness(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [facId, getApiClientContext, isActiveFacilityClinical, isControlledVaultEnabled, isLiveAuthenticated]);
+
+  if (!readiness || !readiness.enabled || !readiness.checked_out_cart_id) return null;
+
+  if (readiness.shift_count_completed_this_shift) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] px-4 py-2.5 text-xs">
+        <div className="flex items-center gap-2 text-emerald-200 font-semibold">
+          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+          Shift Count Balanced ✓ · Ready to Check Out ({readiness.checked_out_cart_name})
+        </div>
+        <span className="font-mono text-[10.5px] text-emerald-300/80">
+          {readiness.shift_label ?? 'Active Shift'}
+        </span>
+      </div>
+    );
+  }
+
+  if (!readiness.should_prompt_shift_count) return null;
+
+  const reasonLabel =
+    readiness.prompt_reason === 'med_pass_complete'
+      ? 'Med pass complete'
+      : readiness.prompt_reason === 'shift_overdue'
+        ? 'Shift window ended'
+        : typeof readiness.minutes_until_shift_end === 'number'
+          ? `Shift ends in ${readiness.minutes_until_shift_end}m`
+          : 'Approaching shift handoff';
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/40 bg-indigo-500/[0.09] px-4 py-3 text-xs">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300">
+          <ClipboardCheck className="h-4 w-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="font-semibold text-indigo-100">
+            Ready for Shift-Change Narcotic Count · {readiness.checked_out_cart_name}
+          </div>
+          <div className="text-[11px] text-indigo-200/80">
+            {reasonLabel} · {readiness.active_controlled_card_count} active controlled card
+            {readiness.active_controlled_card_count === 1 ? '' : 's'} on cart
+          </div>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => openControlledVaultForShiftCount(readiness.checked_out_cart_id)}
+        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 cursor-pointer"
+      >
+        <ClipboardCheck className="h-3.5 w-3.5" />
+        Start Shift-Change Count
+      </button>
+    </div>
+  );
+};
+
 /** Strict mode gate: residential campuses never mount clinical hooks. */
 export const TodayView: React.FC = () => {
   const { isActivePropertyClinical } = useSymphony();
@@ -175,6 +263,7 @@ export const TodayView: React.FC = () => {
   return (
     <div className="space-y-4">
       <PasswordExpiryAlertCard />
+      <ShiftChangeCountReadinessCard />
       <OpenControlledDiscrepanciesBanner />
       <CorpAffiliationApprovalsBanner />
       {!isActivePropertyClinical ? <ResidentialOperationsHome /> : <ClinicalTodayView />}

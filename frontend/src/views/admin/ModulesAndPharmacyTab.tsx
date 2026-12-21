@@ -527,6 +527,119 @@ export const ModulesAndPharmacyTab: React.FC = () => {
                     <p className="mt-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
                       {mod.desc}
                     </p>
+                    {mod.key === 'pharmacyInventory' &&
+                      activeProperty &&
+                      activeProperty.clinical_enabled !== false && (
+                        <div className="mt-3 space-y-2 border-t border-[var(--border-subtle)]/70 pt-3">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <div>
+                              <div className="font-semibold text-[var(--text-primary)]">
+                                Controlled Inventory &amp; Shift Counts
+                              </div>
+                              <div className="text-[10px] text-[var(--text-muted)]">
+                                DEA C-II–V vault, witness Shift PIN sign-off &amp; shift-change counts
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isReadOnlyRole}
+                              onClick={() => {
+                                const nextVal = !(activeProperty.enable_controlled_inventory_count !== false);
+                                void updateFacilityModules(
+                                  activeProperty.id,
+                                  { enable_controlled_inventory_count: nextVal },
+                                  getApiClientContext()
+                                )
+                                  .then(() => refreshAssignedProperties())
+                                  .then(() =>
+                                    pushToast({
+                                      title: `Controlled Inventory ${nextVal ? 'Enabled' : 'Disabled'}`,
+                                      detail: `${activeProperty.name} · Vault & Today prompts updated immediately.`,
+                                      tone: nextVal ? 'matcha' : 'amber',
+                                    })
+                                  )
+                                  .catch((err) =>
+                                    pushToast({
+                                      title: 'Vault toggle blocked',
+                                      detail: formatFriendlyApiError(err),
+                                      tone: 'coral',
+                                    })
+                                  );
+                              }}
+                              style={{
+                                backgroundColor:
+                                  activeProperty.enable_controlled_inventory_count !== false
+                                    ? 'var(--accent-success)'
+                                    : 'var(--border-strong)',
+                              }}
+                              className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45"
+                              aria-label="Toggle Controlled Inventory & Shift Counts"
+                            >
+                              <span
+                                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                                  activeProperty.enable_controlled_inventory_count !== false
+                                    ? 'translate-x-4.5'
+                                    : 'translate-x-0.5'
+                                }`}
+                              />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <div>
+                              <div className="font-semibold text-[var(--text-primary)]">
+                                Emergency Medication Kits (E-Kits)
+                              </div>
+                              <div className="text-[10px] text-[var(--text-muted)]">
+                                Floor/station E-Kit stock &amp; tamper-evident breakaway seal tracking
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={
+                                isReadOnlyRole ||
+                                activeProperty.enable_controlled_inventory_count === false
+                              }
+                              onClick={() => {
+                                const nextVal = !Boolean(activeProperty.enable_ekits);
+                                void updateFacilityModules(
+                                  activeProperty.id,
+                                  { enable_ekits: nextVal },
+                                  getApiClientContext()
+                                )
+                                  .then(() => refreshAssignedProperties())
+                                  .then(() =>
+                                    pushToast({
+                                      title: `Emergency Kits (E-Kits) ${nextVal ? 'Enabled' : 'Disabled'}`,
+                                      detail: `${activeProperty.name} · E-Kit options updated immediately.`,
+                                      tone: nextVal ? 'matcha' : 'amber',
+                                    })
+                                  )
+                                  .catch((err) =>
+                                    pushToast({
+                                      title: 'E-Kit toggle blocked',
+                                      detail: formatFriendlyApiError(err),
+                                      tone: 'coral',
+                                    })
+                                  );
+                              }}
+                              style={{
+                                backgroundColor: activeProperty.enable_ekits
+                                  ? 'var(--accent-success)'
+                                  : 'var(--border-strong)',
+                              }}
+                              className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45"
+                              aria-label="Toggle Emergency Medication Kits (E-Kits)"
+                            >
+                              <span
+                                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                                  activeProperty.enable_ekits ? 'translate-x-4.5' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        </div>
+                      )}
                   </div>
                 );
               })}

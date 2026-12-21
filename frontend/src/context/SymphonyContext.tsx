@@ -178,6 +178,11 @@ interface SymphonyContextValue {
   isActiveOrgCorporation: boolean;
   isClinicalOrg: boolean;
   isActiveFacilityClinical: boolean;
+  isControlledVaultEnabled: boolean;
+  isEkitsEnabled: boolean;
+  pendingShiftCountCartId: string | null;
+  setPendingShiftCountCartId: (cartId: string | null) => void;
+  openControlledVaultForShiftCount: (cartId?: string | null) => void;
   previewUser: PreviewUserState | null;
   enterPreviewUser: (target: PreviewUserState) => void;
   exitPreviewUser: () => void;
@@ -465,8 +470,14 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [previewUser, setPreviewUser] = useState<PreviewUserState | null>(null);
   const [personalProfileDrawerOpen, setPersonalProfileDrawerOpen] = useState(false);
   const [focusAccountPasswordSection, setFocusAccountPasswordSection] = useState(false);
+  const [pendingShiftCountCartId, setPendingShiftCountCartId] = useState<string | null>(null);
   const switchEpochRef = React.useRef(0);
   const switchAbortRef = React.useRef<AbortController | null>(null);
+
+  const openControlledVaultForShiftCount = useCallback((cartId?: string | null) => {
+    setPendingShiftCountCartId(cartId ?? '__AUTO__');
+    setActiveWorkspace('pharmacy');
+  }, []);
 
   const openUserSettingsPasswordSection = useCallback(() => {
     setFocusAccountPasswordSection(true);
@@ -844,6 +855,24 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const isActiveFacilityClinical = useMemo(
     () => Boolean(activeProperty && activeProperty.clinical_enabled !== false),
     [activeProperty]
+  );
+
+  const isControlledVaultEnabled = useMemo(
+    () =>
+      Boolean(
+        activeProperty &&
+          activeProperty.clinical_enabled !== false &&
+          activeProperty.enable_controlled_inventory_count !== false
+      ),
+    [activeProperty]
+  );
+
+  const isEkitsEnabled = useMemo(
+    () =>
+      Boolean(
+        isControlledVaultEnabled && activeProperty && activeProperty.enable_ekits === true
+      ),
+    [activeProperty, isControlledVaultEnabled]
   );
 
   const isClinicalOrg = useMemo(() => {
@@ -2722,6 +2751,11 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     isActiveOrgCorporation,
     isClinicalOrg,
     isActiveFacilityClinical,
+    isControlledVaultEnabled,
+    isEkitsEnabled,
+    pendingShiftCountCartId,
+    setPendingShiftCountCartId,
+    openControlledVaultForShiftCount,
     previewUser,
     enterPreviewUser,
     exitPreviewUser,

@@ -225,6 +225,8 @@ class OrgFacilityRead(BaseModel):
     fac_code: Optional[str] = None
     property_type: str = "assisted_living"
     clinical_enabled: bool = True
+    enable_controlled_inventory_count: bool = True
+    enable_ekits: bool = False
     address_line1: Optional[str] = None
     city: Optional[str] = None
     state: Optional[str] = None
@@ -556,6 +558,7 @@ _FALLBACK_FACILITY_ORG_TABLES = (
     ("core_emar", "controlled_count_ledger"),
     ("core_emar", "controlled_shift_counts"),
     ("core_emar", "controlled_discrepancies"),
+    ("core_emar", "facility_ekits"),
     ("core_compliance", "regulatory_attestations"),
     ("core_iam", "user_custom_roles"),
 )
@@ -3124,9 +3127,14 @@ async def checkout_med_cart(
     )
 
 
+class ReleaseMedCartRequest(BaseModel):
+    bypass_reason: Optional[str] = None
+
+
 @router.post("/facilities/med-carts/{cart_id}/release", response_model=MedCartRead)
 async def release_med_cart(
     cart_id: UUID,
+    payload: Optional[ReleaseMedCartRequest] = None,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
@@ -3148,6 +3156,7 @@ async def release_med_cart(
     cart.assigned_nurse_user_id = None
     cart.assigned_shift_at = None
     cart.updated_at = now
+    bypass_reason = ((payload.bypass_reason if payload else None) or "").strip() or None
 
     async with apply_audit_context(
         db,
@@ -3160,7 +3169,7 @@ async def release_med_cart(
     ):
         db.add(
             LedgerEntry(
-                event_type="med_cart_released",
+                event_type="med_cart_released_without_count" if bypass_reason else "med_cart_released",
                 actor_id=ctx.user_id,
                 actor_role=ctx.role,
                 session_id=ctx.session_id,
@@ -3171,7 +3180,11 @@ async def release_med_cart(
                 record_id=cart.id,
                 operation="UPDATE",
                 old_values={"assigned_nurse_user_id": str(prev_nurse_id) if prev_nurse_id else None},
-                new_values={"assigned_nurse_user_id": None, "cart_name": cart.name},
+                new_values={
+                    "assigned_nurse_user_id": None,
+                    "cart_name": cart.name,
+                    "bypass_reason": bypass_reason,
+                },
             )
         )
         await db.commit()
@@ -3287,6 +3300,8 @@ async def assign_resident_med_cart(
 
 class FacilityModuleUpdateRequest(BaseModel):
     clinical_enabled: Optional[bool] = None
+    enable_controlled_inventory_count: Optional[bool] = None
+    enable_ekits: Optional[bool] = None
     modules: Optional[dict[str, bool]] = None
 
 
@@ -3328,6 +3343,13 @@ async def update_facility_modules(
         fac.clinical_enabled = payload.clinical_enabled
     elif payload.modules and "ehrEmar" in payload.modules:
         fac.clinical_enabled = bool(payload.modules["ehrEmar"])
+    vault_toggled = False
+    if payload.enable_controlled_inventory_count is not None:
+        fac.enable_controlled_inventory_count = bool(payload.enable_controlled_inventory_count)
+        vault_toggled = True
+    if payload.enable_ekits is not None:
+        fac.enable_ekits = bool(payload.enable_ekits)
+        vault_toggled = True
     fac.updated_at = datetime.now(timezone.utc)
 
     async with apply_audit_context(
@@ -3341,7 +3363,7 @@ async def update_facility_modules(
     ):
         db.add(
             LedgerEntry(
-                event_type="facility_modules_updated",
+                event_type="facility_vault_settings_updated" if vault_toggled else "facility_modules_updated",
                 actor_id=ctx.user_id,
                 actor_role=ctx.role,
                 session_id=ctx.session_id,
@@ -3353,6 +3375,8 @@ async def update_facility_modules(
                 operation="UPDATE",
                 new_values={
                     "clinical_enabled": fac.clinical_enabled,
+                    "enable_controlled_inventory_count": getattr(fac, "enable_controlled_inventory_count", True),
+                    "enable_ekits": getattr(fac, "enable_ekits", False),
                     "modules": payload.modules or {},
                 },
             )
@@ -3362,5 +3386,7 @@ async def update_facility_modules(
     return {
         "facility_id": str(fac.id),
         "clinical_enabled": fac.clinical_enabled,
+        "enable_controlled_inventory_count": getattr(fac, "enable_controlled_inventory_count", True),
+        "enable_ekits": getattr(fac, "enable_ekits", False),
         "modules": payload.modules or {},
     }

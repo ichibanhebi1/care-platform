@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BriefcaseMedical,
   CheckCircle2,
   ClipboardCheck,
   Droplets,
@@ -12,21 +13,26 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Tag,
   X,
 } from 'lucide-react';
 import {
+  createFacilityEkit,
   fetchControlledCardLedger,
   fetchControlledCards,
   fetchControlledDiscrepancies,
+  fetchFacilityEkits,
   formatFriendlyApiError,
   receiveControlledCard,
   recordControlledWaste,
+  replaceEkitSeal,
   resolveControlledDiscrepancy,
   submitControlledShiftCount,
   type ControlledCardRead,
   type ControlledDiscrepancyRead,
   type ControlledLedgerEntryRead,
   type DeaSchedule,
+  type FacilityEkitRead,
   type MedCartRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
@@ -55,6 +61,10 @@ export const ControlledVaultView: React.FC = () => {
     activeProperty,
     activeFacilityId,
     isActiveFacilityClinical,
+    isControlledVaultEnabled,
+    isEkitsEnabled,
+    pendingShiftCountCartId,
+    setPendingShiftCountCartId,
     stationsAndCarts,
     residents,
     getApiClientContext,
@@ -73,9 +83,10 @@ export const ControlledVaultView: React.FC = () => {
   }, [stationsAndCarts]);
 
   const [selectedCartId, setSelectedCartId] = useState<string>('ALL');
-  const [activeTab, setActiveTab] = useState<'cards' | 'discrepancies'>('cards');
+  const [activeTab, setActiveTab] = useState<'cards' | 'discrepancies' | 'ekits'>('cards');
   const [cards, setCards] = useState<ControlledCardRead[]>([]);
   const [discrepancies, setDiscrepancies] = useState<ControlledDiscrepancyRead[]>([]);
+  const [ekits, setEkits] = useState<FacilityEkitRead[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,23 +104,35 @@ export const ControlledVaultView: React.FC = () => {
   }, [allCarts, profile?.id, selectedCartId]);
 
   const loadVault = useCallback(async () => {
-    if (!effectiveFacilityId) return;
+    if (!effectiveFacilityId || !isControlledVaultEnabled) return;
     setLoading(true);
     setError(null);
     try {
       const ctx = getApiClientContext();
-      const [cardsRes, discRes] = await Promise.all([
+      const [cardsRes, discRes, ekitsRes] = await Promise.all([
         fetchControlledCards({ facility_id: effectiveFacilityId }, ctx),
         fetchControlledDiscrepancies({ facility_id: effectiveFacilityId }, ctx),
+        isEkitsEnabled
+          ? fetchFacilityEkits({ facility_id: effectiveFacilityId }, ctx).catch(() => ({
+              data: [] as FacilityEkitRead[],
+            }))
+          : Promise.resolve({ data: [] as FacilityEkitRead[] }),
       ]);
       setCards(cardsRes.data);
       setDiscrepancies(discRes.data);
+      setEkits(ekitsRes.data);
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to load Controlled Substances Vault.'));
     } finally {
       setLoading(false);
     }
-  }, [effectiveFacilityId, getApiClientContext]);
+  }, [effectiveFacilityId, getApiClientContext, isControlledVaultEnabled, isEkitsEnabled]);
+
+  useEffect(() => {
+    if (!isEkitsEnabled && activeTab === 'ekits') {
+      setActiveTab('cards');
+    }
+  }, [isEkitsEnabled, activeTab]);
 
   useEffect(() => {
     void loadVault();
@@ -118,8 +141,21 @@ export const ControlledVaultView: React.FC = () => {
   // Receive Card Modal state
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [recCartId, setRecCartId] = useState('');
-  const [recIsEkit, setRecIsEkit] = useState(false);
+  const [recTarget, setRecTarget] = useState<'resident' | 'ekit'>('resident');
+  const [recEkitId, setRecEkitId] = useState('');
   const [recResidentId, setRecResidentId] = useState('');
+
+  // Named E-Kit creation & seal replacement state
+  const [showAddEkit, setShowAddEkit] = useState(false);
+  const [ekitName, setEkitName] = useState('');
+  const [ekitStationId, setEkitStationId] = useState('');
+  const [ekitPharmacy, setEkitPharmacy] = useState('');
+  const [ekitSeal, setEkitSeal] = useState('');
+  const [savingEkit, setSavingEkit] = useState(false);
+  const [sealTargetEkit, setSealTargetEkit] = useState<FacilityEkitRead | null>(null);
+  const [newSealNumber, setNewSealNumber] = useState('');
+  const [sealReason, setSealReason] = useState('');
+  const [savingSeal, setSavingSeal] = useState(false);
   const [recMedName, setRecMedName] = useState('');
   const [recStrength, setRecStrength] = useState('');
   const [recForm] = useState('Tablet (Blister Pack)');
@@ -164,16 +200,43 @@ export const ControlledVaultView: React.FC = () => {
   const [resWitnessPin, setResWitnessPin] = useState('');
   const [resSubmitting, setResSubmitting] = useState(false);
 
-  // Strict clinical community gate
-  if (isInPlatformRootOrg || !activeProperty || !isActiveFacilityClinical) {
+  // Auto-open Shift-Change Count drawer when launched from Today Hub or Cart Check-Out Interlock
+  useEffect(() => {
+    if (!pendingShiftCountCartId || loading) return;
+    const targetCart =
+      pendingShiftCountCartId !== '__AUTO__'
+        ? pendingShiftCountCartId
+        : allCarts.find((c) => c.assigned_nurse_user_id === profile?.id)?.id ?? allCarts[0]?.id;
+    if (targetCart) {
+      setSelectedCartId(targetCart);
+      const cartCards = cards.filter((c) => c.cart_id === targetCart && c.status === 'active');
+      const initial: Record<string, string> = {};
+      cartCards.forEach((c) => {
+        initial[c.id] = String(c.current_balance);
+      });
+      setCountedMap(initial);
+      setCountNoteMap({});
+      setShiftWitnessEmail('');
+      setShiftWitnessPin('');
+      setShiftCountOpen(true);
+    }
+    setPendingShiftCountCartId(null);
+  }, [pendingShiftCountCartId, loading, allCarts, cards, profile?.id, setPendingShiftCountCartId]);
+
+  // Strict clinical community & toggle gate
+  if (isInPlatformRootOrg || !activeProperty || !isActiveFacilityClinical || !isControlledVaultEnabled) {
     return (
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center space-y-2">
         <Lock className="mx-auto h-7 w-7 text-[var(--text-muted)]" />
         <div className="text-sm font-semibold text-[var(--text-primary)]">
-          Controlled Substances Vault Requires an Active Clinical Community
+          {!isControlledVaultEnabled
+            ? 'Controlled Inventory & Shift Counts Is Disabled for This Community'
+            : 'Controlled Substances Vault Requires an Active Clinical Community'}
         </div>
         <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-          Select a clinical community (<span className="font-mono">FAC ID</span>) with eMAR or Pharmacy enabled from the top switcher to manage DEA Schedule II–V control cards and shift counts.
+          {!isControlledVaultEnabled
+            ? 'Enable Controlled Inventory & Shift Counts under Admin & Security → Modules & Integrations → Pharmacy & Narcotics Inventory.'
+            : 'Select a clinical community (FAC ID) with eMAR or Pharmacy enabled from the top switcher to manage DEA Schedule II–V control cards and shift counts.'}
         </p>
       </div>
     );
@@ -190,7 +253,8 @@ export const ControlledVaultView: React.FC = () => {
 
   const openReceiveModal = () => {
     setRecCartId(selectedCartId !== 'ALL' ? selectedCartId : allCarts[0]?.id ?? '');
-    setRecIsEkit(false);
+    setRecTarget('resident');
+    setRecEkitId(ekits[0]?.id ?? '');
     setRecResidentId('');
     setRecMedName('');
     setRecStrength('');
@@ -204,17 +268,81 @@ export const ControlledVaultView: React.FC = () => {
     setReceiveOpen(true);
   };
 
+  const handleCreateEkit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ekitName.trim() || !effectiveFacilityId) return;
+    setSavingEkit(true);
+    try {
+      await createFacilityEkit(
+        {
+          facility_id: effectiveFacilityId,
+          station_id: ekitStationId || null,
+          name: ekitName.trim(),
+          kit_type: 'controlled',
+          pharmacy_name: ekitPharmacy.trim() || null,
+          current_seal_number: ekitSeal.trim() || null,
+        },
+        getApiClientContext()
+      );
+      pushToast({
+        title: 'Emergency Kit Created',
+        detail: `${ekitName.trim()} is ready for controlled E-Kit stock.`,
+        tone: 'matcha',
+      });
+      setEkitName('');
+      setEkitStationId('');
+      setEkitPharmacy('');
+      setEkitSeal('');
+      setShowAddEkit(false);
+      await loadVault();
+    } catch (err) {
+      pushToast({ title: 'Unable to create E-Kit', detail: formatFriendlyApiError(err), tone: 'coral' });
+    } finally {
+      setSavingEkit(false);
+    }
+  };
+
+  const handleReplaceSeal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sealTargetEkit || !newSealNumber.trim()) return;
+    setSavingSeal(true);
+    try {
+      await replaceEkitSeal(
+        sealTargetEkit.id,
+        { new_seal_number: newSealNumber.trim(), reason: sealReason.trim() || null },
+        getApiClientContext()
+      );
+      pushToast({
+        title: 'Breakaway Seal Updated',
+        detail: `${sealTargetEkit.name} → Seal #${newSealNumber.trim()} logged to audit ledger.`,
+        tone: 'matcha',
+      });
+      setSealTargetEkit(null);
+      setNewSealNumber('');
+      setSealReason('');
+      await loadVault();
+    } catch (err) {
+      pushToast({ title: 'Unable to replace seal', detail: formatFriendlyApiError(err), tone: 'coral' });
+    } finally {
+      setSavingSeal(false);
+    }
+  };
+
   const handleReceiveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!recCartId || !recMedName.trim() || !recWitnessEmail.trim() || !recWitnessPin.trim()) return;
+    if (!recMedName.trim() || !recWitnessEmail.trim() || !recWitnessPin.trim()) return;
+    if (recTarget === 'resident' && !recCartId) return;
+    if (recTarget === 'ekit' && !recEkitId) return;
     setRecSubmitting(true);
     try {
       await receiveControlledCard(
         {
           facility_id: effectiveFacilityId,
-          cart_id: recCartId,
-          resident_id: recIsEkit ? null : recResidentId || null,
-          is_emergency_kit: recIsEkit,
+          cart_id: recTarget === 'ekit' ? recCartId || null : recCartId,
+          assignment_target: recTarget,
+          ekit_id: recTarget === 'ekit' ? recEkitId : null,
+          resident_id: recTarget === 'ekit' ? null : recResidentId || null,
+          is_emergency_kit: recTarget === 'ekit',
           medication_name: recMedName.trim(),
           strength: recStrength.trim() || null,
           dosage_form: recForm.trim() || null,
@@ -513,6 +641,20 @@ export const ControlledVaultView: React.FC = () => {
           <AlertTriangle className="h-3.5 w-3.5" />
           Discrepancy Investigation ({visibleDiscrepancies.filter((d) => d.status !== 'resolved').length})
         </button>
+        {isEkitsEnabled && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('ekits')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
+              activeTab === 'ekits'
+                ? 'bg-amber-600 text-white'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <BriefcaseMedical className="h-3.5 w-3.5" />
+            E-Kits ({ekits.length})
+          </button>
+        )}
       </div>
 
       {error && (
@@ -555,9 +697,16 @@ export const ControlledVaultView: React.FC = () => {
                   <tr key={card.id} className="hover:bg-[var(--bg-subtle)]/40">
                     <td className="px-4 py-3">
                       {card.is_emergency_kit ? (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-amber-200">
-                          E-KIT
-                        </span>
+                        <div className="space-y-0.5">
+                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-amber-200">
+                            E-KIT{card.ekit_name ? ` · ${card.ekit_name}` : ''}
+                          </span>
+                          {card.ekit_seal_number && (
+                            <div className="font-mono text-[10px] text-amber-300/80">
+                              Seal #{card.ekit_seal_number}
+                            </div>
+                          )}
+                        </div>
                       ) : (
                         <div className="font-semibold text-[var(--text-primary)]">
                           {card.resident_name || 'Assigned Resident'}
@@ -724,6 +873,213 @@ export const ControlledVaultView: React.FC = () => {
         </div>
       )}
 
+      {/* TAB C: Named Floor / Station E-Kits */}
+      {activeTab === 'ekits' && isEkitsEnabled && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs text-[var(--text-secondary)]">
+              Track tamper-evident breakaway seal numbers and floor/station assignments for emergency medication boxes.
+            </div>
+            {(canResolveDiscrepancies || isPlatformStaff) && (
+              <button
+                type="button"
+                onClick={() => setShowAddEkit((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add E-Kit
+              </button>
+            )}
+          </div>
+
+          {showAddEkit && (
+            <form
+              onSubmit={(e) => void handleCreateEkit(e)}
+              className="rounded-2xl border border-amber-400/35 bg-[var(--bg-card)] p-4 space-y-3"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">E-Kit Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={ekitName}
+                    onChange={(e) => setEkitName(e.target.value)}
+                    placeholder="e.g., 2nd Floor Maple AL E-Kit"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">Location / Station</label>
+                  <select
+                    value={ekitStationId}
+                    onChange={(e) => setEkitStationId(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="">Central Med Room (Facility-Wide)</option>
+                    {(stationsAndCarts?.stations ?? []).map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">Partner Pharmacy</label>
+                  <input
+                    type="text"
+                    value={ekitPharmacy}
+                    onChange={(e) => setEkitPharmacy(e.target.value)}
+                    placeholder="e.g., Omnicare LTC"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">Initial Breakaway Seal #</label>
+                  <input
+                    type="text"
+                    value={ekitSeal}
+                    onChange={(e) => setEkitSeal(e.target.value)}
+                    placeholder="e.g., SEAL-482910"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddEkit(false)}
+                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEkit}
+                  className="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingEkit ? 'Saving…' : 'Create E-Kit'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {ekits.map((ek) => (
+              <div
+                key={ek.id}
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 flex items-start justify-between gap-3"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <BriefcaseMedical className="h-4 w-4 text-amber-400 shrink-0" />
+                    <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                      {ek.name}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">
+                    {ek.station_name || 'Central Med Room (Facility-Wide)'} · {ek.active_card_count} active card
+                    {ek.active_card_count === 1 ? '' : 's'}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[10.5px]">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 font-mono text-amber-200">
+                      <Tag className="h-3 w-3" />
+                      {ek.current_seal_number ? `Seal #${ek.current_seal_number}` : 'Unsealed'}
+                    </span>
+                    {ek.pharmacy_name && (
+                      <span className="text-[var(--text-muted)]">{ek.pharmacy_name}</span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSealTargetEkit(ek);
+                    setNewSealNumber('');
+                    setSealReason('');
+                  }}
+                  className="shrink-0 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                >
+                  Replace Seal #
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Replace E-Kit Seal Modal */}
+      {sealTargetEkit && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setSealTargetEkit(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleReplaceSeal(e)}
+            className="w-full max-w-md rounded-2xl border border-amber-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Replace E-Kit Breakaway Seal</h3>
+                <p className="text-[11px] text-slate-400">
+                  {sealTargetEkit.name} · Current Seal:{' '}
+                  <strong className="font-mono text-amber-200">
+                    {sealTargetEkit.current_seal_number || 'None'}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSealTargetEkit(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-300">New Breakaway Seal Number</label>
+                <input
+                  type="text"
+                  required
+                  value={newSealNumber}
+                  onChange={(e) => setNewSealNumber(e.target.value)}
+                  placeholder="e.g., SEAL-591024"
+                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-300">Reason (Optional)</label>
+                <input
+                  type="text"
+                  value={sealReason}
+                  onChange={(e) => setSealReason(e.target.value)}
+                  placeholder="e.g., Restocked after STAT pain dose"
+                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSealTargetEkit(null)}
+                className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingSeal}
+                className="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
+              >
+                {savingSeal ? 'Updating…' : 'Record New Seal'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Receive Controlled Card Modal */}
       {receiveOpen && (
         <div
@@ -781,23 +1137,56 @@ export const ControlledVaultView: React.FC = () => {
                 </select>
               </div>
 
-              <div className="sm:col-span-2 flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
-                <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={recIsEkit}
-                    onChange={(e) => setRecIsEkit(e.target.checked)}
-                    className="accent-amber-400"
-                  />
-                  Emergency Kit (E-Kit) Stock (No specific resident)
-                </label>
-              </div>
+              {isEkitsEnabled && (
+                <div className="sm:col-span-2 grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setRecTarget('resident')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                      recTarget === 'resident'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Resident Supply
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecTarget('ekit')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                      recTarget === 'ekit'
+                        ? 'bg-amber-600 text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Assign to E-Kit
+                  </button>
+                </div>
+              )}
 
-              {!recIsEkit && (
+              {recTarget === 'ekit' && isEkitsEnabled ? (
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[11px] text-slate-300">Target E-Kit</label>
+                  <select
+                    required
+                    value={recEkitId}
+                    onChange={(e) => setRecEkitId(e.target.value)}
+                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  >
+                    <option value="">Select active E-Kit…</option>
+                    {ekits.map((ek) => (
+                      <option key={ek.id} value={ek.id}>
+                        {ek.name} · {ek.station_name || 'Central Med Room'}
+                        {ek.current_seal_number ? ` · Seal #${ek.current_seal_number}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-[11px] text-slate-300">Resident</label>
                   <select
-                    required={!recIsEkit}
+                    required
                     value={recResidentId}
                     onChange={(e) => setRecResidentId(e.target.value)}
                     className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"

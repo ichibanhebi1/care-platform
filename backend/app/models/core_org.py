@@ -81,6 +81,8 @@ class Facility(Base):
     timezone: Mapped[str] = mapped_column(Text, nullable=False, default="America/Denver")
     property_type: Mapped[str] = mapped_column(Text, nullable=False, default="assisted_living")
     clinical_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    enable_controlled_inventory_count: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    enable_ekits: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())

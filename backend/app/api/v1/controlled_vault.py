@@ -10,7 +10,7 @@
 #   POST /api/v1/controlled-vault/discrepancies/{discrepancy_id}/resolve
 #   GET  /api/v1/controlled-vault/cards/{card_id}/ledger
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID, uuid4
@@ -74,8 +74,11 @@ class ControlledCardRead(BaseModel):
     id: UUID
     org_id: UUID
     facility_id: UUID
-    cart_id: UUID
+    cart_id: Optional[UUID] = None
     cart_name: Optional[str] = None
+    ekit_id: Optional[UUID] = None
+    ekit_name: Optional[str] = None
+    ekit_seal_number: Optional[str] = None
     resident_id: Optional[UUID] = None
     resident_name: Optional[str] = None
     order_id: Optional[UUID] = None
@@ -99,7 +102,9 @@ class ControlledCardRead(BaseModel):
 
 class ReceiveControlledCardRequest(BaseModel):
     facility_id: Optional[UUID] = None
-    cart_id: UUID
+    cart_id: Optional[UUID] = None
+    assignment_target: Optional[str] = Field(default=None, description="'resident' or 'ekit'")
+    ekit_id: Optional[UUID] = None
     resident_id: Optional[UUID] = None
     order_id: Optional[UUID] = None
     medication_name: str = Field(..., min_length=1, max_length=200)
@@ -116,6 +121,70 @@ class ReceiveControlledCardRequest(BaseModel):
     witness_email: Optional[str] = None
     witness_pin: str = Field(..., min_length=4, max_length=12)
     notes: Optional[str] = None
+
+
+class FacilityEkitRead(BaseModel):
+    id: UUID
+    org_id: UUID
+    facility_id: UUID
+    station_id: Optional[UUID] = None
+    station_name: Optional[str] = None
+    cart_id: Optional[UUID] = None
+    cart_name: Optional[str] = None
+    name: str
+    kit_type: str = "controlled"
+    pharmacy_name: Optional[str] = None
+    current_seal_number: Optional[str] = None
+    last_seal_changed_at: Optional[datetime] = None
+    last_seal_changed_by: Optional[UUID] = None
+    active_card_count: int = 0
+    is_active: bool = True
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class FacilityEkitCreate(BaseModel):
+    facility_id: Optional[UUID] = None
+    station_id: Optional[UUID] = None
+    cart_id: Optional[UUID] = None
+    name: str = Field(..., min_length=1, max_length=160)
+    kit_type: str = Field(default="controlled")
+    pharmacy_name: Optional[str] = None
+    current_seal_number: Optional[str] = None
+
+
+class FacilityEkitUpdate(BaseModel):
+    station_id: Optional[UUID] = None
+    clear_station: bool = False
+    cart_id: Optional[UUID] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    kit_type: Optional[str] = None
+    pharmacy_name: Optional[str] = None
+    current_seal_number: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class ReplaceEkitSealRequest(BaseModel):
+    new_seal_number: str = Field(..., min_length=1, max_length=80)
+    reason: Optional[str] = None
+    witness_user_id: Optional[UUID] = None
+    witness_email: Optional[str] = None
+    witness_pin: Optional[str] = None
+
+
+class ShiftReadinessRead(BaseModel):
+    enabled: bool
+    enable_ekits: bool = False
+    checked_out_cart_id: Optional[UUID] = None
+    checked_out_cart_name: Optional[str] = None
+    active_controlled_card_count: int = 0
+    shift_label: Optional[str] = None
+    shift_ends_at: Optional[datetime] = None
+    minutes_until_shift_end: Optional[int] = None
+    remaining_scheduled_meds_on_cart: int = 0
+    shift_count_completed_this_shift: bool = False
+    should_prompt_shift_count: bool = False
+    prompt_reason: Optional[str] = None
 
 
 class WasteControlledCardRequest(BaseModel):
@@ -245,6 +314,48 @@ def _resolve_facility_id(ctx: AuthContext, explicit_facility_id: Optional[UUID])
     return target
 
 
+async def _get_facility_vault_flags(db: AsyncSession, facility_id: UUID) -> tuple[bool, bool]:
+    """Fetch (enable_controlled_inventory_count, enable_ekits) for a facility."""
+    res = await db.execute(
+        text(
+            """
+            SELECT enable_controlled_inventory_count, enable_ekits
+            FROM core_org.facilities
+            WHERE id = :fid
+            """
+        ),
+        {"fid": facility_id},
+    )
+    row = res.first()
+    if not row:
+        return True, False
+    return bool(row[0]), bool(row[1])
+
+
+async def _require_controlled_vault_enabled(db: AsyncSession, facility_id: UUID) -> tuple[bool, bool]:
+    enable_vault, enable_ekits = await _get_facility_vault_flags(db, facility_id)
+    if not enable_vault:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Controlled Inventory & Shift Counts is disabled for this community. Enable it in Admin & Security → Modules & Integrations.",
+        )
+    return enable_vault, enable_ekits
+
+
+async def _require_ekits_enabled(db: AsyncSession, facility_id: UUID) -> None:
+    enable_vault, enable_ekits = await _get_facility_vault_flags(db, facility_id)
+    if not enable_vault:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Controlled Inventory & Shift Counts is disabled for this community.",
+        )
+    if not enable_ekits:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Emergency Medication Kits (E-Kits) are disabled for this community. Enable them in Admin & Security → Modules & Integrations.",
+        )
+
+
 async def _verify_witness_shift_pin(
     db: AsyncSession,
     ctx: AuthContext,
@@ -313,6 +424,7 @@ async def _verify_witness_shift_pin(
 async def list_controlled_cards(
     facility_id: Optional[UUID] = Query(default=None),
     cart_id: Optional[UUID] = Query(default=None),
+    ekit_id: Optional[UUID] = Query(default=None),
     status_filter: Optional[str] = Query(default=None, alias="status"),
     dea_schedule: Optional[str] = Query(default=None),
     resident_id: Optional[UUID] = Query(default=None),
@@ -322,12 +434,16 @@ async def list_controlled_cards(
     """List controlled substance inventory cards for the active facility (FAC ID)."""
     _require_clinical_vault_access(ctx)
     fac_id = _resolve_facility_id(ctx, facility_id)
+    await _require_controlled_vault_enabled(db, fac_id)
 
     clauses = ["c.facility_id = :fac_id"]
     params: dict = {"fac_id": fac_id}
     if cart_id is not None:
         clauses.append("c.cart_id = :cart_id")
         params["cart_id"] = cart_id
+    if ekit_id is not None:
+        clauses.append("c.ekit_id = :ekit_id")
+        params["ekit_id"] = ekit_id
     if status_filter:
         clauses.append("c.status = :status_filter")
         params["status_filter"] = status_filter.strip().lower()
@@ -345,6 +461,9 @@ async def list_controlled_cards(
             SELECT
                 c.id, c.org_id, c.facility_id, c.cart_id,
                 mc.name AS cart_name,
+                c.ekit_id,
+                ek.name AS ekit_name,
+                ek.current_seal_number AS ekit_seal_number,
                 c.resident_id,
                 CASE
                     WHEN r.id IS NOT NULL THEN TRIM(COALESCE(r.first_name, '') || ' ' || COALESCE(r.last_name, ''))
@@ -362,6 +481,7 @@ async def list_controlled_cards(
                 ) AS latest_ledger_at
             FROM core_emar.controlled_inventory_cards c
             LEFT JOIN core_org.med_carts mc ON mc.id = c.cart_id
+            LEFT JOIN core_emar.facility_ekits ek ON ek.id = c.ekit_id
             LEFT JOIN core_census.residents r ON r.id = c.resident_id
             WHERE {where_sql}
             ORDER BY
@@ -379,27 +499,30 @@ async def list_controlled_cards(
                 id=UUID(str(row[0])),
                 org_id=UUID(str(row[1])),
                 facility_id=UUID(str(row[2])),
-                cart_id=UUID(str(row[3])),
+                cart_id=UUID(str(row[3])) if row[3] else None,
                 cart_name=row[4],
-                resident_id=UUID(str(row[5])) if row[5] else None,
-                resident_name=row[6],
-                order_id=UUID(str(row[7])) if row[7] else None,
-                medication_name=row[8],
-                strength=row[9],
-                dosage_form=row[10],
-                dea_schedule=row[11],
-                rx_number=row[12],
-                lot_number=row[13],
-                expires_on=row[14],
-                initial_quantity=float(row[15]),
-                current_balance=float(row[16]),
-                unit=row[17],
-                is_emergency_kit=bool(row[18]),
-                status=row[19],
-                received_at=row[20],
-                received_by=UUID(str(row[21])),
-                witnessed_by=UUID(str(row[22])),
-                latest_ledger_at=row[23],
+                ekit_id=UUID(str(row[5])) if row[5] else None,
+                ekit_name=row[6],
+                ekit_seal_number=row[7],
+                resident_id=UUID(str(row[8])) if row[8] else None,
+                resident_name=row[9],
+                order_id=UUID(str(row[10])) if row[10] else None,
+                medication_name=row[11],
+                strength=row[12],
+                dosage_form=row[13],
+                dea_schedule=row[14],
+                rx_number=row[15],
+                lot_number=row[16],
+                expires_on=row[17],
+                initial_quantity=float(row[18]),
+                current_balance=float(row[19]),
+                unit=row[20],
+                is_emergency_kit=bool(row[21]),
+                status=row[22],
+                received_at=row[23],
+                received_by=UUID(str(row[24])),
+                witnessed_by=UUID(str(row[25])),
+                latest_ledger_at=row[26],
             )
         )
     return items
@@ -411,9 +534,10 @@ async def receive_controlled_card(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """Receive a new controlled substance control card onto a med cart with dual-nurse Shift PIN sign-off."""
+    """Receive a new controlled substance control card onto a med cart or named E-Kit with dual-nurse Shift PIN sign-off."""
     _require_clinical_vault_access(ctx)
     fac_id = _resolve_facility_id(ctx, payload.facility_id)
+    _, ekits_enabled = await _require_controlled_vault_enabled(db, fac_id)
 
     sched = payload.dea_schedule.strip().upper()
     if sched not in VALID_DEA_SCHEDULES:
@@ -421,10 +545,71 @@ async def receive_controlled_card(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid DEA schedule '{sched}'. Must be one of II, III, IV, V.",
         )
-    if payload.resident_id is None and not payload.is_emergency_kit:
+
+    target_mode = (payload.assignment_target or "").strip().lower()
+    is_ekit_mode = target_mode == "ekit" or payload.ekit_id is not None or payload.is_emergency_kit
+
+    if payload.ekit_id is not None and payload.resident_id is not None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A resident_id is required unless is_emergency_kit is TRUE.",
+            detail="E-Kit stock cannot be pre-assigned to a resident (ekit_id and resident_id are mutually exclusive).",
+        )
+
+    resolved_cart_id = payload.cart_id
+    resolved_ekit_id = payload.ekit_id
+    resolved_resident_id = payload.resident_id
+    resolved_ekit_name: Optional[str] = None
+    resolved_ekit_seal: Optional[str] = None
+
+    if is_ekit_mode:
+        if not ekits_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Emergency Medication Kits (E-Kits) are disabled for this community.",
+            )
+        if target_mode == "ekit" and resolved_ekit_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="ekit_id is required when assignment_target is 'ekit'.",
+            )
+        if resolved_ekit_id is not None:
+            ek_res = await db.execute(
+                text(
+                    """
+                    SELECT id, facility_id, cart_id, name, current_seal_number, is_active
+                    FROM core_emar.facility_ekits
+                    WHERE id = :eid
+                    """
+                ),
+                {"eid": resolved_ekit_id},
+            )
+            ek_row = ek_res.first()
+            if not ek_row or not bool(ek_row[5]) or str(ek_row[1]) != str(fac_id):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Active E-Kit not found in this facility.",
+                )
+            resolved_ekit_name = ek_row[3]
+            resolved_ekit_seal = ek_row[4]
+            if resolved_cart_id is None and ek_row[2] is not None:
+                resolved_cart_id = UUID(str(ek_row[2]))
+        resolved_resident_id = None
+    else:
+        if resolved_resident_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A resident_id is required unless receiving into an E-Kit.",
+            )
+        if resolved_cart_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="cart_id is required for resident-assigned controlled cards.",
+            )
+
+    if resolved_cart_id is None and resolved_ekit_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Every controlled card must be assigned to a med cart or an E-Kit.",
         )
 
     witness = await _verify_witness_shift_pin(
@@ -452,14 +637,14 @@ async def receive_controlled_card(
             text(
                 """
                 INSERT INTO core_emar.controlled_inventory_cards (
-                    id, org_id, facility_id, cart_id, resident_id, order_id,
+                    id, org_id, facility_id, cart_id, ekit_id, resident_id, order_id,
                     medication_name, strength, dosage_form, dea_schedule,
                     rx_number, lot_number, expires_on,
                     initial_quantity, current_balance, unit, is_emergency_kit,
                     status, received_at, received_by, witnessed_by, created_at, updated_at
                 )
                 VALUES (
-                    :id, :org_id, :fac_id, :cart_id, :resident_id, :order_id,
+                    :id, :org_id, :fac_id, :cart_id, :ekit_id, :resident_id, :order_id,
                     :med_name, :strength, :dosage_form, :dea_schedule,
                     :rx_number, :lot_number, :expires_on,
                     :qty, :qty, :unit, :is_ekit,
@@ -471,8 +656,9 @@ async def receive_controlled_card(
                 "id": card_id,
                 "org_id": ctx.org_id,
                 "fac_id": fac_id,
-                "cart_id": payload.cart_id,
-                "resident_id": payload.resident_id,
+                "cart_id": resolved_cart_id,
+                "ekit_id": resolved_ekit_id,
+                "resident_id": resolved_resident_id,
                 "order_id": payload.order_id,
                 "med_name": payload.medication_name.strip(),
                 "strength": (payload.strength or "").strip() or None,
@@ -483,41 +669,43 @@ async def receive_controlled_card(
                 "expires_on": payload.expires_on,
                 "qty": qty,
                 "unit": payload.unit.strip(),
-                "is_ekit": payload.is_emergency_kit,
+                "is_ekit": is_ekit_mode,
                 "now": now,
                 "received_by": ctx.user_id,
                 "witnessed_by": witness.id,
             },
         )
 
-        await db.execute(
-            text(
-                """
-                INSERT INTO core_emar.controlled_count_ledger (
-                    id, org_id, facility_id, cart_id, card_id, event_type,
-                    previous_balance, delta, new_balance,
-                    primary_user_id, witness_user_id, notes, created_at
-                )
-                VALUES (
-                    :lid, :org_id, :fac_id, :cart_id, :card_id, 'received',
-                    0, :qty, :qty,
-                    :primary_uid, :witness_uid, :notes, :now
-                )
-                """
-            ),
-            {
-                "lid": uuid4(),
-                "org_id": ctx.org_id,
-                "fac_id": fac_id,
-                "cart_id": payload.cart_id,
-                "card_id": card_id,
-                "qty": qty,
-                "primary_uid": ctx.user_id,
-                "witness_uid": witness.id,
-                "notes": (payload.notes or "").strip() or "Controlled card received into cart vault",
-                "now": now,
-            },
-        )
+        if resolved_cart_id is not None:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO core_emar.controlled_count_ledger (
+                        id, org_id, facility_id, cart_id, card_id, event_type,
+                        previous_balance, delta, new_balance,
+                        primary_user_id, witness_user_id, notes, created_at
+                    )
+                    VALUES (
+                        :lid, :org_id, :fac_id, :cart_id, :card_id, 'received',
+                        0, :qty, :qty,
+                        :primary_uid, :witness_uid, :notes, :now
+                    )
+                    """
+                ),
+                {
+                    "lid": uuid4(),
+                    "org_id": ctx.org_id,
+                    "fac_id": fac_id,
+                    "cart_id": resolved_cart_id,
+                    "card_id": card_id,
+                    "qty": qty,
+                    "primary_uid": ctx.user_id,
+                    "witness_uid": witness.id,
+                    "notes": (payload.notes or "").strip()
+                    or (f"Received into E-Kit {resolved_ekit_name}" if resolved_ekit_name else "Controlled card received into cart vault"),
+                    "now": now,
+                },
+            )
 
         db.add(
             LedgerEntry(
@@ -533,7 +721,8 @@ async def receive_controlled_card(
                 operation="INSERT",
                 new_values={
                     "card_id": str(card_id),
-                    "cart_id": str(payload.cart_id),
+                    "cart_id": str(resolved_cart_id) if resolved_cart_id else None,
+                    "ekit_id": str(resolved_ekit_id) if resolved_ekit_id else None,
                     "medication_name": payload.medication_name.strip(),
                     "dea_schedule": sched,
                     "initial_quantity": float(qty),
@@ -547,8 +736,11 @@ async def receive_controlled_card(
         id=card_id,
         org_id=ctx.org_id,
         facility_id=fac_id,
-        cart_id=payload.cart_id,
-        resident_id=payload.resident_id,
+        cart_id=resolved_cart_id,
+        ekit_id=resolved_ekit_id,
+        ekit_name=resolved_ekit_name,
+        ekit_seal_number=resolved_ekit_seal,
+        resident_id=resolved_resident_id,
         order_id=payload.order_id,
         medication_name=payload.medication_name.strip(),
         strength=(payload.strength or "").strip() or None,
@@ -560,7 +752,7 @@ async def receive_controlled_card(
         initial_quantity=float(qty),
         current_balance=float(qty),
         unit=payload.unit.strip(),
-        is_emergency_kit=payload.is_emergency_kit,
+        is_emergency_kit=is_ekit_mode,
         status="active",
         received_at=now,
         received_by=ctx.user_id,
@@ -735,6 +927,7 @@ async def submit_shift_count(
     """
     _require_clinical_vault_access(ctx)
     fac_id = _resolve_facility_id(ctx, payload.facility_id)
+    await _require_controlled_vault_enabled(db, fac_id)
     witness = await _verify_witness_shift_pin(
         db,
         ctx,
@@ -984,6 +1177,7 @@ async def list_controlled_discrepancies(
     """List controlled substance discrepancies for the active facility (FAC ID)."""
     _require_clinical_vault_access(ctx)
     fac_id = _resolve_facility_id(ctx, facility_id)
+    await _require_controlled_vault_enabled(db, fac_id)
 
     clauses = ["d.facility_id = :fac_id"]
     params: dict = {"fac_id": fac_id}
@@ -1270,3 +1464,577 @@ async def get_controlled_card_ledger(
             )
         )
     return items
+
+
+# ---------------------------------------------------------------------------
+# Named Facility E-Kits Endpoints (Migration 040)
+# ---------------------------------------------------------------------------
+
+VALID_EKIT_TYPES = {"controlled", "non_controlled", "mixed"}
+
+
+@router.get("/ekits", response_model=List[FacilityEkitRead])
+async def list_facility_ekits(
+    facility_id: Optional[UUID] = Query(default=None),
+    include_inactive: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List named Emergency Medication Kits (E-Kits) for the active facility (FAC ID)."""
+    _require_clinical_vault_access(ctx)
+    fac_id = _resolve_facility_id(ctx, facility_id)
+    await _require_ekits_enabled(db, fac_id)
+
+    active_clause = "" if include_inactive else "AND ek.is_active = TRUE"
+    res = await db.execute(
+        text(
+            f"""
+            SELECT
+                ek.id, ek.org_id, ek.facility_id,
+                ek.station_id, st.name AS station_name,
+                ek.cart_id, mc.name AS cart_name,
+                ek.name, ek.kit_type, ek.pharmacy_name,
+                ek.current_seal_number, ek.last_seal_changed_at, ek.last_seal_changed_by,
+                (
+                    SELECT COUNT(*)
+                    FROM core_emar.controlled_inventory_cards c
+                    WHERE c.ekit_id = ek.id AND c.status = 'active'
+                ) AS active_card_count,
+                ek.is_active, ek.created_at, ek.updated_at
+            FROM core_emar.facility_ekits ek
+            LEFT JOIN core_org.nursing_stations st ON st.id = ek.station_id
+            LEFT JOIN core_org.med_carts mc ON mc.id = ek.cart_id
+            WHERE ek.facility_id = :fac_id {active_clause}
+            ORDER BY ek.is_active DESC, ek.name ASC
+            """
+        ),
+        {"fac_id": fac_id},
+    )
+    items: List[FacilityEkitRead] = []
+    for row in res.all():
+        items.append(
+            FacilityEkitRead(
+                id=UUID(str(row[0])),
+                org_id=UUID(str(row[1])),
+                facility_id=UUID(str(row[2])),
+                station_id=UUID(str(row[3])) if row[3] else None,
+                station_name=row[4],
+                cart_id=UUID(str(row[5])) if row[5] else None,
+                cart_name=row[6],
+                name=row[7],
+                kit_type=row[8],
+                pharmacy_name=row[9],
+                current_seal_number=row[10],
+                last_seal_changed_at=row[11],
+                last_seal_changed_by=UUID(str(row[12])) if row[12] else None,
+                active_card_count=int(row[13] or 0),
+                is_active=bool(row[14]),
+                created_at=row[15],
+                updated_at=row[16],
+            )
+        )
+    return items
+
+
+@router.post("/ekits", response_model=FacilityEkitRead, status_code=status.HTTP_201_CREATED)
+async def create_facility_ekit(
+    payload: FacilityEkitCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Create a named E-Kit assigned to Central Med Room (station_id=None) or a specific Floor/Station."""
+    _require_discrepancy_resolver(ctx)
+    fac_id = _resolve_facility_id(ctx, payload.facility_id)
+    await _require_ekits_enabled(db, fac_id)
+
+    kit_type = payload.kit_type.strip().lower()
+    if kit_type not in VALID_EKIT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid kit_type '{kit_type}'. Must be controlled, non_controlled, or mixed.",
+        )
+
+    now = datetime.now(timezone.utc)
+    ekit_id = uuid4()
+    seal = (payload.current_seal_number or "").strip() or None
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                INSERT INTO core_emar.facility_ekits (
+                    id, org_id, facility_id, station_id, cart_id,
+                    name, kit_type, pharmacy_name,
+                    current_seal_number, last_seal_changed_at, last_seal_changed_by,
+                    is_active, created_at, updated_at
+                )
+                VALUES (
+                    :id, :org_id, :fac_id, :station_id, :cart_id,
+                    :name, :kit_type, :pharmacy_name,
+                    :seal, :seal_at, :seal_by,
+                    TRUE, :now, :now
+                )
+                """
+            ),
+            {
+                "id": ekit_id,
+                "org_id": ctx.org_id,
+                "fac_id": fac_id,
+                "station_id": payload.station_id,
+                "cart_id": payload.cart_id,
+                "name": payload.name.strip(),
+                "kit_type": kit_type,
+                "pharmacy_name": (payload.pharmacy_name or "").strip() or None,
+                "seal": seal,
+                "seal_at": now if seal else None,
+                "seal_by": ctx.user_id if seal else None,
+                "now": now,
+            },
+        )
+        db.add(
+            LedgerEntry(
+                event_type="facility_ekit_created",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=ctx.org_id,
+                facility_id=fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_emar.facility_ekits",
+                record_id=ekit_id,
+                operation="INSERT",
+                new_values={
+                    "ekit_id": str(ekit_id),
+                    "name": payload.name.strip(),
+                    "station_id": str(payload.station_id) if payload.station_id else None,
+                    "kit_type": kit_type,
+                    "current_seal_number": seal,
+                },
+            )
+        )
+        await db.commit()
+
+    return FacilityEkitRead(
+        id=ekit_id,
+        org_id=ctx.org_id,
+        facility_id=fac_id,
+        station_id=payload.station_id,
+        cart_id=payload.cart_id,
+        name=payload.name.strip(),
+        kit_type=kit_type,
+        pharmacy_name=(payload.pharmacy_name or "").strip() or None,
+        current_seal_number=seal,
+        last_seal_changed_at=now if seal else None,
+        last_seal_changed_by=ctx.user_id if seal else None,
+        active_card_count=0,
+        is_active=True,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+@router.patch("/ekits/{ekit_id}", response_model=FacilityEkitRead)
+async def update_facility_ekit(
+    ekit_id: UUID,
+    payload: FacilityEkitUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Rename, reassign floor/station, update pharmacy/seal, or deactivate a named E-Kit."""
+    _require_discrepancy_resolver(ctx)
+
+    row_res = await db.execute(
+        text(
+            """
+            SELECT id, org_id, facility_id, station_id, cart_id,
+                   name, kit_type, pharmacy_name,
+                   current_seal_number, last_seal_changed_at, last_seal_changed_by,
+                   is_active, created_at
+            FROM core_emar.facility_ekits
+            WHERE id = :eid
+            """
+        ),
+        {"eid": ekit_id},
+    )
+    row = row_res.first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="E-Kit not found")
+
+    fac_id = UUID(str(row[2]))
+    org_id = UUID(str(row[1]))
+    await _require_ekits_enabled(db, fac_id)
+
+    new_station_id = None if payload.clear_station else (payload.station_id if payload.station_id is not None else (UUID(str(row[3])) if row[3] else None))
+    new_cart_id = payload.cart_id if payload.cart_id is not None else (UUID(str(row[4])) if row[4] else None)
+    new_name = payload.name.strip() if payload.name is not None else str(row[5])
+    new_kit_type = payload.kit_type.strip().lower() if payload.kit_type is not None else str(row[6])
+    if new_kit_type not in VALID_EKIT_TYPES:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid kit_type '{new_kit_type}'.")
+    new_pharmacy = (payload.pharmacy_name.strip() or None) if payload.pharmacy_name is not None else row[7]
+    new_seal = (payload.current_seal_number.strip() or None) if payload.current_seal_number is not None else row[8]
+    new_active = payload.is_active if payload.is_active is not None else bool(row[11])
+    now = datetime.now(timezone.utc)
+    seal_changed = payload.current_seal_number is not None and new_seal != row[8]
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(org_id),
+        facility_id=str(fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                UPDATE core_emar.facility_ekits
+                SET station_id = :station_id,
+                    cart_id = :cart_id,
+                    name = :name,
+                    kit_type = :kit_type,
+                    pharmacy_name = :pharmacy_name,
+                    current_seal_number = :seal,
+                    last_seal_changed_at = :seal_at,
+                    last_seal_changed_by = :seal_by,
+                    is_active = :is_active,
+                    updated_at = :now
+                WHERE id = :eid
+                """
+            ),
+            {
+                "station_id": new_station_id,
+                "cart_id": new_cart_id,
+                "name": new_name,
+                "kit_type": new_kit_type,
+                "pharmacy_name": new_pharmacy,
+                "seal": new_seal,
+                "seal_at": now if seal_changed else row[9],
+                "seal_by": ctx.user_id if seal_changed else row[10],
+                "is_active": new_active,
+                "now": now,
+                "eid": ekit_id,
+            },
+        )
+        db.add(
+            LedgerEntry(
+                event_type="facility_ekit_updated",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=org_id,
+                facility_id=fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_emar.facility_ekits",
+                record_id=ekit_id,
+                operation="UPDATE",
+                new_values={
+                    "ekit_id": str(ekit_id),
+                    "old_name": row[5],
+                    "new_name": new_name,
+                    "station_id": str(new_station_id) if new_station_id else None,
+                    "current_seal_number": new_seal,
+                    "is_active": new_active,
+                },
+            )
+        )
+        await db.commit()
+
+    return FacilityEkitRead(
+        id=ekit_id,
+        org_id=org_id,
+        facility_id=fac_id,
+        station_id=new_station_id,
+        cart_id=new_cart_id,
+        name=new_name,
+        kit_type=new_kit_type,
+        pharmacy_name=new_pharmacy,
+        current_seal_number=new_seal,
+        last_seal_changed_at=now if seal_changed else row[9],
+        last_seal_changed_by=ctx.user_id if seal_changed else (UUID(str(row[10])) if row[10] else None),
+        is_active=new_active,
+        created_at=row[12],
+        updated_at=now,
+    )
+
+
+@router.post("/ekits/{ekit_id}/replace-seal", response_model=FacilityEkitRead)
+async def replace_ekit_seal(
+    ekit_id: UUID,
+    payload: ReplaceEkitSealRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Record a tamper-evident breakaway seal swap on an E-Kit and stamp `ekit_seal_replaced` to core_audit.ledger."""
+    _require_clinical_vault_access(ctx)
+
+    row_res = await db.execute(
+        text(
+            """
+            SELECT id, org_id, facility_id, station_id, cart_id,
+                   name, kit_type, pharmacy_name,
+                   current_seal_number, is_active, created_at
+            FROM core_emar.facility_ekits
+            WHERE id = :eid
+            """
+        ),
+        {"eid": ekit_id},
+    )
+    row = row_res.first()
+    if not row or not bool(row[9]):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active E-Kit not found")
+
+    fac_id = UUID(str(row[2]))
+    org_id = UUID(str(row[1]))
+    await _require_ekits_enabled(db, fac_id)
+
+    witness: Optional[User] = None
+    if payload.witness_pin or payload.witness_user_id or payload.witness_email:
+        witness = await _verify_witness_shift_pin(
+            db,
+            ctx,
+            witness_user_id=payload.witness_user_id,
+            witness_email=payload.witness_email,
+            witness_pin=payload.witness_pin,
+        )
+
+    old_seal = row[8]
+    new_seal = payload.new_seal_number.strip()
+    now = datetime.now(timezone.utc)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(org_id),
+        facility_id=str(fac_id),
+        source_channel=ctx.source_channel,
+    ):
+        await db.execute(
+            text(
+                """
+                UPDATE core_emar.facility_ekits
+                SET current_seal_number = :new_seal,
+                    last_seal_changed_at = :now,
+                    last_seal_changed_by = :uid,
+                    updated_at = :now
+                WHERE id = :eid
+                """
+            ),
+            {"new_seal": new_seal, "now": now, "uid": ctx.user_id, "eid": ekit_id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="ekit_seal_replaced",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=org_id,
+                facility_id=fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_emar.facility_ekits",
+                record_id=ekit_id,
+                operation="UPDATE",
+                new_values={
+                    "ekit_id": str(ekit_id),
+                    "ekit_name": row[5],
+                    "old_seal_number": old_seal,
+                    "new_seal_number": new_seal,
+                    "reason": (payload.reason or "").strip() or None,
+                    "witness_user_id": str(witness.id) if witness else None,
+                },
+            )
+        )
+        await db.commit()
+
+    return FacilityEkitRead(
+        id=ekit_id,
+        org_id=org_id,
+        facility_id=fac_id,
+        station_id=UUID(str(row[3])) if row[3] else None,
+        cart_id=UUID(str(row[4])) if row[4] else None,
+        name=row[5],
+        kit_type=row[6],
+        pharmacy_name=row[7],
+        current_seal_number=new_seal,
+        last_seal_changed_at=now,
+        last_seal_changed_by=ctx.user_id,
+        is_active=True,
+        created_at=row[10],
+        updated_at=now,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Intelligent Shift-Change Readiness (Today Hub & Cart Check-Out Interlock)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/shift-readiness", response_model=ShiftReadinessRead)
+async def get_shift_readiness(
+    facility_id: Optional[UUID] = Query(default=None),
+    now_override: Optional[datetime] = Query(default=None, include_in_schema=False),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Compute whether the signed-in clinician should be prompted to run a shift-change narcotic count."""
+    _require_clinical_vault_access(ctx)
+    fac_id = _resolve_facility_id(ctx, facility_id)
+    enable_vault, enable_ekits = await _get_facility_vault_flags(db, fac_id)
+
+    if not enable_vault:
+        return ShiftReadinessRead(enabled=False, enable_ekits=enable_ekits)
+
+    now = now_override or datetime.now(timezone.utc)
+
+    # 1. Find the clinician's currently checked-out cart in this facility
+    cart_res = await db.execute(
+        text(
+            """
+            SELECT id, name, assigned_shift_at
+            FROM core_org.med_carts
+            WHERE facility_id = :fac_id
+              AND assigned_nurse_user_id = :uid
+              AND is_active = TRUE
+            ORDER BY assigned_shift_at DESC NULLS LAST
+            LIMIT 1
+            """
+        ),
+        {"fac_id": fac_id, "uid": ctx.user_id},
+    )
+    cart_row = cart_res.first()
+    if not cart_row:
+        return ShiftReadinessRead(enabled=True, enable_ekits=enable_ekits)
+
+    cart_id = UUID(str(cart_row[0]))
+    cart_name = str(cart_row[1])
+    assigned_shift_at = cart_row[2] or (now - timedelta(hours=8))
+
+    # 2. Count active controlled cards on this cart
+    card_count_res = await db.execute(
+        text(
+            """
+            SELECT COUNT(*)
+            FROM core_emar.controlled_inventory_cards
+            WHERE facility_id = :fac_id
+              AND cart_id = :cart_id
+              AND status = 'active'
+            """
+        ),
+        {"fac_id": fac_id, "cart_id": cart_id},
+    )
+    active_card_count = int(card_count_res.scalar() or 0)
+
+    # 3. Check if a shift count was already completed on this cart during the current shift
+    sc_res = await db.execute(
+        text(
+            """
+            SELECT COUNT(*)
+            FROM core_emar.controlled_shift_counts
+            WHERE facility_id = :fac_id
+              AND cart_id = :cart_id
+              AND completed_at >= :since_ts
+            """
+        ),
+        {"fac_id": fac_id, "cart_id": cart_id, "since_ts": assigned_shift_at},
+    )
+    completed_this_shift = int(sc_res.scalar() or 0) > 0
+
+    # 4. Resolve active shift template (facility override -> org default -> fallback 8h window)
+    shift_label = "Current Shift"
+    shift_ends_at: Optional[datetime] = None
+    minutes_until_end: Optional[int] = None
+    try:
+        st_res = await db.execute(
+            text(
+                """
+                SELECT name, start_time, end_time, crosses_midnight
+                FROM core_org.shift_templates
+                WHERE org_id = :org_id
+                  AND (facility_id = :fac_id OR facility_id IS NULL)
+                  AND is_active = TRUE
+                ORDER BY CASE WHEN facility_id = :fac_id THEN 0 ELSE 1 END, display_order ASC
+                """
+            ),
+            {"org_id": ctx.org_id, "fac_id": fac_id},
+        )
+        templates = st_res.all()
+        now_t = now.time()
+        for t_row in templates:
+            t_name, t_start, t_end, crosses = t_row[0], t_row[1], t_row[2], bool(t_row[3])
+            in_shift = (now_t >= t_start or now_t < t_end) if crosses else (t_start <= now_t < t_end)
+            if in_shift:
+                shift_label = str(t_name)
+                end_dt = datetime.combine(now.date(), t_end, tzinfo=timezone.utc)
+                if crosses and now_t >= t_start:
+                    end_dt += timedelta(days=1)
+                shift_ends_at = end_dt
+                minutes_until_end = int((end_dt - now).total_seconds() // 60)
+                break
+    except Exception:
+        pass
+
+    # 5. Count remaining due scheduled meds on this cart for the current shift window
+    remaining_meds = 0
+    try:
+        rem_res = await db.execute(
+            text(
+                """
+                SELECT COUNT(*)
+                FROM core_emar.medication_orders mo
+                JOIN core_census.residents r ON r.id = mo.resident_id
+                WHERE mo.facility_id = :fac_id
+                  AND r.med_cart_id = :cart_id
+                  AND mo.status = 'active'
+                  AND COALESCE(mo.is_prn, FALSE) = FALSE
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM core_emar.med_administrations ma
+                      WHERE ma.order_id = mo.id
+                        AND ma.administered_at >= :since_ts
+                        AND ma.status IN ('given', 'held', 'refused')
+                  )
+                """
+            ),
+            {"fac_id": fac_id, "cart_id": cart_id, "since_ts": assigned_shift_at},
+        )
+        remaining_meds = int(rem_res.scalar() or 0)
+    except Exception:
+        remaining_meds = 0
+
+    should_prompt = False
+    prompt_reason: Optional[str] = None
+    if enable_vault and active_card_count >= 1 and not completed_this_shift:
+        if minutes_until_end is not None and minutes_until_end <= 0:
+            should_prompt = True
+            prompt_reason = "shift_overdue"
+        elif minutes_until_end is not None and minutes_until_end <= 45:
+            should_prompt = True
+            prompt_reason = "shift_ending_soon"
+        elif remaining_meds == 0:
+            should_prompt = True
+            prompt_reason = "med_pass_complete"
+
+    return ShiftReadinessRead(
+        enabled=True,
+        enable_ekits=enable_ekits,
+        checked_out_cart_id=cart_id,
+        checked_out_cart_name=cart_name,
+        active_controlled_card_count=active_card_count,
+        shift_label=shift_label,
+        shift_ends_at=shift_ends_at,
+        minutes_until_shift_end=minutes_until_end,
+        remaining_scheduled_meds_on_cart=remaining_meds,
+        shift_count_completed_this_shift=completed_this_shift,
+        should_prompt_shift_count=should_prompt,
+        prompt_reason=prompt_reason,
+    )

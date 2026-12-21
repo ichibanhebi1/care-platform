@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import DateTime
 
 from backend.app.api.v1.hierarchy import (
+    _FALLBACK_FACILITY_ORG_TABLES,
     AffiliationApproveRequest,
     AffiliationDeclineRequest,
     CommunityAffiliationRequestCreate,
@@ -365,7 +366,7 @@ async def test_initiator_withdraws_pending_request_and_manual_transfer_supersede
             [target_corp],
             [old_org],
             [],  # information_schema
-            *([FakeResult([], rowcount=0)] * 21),  # fallback tables
+            *([FakeResult([], rowcount=0)] * len(_FALLBACK_FACILITY_ORG_TABLES)),  # fallback tables
             FakeResult([], rowcount=0),  # users update
             FakeResult([], rowcount=0),  # delete org_ai_settings override
             [0],  # remaining facilities count
@@ -410,7 +411,7 @@ async def test_transfer_between_corps_and_detach_to_standalone():
             [corp_b],
             [corp_a],
             [],  # information_schema
-            *([FakeResult([], rowcount=0)] * 21),  # fallback tables
+            *([FakeResult([], rowcount=0)] * len(_FALLBACK_FACILITY_ORG_TABLES)),  # fallback tables
             FakeResult([], rowcount=2),  # users update
             FakeResult([], rowcount=1),  # clear AI override
             FakeResult([], rowcount=0),  # pending affiliations supersede
@@ -435,7 +436,7 @@ async def test_transfer_between_corps_and_detach_to_standalone():
             [fac],
             [corp_b],
             [],  # information_schema
-            *([FakeResult([], rowcount=0)] * 21),  # fallback tables
+            *([FakeResult([], rowcount=0)] * len(_FALLBACK_FACILITY_ORG_TABLES)),  # fallback tables
             FakeResult([], rowcount=2),  # users update
             FakeResult([], rowcount=0),  # delete AI override
             FakeResult([], rowcount=0),  # copy platform_staff_scopes

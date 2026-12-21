@@ -28,6 +28,8 @@ class PropertyBase(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     timezone: str = "America/Denver"
+    enable_controlled_inventory_count: bool = True
+    enable_ekits: bool = False
     is_active: bool = True
 
 
@@ -49,6 +51,8 @@ class PropertyUpdate(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     timezone: Optional[str] = None
+    enable_controlled_inventory_count: Optional[bool] = None
+    enable_ekits: Optional[bool] = None
     is_active: Optional[bool] = None
 
 

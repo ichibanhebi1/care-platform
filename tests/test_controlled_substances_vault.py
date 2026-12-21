@@ -7,7 +7,7 @@
 #   4. Discrepancy resolution RBAC (rn/med_aide -> 403; director_nursing/facility_admin -> 200)
 #   5. Station & Cart inline rename PATCH endpoints (audit logging old_name/new_name + RBAC)
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -16,13 +16,19 @@ import pytest
 from fastapi import HTTPException
 
 from backend.app.api.v1.controlled_vault import (
+    FacilityEkitCreate,
     ReceiveControlledCardRequest,
+    ReplaceEkitSealRequest,
     ResolveDiscrepancyRequest,
     ShiftCountLineInput,
     ShiftCountSubmitRequest,
     WasteControlledCardRequest,
+    create_facility_ekit,
+    get_shift_readiness,
+    list_controlled_cards,
     receive_controlled_card,
     record_controlled_waste,
+    replace_ekit_seal,
     resolve_controlled_discrepancy,
     submit_shift_count,
 )
@@ -144,7 +150,7 @@ async def test_receive_controlled_card_sod_and_witness_pin():
     witness = _make_witness(WITNESS_USER_ID, pin_plain="1357")
 
     # Happy path: distinct witness + valid Shift PIN
-    db_ok = FakeSession(execute_results=[[witness], [], []])
+    db_ok = FakeSession(execute_results=[[(True, True)], [witness], [], []])
     card = await receive_controlled_card(
         payload=ReceiveControlledCardRequest(
             cart_id=CART_ID,
@@ -181,7 +187,7 @@ async def test_receive_controlled_card_sod_and_witness_pin():
                 witness_user_id=RN_USER_ID,
                 witness_pin="2468",
             ),
-            db=FakeSession(execute_results=[[self_witness]]),
+            db=FakeSession(execute_results=[[(True, True)], [self_witness]]),
             ctx=rn_ctx,
         )
     assert exc_self.value.status_code == 400
@@ -198,7 +204,7 @@ async def test_receive_controlled_card_sod_and_witness_pin():
                 witness_user_id=WITNESS_USER_ID,
                 witness_pin="9999",
             ),
-            db=FakeSession(execute_results=[[witness]]),
+            db=FakeSession(execute_results=[[(True, True)], [witness]]),
             ctx=rn_ctx,
         )
     assert exc_pin.value.status_code == 403
@@ -271,7 +277,7 @@ async def test_shift_count_balanced_vs_discrepancy_flagged():
     witness = _make_witness(WITNESS_USER_ID, pin_plain="1357")
 
     # Balanced pass (expected 24 == counted 24)
-    db_bal = FakeSession(execute_results=[[witness], [(CARD_ID, Decimal("24.00"))], [], []])
+    db_bal = FakeSession(execute_results=[[(True, True)], [witness], [(CARD_ID, Decimal("24.00"))], [], []])
     res_bal = await submit_shift_count(
         payload=ShiftCountSubmitRequest(
             cart_id=CART_ID,
@@ -288,7 +294,7 @@ async def test_shift_count_balanced_vs_discrepancy_flagged():
     assert res_bal.opened_discrepancy_ids == []
 
     # Mismatch (expected 24 != counted 22) -> discrepancy_flagged + open discrepancy + audit entry
-    db_mis = FakeSession(execute_results=[[witness], [(CARD_ID, Decimal("24.00"))], [], [], []])
+    db_mis = FakeSession(execute_results=[[(True, True)], [witness], [(CARD_ID, Decimal("24.00"))], [], [], []])
     res_mis = await submit_shift_count(
         payload=ShiftCountSubmitRequest(
             cart_id=CART_ID,
@@ -437,3 +443,212 @@ async def test_station_and_cart_inline_rename_rbac_and_audit():
     assert len(cart_ledger) == 1
     assert cart_ledger[0].new_values["old_name"] == "Cart A — Maple AL"
     assert cart_ledger[0].new_values["new_name"] == "Cart 1 - Narcotics"
+
+
+# ---------------------------------------------------------------------------
+# 6. Pass 2: Per-Facility Vault & E-Kit Toggles Enforcement (HTTP 403)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_facility_vault_and_ekit_toggles_block_when_disabled():
+    rn_ctx = _make_ctx(RN_USER_ID, "rn")
+    don_ctx = _make_ctx(DON_USER_ID, "director_nursing")
+
+    # enable_controlled_inventory_count = False -> HTTP 403 on vault listing
+    with pytest.raises(HTTPException) as exc_vault:
+        await list_controlled_cards(
+            facility_id=FAC_ID,
+            cart_id=None,
+            ekit_id=None,
+            status_filter=None,
+            dea_schedule=None,
+            resident_id=None,
+            db=FakeSession(execute_results=[[(False, False)]]),
+            ctx=rn_ctx,
+        )
+    assert exc_vault.value.status_code == 403
+
+    # enable_ekits = False -> HTTP 403 on E-Kit creation
+    with pytest.raises(HTTPException) as exc_ekit:
+        await create_facility_ekit(
+            payload=FacilityEkitCreate(
+                facility_id=FAC_ID,
+                station_id=STATION_ID,
+                name="2nd Floor E-Kit",
+                current_seal_number="SEAL-1001",
+            ),
+            db=FakeSession(execute_results=[[(True, False)]]),
+            ctx=don_ctx,
+        )
+    assert exc_ekit.value.status_code == 403
+
+    # enable_ekits = False -> HTTP 403 when receiving card with assignment_target='ekit'
+    with pytest.raises(HTTPException) as exc_rec_ekit:
+        await receive_controlled_card(
+            payload=ReceiveControlledCardRequest(
+                facility_id=FAC_ID,
+                assignment_target="ekit",
+                ekit_id=uuid4(),
+                medication_name="Morphine Sulfate",
+                dea_schedule="II",
+                initial_quantity=30,
+                witness_user_id=WITNESS_USER_ID,
+                witness_pin="1357",
+            ),
+            db=FakeSession(execute_results=[[(True, False)]]),
+            ctx=rn_ctx,
+        )
+    assert exc_rec_ekit.value.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# 7. Pass 2: Named Floor E-Kit, Seal Replacement, E-Kit Receive & Dual-Target Guard
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_named_ekit_lifecycle_seal_swap_and_mutual_exclusivity():
+    don_ctx = _make_ctx(DON_USER_ID, "director_nursing")
+    rn_ctx = _make_ctx(RN_USER_ID, "rn")
+    witness = _make_witness(WITNESS_USER_ID, pin_plain="1357")
+    now = datetime.now(timezone.utc)
+
+    # Create floor-assigned E-Kit
+    db_create = FakeSession(execute_results=[[(True, True)], []])
+    ekit = await create_facility_ekit(
+        payload=FacilityEkitCreate(
+            facility_id=FAC_ID,
+            station_id=STATION_ID,
+            name="2nd Floor Maple AL E-Kit",
+            pharmacy_name="Omnicare LTC",
+            current_seal_number="SEAL-482910",
+        ),
+        db=db_create,
+        ctx=don_ctx,
+    )
+    assert ekit.station_id == STATION_ID
+    assert ekit.current_seal_number == "SEAL-482910"
+    assert any(
+        isinstance(e, LedgerEntry) and e.event_type == "facility_ekit_created"
+        for e in db_create.added
+    )
+
+    # Replace breakaway seal -> stamps ekit_seal_replaced
+    ekit_row = (
+        ekit.id, ORG_ID, FAC_ID, STATION_ID, CART_ID,
+        "2nd Floor Maple AL E-Kit", "controlled", "Omnicare LTC",
+        "SEAL-482910", True, now,
+    )
+    db_seal = FakeSession(execute_results=[[ekit_row], [(True, True)], []])
+    swapped = await replace_ekit_seal(
+        ekit_id=ekit.id,
+        payload=ReplaceEkitSealRequest(new_seal_number="SEAL-591024", reason="Restocked after STAT dose"),
+        db=db_seal,
+        ctx=rn_ctx,
+    )
+    assert swapped.current_seal_number == "SEAL-591024"
+    seal_entries = [e for e in db_seal.added if isinstance(e, LedgerEntry) and e.event_type == "ekit_seal_replaced"]
+    assert len(seal_entries) == 1
+    assert seal_entries[0].new_values["old_seal_number"] == "SEAL-482910"
+    assert seal_entries[0].new_values["new_seal_number"] == "SEAL-591024"
+
+    # Receive card with assignment_target='ekit' -> resident_id=None, is_emergency_kit=True
+    ek_lookup = (ekit.id, FAC_ID, CART_ID, "2nd Floor Maple AL E-Kit", "SEAL-591024", True)
+    db_rec = FakeSession(execute_results=[[(True, True)], [ek_lookup], [witness], [], []])
+    rec_card = await receive_controlled_card(
+        payload=ReceiveControlledCardRequest(
+            facility_id=FAC_ID,
+            assignment_target="ekit",
+            ekit_id=ekit.id,
+            medication_name="Morphine Sulfate",
+            dea_schedule="II",
+            initial_quantity=30,
+            unit="mL",
+            witness_user_id=WITNESS_USER_ID,
+            witness_pin="1357",
+        ),
+        db=db_rec,
+        ctx=rn_ctx,
+    )
+    assert rec_card.resident_id is None
+    assert rec_card.ekit_id == ekit.id
+    assert rec_card.is_emergency_kit is True
+
+    # Reject setting both ekit_id AND resident_id -> HTTP 422
+    with pytest.raises(HTTPException) as exc_both:
+        await receive_controlled_card(
+            payload=ReceiveControlledCardRequest(
+                facility_id=FAC_ID,
+                ekit_id=ekit.id,
+                resident_id=RESIDENT_ID,
+                medication_name="Morphine Sulfate",
+                dea_schedule="II",
+                initial_quantity=10,
+                witness_user_id=WITNESS_USER_ID,
+                witness_pin="1357",
+            ),
+            db=FakeSession(execute_results=[[(True, True)]]),
+            ctx=rn_ctx,
+        )
+    assert exc_both.value.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# 8. Pass 2: Intelligent Shift-Readiness Prompting & Completion Flip
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_shift_readiness_prompts_on_complete_or_ending_soon_and_flips_when_counted():
+    rn_ctx = _make_ctx(RN_USER_ID, "rn")
+    fixed_now = datetime(2026, 12, 21, 13, 30, tzinfo=timezone.utc)  # 30m before 14:00 Day shift end
+    assigned_at = fixed_now - timedelta(hours=7)
+
+    # Case A: 30m before shift end, 2 active cards, 0 shift counts -> should_prompt = True ('shift_ending_soon')
+    db_ending = FakeSession(
+        execute_results=[
+            [(True, True)],  # facility flags
+            [(CART_ID, "Cart A — Maple AL", assigned_at)],  # checked-out cart
+            [2],  # active controlled cards
+            [0],  # shift counts completed this shift
+            [("Day", time(6, 0), time(14, 0), False)],  # shift template
+            [3],  # 3 scheduled meds remaining
+        ]
+    )
+    r_end = await get_shift_readiness(facility_id=FAC_ID, now_override=fixed_now, db=db_ending, ctx=rn_ctx)
+    assert r_end.should_prompt_shift_count is True
+    assert r_end.prompt_reason == "shift_ending_soon"
+    assert r_end.minutes_until_shift_end == 30
+
+    # Case B: Mid-shift (4h left) but med pass complete (remaining_meds == 0) -> should_prompt = True ('med_pass_complete')
+    mid_now = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+    db_meds_done = FakeSession(
+        execute_results=[
+            [(True, True)],
+            [(CART_ID, "Cart A — Maple AL", assigned_at)],
+            [2],
+            [0],
+            [("Day", time(6, 0), time(14, 0), False)],
+            [0],  # med pass complete
+        ]
+    )
+    r_done = await get_shift_readiness(facility_id=FAC_ID, now_override=mid_now, db=db_meds_done, ctx=rn_ctx)
+    assert r_done.should_prompt_shift_count is True
+    assert r_done.prompt_reason == "med_pass_complete"
+
+    # Case C: Once shift count is completed -> should_prompt flips to False
+    db_counted = FakeSession(
+        execute_results=[
+            [(True, True)],
+            [(CART_ID, "Cart A — Maple AL", assigned_at)],
+            [2],
+            [1],  # shift count completed!
+            [("Day", time(6, 0), time(14, 0), False)],
+            [0],
+        ]
+    )
+    r_counted = await get_shift_readiness(facility_id=FAC_ID, now_override=fixed_now, db=db_counted, ctx=rn_ctx)
+    assert r_counted.shift_count_completed_this_shift is True
+    assert r_counted.should_prompt_shift_count is False
+    assert r_counted.prompt_reason is None

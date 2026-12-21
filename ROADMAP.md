@@ -200,7 +200,16 @@ Wire all five competitive differentiators into the shared domain-event bus (`mod
 ## Future Epics & Enterprise Expansion
 
 - [ ] **Selective Facility-to-Facility Blueprint Cloner (`Corp → Fac` & `Fac A → Fac B`):** Multi-domain clone wizard with checkboxes for Shifts & Pass Windows, Nursing Stations & Med Carts, Order Libraries, Custom Dropdowns, and Liberal Timing Setups.
-- [ ] **Clinical Order Libraries, Custom Dropdowns & Liberal Timing Setups:** Standardized corporate/community order sets, configurable clinical picklists, and reusable liberal timing presets.
+- [ ] **Clinical Order Libraries, Custom Dropdowns & Liberal Timing Setups (Track 2):** Standardized corporate/community order sets, configurable clinical picklists, and reusable liberal timing presets.
+  - [ ] Enforce **Missouri CSR (2026-06-30)** state-rulebook validation requiring `max_frequency` and `reason_for_administration` on all PRN orders *(ref: `docs/compliance/2026-12-21-regulatory-digest.md`)*.
 - [ ] **Symphony CRM & Revenue Pipeline (Salesforce / WelcomeHome Competitor):** Native Lead-to-Move-In CRM, inquiry & tour scheduling, referral source tracking, family outreach log, customizable pipeline stages/objects, occupancy forecasting, and zero-rekey handoff directly into Resident Census, Billing, and eMAR Move-In.
 - [ ] **Scalable 3-Mode Tenant Scope Drawer (`Symphony Team & Scopes` & Regional Corporate Scopes):** Replace inline org checkboxes with a compact staff-card summary pill (`All Customers (Wildcard)` | `N Corps · M Independent Communities` | `JIT Ticket Access Only`) backed by a `scope_all_orgs` wildcard flag (plus optional org exclusions), a searchable/filterable `Manage Scopes` slide-over drawer covering both Corporations and Independent Communities with `Select all matching`, expandable Corp-to-Facility trees, and `Copy Scopes From Teammate`.
 - [ ] **Orchestrator Fleet Command Center & HL7 / Mirth Connect Sandbox ("Star Trek Marie Kondo Dashboard"):** Real-time fleet health across all organizations (HL7/Mirth channels, FHIR R4 endpoints, dead-letter feed monitors, AI gateway latency) plus an interactive sandbox to send/parse test `OMP^O09` / `RDE^O11` / `ADT` messages and test transform scripts safely without touching live PHI.
+
+---
+
+## Regulatory & Pharmacy Compliance Backlog *(Synced with `docs/compliance/2026-12-21-regulatory-digest.md`)*
+
+- [ ] **CMS Federal:** Re-point SOM Chapter 5 references to Transmittal 250 (Rev. 250), sunset expired `QSO-22-02-ALL` COVID-19 survey triggers, and add `QSSAM-26-04-NH` resident voting-rights/autonomy check.
+- [ ] **Washington State:** Validate nurse delegation & training verification logic against amended `RCW 18.79.260` (`WSR 26-05-045`, `WSR 26-14-005`, `WSR 26-14-082`, DSHS `H26-023`).
+- [ ] **Canada / Kroll Interfaces:** Assess BC HPOA (`B.C. Reg. 135/2025` + Bylaws v2026.1) pharmacist scope/delegation impacts on BC LTC eMAR/Kroll feeds, and monitor provincial adoption of NAPRA compounding model standards (2026-11-19).
