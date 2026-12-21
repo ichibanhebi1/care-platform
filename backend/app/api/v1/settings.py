@@ -39,6 +39,7 @@ from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models import OrgAISettings
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.models.core_auth import User
+from backend.app.models.core_org import Facility
 from backend.app.schemas.ai_settings import (
     OrgAISettingsBase,
     OrgAISettingsCreate,

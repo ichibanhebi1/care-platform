@@ -187,7 +187,8 @@ async def test_self_service_shift_pin_and_sanctuary_root_org_unlock():
         db=db_lock,
         ctx=sanctuary_ctx,
     )
-    assert lock_res.locked is True
+    assert lock_res.session_id is not None
+    assert lock_res.locked_at is not None
     assert any(isinstance(x, LedgerEntry) and x.event_type == "session_locked" for x in db_lock.added)
 
     # 3. PIN Unlock in Symphony Sanctuary verifies pin_hash directly with facility_id=None

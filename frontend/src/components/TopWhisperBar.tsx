@@ -297,7 +297,7 @@ export const TopWhisperBar: React.FC = () => {
       className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-3.5 backdrop-blur-md transition-colors"
     >
       {/* Left Cluster: Facility/Care-Level Switcher + Cmd+K Search */}
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         {/* Global Live Property & Organization Switcher */}
         <div className="relative min-w-0 shrink-0">
           <button
@@ -862,7 +862,7 @@ export const TopWhisperBar: React.FC = () => {
       </div>
 
       {/* Right Cluster: Time Clock, + Ticket, Lyric Companion, Security, i18n, Lock, Unified User/Shift Pill */}
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex min-w-0 shrink-0 items-center gap-1.5">
         {/* Ambient Shift Time Clock Pill */}
         {featureFlags.ENABLE_TIME_TRACKING && (
           <div className="relative">
