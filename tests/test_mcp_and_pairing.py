@@ -23,13 +23,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from backend.app.core.rbac import AuthContext, TokenPayload
+from backend.app.config import settings
 from backend.app.main import app
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://symphony:symphony_dev@postgres:5432/symphony"
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL", DEFAULT_DATABASE_URL)
 
-MCP_RESOURCE_URL = "https://mcp.bekindrewind.media"
-MCP_ISSUER = "https://auth.bekindrewind.media/symphony-mcp"
+MCP_RESOURCE_URL = settings.MCP_RESOURCE_URL
+MCP_ISSUER = settings.MCP_ISSUER
 MCP_PROTOCOL_VERSION = "2026-07-28"
 WELLKNOWN = "/.well-known/oauth-protected-resource"
 

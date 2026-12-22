@@ -42,7 +42,7 @@ from backend.app.services.symphony_mcp import (
     wellknown_metadata,
 )
 
-PLATFORM_ADMIN_ROLES = ["super_admin", "org_admin", "platform_super_admin"]
+PLATFORM_ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin", "platform_super_admin", "corp_admin"]
 
 # ---------------------------------------------------------------------------
 # Router with NO prefix: well-known metadata + stateless /mcp endpoint
@@ -273,7 +273,7 @@ async def mint_token_endpoint(
         agent_identity_id=UUID(str(body["agent_identity_id"])),
         delegating_user_id=UUID(str(body.get("delegating_user_id") or ctx.user_id)),
         task_grant_id=UUID(str(body["task_grant_id"])) if body.get("task_grant_id") else None,
-        resource_indicator=body.get("resource_indicator") or "https://mcp.bekindrewind.media",
+        resource_indicator=body.get("resource_indicator") or settings.MCP_RESOURCE_URL,
         scopes=body.get("scopes") or [],
     )
 

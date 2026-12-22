@@ -67,3 +67,23 @@ class OrgAISettings(Base):
     routing_escalation_threshold: Mapped[float] = mapped_column(
         nullable=False, default=0.65
     )  # 0.000-1.000; escalate to System 2 above this complexity score
+
+    # Two-Layer HIPAA Privacy Shield (Migration 047).
+    ai_deployment_mode: Mapped[str] = mapped_column(
+        Text, nullable=False, default="managed_baa"
+    )  # 'managed_baa' | 'enterprise_byo_ai'
+    hipaa_strict_mode: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True
+    )
+    phi_minimization_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True
+    )
+    zdr_attestation_confirmed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    baa_provider_attestations: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default={}
+    )  # provider -> {baa_signed, zdr_enabled, region, attested_at, attested_by_user_id}
+    allow_synthetic_sandbox_keys: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )

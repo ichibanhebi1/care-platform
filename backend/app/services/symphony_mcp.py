@@ -43,8 +43,8 @@ logger = logging.getLogger("symphony_mcp")
 # ---------------------------------------------------------------------------
 
 MCP_PROTOCOL_VERSION = "2026-07-28"
-MCP_ISSUER = "https://auth.bekindrewind.media/symphony-mcp"          # RFC 9207 iss
-MCP_RESOURCE_URL = "https://mcp.bekindrewind.media"                  # RFC 8707 aud / resource
+MCP_ISSUER = settings.MCP_ISSUER                      # RFC 9207 issuer (env-configurable)
+MCP_RESOURCE_URL = settings.MCP_RESOURCE_URL          # RFC 8707 aud / resource (env-configurable)
 WELLKNOWN_RESOURCE_METADATA = "/.well-known/oauth-protected-resource"
 
 MCP_SCOPES = [

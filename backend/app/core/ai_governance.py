@@ -184,6 +184,37 @@ async def resolve_facility_ai_config(
             if effective_row
             else 0.65
         ),
+        # Two-Layer HIPAA Privacy Shield (Migration 047).
+        "ai_deployment_mode": (
+            getattr(effective_row, "ai_deployment_mode", "managed_baa")
+            if effective_row
+            else "managed_baa"
+        ),
+        "hipaa_strict_mode": (
+            bool(getattr(effective_row, "hipaa_strict_mode", True))
+            if effective_row
+            else True
+        ),
+        "phi_minimization_enabled": (
+            bool(getattr(effective_row, "phi_minimization_enabled", True))
+            if effective_row
+            else True
+        ),
+        "zdr_attestation_confirmed": (
+            bool(getattr(effective_row, "zdr_attestation_confirmed", False))
+            if effective_row
+            else False
+        ),
+        "baa_provider_attestations": (
+            dict(getattr(effective_row, "baa_provider_attestations", None) or {})
+            if effective_row
+            else {}
+        ),
+        "allow_synthetic_sandbox_keys": (
+            bool(getattr(effective_row, "allow_synthetic_sandbox_keys", False))
+            if effective_row
+            else False
+        ),
     }
 
 

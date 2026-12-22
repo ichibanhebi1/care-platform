@@ -31,6 +31,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.rbac import AuthContext
 
+from backend.app.services.phi_shield import (
+    enforce_hipaa_route,
+    minimize_phi_payload,
+    read_privacy_shield_settings,
+)
+
 logger = logging.getLogger("agentic_core")
 
 # ---------------------------------------------------------------------------
@@ -496,6 +502,35 @@ async def start_agent_run(
     target_facility_id = facility_id if facility_id is not None else ctx.facility_id
     user_id = UUID(str(ctx.user_id)) if ctx.user_id else uuid4()
     delegating = delegating_user_id or user_id
+
+    # HIPAA Privacy Shield route lock: verify the org's configured AI provider
+    # is BAA/ZDR-compliant before allowing any agent run.
+    shield = await read_privacy_shield_settings(db, org_id, target_facility_id)
+    await enforce_hipaa_route(
+        db,
+        org_id=org_id,
+        facility_id=target_facility_id,
+        provider=shield.get("provider", "local") if isinstance(shield, dict) else "local",
+        model_id=shield.get("model") if isinstance(shield, dict) else None,
+        ai_deployment_mode=shield.get("ai_deployment_mode", "managed_baa")
+        if isinstance(shield, dict)
+        else "managed_baa",
+        hipaa_strict_mode=shield.get("hipaa_strict_mode", True)
+        if isinstance(shield, dict)
+        else True,
+        phi_minimization_enabled=shield.get("phi_minimization_enabled", True)
+        if isinstance(shield, dict)
+        else True,
+        zdr_attestation_confirmed=shield.get("zdr_attestation_confirmed", False)
+        if isinstance(shield, dict)
+        else False,
+        baa_provider_attestations=shield.get("baa_provider_attestations", {})
+        if isinstance(shield, dict)
+        else {},
+        allow_synthetic_sandbox_keys=shield.get("allow_synthetic_sandbox_keys", False)
+        if isinstance(shield, dict)
+        else False,
+    )
 
     if not agent_keys:
         raise HTTPException(

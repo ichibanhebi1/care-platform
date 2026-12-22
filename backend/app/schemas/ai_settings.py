@@ -56,6 +56,31 @@ class OrgAISettingsBase(BaseModel):
     routing_escalation_threshold: float = Field(
         0.65, description="Complexity score (0.000-1.000) above which to escalate System 1 -> System 2"
     )
+    # Two-Layer HIPAA Privacy Shield (Migration 047).
+    ai_deployment_mode: str = Field(
+        "managed_baa",
+        description="'managed_baa' (Symphony BAA-covered gateway) or 'enterprise_byo_ai' (customer BYO-AI)",
+    )
+    hipaa_strict_mode: bool = Field(
+        True,
+        description="When TRUE, enforces BAA + ZDR route lock and PHI minimization for outbound LLM calls",
+    )
+    phi_minimization_enabled: bool = Field(
+        True,
+        description="When TRUE, strips/tokenizes Safe Harbor identifiers before outbound LLM calls",
+    )
+    zdr_attestation_confirmed: bool = Field(
+        False,
+        description="Org-level confirmation that Zero Data Retention is attested for BYO-AI providers",
+    )
+    baa_provider_attestations: dict[str, Any] = Field(
+        {},
+        description="JSONB map of provider key -> {baa_signed, zdr_enabled, region, attested_at, attested_by_user_id}",
+    )
+    allow_synthetic_sandbox_keys: bool = Field(
+        False,
+        description="When TRUE, permits synthetic/dev sandbox keys in non-strict mode (never in hipaa_strict_mode)",
+    )
 
 
 class OrgAISettingsCreate(OrgAISettingsBase):
@@ -79,6 +104,13 @@ class OrgAISettingsUpdate(BaseModel):
     baa_verified: Optional[bool] = None
     allowed_region: Optional[str] = None
     feature_toggles: Optional[dict[str, bool]] = None
+    # Two-Layer HIPAA Privacy Shield (Migration 047).
+    ai_deployment_mode: Optional[str] = None
+    hipaa_strict_mode: Optional[bool] = None
+    phi_minimization_enabled: Optional[bool] = None
+    zdr_attestation_confirmed: Optional[bool] = None
+    baa_provider_attestations: Optional[dict[str, Any]] = None
+    allow_synthetic_sandbox_keys: Optional[bool] = None
 
 
 class OrgAISettingsRead(BaseModel):
@@ -116,6 +148,13 @@ class OrgAISettingsRead(BaseModel):
     system2_provider: Optional[str] = None
     system2_model: Optional[str] = None
     routing_escalation_threshold: float = 0.65
+    # Two-Layer HIPAA Privacy Shield (Migration 047).
+    ai_deployment_mode: str = "managed_baa"
+    hipaa_strict_mode: bool = True
+    phi_minimization_enabled: bool = True
+    zdr_attestation_confirmed: bool = False
+    baa_provider_attestations: dict[str, Any] = Field(default_factory=dict)
+    allow_synthetic_sandbox_keys: bool = False
     can_edit_credentials: bool = False
     can_edit_corp_defaults: bool = False
     updated_by: Optional[UUID] = None

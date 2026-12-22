@@ -70,6 +70,17 @@ class Settings(BaseSettings):
         description="Model name for NVIDIA NIM (e.g., meta/llama-3.1-70b-instruct)",
     )
 
+    # MCP OAuth 2.1 / RFC 8707 / RFC 9207 issuer & resource (env-configurable).
+    # Used by the stateless Symphony MCP server for Identify & Permit validation.
+    MCP_ISSUER: str = Field(
+        default="https://auth.symphony.care/mcp",
+        description="RFC 9207 issuer (iss) for Symphony MCP access tokens.",
+    )
+    MCP_RESOURCE_URL: str = Field(
+        default="https://mcp.symphony.care",
+        description="RFC 8707 resource indicator / JWT audience for Symphony MCP.",
+    )
+
     # LLM Provider API keys (provider-agnostic Lyric support)
     ANTHROPIC_API_KEY: str | None = Field(
         default=None,

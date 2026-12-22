@@ -18,6 +18,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 logger = logging.getLogger("lyric")
 
+from backend.app.services.phi_shield import (
+    enforce_hipaa_route,
+    minimize_phi_payload,
+    read_privacy_shield_settings,
+)
+
 
 def _coerce_nullable_list(v: Any) -> Any:
     """Coerce explicit JSON null / blank into a clean list for list-typed fields.
@@ -2054,6 +2060,42 @@ async def parse_order(
                     org_api_key = decrypt_api_key(enc_key)
                 except InvalidToken:
                     org_api_key = None  # key corrupt / secret rotated
+
+    # HIPAA Privacy Shield: enforce BAA/ZDR route lock and minimize PHI before
+    # any outbound LLM call.
+    if req.use_llm and ctx.org_id:
+        org_uuid = UUID(str(ctx.org_id))
+        fac_uuid = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+        shield = await read_privacy_shield_settings(db, org_uuid, fac_uuid)
+        await enforce_hipaa_route(
+            db,
+            org_id=org_uuid,
+            facility_id=fac_uuid,
+            provider=shield.get("provider", "local") if isinstance(shield, dict) else "local",
+            model_id=shield.get("model") if isinstance(shield, dict) else None,
+            ai_deployment_mode=shield.get("ai_deployment_mode", "managed_baa")
+            if isinstance(shield, dict)
+            else "managed_baa",
+            hipaa_strict_mode=shield.get("hipaa_strict_mode", True)
+            if isinstance(shield, dict)
+            else True,
+            phi_minimization_enabled=shield.get("phi_minimization_enabled", True)
+            if isinstance(shield, dict)
+            else True,
+            zdr_attestation_confirmed=shield.get("zdr_attestation_confirmed", False)
+            if isinstance(shield, dict)
+            else False,
+            baa_provider_attestations=shield.get("baa_provider_attestations", {})
+            if isinstance(shield, dict)
+            else {},
+            allow_synthetic_sandbox_keys=shield.get("allow_synthetic_sandbox_keys", False)
+            if isinstance(shield, dict)
+            else False,
+            redacted_entity_counts=None,
+        )
+        # Minimize PHI in the instruction before it reaches the LLM.
+        if shield.get("phi_minimization_enabled", True) if isinstance(shield, dict) else True:
+            req.instruction, _, _ = minimize_phi_payload(req.instruction or "")
 
     if req.use_llm and (org_provider or settings.LYRIC_PROVIDER != "local"):
         result = await _parse_order_with_llm(

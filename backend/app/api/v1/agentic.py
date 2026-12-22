@@ -30,6 +30,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.rbac import AuthContext, get_current_context
@@ -75,6 +76,13 @@ from backend.app.services.agentic_core import (
     run_swarm,
     update_agent,
     radar_scan,
+)
+
+from backend.app.services.phi_shield import (
+    enforce_hipaa_route,
+    minimize_phi_payload,
+    read_privacy_shield_settings,
+    rehydrate_phi_tokens,
 )
 
 router = APIRouter(prefix="/api/v1/agentic", tags=["agentic"])
@@ -390,3 +398,108 @@ async def list_certifications_endpoint(
 ) -> list[dict]:
     _require_admin(ctx)
     return await list_certifications(db, UUID(str(ctx.org_id)))
+
+
+# ---------------------------------------------------------------------------
+# Privacy Shield (Migration 047 — Two-Layer HIPAA Privacy Shield)
+# ---------------------------------------------------------------------------
+
+PRIVACY_SHIELD_ROLES = ["super_admin", "org_admin", "facility_admin", "platform_super_admin", "corp_admin"]
+
+
+def _require_privacy_shield_admin(ctx: AuthContext) -> None:
+    if ctx.role not in PRIVACY_SHIELD_ROLES:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="Admin / Corp / Platform role required for Privacy Shield",
+        )
+
+
+class PrivacyShieldPreviewIn(BaseModel):
+    provider: str
+    model_id: Optional[str] = None
+    instruction: Optional[str] = None
+    ai_deployment_mode: Optional[str] = None
+    hipaa_strict_mode: Optional[bool] = None
+
+
+class PrivacyShieldPreviewOut(BaseModel):
+    route_decision: str
+    reason: str
+    baa_signed: bool
+    zdr_enabled: bool
+    sanitized_instruction: Optional[str] = None
+    redacted_counts: dict[str, int]
+    token_map: dict[str, str]
+
+
+@router.get("/privacy-shield/events", response_model=list[dict])
+async def privacy_shield_events(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> list[dict]:
+    """HIPAA Privacy Shield audit/telemetry ledger (Admin / Corp / Platform)."""
+    _require_privacy_shield_admin(ctx)
+    org_id = UUID(str(ctx.org_id))
+    res = await db.execute(
+        text(
+            "SELECT id, org_id, facility_id, run_id, provider, model_id, "
+            "route_decision, redacted_entity_counts, created_at "
+            "FROM core_ai.phi_shield_events "
+            "WHERE org_id = :org ORDER BY created_at DESC LIMIT 200"
+        ),
+        {"org": org_id},
+    )
+    return [dict(r) for r in res.mappings().all()]
+
+
+@router.post("/privacy-shield/preview", response_model=PrivacyShieldPreviewOut)
+async def privacy_shield_preview(
+    body: PrivacyShieldPreviewIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> PrivacyShieldPreviewOut:
+    """Preview PHI redaction counts + route validation without calling an
+    external LLM. Admin / Corp / Platform only."""
+    _require_privacy_shield_admin(ctx)
+    org_id = UUID(str(ctx.org_id))
+    facility_id = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+
+    shield = await read_privacy_shield_settings(db, org_id, facility_id)
+
+    # Override with preview-supplied values when present.
+    deploy_mode = body.ai_deployment_mode or shield.get("ai_deployment_mode", "managed_baa")
+    strict_mode = body.hipaa_strict_mode if body.hipaa_strict_mode is not None else shield.get("hipaa_strict_mode", True)
+
+    route_result = await enforce_hipaa_route(
+        db,
+        org_id=org_id,
+        facility_id=facility_id,
+        provider=body.provider,
+        model_id=body.model_id,
+        ai_deployment_mode=deploy_mode,
+        hipaa_strict_mode=strict_mode,
+        phi_minimization_enabled=shield.get("phi_minimization_enabled", True),
+        zdr_attestation_confirmed=shield.get("zdr_attestation_confirmed", False),
+        baa_provider_attestations=shield.get("baa_provider_attestations", {}),
+        allow_synthetic_sandbox_keys=shield.get("allow_synthetic_sandbox_keys", False),
+    )
+
+    sanitized = None
+    redacted_counts: dict[str, int] = {}
+    token_map: dict[str, str] = {}
+    if body.instruction:
+        sanitized, token_map, redacted_counts = minimize_phi_payload(
+            body.instruction,
+            enabled=shield.get("phi_minimization_enabled", True),
+        )
+
+    return PrivacyShieldPreviewOut(
+        route_decision=route_result["decision"],
+        reason=route_result["reason"],
+        baa_signed=route_result["baa_signed"],
+        zdr_enabled=route_result["zdr_enabled"],
+        sanitized_instruction=sanitized,
+        redacted_counts=redacted_counts,
+        token_map=token_map,
+    )

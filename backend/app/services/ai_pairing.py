@@ -34,6 +34,12 @@ from backend.app.services.agentic_core import (
     start_agent_run,
 )
 
+from backend.app.services.phi_shield import (
+    enforce_hipaa_route,
+    minimize_phi_payload,
+    read_privacy_shield_settings,
+)
+
 logger = logging.getLogger("ai_pairing")
 
 # ---------------------------------------------------------------------------
@@ -408,6 +414,34 @@ async def handoff_to_agent(
     agent_identity_id = UUID(str(row["agent_identity_id"]))
     canvas_state = row["canvas_state"] or {}
     field_attributions = row["field_attributions"] or {}
+
+    # HIPAA Privacy Shield route lock before any agent invocation.
+    shield = await read_privacy_shield_settings(db, org_id, facility_id)
+    await enforce_hipaa_route(
+        db,
+        org_id=org_id,
+        facility_id=facility_id,
+        provider=shield.get("provider", "local") if isinstance(shield, dict) else "local",
+        model_id=shield.get("model") if isinstance(shield, dict) else None,
+        ai_deployment_mode=shield.get("ai_deployment_mode", "managed_baa")
+        if isinstance(shield, dict)
+        else "managed_baa",
+        hipaa_strict_mode=shield.get("hipaa_strict_mode", True)
+        if isinstance(shield, dict)
+        else True,
+        phi_minimization_enabled=shield.get("phi_minimization_enabled", True)
+        if isinstance(shield, dict)
+        else True,
+        zdr_attestation_confirmed=shield.get("zdr_attestation_confirmed", False)
+        if isinstance(shield, dict)
+        else False,
+        baa_provider_attestations=shield.get("baa_provider_attestations", {})
+        if isinstance(shield, dict)
+        else {},
+        allow_synthetic_sandbox_keys=shield.get("allow_synthetic_sandbox_keys", False)
+        if isinstance(shield, dict)
+        else False,
+    )
 
     ctx = _pairing_ctx(org_id, user_id, facility_id)
     await _set_pairing_gucs(

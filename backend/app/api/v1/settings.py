@@ -144,6 +144,13 @@ def _build_ai_settings_read(resolved: dict, ctx: AuthContext) -> OrgAISettingsRe
         system2_provider=resolved.get("system2_provider"),
         system2_model=resolved.get("system2_model"),
         routing_escalation_threshold=float(resolved.get("routing_escalation_threshold") or 0.65),
+        # Two-Layer HIPAA Privacy Shield (Migration 047).
+        ai_deployment_mode=resolved.get("ai_deployment_mode", "managed_baa"),
+        hipaa_strict_mode=bool(resolved.get("hipaa_strict_mode", True)),
+        phi_minimization_enabled=bool(resolved.get("phi_minimization_enabled", True)),
+        zdr_attestation_confirmed=bool(resolved.get("zdr_attestation_confirmed", False)),
+        baa_provider_attestations=dict(resolved.get("baa_provider_attestations") or {}),
+        allow_synthetic_sandbox_keys=bool(resolved.get("allow_synthetic_sandbox_keys", False)),
         can_edit_credentials=can_edit_credentials,
         can_edit_corp_defaults=can_edit_corp_defaults,
         updated_by=getattr(eff, "updated_by", None) if eff else None,
@@ -182,6 +189,13 @@ async def _get_or_create_settings(
             baa_verified=False,
             allowed_region=None,
             feature_toggles={},
+            # Two-Layer HIPAA Privacy Shield defaults (Migration 047).
+            ai_deployment_mode="managed_baa",
+            hipaa_strict_mode=True,
+            phi_minimization_enabled=True,
+            zdr_attestation_confirmed=False,
+            baa_provider_attestations={},
+            allow_synthetic_sandbox_keys=False,
             updated_by=UUID(str(ctx.user_id)) if ctx.user_id else None,
         )
         db.add(row)
@@ -260,6 +274,30 @@ def _apply_ai_update_to_row(row: OrgAISettings, update: OrgAISettingsUpdate, *, 
     if getattr(update, "routing_escalation_threshold", None) is not None:
         row.routing_escalation_threshold = update.routing_escalation_threshold
         changed_fields.append("routing_escalation_threshold")
+    # Two-Layer HIPAA Privacy Shield (Migration 047).
+    if getattr(update, "ai_deployment_mode", None) is not None:
+        if update.ai_deployment_mode not in ("managed_baa", "enterprise_byo_ai"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid ai_deployment_mode. Allowed: managed_baa, enterprise_byo_ai",
+            )
+        row.ai_deployment_mode = update.ai_deployment_mode
+        changed_fields.append("ai_deployment_mode")
+    if getattr(update, "hipaa_strict_mode", None) is not None:
+        row.hipaa_strict_mode = bool(update.hipaa_strict_mode)
+        changed_fields.append("hipaa_strict_mode")
+    if getattr(update, "phi_minimization_enabled", None) is not None:
+        row.phi_minimization_enabled = bool(update.phi_minimization_enabled)
+        changed_fields.append("phi_minimization_enabled")
+    if getattr(update, "zdr_attestation_confirmed", None) is not None:
+        row.zdr_attestation_confirmed = bool(update.zdr_attestation_confirmed)
+        changed_fields.append("zdr_attestation_confirmed")
+    if getattr(update, "baa_provider_attestations", None) is not None:
+        row.baa_provider_attestations = update.baa_provider_attestations or {}
+        changed_fields.append("baa_provider_attestations")
+    if getattr(update, "allow_synthetic_sandbox_keys", None) is not None:
+        row.allow_synthetic_sandbox_keys = bool(update.allow_synthetic_sandbox_keys)
+        changed_fields.append("allow_synthetic_sandbox_keys")
     if allow_override_flag and update.allow_facility_ai_override is not None:
         row.allow_facility_ai_override = bool(update.allow_facility_ai_override)
         changed_fields.append("allow_facility_ai_override")
