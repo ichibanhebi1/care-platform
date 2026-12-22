@@ -41,6 +41,21 @@ class OrgAISettingsBase(BaseModel):
     intent_routing: dict[str, Any] = Field(
         {}, description="Intent -> { provider, model } routing overrides"
     )
+    system1_provider: Optional[str] = Field(
+        None, description="Neuro-architected System 1 provider (fast, low-cost)"
+    )
+    system1_model: Optional[str] = Field(
+        None, description="Neuro-architected System 1 model name"
+    )
+    system2_provider: Optional[str] = Field(
+        None, description="Neuro-architected System 2 provider (frontier reasoning)"
+    )
+    system2_model: Optional[str] = Field(
+        None, description="Neuro-architected System 2 model name"
+    )
+    routing_escalation_threshold: float = Field(
+        0.65, description="Complexity score (0.000-1.000) above which to escalate System 1 -> System 2"
+    )
 
 
 class OrgAISettingsCreate(OrgAISettingsBase):
@@ -96,6 +111,11 @@ class OrgAISettingsRead(BaseModel):
     reasoning_effort: str
     hitl_confidence_threshold: float
     intent_routing: dict[str, Any]
+    system1_provider: Optional[str] = None
+    system1_model: Optional[str] = None
+    system2_provider: Optional[str] = None
+    system2_model: Optional[str] = None
+    routing_escalation_threshold: float = 0.65
     can_edit_credentials: bool = False
     can_edit_corp_defaults: bool = False
     updated_by: Optional[UUID] = None

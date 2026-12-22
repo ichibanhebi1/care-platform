@@ -172,6 +172,18 @@ async def resolve_facility_ai_config(
         ),
         "intent_routing": dict(getattr(effective_row, "intent_routing", None) or {}) if effective_row else {},
         "feature_toggles": merged_toggles,
+        # Neuro-architected dual-tier routing slots (Migration 045). Unset slots
+        # mean "not configured" and the complexity router falls back to the org
+        # primary provider/model.
+        "system1_provider": getattr(effective_row, "system1_provider", None) if effective_row else None,
+        "system1_model": getattr(effective_row, "system1_model", None) if effective_row else None,
+        "system2_provider": getattr(effective_row, "system2_provider", None) if effective_row else None,
+        "system2_model": getattr(effective_row, "system2_model", None) if effective_row else None,
+        "routing_escalation_threshold": (
+            float(getattr(effective_row, "routing_escalation_threshold", 0.65))
+            if effective_row
+            else 0.65
+        ),
     }
 
 

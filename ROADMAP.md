@@ -33,6 +33,16 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 - [x] RBAC Raycast Command Palette backed by `GET /api/v1/search`
 - [x] Centered `LinkAndAcceptDrawer` for intake review & acceptance
 
+### Completed Milestones through Migration `044`
+- [x] Unified Real-DB Face Sheet
+- [x] Resident Pulse + Resident Radar
+- [x] Clinical Pass Policy & Pass Time Buckets (Migration `042`)
+- [x] Station Room Ranges & Facility Timezones (Migration `043`)
+- [x] Controlled Witness Policy (Migration `044`)
+- [x] Missed-Dose Disposal
+- [x] Interactive MAR Grid
+- [x] Admin-Only Variance Governance (Migration `044`)
+
 ### Drift Guardian Remediations (Compliance & Security Hygiene)
 - [x] Attach `core_audit.fn_audit_row_change()` trigger to `core_settings.org_ai_settings` and audit migrations `019`–`026` for complete audit trigger coverage
 - [ ] Remove hardcoded dev persona credentials from source and tests (`auth.py`, `LiveAuthSignInCard.tsx`, `test_platform_and_geo.py`)
@@ -71,7 +81,8 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 6. **[x] Priority 2C — Two-Sided Corporate Affiliation Handshake, `Today` Hub Approvals & `assign-corp` TIMESTAMPTZ Fix *(Migration `037`)*:** Fixed `core_org.py` / `core_settings.py` `DateTime(timezone=True)` mappings and extracted atomic `execute_facility_corp_transfer`; added `core_org.corp_affiliation_requests` (blind `CORP ID` / `FAC ID` entry, Shift PIN sign-off, 7-day lazy expiry, pre-approval impact preview, strict opposite-party approval blocking self-approval with `HTTP 403`), actionable `Today` hub approval cards, Standalone Community **Join a Corporation** card, and Corporate **Invite Existing Community (FAC ID)** controls.
 7. **[x] Priority 3 — Nursing Stations & Med Carts + Shift PIN Self-Service & Sanctuary Screen Lock *(Migration `038`)*:** Created `core_org.nursing_stations` and `core_org.med_carts` (all `TIMESTAMPTZ` / `DateTime(timezone=True)`), added `med_cart_id` to `core_census.residents` and `core_emar.med_administrations`, seeded Willowbrook `FAC-10001` stations/carts, closed the audit trigger gap on `core_ai.regulatory_updates`, added RBAC-enforced Station/Cart CRUD + shift cart checkout/release + same-FAC resident cart assignment, wired `med_cart_id`/`station_id` filtering into `GET /api/v1/emar/board`, `POST /api/v1/emar/administrations`, and `GET /api/v1/reports/missed-variances`, replaced mock `FLOOR / CART` switcher with live DB-backed stations/carts, added **Admin & Security → Stations & Med Carts**, Med Pass Cart Claim pill, Resident Face Sheet cart selector, self-service `PUT /api/v1/auth/me/shift-pin`, and immediate Screen Lock (`Lock` & `Ctrl+L`) inside Symphony Sanctuary (`facility_id = None`).
 8. **[x] Priority 3B — Therapeutic Resident Chart Revamp & NVIDIA NIM Custom Model / Structured Extraction Hardening *(Migrations `039`–`043`)*:** Built full-canvas centered `ResidentChartView.tsx` (5 clinical-workflow tabs, calm identity header, `+ Quick Action` menu, removed legacy pill strip / `F1–F4` HUD bar / prototype modal), added Custom Model ID combobox + current NVIDIA NIM Nemotron presets + editable `base_url` with `https://integrate.api.nvidia.com/v1` normalization and `75s` Lyric timeout resilience.
-9. **[ ] Track 3 — Symphony CRM & Move-In Pipeline *(Migration `044`)*:** Lead-to-move-in pipeline, tour scheduling, move-in task orchestration, and signed-lease auto-provisioning across Census, eMAR, Pharmacy, and Billing.
+9. **[ ] Track 2.5 — Symphony Agentic Core (Migrations `045`–`046`):** Core agent identity & grant governance, neuro-architected System 1 ↔ System 2 routing, durable checkpoint/compaction workflow harness, Trace → Grade → skill certification, Resident Radar scientific-discovery loop, and the Symphony Agent-Native MCP server contract (`Describe`/`Connect`/`Identify`/`Permit`). Eight AI-Native pillars and full migration scope are documented in the **Track 2.5 — Symphony Agentic Core** section below.
+10. **[ ] Track 3 — Symphony CRM & Move-In Pipeline *(Migration `047`, was `044`)*:** Lead-to-move-in pipeline, tour scheduling, move-in task orchestration, and signed-lease auto-provisioning across Census, eMAR, Pharmacy, and Billing. Shifted from Migration `044` to make room for Track 2.5; Migration `044` remains Controlled Witness & Variance Governance.
 4. **[ ] Priority 4 — Lyric in `Cmd/Ctrl + K` + Voice-to-Chart v1:** Natural-language clinical/property search, navigation, on-demand invocation of Symphony agents, and a mic button for **Multilingual Voice-to-Chart** (starting with vitals, PRN follow-ups, and clinical notes staged in `core_ai.staging_queue`).
 5. **[ ] Priority 5 — Full Multi-Language Localization (`i18n`) Per Supported Language:** Locale registry matching every language exposed in **Admin & Security > User Settings**, per-locale clinical/property terminology glossary (`en-US` *Med Cart / Community / Narcotic Count* vs. `en-GB` *Med Trolley / Care Home / CD Register* plus every other supported language), facility-level regional clinical units (`°F`/`°C`, `mg/dL`/`mmol/L`, date formats), and an automated CI key-parity check that fails builds if any language is missing a key.
 6. **[ ] Priority 6 — Agent Orchestration Framework (v1 Core + 2 Flagship Agents + Ambient Scribe & Risk Alerting):** Core agent runtime/governance tables + UI toggles + **Med-Rec & Intake Agent**, **Clinical Watchdog & Shift Handoff Agent** (with **Proactive Cross-Silo Risk Alerting**), and expansion of Voice-to-Chart into full **Ambient Clinical Scribe** for shift handoffs and ADL capture.
@@ -140,6 +151,28 @@ Symphony matches incumbent capabilities—voice-to-chart, ambient scribing, shif
 - [ ] **Clinical / EHR / eMAR Intelligence:** MAR completion & hole trendlines, shift/cart pass bottlenecks, PRN effectiveness & pain-escalation alerts, frequent vitals hold-rule overrides, controlled waste & count variance anomalies, polypharmacy & hospital-transfer risk indicators, acuity vs. billed care-tier drift, and live state-survey readiness scoring.
 - [ ] **Residential & Property Management Intelligence:** Occupancy & leasing conversion velocity, 30/60/90-day lease-expiration cliffs, make-ready unit turn-time bottlenecks, maintenance work-order SLA & vendor spend trends, delinquency/AR aging & rent-roll variance, resident/tenant renewal probability, and (for hybrid communities) blended RevPAR + care-margin per unit.
 - [ ] **Actionable Drill-Downs:** Every KPI and chart card supports **"Explain Anomaly with Lyric"** (citing underlying records within RLS) and **"Open in Reports Engine"** to turn live insights directly into executive/board PDFs.
+
+---
+
+## Track 2.5 — Symphony Agentic Core (Migrations `045`–`046`)
+
+Zero-rewrite of migrations `001`–`044`: purely additive `core_ai.*` tables, `core_settings.org_ai_settings` columns, `core_audit.ledger` provenance columns, and the `/api/v1/agentic` API surface. All existing tables, triggers, RLS policies, and RBAC checks remain byte-for-byte compatible with `001`–`044`.
+
+### 8 AI-Native Architectural Pillars (2027)
+
+1. **AI-Native Architecture:** Central foundation-model service layer, specialized discrete agent swarm (`radar-surveillance`, `med-safety-order`, `acuity-loc`, `chart-pairing`, future `crm-move-in`), orchestrator, and continuous real-time governance loop.
+2. **Agent-Native Web (`046`):** Dual human UI + dedicated stateless **Symphony MCP (`2026-07-28`)** interface implementing `Describe` (`server/discover` + JSON Schema), `Connect` (Streamable HTTP `POST /mcp`), `Identify` (OAuth 2.1 + RFC 9728 + RFC 8707 + RFC 9207 + CIMD + dual agent/human provenance), and `Permit` (granular read + staged-write scopes, hard-blocking direct MAR sign-offs)—beating ALIS's read-only Claude MCP.
+3. **Neuro-Architected AI:** System 1 (fast deterministic/low-cost single-pass scoring) ↔ System 2 (frontier multi-step reasoning) continuum complexity router on top of BYO-AI.
+4. **Continual Learning Agents:** Closed `Trace → Grade → Update` loop with clinician feedback grading, versioned eval-gated skills, and anti-forgetting guardrails (plus opt-in de-identified tuning exports for private NVIDIA NIM tenants).
+5. **Long-Horizon Agents:** PostgreSQL-persisted durable workflow harness with step checkpoints, automatic context compaction, and deterministic step validation targeting ≥99.9% per-step reliability.
+6. **Autonomous Scientific Discovery (Resident Radar):** Closed `Frame → Observe → Design → Experiment → Analyze → Evolve` clinical hypothesis engine filtering noisy vitals/MAR/PRN/incident telemetry so only high-confidence, cited hypotheses reach nurses—closing August Health's acuity-underreporting gap with zero extra floor charting.
+7. **AI Agent Identity & Certification:** First-class `core_ai.agent_identities`, short-lived runtime `agent_task_grants`, immutable `core_audit` dual provenance (`acting_agent_id` + `delegating_user_id` + `trace_id`), instant kill-switches, and verifiable `agent_skill_certifications` (`Tier 0 Observe` → `Tier 1 Stage Drafts` → `Tier 2 Auto-Route Low-Risk Ops`).
+8. **AI Pairing Beyond Code (`046`):** Shared-canvas human+Lyric co-editing sessions inside the same live Order, Face Sheet, Assessment, Care Plan, and CRM Move-In forms with field-level attribution and human-owned clinical sign-off.
+
+### Migration scope
+
+- `045_symphony_agentic_core.sql`: `core_ai.agent_identities`, `agent_task_grants`, `agent_skill_certifications`, `agent_runs`, `agent_traces`, `agent_trace_grades`, `agent_skills`, `workflow_checkpoints`, `context_compactions`, `clinical_hypotheses`; System 1/System 2 columns on `core_settings.org_ai_settings`; `core_audit.ledger` dual-provenance columns (`acting_agent_id`, `delegating_user_id`, `agent_trace_id`) populated from session GUCs inside `core_audit.fn_audit_row_change()` so all existing writes stay 100% backward-compatible; idempotent seed of the 4 built-in agents per active org (`radar-surveillance` Tier 0, `med-safety-order`/`acuity-loc`/`chart-pairing` Tier 1) with `sign_mar` and `administer_med` permanently hard-denied. Every new table gets strict `org_id`/`facility_id` scoping, indexes, RLS policies, and `fn_audit_row_change()` triggers.
+- `046` (planned): Symphony MCP server contract (`Describe`/`Connect`/`Identify`/`Permit`), agent-named session routing, shared-canvas pairing primitives, and the `crm-move-in` agent identity.
 
 ---
 

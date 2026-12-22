@@ -58,3 +58,12 @@ class OrgAISettings(Base):
         DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now()
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
+    # Neuro-architected System 1 <-> System 2 dual-tier routing (Migration 045).
+    # Falls back to the org's primary BYO-AI provider/model when unset.
+    system1_provider: Mapped[str | None] = mapped_column(Text, nullable=True)
+    system1_model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    system2_provider: Mapped[str | None] = mapped_column(Text, nullable=True)
+    system2_model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    routing_escalation_threshold: Mapped[float] = mapped_column(
+        nullable=False, default=0.65
+    )  # 0.000-1.000; escalate to System 2 above this complexity score

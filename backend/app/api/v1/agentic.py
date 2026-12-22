@@ -1,0 +1,392 @@
+# backend/app/api/v1/agentic.py
+# Symphony (care-platform) - /api/v1/agentic (Track 2.5: Symphony Agentic Core)
+#
+# Agent governance & orchestration surface:
+#   POST   /agentic/runs                      - run a single/multi-agent swarm
+#   GET    /agentic/runs                      - list runs (org-scoped)
+#   GET    /agentic/runs/{id}                 - get a run
+#   POST   /agentic/runs/{id}/compact         - compact run context
+#   POST   /agentic/runs/{id}/resume          - resume from latest checkpoint
+#   POST   /agentic/runs/{id}/grade           - trace -> grade
+#   POST   /agentic/skills/{id}/evaluate-and-promote - anti-forgetting promotion gate
+#   POST   /agentic/residents/{id}/radar-scan - Resident Radar hypothesis engine
+#   GET    /agentic/residents/{id}/hypotheses - active Radar hypotheses
+#   POST   /agentic/hypotheses/{id}/verdict   - clinician verdict (closes the loop)
+#   GET/POST/PATCH /agentic/agents            - agent identity governance
+#   POST   /agentic/agents/{id}/kill-switch   - Admin/Corp/Platform kill-switch
+#   POST   /agentic/grants                    - issue short-lived task grant
+#   POST   /agentic/grants/{id}/revoke        - revoke a grant
+#   GET    /agentic/certifications            - skill certifications
+#
+# All endpoints are org-scoped (RLS + ctx.org_id). Agent mutations and kill-switch
+# require admin roles. Every agentic write stamps dual provenance
+# (acting_agent_id + delegating_user_id (+ agent_trace_id)) into core_audit.ledger
+# via session GUCs set inside the service layer.
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core.rbac import AuthContext, get_current_context
+from backend.app.db.session import get_db
+from backend.app.schemas.agentic import (
+    AgentCreate,
+    AgentRead,
+    AgentUpdate,
+    CompactRequest,
+    GradeIn,
+    GradeRead,
+    GrantCreate,
+    GrantRead,
+    GrantRevokeRead,
+    HypothesisRead,
+    HypothesisVerdictIn,
+    HypothesisVerdictRead,
+    KillSwitchRead,
+    KillSwitchRequest,
+    RadarScanIn,
+    RunCreate,
+    RunRead,
+    SkillPromoteIn,
+    SkillPromoteRead,
+    TraceRead,
+)
+from backend.app.services.agentic_core import (
+    agent_kill_switch,
+    compact_context,
+    create_agent,
+    create_grant,
+    evaluate_and_promote_skill,
+    grade_run_trace,
+    get_run,
+    list_agents,
+    list_certifications,
+    list_hypotheses,
+    list_runs,
+    list_traces,
+    record_hypothesis_verdict,
+    resume_from_checkpoint,
+    revoke_grant,
+    run_swarm,
+    update_agent,
+    radar_scan,
+)
+
+router = APIRouter(prefix="/api/v1/agentic", tags=["agentic"])
+
+ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin", "platform_super_admin"]
+PLATFORM_ADMIN_ROLES = ["super_admin", "org_admin", "platform_super_admin"]
+
+
+def _require_admin(ctx: AuthContext) -> None:
+    if ctx.role not in ADMIN_ROLES:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="Organization admin role required for agent governance",
+        )
+
+
+def _require_platform_admin(ctx: AuthContext) -> None:
+    if ctx.role not in PLATFORM_ADMIN_ROLES:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="Admin / Corp / Platform role required",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Runs
+# ---------------------------------------------------------------------------
+
+@router.post(
+    "/runs",
+    response_model=dict,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_run(
+    body: RunCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    """Run a single- or multi-agent swarm workflow end to end."""
+    return await run_swarm(
+        ctx,
+        db,
+        workflow_type=body.workflow_type,
+        agent_keys=body.agent_keys,
+        facility_id=body.facility_id,
+        input_summary=body.input_summary,
+    )
+
+
+@router.get("/runs", response_model=list[RunRead])
+async def list_runs_endpoint(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> list[dict]:
+    return await list_runs(db, UUID(str(ctx.org_id)))
+
+
+@router.get("/runs/{run_id}", response_model=RunRead)
+async def get_run_endpoint(
+    run_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    return await get_run(db, UUID(str(ctx.org_id)), run_id)
+
+
+@router.get("/runs/{run_id}/traces", response_model=list[TraceRead])
+async def get_run_traces(
+    run_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> list[dict]:
+    return await list_traces(db, UUID(str(ctx.org_id)), run_id)
+
+
+@router.post("/runs/{run_id}/compact", response_model=dict)
+async def compact_run(
+    run_id: UUID,
+    body: CompactRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    return await compact_context(
+        ctx,
+        db,
+        run_id=run_id,
+        from_step_index=body.from_step_index,
+        to_step_index=body.to_step_index,
+        compacted_summary=body.compacted_summary,
+        original_token_estimate=body.original_token_estimate,
+        compacted_token_estimate=body.compacted_token_estimate,
+    )
+
+
+@router.post("/runs/{run_id}/resume", response_model=dict)
+async def resume_run(
+    run_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    return await resume_from_checkpoint(db, run_id)
+
+
+@router.post("/runs/{run_id}/grade", response_model=GradeRead)
+async def grade_trace(
+    run_id: UUID,
+    body: GradeIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    if body.run_id != run_id:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail="run_id mismatch in body/path"
+        )
+    return await grade_run_trace(
+        ctx,
+        db,
+        run_id=body.run_id,
+        trace_id=body.trace_id,
+        grader_type=body.grader_type,
+        grader_user_id=UUID(str(ctx.user_id)),
+        outcome=body.outcome,
+        score=body.score,
+        feedback_note=body.feedback_note,
+        edit_diff_summary=body.edit_diff_summary,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Skills / certification
+# ---------------------------------------------------------------------------
+
+@router.post(
+    "/skills/{skill_id}/evaluate-and-promote",
+    response_model=SkillPromoteRead,
+)
+async def evaluate_promote_skill(
+    skill_id: UUID,
+    body: SkillPromoteIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    if body.skill_id != skill_id:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail="skill_id mismatch in body/path"
+        )
+    return await evaluate_and_promote_skill(ctx, db, skill_id=skill_id)
+
+
+# ---------------------------------------------------------------------------
+# Resident Radar
+# ---------------------------------------------------------------------------
+
+@router.post(
+    "/residents/{resident_id}/radar-scan",
+    response_model=dict,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def run_radar_scan(
+    resident_id: UUID,
+    body: RadarScanIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    if body.resident_id != resident_id:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail="resident_id mismatch in body/path"
+        )
+    return await radar_scan(ctx, db, resident_id=resident_id)
+
+
+@router.get("/residents/{resident_id}/hypotheses", response_model=list[HypothesisRead])
+async def get_resident_hypotheses(
+    resident_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> list[dict]:
+    return await list_hypotheses(db, UUID(str(ctx.org_id)), resident_id=resident_id)
+
+
+@router.post(
+    "/hypotheses/{hypothesis_id}/verdict",
+    response_model=HypothesisVerdictRead,
+)
+async def verdict_hypothesis(
+    hypothesis_id: UUID,
+    body: HypothesisVerdictIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    return await record_hypothesis_verdict(
+        ctx, db, hypothesis_id=hypothesis_id, verdict=body.verdict,
+        verdict_note=body.verdict_note,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Agent governance
+# ---------------------------------------------------------------------------
+
+@router.get("/agents", response_model=list[AgentRead])
+async def list_agents_endpoint(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> list[dict]:
+    _require_admin(ctx)
+    return await list_agents(db, UUID(str(ctx.org_id)))
+
+
+@router.post("/agents", response_model=AgentRead, status_code=status.HTTP_201_CREATED)
+async def create_agent_endpoint(
+    body: AgentCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    _require_admin(ctx)
+    return await create_agent(
+        ctx,
+        db,
+        agent_key=body.agent_key,
+        display_name=body.display_name,
+        role_domain=body.role_domain,
+        facility_id=body.facility_id,
+        allowed_tools=body.allowed_tools,
+        certification_tier=body.certification_tier,
+        owner_user_id=body.owner_user_id,
+    )
+
+
+@router.patch("/agents/{agent_id}", response_model=AgentRead)
+async def update_agent_endpoint(
+    agent_id: UUID,
+    body: AgentUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    _require_admin(ctx)
+    patch = {
+        k: v
+        for k, v in {
+            "display_name": body.display_name,
+            "role_domain": body.role_domain,
+            "facility_id": body.facility_id,
+            "allowed_tools": body.allowed_tools,
+            "certification_tier": body.certification_tier,
+            "is_active": body.is_active,
+            "kill_switch_reason": body.kill_switch_reason,
+        }.items()
+        if v is not None
+    }
+    return await update_agent(ctx, db, agent_id=agent_id, patch=patch)
+
+
+@router.post(
+    "/agents/{agent_id}/kill-switch",
+    response_model=KillSwitchRead,
+)
+async def kill_switch_agent(
+    agent_id: UUID,
+    body: KillSwitchRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    _require_platform_admin(ctx)
+    return await agent_kill_switch(
+        ctx, db, agent_id=agent_id, reason=body.reason
+    )
+
+
+# ---------------------------------------------------------------------------
+# Task grants
+# ---------------------------------------------------------------------------
+
+@router.post("/grants", response_model=GrantRead, status_code=status.HTTP_201_CREATED)
+async def create_grant_endpoint(
+    body: GrantCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    _require_admin(ctx)
+    return await create_grant(
+        ctx,
+        db,
+        agent_identity_id=body.agent_identity_id,
+        facility_id=body.facility_id,
+        delegating_user_id=body.delegating_user_id,
+        task_scope=body.task_scope,
+        allowed_actions=body.allowed_actions,
+        denied_actions=body.denied_actions,
+        expires_at=body.expires_at,
+        max_tier_allowed=body.max_tier_allowed,
+    )
+
+
+@router.post("/grants/{grant_id}/revoke", response_model=GrantRevokeRead)
+async def revoke_grant_endpoint(
+    grant_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> dict:
+    _require_admin(ctx)
+    return await revoke_grant(ctx, db, grant_id=grant_id)
+
+
+# ---------------------------------------------------------------------------
+# Certifications
+# ---------------------------------------------------------------------------
+
+@router.get("/certifications", response_model=list[dict])
+async def list_certifications_endpoint(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> list[dict]:
+    _require_admin(ctx)
+    return await list_certifications(db, UUID(str(ctx.org_id)))

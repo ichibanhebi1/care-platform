@@ -139,6 +139,11 @@ def _build_ai_settings_read(resolved: dict, ctx: AuthContext) -> OrgAISettingsRe
         reasoning_effort=resolved.get("reasoning_effort", "medium"),
         hitl_confidence_threshold=float(resolved.get("hitl_confidence_threshold", 0.85)),
         intent_routing=dict(resolved.get("intent_routing") or {}),
+        system1_provider=resolved.get("system1_provider"),
+        system1_model=resolved.get("system1_model"),
+        system2_provider=resolved.get("system2_provider"),
+        system2_model=resolved.get("system2_model"),
+        routing_escalation_threshold=float(resolved.get("routing_escalation_threshold") or 0.65),
         can_edit_credentials=can_edit_credentials,
         can_edit_corp_defaults=can_edit_corp_defaults,
         updated_by=getattr(eff, "updated_by", None) if eff else None,
@@ -240,6 +245,21 @@ def _apply_ai_update_to_row(row: OrgAISettings, update: OrgAISettingsUpdate, *, 
             existing_toggles[str(k)] = bool(v)
         row.feature_toggles = existing_toggles
         changed_fields.append("feature_toggles")
+    if getattr(update, "system1_provider", None) is not None:
+        row.system1_provider = update.system1_provider
+        changed_fields.append("system1_provider")
+    if getattr(update, "system1_model", None) is not None:
+        row.system1_model = update.system1_model
+        changed_fields.append("system1_model")
+    if getattr(update, "system2_provider", None) is not None:
+        row.system2_provider = update.system2_provider
+        changed_fields.append("system2_provider")
+    if getattr(update, "system2_model", None) is not None:
+        row.system2_model = update.system2_model
+        changed_fields.append("system2_model")
+    if getattr(update, "routing_escalation_threshold", None) is not None:
+        row.routing_escalation_threshold = update.routing_escalation_threshold
+        changed_fields.append("routing_escalation_threshold")
     if allow_override_flag and update.allow_facility_ai_override is not None:
         row.allow_facility_ai_override = bool(update.allow_facility_ai_override)
         changed_fields.append("allow_facility_ai_override")
