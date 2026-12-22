@@ -17,6 +17,12 @@ import {
 import { useSymphony } from '../../context/SymphonyContext';
 import { formatClinicalDate, formatClinicalTime } from '../../i18n';
 import { OrderCardFooterTabs } from '../emar/OrderCardFooterTabs';
+import {
+  AdministerMedModal,
+  ModalErrorBoundary,
+} from '../emar/EmarModals';
+import type { EmarOrderType, MarBoardOrder } from '../../api';
+import type { MedicationOrder } from '../../types';
 
 type ChartTabId = 'overview' | 'medications' | 'vitals' | 'assessments' | 'notes';
 
@@ -41,6 +47,7 @@ export const ResidentChartView: React.FC = () => {
     locale,
     use24hClock,
     pushToast,
+    activeStaff,
   } = useSymphony();
 
   const initialTab: ChartTabId =
@@ -56,6 +63,10 @@ export const ResidentChartView: React.FC = () => {
 
   const [tab, setTab] = useState<ChartTabId>(initialTab);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [viewOrder, setViewOrder] = useState<MedicationOrder | null>(null);
+  const [viewOpen, setViewOpen] = useState(false);
+  const [adminOrder, setAdminOrder] = useState<MarBoardOrder | null>(null);
+  const [adminOpen, setAdminOpen] = useState(false);
 
   const resident = useMemo(
     () => scopedResidents.find((r) => r.id === selectedResidentId) ?? scopedResidents[0],
@@ -421,11 +432,29 @@ export const ResidentChartView: React.FC = () => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveWorkspace('emar')}
-                      style={{ backgroundColor: 'var(--accent-primary)' }}
-                      className="rounded-xl px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                      onClick={() => {
+                        const bo: MarBoardOrder = {
+                          order_id: med.id,
+                          resident_id: resident.id,
+                          medication_name: med.name,
+                          strength: med.dosage,
+                          dosage: med.dosage,
+                          route: med.route,
+                          frequency: med.frequency,
+                          order_type: (med.isPrn ? 'prn' : 'scheduled') as EmarOrderType,
+                          schedules: med.scheduledTime ? [med.scheduledTime] : [],
+                          is_controlled: med.isControlled ?? false,
+                          status: med.status,
+                          rx_number: med.rxcui ?? null,
+                          parts: [],
+                        };
+                        setAdminOrder(bo);
+                        setViewOrder(med);
+                        setViewOpen(true);
+                      }}
+                      className="rounded-xl px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
                     >
-                      Administer in eMAR
+                      View Full Order
                     </button>
                   </div>
                   <OrderCardFooterTabs orderId={med.id} />
@@ -433,6 +462,135 @@ export const ResidentChartView: React.FC = () => {
               ))
             )}
           </div>
+        )}
+
+        {/* Full Order dialog (in-chart, no workspace switch) */}
+        {viewOpen && viewOrder && (
+          <ModalErrorBoundary onClose={() => setViewOpen(false)} title="Unable to open order details">
+            <div
+              className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+              onClick={() => setViewOpen(false)}
+            >
+              <div
+                className="w-full max-w-2xl max-h-[90vh] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 text-[var(--text-primary)] shadow-2xl overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-base font-semibold">Full Order Details</h2>
+                  <button
+                    type="button"
+                    onClick={() => setViewOpen(false)}
+                    className="rounded-lg px-2 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="text-[var(--text-muted)]">Medication</div>
+                      <div className="font-semibold">{viewOrder.name}</div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--text-muted)]">Strength / Dosage</div>
+                      <div className="font-mono">{viewOrder.dosage}</div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--text-muted)]">Route</div>
+                      <div>{viewOrder.route}</div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--text-muted)]">Frequency</div>
+                      <div>{viewOrder.frequency}</div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--text-muted)]">Schedule</div>
+                      <div className="font-mono">{viewOrder.scheduledTime ?? '—'}</div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--text-muted)]">Status</div>
+                      <div className="font-semibold capitalize">{viewOrder.status}</div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--text-muted)]">Rx / NDC</div>
+                      <div className="font-mono">{viewOrder.rxcui ?? '—'}</div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--text-muted)]">Prescriber</div>
+                      <div>{resident.attendingProvider ?? '—'}</div>
+                    </div>
+                  </div>
+                  {viewOrder.holdRule && (
+                    <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 p-3">
+                      <div className="text-[10px] font-semibold text-amber-300 uppercase tracking-wider mb-1">
+                        Vitals Hold Rule
+                      </div>
+                      <div className="text-[var(--text-secondary)]">{viewOrder.holdRule.label}</div>
+                    </div>
+                  )}
+                  <div className="pt-3 border-t border-[var(--border-subtle)]">
+                    <div className="text-[var(--text-muted)] text-[10px] uppercase tracking-wider mb-2">
+                      Administration History &amp; Technical
+                    </div>
+                    <OrderCardFooterTabs orderId={viewOrder.id} />
+                  </div>
+                  <div className="pt-4 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const bo: MarBoardOrder = {
+                          order_id: viewOrder.id,
+                          resident_id: resident.id,
+                          medication_name: viewOrder.name,
+                          strength: viewOrder.dosage,
+                          dosage: viewOrder.dosage,
+                          route: viewOrder.route,
+                          frequency: viewOrder.frequency,
+                          order_type: (viewOrder.isPrn ? 'prn' : 'scheduled') as EmarOrderType,
+                          schedules: viewOrder.scheduledTime
+                            ? [viewOrder.scheduledTime]
+                            : [],
+                          is_controlled: viewOrder.isControlled ?? false,
+                          status: viewOrder.status,
+                          rx_number: viewOrder.rxcui ?? null,
+                          parts: [],
+                        };
+                        setAdminOrder(bo);
+                        setViewOpen(false);
+                        setAdminOpen(true);
+                      }}
+                      className="rounded-xl px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent-primary)] hover:opacity-90 cursor-pointer"
+                    >
+                      Administer / Pass Med
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </ModalErrorBoundary>
+        )}
+
+        {/* Administer / Pass Med modal (in-chart portal) */}
+        {adminOpen && adminOrder && (
+          <ModalErrorBoundary onClose={() => setAdminOpen(false)} title="Unable to open Pass Med modal">
+            <AdministerMedModal
+              order={adminOrder}
+              part={undefined}
+              totalParts={1}
+              residentName={resident.displayName}
+              actorId={activeStaff.id}
+              actorName={activeStaff.name}
+              onClose={() => setAdminOpen(false)}
+              onRecorded={() => {
+                setAdminOpen(false);
+                pushToast({
+                  title: 'Dose Recorded',
+                  detail: `${resident.displayName} · administration logged`,
+                  tone: 'matcha',
+                });
+              }}
+            />
+          </ModalErrorBoundary>
         )}
 
         {/* TAB 3: Vitals & PRN Follow-Ups */}

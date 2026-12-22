@@ -191,3 +191,59 @@ async def test_parse_order_rejects_chat_template_kwargs_fallback():
         )
         assert result == '{"medication": "Aspirin"}'
         assert call_count["n"] == 2
+
+
+@pytest.mark.asyncio
+async def test_parse_order_tolerates_null_schedules_tadalafil():
+    """Regression: NIM returning "schedules": null for a part must not raise
+    ValidationError; schedules must coerce to [] and parse_order returns 200-equivalent."""
+    from unittest.mock import patch
+
+    from backend.app.api.v1.lyric import _parse_order_with_llm
+
+    tadalafil_json = (
+        '{"medication":"Tadalafil","strength":"20 mg","dosage":"1/2 tablet",'
+        '"route":"by mouth","frequency":"once daily as needed","schedules":[],'
+        '"weekly_weekdays":null,"yearly_date":null,"sliding_scale":null,'
+        '"sliding_scale_ranges":null,"parts":[{"part_number":1,"part_type":"prn",'
+        '"part_label":"Schedule 1 · PRN","medication":"Tadalafil","strength":"20 mg",'
+        '"dosage":"1/2 tablet","route":"by mouth","frequency":"once daily as needed",'
+        '"schedules":null,"weekly_weekdays":null,"prn_max_doses_per_day":null,'
+        '"prn_min_interval_minutes":null,"prn_repeat_hold_rules":null,'
+        '"max_24h_dose_amount":null,"max_24h_dose_unit":null,"hold_rules":null,'
+        '"sliding_scale":null,"part_instructions":"Take 1/2 tablet by mouth once daily '
+        'as needed for erectile dysfunction","start_date":null,"end_date":null}],'
+        '"prn_repeat_hold_rules":null,"requires_clinician_signoff":false,'
+        '"provider_used":"nvidia-nim","raw_response":null,"fallback_reason":null,'
+        '"instructions":"Take 1/2 tablet by mouth once daily as needed for erectile '
+        'dysfunction","multi_medication":false,"vitals_hold_rules":null,'
+        '"hold_match":"any","require_vitals":null}'
+    )
+
+    async def fake_complete(
+        self, messages, temperature, max_tokens, disable_thinking=False
+    ):
+        return tadalafil_json
+
+    with patch.object(
+        __import__("backend.app.api.v1.lyric", fromlist=["LyricLLMClient"]).LyricLLMClient,
+        "complete",
+        new=fake_complete,
+    ):
+        result = await _parse_order_with_llm(
+            instruction=(
+                "Tadalafil 20 mg tablet take 1/2 tablet by mouth once daily "
+                "as needed for erectile dysfuction"
+            ),
+            org_provider="nvidia-nim",
+            org_model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+            org_base_url="https://integrate.api.nvidia.com/v1",
+            org_api_key="test-key",
+        )
+        assert result.provider_used == "nvidia-nim"
+        assert result.fallback_reason is None
+        assert result.schedules == []
+        assert len(result.parts) == 1
+        part = result.parts[0]
+        assert part.schedules == []
+        assert part.medication == "Tadalafil"

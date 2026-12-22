@@ -17,7 +17,45 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 logger = logging.getLogger("lyric")
-from pydantic import BaseModel, ConfigDict, Field
+
+
+def _coerce_nullable_list(v: Any) -> Any:
+    """Coerce explicit JSON null / blank into a clean list for list-typed fields.
+
+    - None -> []
+    - single non-empty string -> [val]
+    - list -> strip None / blank elements
+    """
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [v] if v.strip() else []
+    if isinstance(v, list):
+        return [x for x in v if x is not None and str(x).strip() != ""]
+    return v
+
+
+def _coerce_optional_number(v: Any) -> Any:
+    """Coerce a NIM-returned value into an optional number.
+
+    NIM may emit strings like \"10 mg\" or \"5\" for numeric fields. Extract the
+    leading numeric token; None/blank -> None.
+    """
+    if v is None:
+        return None
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        m = re.search(r'-?\d+(?:\.\d+)?', v.strip())
+        if m:
+            try:
+                return float(m.group(0))
+            except ValueError:
+                return None
+    return None
+
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, text, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1347,6 +1385,29 @@ class ParsedOrderPartOut(BaseModel):
     start_date: Optional[str] = None
     end_date: Optional[str] = None
 
+    @field_validator(
+        "schedules",
+        "weekly_weekdays",
+        "hold_rules",
+        "sliding_scale",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_nullable_part_lists(cls, v: Any) -> Any:
+        """Coerce explicit JSON null / blank on part-level list fields."""
+        return _coerce_nullable_list(v)
+
+    @field_validator(
+        "max_24h_dose_amount",
+        "prn_max_doses_per_day",
+        "prn_min_interval_minutes",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_part_numbers(cls, v: Any) -> Any:
+        """Coerce NIM numeric strings (e.g. \"10 mg\") into numbers."""
+        return _coerce_optional_number(v)
+
 
 class ParseOrderResponse(BaseModel):
     medication: Optional[str] = None
@@ -1365,6 +1426,19 @@ class ParseOrderResponse(BaseModel):
     provider_used: str = "local"
     raw_response: Optional[str] = None
     hitl_confidence_threshold: Optional[float] = None
+
+    @field_validator(
+        "schedules",
+        "weekly_weekdays",
+        "sliding_scale",
+        "sliding_scale_ranges",
+        "parts",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_nullable_response_lists(cls, v: Any) -> Any:
+        """Coerce explicit JSON null / blank on response-level list fields."""
+        return _coerce_nullable_list(v)
     fallback_reason: Optional[str] = None
     instructions: Optional[str] = None
     multi_medication: bool = False
@@ -1699,7 +1773,7 @@ Example output: {"medication":"Lisinopril","strength":"10mg","dosage":"10 mg","r
                             dosage=p.get("dosage"),
                             route=p.get("route"),
                             frequency=p.get("frequency"),
-                            schedules=p.get("schedules", []),
+                            schedules=p.get("schedules") or [],
                             sliding_scale=p.get("sliding_scale"),
                             part_instructions=p.get("part_instructions"),
                             start_date=p.get("start_date"),
@@ -1752,7 +1826,7 @@ Example output: {"medication":"Lisinopril","strength":"10mg","dosage":"10 mg","r
                         dosage=p.get("dosage"),
                         route=p.get("route"),
                         frequency=p.get("frequency"),
-                        schedules=p.get("schedules", []),
+                        schedules=p.get("schedules") or [],
                         sliding_scale=p.get("sliding_scale"),
                         part_instructions=p.get("part_instructions"),
                         start_date=p.get("start_date"),
@@ -1811,7 +1885,7 @@ Example output: {"medication":"Lisinopril","strength":"10mg","dosage":"10 mg","r
                         dosage=p.get("dosage"),
                         route=p.get("route"),
                         frequency=p.get("frequency"),
-                        schedules=p.get("schedules", []),
+                        schedules=p.get("schedules") or [],
                         weekly_weekdays=getattr(parsed, 'weekly_weekdays', None),
                         prn_max_doses_per_day=p.get("prn_max_doses_per_day"),
                         prn_min_interval_minutes=p.get("prn_min_interval_minutes"),
@@ -1870,7 +1944,7 @@ Example output: {"medication":"Lisinopril","strength":"10mg","dosage":"10 mg","r
                 dosage=p.get("dosage"),
                 route=p.get("route"),
                 frequency=p.get("frequency"),
-                schedules=p.get("schedules", []),
+                schedules=p.get("schedules") or [],
                 weekly_weekdays=p.get("weekly_weekdays"),
                 prn_max_doses_per_day=p.get("prn_max_doses_per_day"),
                 prn_min_interval_minutes=p.get("prn_min_interval_minutes"),
@@ -2047,7 +2121,7 @@ async def parse_order(
                     dosage=p.get("dosage"),
                     route=p.get("route"),
                     frequency=p.get("frequency"),
-                    schedules=p.get("schedules", []),
+                    schedules=p.get("schedules") or [],
                     sliding_scale=p.get("sliding_scale"),
                     part_instructions=p.get("part_instructions"),
                 )
