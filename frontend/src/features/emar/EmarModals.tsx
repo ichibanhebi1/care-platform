@@ -3220,19 +3220,20 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
 
       setLyricAvatarState(finalState);
 
-      pushToast({
-        title: eh.lyricPopulatedToast,
-        detail:
-          parsed.parts && parsed.parts.length > 1
-            ? eh.lyricPartsPopulatedDetail.replace('{n}', String(parsed.parts.length))
-            : eh.lyricPopulatedDetail,
-        tone: 'indigo',
-      });
       if (parsed.fallback_reason) {
         pushToast({
           title: eh.lyricFallbackToast ?? 'Lyric used regex fallback',
           detail: parsed.fallback_reason,
           tone: 'amber',
+        });
+      } else {
+        pushToast({
+          title: eh.lyricPopulatedToast,
+          detail:
+            parsed.parts && parsed.parts.length > 1
+              ? eh.lyricPartsPopulatedDetail.replace('{n}', String(parsed.parts.length))
+              : eh.lyricPopulatedDetail,
+          tone: 'indigo',
         });
       }
     } catch (err) {
@@ -4995,19 +4996,20 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
 
       setLyricAvatarState(finalState);
 
-      pushToast({
-        title: eh.lyricPopulatedToast,
-        detail:
-          parsed.parts && parsed.parts.length > 1
-            ? eh.lyricPartsPopulatedDetail.replace('{n}', String(parsed.parts.length))
-            : eh.lyricPopulatedDetail,
-        tone: 'indigo',
-      });
       if (parsed.fallback_reason) {
         pushToast({
           title: eh.lyricFallbackToast ?? 'Lyric used regex fallback',
           detail: parsed.fallback_reason,
           tone: 'amber',
+        });
+      } else {
+        pushToast({
+          title: eh.lyricPopulatedToast,
+          detail:
+            parsed.parts && parsed.parts.length > 1
+              ? eh.lyricPartsPopulatedDetail.replace('{n}', String(parsed.parts.length))
+              : eh.lyricPopulatedDetail,
+          tone: 'indigo',
         });
       }
     } catch (err) {

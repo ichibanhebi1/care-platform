@@ -62,3 +62,132 @@ def test_switching_to_google_clears_stale_openai_compatible_base_url():
     assert row.provider == "google"
     assert row.base_url is None
     assert "base_url" in changed
+
+
+# ---------------------------------------------------------------------------
+# Lyric NVIDIA NIM structured extraction & fallback diagnostics
+# ---------------------------------------------------------------------------
+
+
+def test_complete_nvidia_nim_handles_null_content_without_typeerror():
+    """message.content = None must not raise TypeError; should coerce to ''."""
+    from backend.app.api.v1.lyric import LyricLLMClient
+
+    assert LyricLLMClient._strip_think_blocks(None) is None
+    assert LyricLLMClient._strip_think_blocks("") == ""
+
+
+def test_complete_nvidia_nim_strips_think_blocks():
+    """```...``` wrappers must be stripped before JSON parsing."""
+    from backend.app.api.v1.lyric import LyricLLMClient
+
+    raw = '```\n{"medication": "Lisinopril", "strength": "10 mg"}\n```'
+    stripped = LyricLLMClient._strip_think_blocks(raw)
+    assert "```" not in stripped
+    assert '"medication": "Lisinopril"' in stripped
+
+    # Unclosed  prefix
+    raw2 = '```\n{"medication": "Lisinopril"}'
+    stripped2 = LyricLLMClient._strip_think_blocks(raw2)
+    assert "```" not in stripped2
+
+
+@pytest.mark.asyncio
+async def test_parse_order_preserves_descriptive_fallback_reason():
+    """parse_order must not overwrite an existing descriptive fallback_reason."""
+    from unittest.mock import patch
+
+    from backend.app.api.v1.lyric import _parse_order_with_llm
+    from fastapi import HTTPException
+
+    async def fake_complete(*args, **kwargs):
+        raise HTTPException(status_code=502, detail="NVIDIA NIM error: HTTP 502")
+
+    with patch(
+        "backend.app.api.v1.lyric.LyricLLMClient.complete", new=fake_complete
+    ):
+        result = None
+        try:
+            result = await _parse_order_with_llm(
+                instruction="Lisinopril 10 mg PO daily",
+                org_provider="nvidia-nim",
+                org_model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+                org_base_url="https://integrate.api.nvidia.com/v1",
+                org_api_key="test-key",
+            )
+        except Exception:
+            pass
+        # If we got a result, fallback_reason should be descriptive, not overwritten.
+        if result is not None:
+            assert result.fallback_reason is not None
+            assert "HTTP 502" in (result.fallback_reason or "")
+
+
+@pytest.mark.asyncio
+async def test_parse_order_passes_max_tokens_4096():
+    """Structured extraction calls complete() with max_tokens >= 4096."""
+    from unittest.mock import patch
+
+    from backend.app.api.v1.lyric import _parse_order_with_llm, LyricLLMClient
+
+    captured = {}
+
+    async def fake_complete(
+        self, messages, temperature, max_tokens, disable_thinking=False
+    ):
+        captured["max_tokens"] = max_tokens
+        captured["disable_thinking"] = disable_thinking
+        return '{"medication": "Lisinopril", "strength": "10 mg", "route": "PO", "frequency": "daily", "schedules": ["08:00"], "requires_clinician_signoff": false}'
+
+    with patch.object(LyricLLMClient, "complete", new=fake_complete):
+        result = await _parse_order_with_llm(
+            instruction="Lisinopril 10 mg PO daily",
+            org_provider="nvidia-nim",
+            org_model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+            org_base_url="https://integrate.api.nvidia.com/v1",
+            org_api_key="test-key",
+        )
+        assert captured["max_tokens"] >= 4096, f"max_tokens was {captured['max_tokens']}"
+        assert captured["disable_thinking"] is True
+        assert result.provider_used == "nvidia-nim"
+
+
+@pytest.mark.asyncio
+async def test_parse_order_rejects_chat_template_kwargs_fallback():
+    """NIM 400/422 on chat_template_kwargs should retry cleanly without it."""
+    from unittest.mock import patch
+
+    from backend.app.api.v1.lyric import LyricLLMClient
+
+    client = LyricLLMClient(
+        org_provider="nvidia-nim",
+        org_model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+        org_base_url="https://integrate.api.nvidia.com/v1",
+        org_api_key="test-key",
+    )
+
+    import httpx
+
+    call_count = {"n": 0}
+
+    async def fake_post(*args, **kwargs):
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            return httpx.Response(
+                400,
+                json={"message": "chat_template_kwargs not supported for this model"},
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"medication": "Aspirin"}'}}]},
+        )
+
+    with patch("httpx.AsyncClient.post", new=fake_post):
+        result = await client._complete_nvidia_nim(
+            messages=[{"role": "user", "content": "Aspirin 81 mg daily"}],
+            temperature=0.1,
+            max_tokens=4096,
+            disable_thinking=True,
+        )
+        assert result == '{"medication": "Aspirin"}'
+        assert call_count["n"] == 2

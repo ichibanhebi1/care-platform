@@ -13,7 +13,10 @@ from typing import Any, Optional
 from uuid import UUID
 
 import httpx
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+logger = logging.getLogger("lyric")
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -996,6 +999,7 @@ class LyricLLMClient:
         messages: list[dict[str, str]],
         temperature: float = 0.1,
         max_tokens: int = 1000,
+        disable_thinking: bool = False,
     ) -> str:
         """Complete a chat message using the configured provider."""
         if self.provider == "anthropic":
@@ -1005,7 +1009,7 @@ class LyricLLMClient:
         if self.provider == "openai":
             return await self._complete_openai(messages, temperature, max_tokens)
         if self.provider == "nvidia-nim":
-            return await self._complete_nvidia_nim(messages, temperature, max_tokens)
+            return await self._complete_nvidia_nim(messages, temperature, max_tokens, disable_thinking=disable_thinking)
         # local: regex-based fallback (no LLM call)
         return ""
 
@@ -1192,7 +1196,8 @@ class LyricLLMClient:
                 raise HTTPException(status_code=504, detail="OpenAI API request timed out")
 
     async def _complete_nvidia_nim(
-        self, messages: list[dict[str, str]], temperature: float, max_tokens: int
+        self, messages: list[dict[str, str]], temperature: float, max_tokens: int,
+        disable_thinking: bool = False,
     ) -> str:
         if not self.api_key:
             raise HTTPException(
@@ -1210,17 +1215,42 @@ class LyricLLMClient:
         # NVIDIA NIM supports reasoning_effort as an extra body field
         if self.reasoning_effort in ("low", "medium", "high"):
             payload["reasoning_effort"] = self.reasoning_effort
+        # For structured-extraction (parse-order) on reasoning-capable NIM models,
+        # disable thinking so the model emits raw JSON instead of a <think> block.
+        use_chat_template_kwargs = disable_thinking
+        chat_template_kwargs_payload = None
+        if use_chat_template_kwargs:
+            chat_template_kwargs_payload = {"chat_template_kwargs": {"enable_thinking": False}}
+
         for attempt in range(3):
             try:
+                # Build a fresh payload each attempt so we can strip chat_template_kwargs on retry.
+                attempt_payload = dict(payload)
+                if chat_template_kwargs_payload is not None:
+                    attempt_payload.update(chat_template_kwargs_payload)
                 async with httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=10.0)) as client:
                     resp = await client.post(
                         url,
-                        json=payload,
+                        json=attempt_payload,
                         headers={
                             "Authorization": f"Bearer {self.api_key}",
                             "content-type": "application/json",
                         },
                     )
+                    # If NIM rejects chat_template_kwargs for this model, retry once without it.
+                    if resp.status_code in (400, 422) and chat_template_kwargs_payload is not None and attempt < 2:
+                        try:
+                            err_detail = resp.json().get("message", "") or ""
+                        except Exception:
+                            err_detail = ""
+                        if "chat_template_kwargs" in err_detail or "enable_thinking" in err_detail:
+                            logger.warning(
+                                "NIM rejected chat_template_kwargs (HTTP %s): %s — retrying without thinking control",
+                                resp.status_code,
+                                err_detail,
+                            )
+                            chat_template_kwargs_payload = None
+                            continue
                     if resp.status_code in (429, 503) and attempt < 2:
                         import asyncio
 
@@ -1231,7 +1261,22 @@ class LyricLLMClient:
                             status_code=502, detail=f"NVIDIA NIM error: HTTP {resp.status_code}"
                         )
                     data = resp.json()
-                    return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                    choice = data.get("choices", [{}])[0]
+                    message = choice.get("message", {}) or {}
+                    # Coerce content safely: never return None when JSON content is null.
+                    content = message.get("content") or ""
+                    content = content.strip()
+                    # If content is empty but reasoning_content was emitted, the model spent its
+                    # budget reasoning and never produced JSON — surface a diagnostic.
+                    reasoning_content = message.get("reasoning_content") or ""
+                    if not content and reasoning_content:
+                        logger.warning(
+                            "NIM returned empty content with non-empty reasoning_content; model likely exhausted token budget before emitting JSON"
+                        )
+                    # Strip <think>...</think> blocks (and any unclosed <think>... prefix)
+                    # before returning or parsing JSON downstream.
+                    content = self._strip_think_blocks(content)
+                    return content
             except httpx.TimeoutException:
                 if attempt < 2:
                     import asyncio
@@ -1239,6 +1284,25 @@ class LyricLLMClient:
                     await asyncio.sleep(1.5 * (2 ** attempt))
                     continue
                 raise HTTPException(status_code=504, detail="NVIDIA NIM API request timed out")
+
+    @staticmethod
+    def _strip_think_blocks(text: str) -> str:
+        """Strip think tags (```...```) from LLM output.
+
+        Removes only the ``` fenced-code block markers (and optional language
+        hint), preserving the JSON/content between them.
+        """
+        if not text:
+            return text
+        import re as _re
+
+        # Remove opening ``` marker (optionally with a language hint like ```json)
+        text = _re.sub(r"^```[a-zA-Z]*\s*$", "", text, flags=_re.MULTILINE)
+        # Remove closing ``` marker
+        text = _re.sub(r"^```\s*$", "", text, flags=_re.MULTILINE)
+        # Remove any unclosed ``` prefix (everything from ``` to end of string)
+        text = _re.sub(r"```\s*$", "", text, flags=_re.DOTALL)
+        return text.strip()
 
 
 # ---------------------------------------------------------------------------
@@ -1467,8 +1531,15 @@ async def lyric_context(
     )
 
 
-def _extract_json_from_text(text: str) -> Optional[dict[str, Any]]:
-    """Try to extract a JSON object from LLM response text."""
+def _extract_json_from_text(text: Optional[str]) -> Optional[dict[str, Any]]:
+    """Try to extract a JSON object from LLM response text.
+
+    Strips think tags (```...```) before searching for a JSON object, since
+    reasoning-capable NIM models may wrap JSON inside a think block.
+    """
+    if not text:
+        return None
+    text = LyricLLMClient._strip_think_blocks(text)
     if not text:
         return None
     # Try to find a JSON block
@@ -1592,10 +1663,16 @@ Example output: {"medication":"Lisinopril","strength":"10mg","dosage":"10 mg","r
                 {"role": "user", "content": user_prompt},
             ],
             temperature=0.1,
-            max_tokens=2000,
+            max_tokens=4096,
+            disable_thinking=(org_provider == "nvidia-nim"),
         )
     except HTTPException as e:
-        # Google 503 / timeout → graceful local fallback instead of red error banner
+        # LLM provider error (502/504) → graceful local fallback instead of red error banner.
+        logger.warning(
+            "Lyric parse-order LLM provider error (HTTP %s): %s — falling back to regex",
+            e.status_code,
+            e.detail,
+        )
         if e.status_code in (502, 504):
             parsed = _parse_medication_sig(instruction)
             if parsed:
@@ -1644,7 +1721,12 @@ Example output: {"medication":"Lisinopril","strength":"10mg","dosage":"10 mg","r
             )
         raise
     except Exception as e:
-        # LLM failed, fall back to local regex parsing
+        # LLM failed, fall back to local regex parsing — log the exact cause so it's visible.
+        logger.warning(
+            "Lyric parse-order LLM exception (%s): %s — falling back to regex",
+            type(e).__name__,
+            str(e),
+        )
         parsed = _parse_medication_sig(instruction)
         if parsed:
             return ParseOrderResponse(
@@ -1931,7 +2013,11 @@ async def parse_order(
                 pass
         # Attach org HITL threshold to the response
         result.hitl_confidence_threshold = org_hitl_confidence_threshold
-        if result.provider_used == "local" and not result.raw_response:
+        if (
+            result.provider_used == "local"
+            and not result.raw_response
+            and not result.fallback_reason
+        ):
             result.fallback_reason = "LLM provider unavailable — regex fallback used"
         return result
 
