@@ -55,6 +55,8 @@ from backend.app.schemas.agentic import (
     RunRead,
     SkillPromoteIn,
     SkillPromoteRead,
+    ThemeComposeRequest,
+    ThemeComposeResponse,
     TraceRead,
 )
 from backend.app.services.agentic_core import (
@@ -77,6 +79,7 @@ from backend.app.services.agentic_core import (
     update_agent,
     radar_scan,
 )
+from backend.app.services.theme_composer import compose_theme
 
 from backend.app.services.phi_shield import (
     enforce_hipaa_route,
@@ -502,4 +505,50 @@ async def privacy_shield_preview(
         sanitized_instruction=sanitized,
         redacted_counts=redacted_counts,
         token_map=token_map,
+    )
+
+
+# ---------------------------------------------------------------------------
+# AI Adaptive Theme Composer (Baton C.5)
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/themes/compose",
+    response_model=ThemeComposeResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def compose_theme_endpoint(
+    body: ThemeComposeRequest,
+    db = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+) -> ThemeComposeResponse:
+    """Compose a WCAG 2.2 compliant UI theme from a natural-language prompt.
+
+    Zero PHI leaves the app: the prompt is a pure styling description and the
+    response contains only color tokens + a contrast report. Falls back to a
+    deterministic mood/palette synthesizer when no external LLM key is
+    configured, then runs a mandatory server-side WCAG clamper so every
+    returned token pair strictly satisfies the requested accessibility floor.
+    """
+    org_id = UUID(str(ctx.org_id)) if ctx.org_id else None
+    facility_id = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+
+    composed = await compose_theme(
+        prompt=body.prompt,
+        base_mode=body.base_mode,
+        accessibility_target=body.accessibility_target,
+        circadian_hint=body.circadian_hint,
+        db=db,
+        org_id=org_id,
+        facility_id=facility_id,
+    )
+
+    return ThemeComposeResponse(
+        theme_name=composed["theme_name"],
+        mode=composed["mode"],
+        description=composed["description"],
+        tokens=composed["tokens"],
+        contrast_report=composed["contrast_report"],
+        source=composed["source"],
     )

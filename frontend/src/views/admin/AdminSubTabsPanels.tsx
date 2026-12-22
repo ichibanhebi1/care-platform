@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import {
   authChangePassword,
+  composeTheme,
   endSoxGrantEarly,
   enterPlatformOrganization,
   fetchSecurityPolicy,
@@ -36,7 +37,12 @@ import {
 } from '../../api';
 import { RadialCooldownRing, formatGrantCountdown } from '../../components/RadialCooldownRing';
 import { useSymphony } from '../../context/SymphonyContext';
-import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../../data/themes';
+import { type SymphonyTheme, type SymphonyThemeTokens } from '../../data/themes';
+import {
+  formatRatio,
+  verifyThemeContrast,
+  type ContrastResult,
+} from '../../utils/contrast';
 import { useLiveAuth } from '../../features/auth/LiveAuthContext';
 import { LOCALE_LIST } from '../../i18n';
 
@@ -76,6 +82,19 @@ export const UserSettingsTab: React.FC = () => {
 
   const [aiPrompt, setAiPrompt] = useState('');
   const [composedTheme, setComposedTheme] = useState<SymphonyTheme | null>(null);
+  const [composing, setComposing] = useState(false);
+  const [composeError, setComposeError] = useState<string | null>(null);
+  const [contrastScore, setContrastScore] = useState<{
+    body: ContrastResult;
+    secondary: ContrastResult;
+    muted: ContrastResult;
+    accent: ContrastResult;
+    emerald: ContrastResult;
+    amber: ContrastResult;
+    rose: ContrastResult;
+    border: ContrastResult;
+    allPassed: boolean;
+  } | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newShiftPin, setNewShiftPin] = useState('');
@@ -396,18 +415,68 @@ export const UserSettingsTab: React.FC = () => {
               />
               <button
                 type="button"
-                disabled={!aiPrompt.trim()}
-                onClick={() => {
-                  const synth = synthesizeThemeFromPrompt(aiPrompt.trim());
-                  setComposedTheme(synth);
-                  setPreviewTheme(synth);
+                disabled={!aiPrompt.trim() || composing}
+                onClick={async () => {
+                  setComposing(true);
+                  setComposeError(null);
+                  setContrastScore(null);
+                  try {
+                    const ctx = getApiClientContext();
+                    const composed = await composeTheme(
+                      {
+                        prompt: aiPrompt.trim(),
+                        base_mode: 'auto',
+                        accessibility_target: 'aa',
+                        circadian_hint: null,
+                      },
+                      ctx
+                    );
+                    const tokens = composed.tokens as Record<string, string>;
+                    const theme: SymphonyTheme = {
+                      id: `custom-${Date.now()}`,
+                      name: composed.theme_name,
+                      mode: (composed.mode as 'light' | 'dark') ?? 'light',
+                      isBuiltIn: false,
+                      description: composed.description,
+                      promptOrigin: aiPrompt.trim(),
+                      contrastBadge: `WCAG ${(composed.contrast_report as any).wcag_level?.toUpperCase() ?? 'AA'} · ${(composed.contrast_report as any).body_ratio}:1`,
+                      tokens: (tokens as unknown) as SymphonyThemeTokens,
+                    };
+                    setComposedTheme(theme);
+                    setPreviewTheme(theme);
+                    setContrastScore(verifyThemeContrast(tokens, 'aa'));
+                  } catch (err) {
+                    setComposeError(formatFriendlyApiError(err, 'Unable to compose theme.'));
+                  } finally {
+                    setComposing(false);
+                  }
                 }}
                 style={{ backgroundColor: 'var(--accent-primary)' }}
                 className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-45 cursor-pointer"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                {composing ? (
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
                 {t.adminHub.aiThemeGenerateBtn}
               </button>
+              {composeError && (
+                <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-1.5 text-xs text-rose-200">
+                  <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
+                  <span>{composeError}</span>
+                </div>
+              )}
+              {composedTheme && contrastScore && (
+                <div className="flex items-center gap-2 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[10px]">
+                  <span className={`font-mono font-semibold ${
+                    contrastScore.allPassed ? 'text-[var(--accent-success)]' : 'text-[var(--accent-danger)]'
+                  }`}>
+                    {contrastScore.allPassed ? 'WCAG All Passed' : 'WCAG Review'}
+                  </span>
+                  <span className="font-mono text-[var(--text-muted)]">{formatRatio(contrastScore.body)} · {formatRatio(contrastScore.border)}</span>
+                </div>
+              )}
               {composedTheme && (
                 <button
                   type="button"

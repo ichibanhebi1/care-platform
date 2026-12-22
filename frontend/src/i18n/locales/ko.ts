@@ -1260,7 +1260,7 @@ export const ko: TranslationDict = {
     leaseUnitLabel: '유닛',
     leaseSinceLabel: '입주',
     residentsTitle: '입소자',
-    admitResidentBtn: '+ 입소자 등록',
+    admitResidentBtn: '입소자 등록',
     moveInTenantBtn: '+ 입주자 등록',
     emptyAdmitHint: '수동으로 등록하거나 HL7 ADT 피드를 연결하세요.',
     openChecklistBtn: '턴 체크리스트 열기',

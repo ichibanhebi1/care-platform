@@ -1261,7 +1261,7 @@ export const ptBR: TranslationDict = {
     leaseUnitLabel: 'Unidade',
     leaseSinceLabel: 'Entrada',
     residentsTitle: 'Residentes',
-    admitResidentBtn: '+ Admitir residente',
+    admitResidentBtn: 'Admitir residente',
     moveInTenantBtn: '+ Registrar inquilino',
     emptyAdmitHint: 'Admita manualmente ou conecte um feed HL7 ADT.',
     openChecklistBtn: 'Abrir checklist de preparação',

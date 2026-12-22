@@ -400,7 +400,35 @@ export async function listPrivacyShieldEvents(
   );
 }
 
-// ============================================================================
+// ======================================================
+
+export interface ThemeComposeRequest {
+  prompt: string;
+  base_mode?: 'auto' | 'light' | 'dark';
+  accessibility_target?: 'aa' | 'aaa';
+  circadian_hint?: 'morning' | 'afternoon' | 'evening' | 'night_shift' | null;
+}
+
+export interface ThemeComposeResponse {
+  theme_name: string;
+  mode: string;
+  description: string;
+  tokens: Record<string, string>;
+  contrast_report: Record<string, unknown>;
+  source: 'llm' | 'deterministic';
+}
+
+export async function composeTheme(
+  payload: ThemeComposeRequest,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ThemeComposeResponse> {
+  return requestJson<ThemeComposeResponse>(
+    '/api/v1/agentic/themes/compose',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+}
+// ======================================================
 // 2. Symphony MCP (2026-07-28) — RFC 9728 Discovery, Clients, Tokens, Invocations
 // ============================================================================
 

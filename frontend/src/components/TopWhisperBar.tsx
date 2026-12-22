@@ -478,7 +478,7 @@ export const TopWhisperBar: React.FC = () => {
                       {t.platformHud.navLabel}
                     </span>
                     {enteredOrgName && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-300">
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]">
                         {enteredOrgName}
                       </span>
                     )}
@@ -612,12 +612,12 @@ export const TopWhisperBar: React.FC = () => {
                                   {isBusy ? (
                                     <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
                                   ) : isLockedSox ? (
-                                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-amber-300">
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm)]/30 bg-[var(--accent-warm)]/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[var(--accent-warm)]">
                                       <Lock className="h-2.5 w-2.5" />
                                       {t.platformHud.soxLockedBadge}
                                     </span>
                                   ) : isUnlockedSox ? (
-                                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-300">
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-success)]/30 bg-[var(--accent-success)]/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[var(--accent-success)]">
                                       <Unlock className="h-2.5 w-2.5" />
                                       {t.platformHud.soxUnlockedBadge}
                                       {remainingStr ? ` · ${remainingStr}` : ''}
@@ -679,7 +679,7 @@ export const TopWhisperBar: React.FC = () => {
                                             {fac.name}
                                           </span>
                                           {fac.fac_code && (
-                                            <span className="shrink-0 font-mono text-[9.5px] text-emerald-300">
+                                            <span className="shrink-0 font-mono text-[9.5px] text-[var(--accent-success)]">
                                               {fac.fac_code}
                                             </span>
                                           )}
@@ -729,10 +729,10 @@ export const TopWhisperBar: React.FC = () => {
                                                       medCartId: cart.id,
                                                     })
                                                   }
-                                                  className="ml-2 flex w-[calc(100%-0.5rem)] items-center justify-between rounded px-1.5 py-0.5 text-left text-[10px] text-emerald-300/90 hover:bg-emerald-500/10 cursor-pointer"
+                                                  className="ml-2 flex w-[calc(100%-0.5rem)] items-center justify-between rounded px-1.5 py-0.5 text-left text-[10px] text-[var(--accent-success)]/90 hover:bg-emerald-500/10 cursor-pointer"
                                                 >
                                                   <span className="truncate">• {cart.name}</span>
-                                                  <span className="shrink-0 font-mono text-[9px] text-emerald-300/70">
+                                                  <span className="shrink-0 font-mono text-[9px] text-[var(--accent-success)]/70">
                                                     Cart
                                                   </span>
                                                 </button>
@@ -756,7 +756,7 @@ export const TopWhisperBar: React.FC = () => {
                             setActiveWorkspace('platform');
                             setOpenMenu(null);
                           }}
-                          className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-indigo-300 hover:bg-white/[0.04] cursor-pointer"
+                          className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-[var(--accent-primary)] hover:bg-white/[0.04] cursor-pointer"
                         >
                           {t.emarHub.switcherMoreOrgsHint.replace('{n}', String(hiddenOrgsCount))}
                         </button>
@@ -818,7 +818,7 @@ export const TopWhisperBar: React.FC = () => {
                                   </div>
                                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
                                     {comm.fac_code && (
-                                      <span className="font-mono text-emerald-300">
+                                      <span className="font-mono text-[var(--accent-success)]">
                                         {comm.fac_code}
                                       </span>
                                     )}
@@ -878,10 +878,10 @@ export const TopWhisperBar: React.FC = () => {
                                             medCartId: cart.id,
                                           })
                                         }
-                                        className="ml-2 flex w-[calc(100%-0.5rem)] items-center justify-between rounded px-1.5 py-0.5 text-left text-[10px] text-emerald-300/90 hover:bg-emerald-500/10 cursor-pointer"
+                                        className="ml-2 flex w-[calc(100%-0.5rem)] items-center justify-between rounded px-1.5 py-0.5 text-left text-[10px] text-[var(--accent-success)]/90 hover:bg-emerald-500/10 cursor-pointer"
                                       >
                                         <span className="truncate">• {cart.name}</span>
-                                        <span className="shrink-0 font-mono text-[9px] text-emerald-300/70">
+                                        <span className="shrink-0 font-mono text-[9px] text-[var(--accent-success)]/70">
                                           Cart
                                         </span>
                                       </button>
@@ -900,7 +900,7 @@ export const TopWhisperBar: React.FC = () => {
                             setActiveWorkspace('platform');
                             setOpenMenu(null);
                           }}
-                          className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-emerald-300 hover:bg-white/[0.04] cursor-pointer"
+                          className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-[var(--accent-success)] hover:bg-white/[0.04] cursor-pointer"
                         >
                           +{hiddenStandaloneCount} more independent communities in Platform Console
                         </button>
@@ -976,7 +976,7 @@ export const TopWhisperBar: React.FC = () => {
                           <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)] truncate">
                             <span className="truncate">{prop.name}</span>
                             {prop.fac_code && (
-                              <span className="shrink-0 rounded bg-white/[0.06] px-1 py-px font-mono text-[9.5px] text-emerald-300">
+                              <span className="shrink-0 rounded bg-white/[0.06] px-1 py-px font-mono text-[9.5px] text-[var(--accent-success)]">
                                 {prop.fac_code}
                               </span>
                             )}
@@ -988,8 +988,8 @@ export const TopWhisperBar: React.FC = () => {
                         <span
                           className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
                             prop.clinical_enabled
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-indigo-500/15 text-indigo-300'
+                              ? 'bg-emerald-500/15 text-[var(--accent-success)]'
+                              : 'bg-indigo-500/15 text-[var(--accent-primary)]'
                           }`}
                         >
                           {prop.clinical_enabled
@@ -1041,7 +1041,7 @@ export const TopWhisperBar: React.FC = () => {
           const totalSec = Math.max(remSec, (activeEnteredSoxOrg.sox_max_grant_days || 1) * 86400);
           return (
             <div
-              className="hidden lg:inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-mono text-emerald-200"
+              className="hidden lg:inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent-success)]/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-mono text-emerald-200"
               title={`Active SOX support grant for ${activeEnteredSoxOrg.name}`}
             >
               <RadialCooldownRing

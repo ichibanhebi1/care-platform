@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bot,
   Building2,
+  AlertTriangle,
   Check,
   ClipboardList,
   Clock,
@@ -14,6 +15,7 @@ import {
   MapPin,
   Palette,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Scale,
@@ -21,12 +23,14 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Trash2,
   UserPlus,
   Users,
   Wand2,
   X,
 } from 'lucide-react';
 import {
+  composeTheme,
   fetchOrgUsersWithGeo,
   formatFriendlyApiError,
   provisionOrgStaffUser,
@@ -36,7 +40,12 @@ import {
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
 import { runPrivacyAirlockPreview } from '../data/byoai';
-import { synthesizeThemeFromPrompt, type SymphonyTheme } from '../data/themes';
+import {
+  formatRatio,
+  verifyThemeContrast,
+  type ContrastResult,
+} from '../utils/contrast';
+import { type SymphonyTheme, type SymphonyThemeTokens } from '../data/themes';
 import { AuditLedgerConsole } from '../features/audit/AuditLedgerConsole';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import { RegulatoryLogPanel } from '../features/compliance/RegulatoryLogPanel';
@@ -651,6 +660,41 @@ export const AdminRolesView: React.FC = () => {
   // AI Theme Studio state
   const [themePrompt, setThemePrompt] = useState(THEME_PROMPT_SUGGESTIONS[0]);
   const [composedTheme, setComposedTheme] = useState<SymphonyTheme | null>(null);
+  const [composing, setComposing] = useState(false);
+  const [composeError, setComposeError] = useState<string | null>(null);
+  const [contrastScore, setContrastScore] = useState<{
+    body: ContrastResult;
+    secondary: ContrastResult;
+    muted: ContrastResult;
+    accent: ContrastResult;
+    emerald: ContrastResult;
+    amber: ContrastResult;
+    rose: ContrastResult;
+    border: ContrastResult;
+    allPassed: boolean;
+  } | null>(null);
+  const [themeMode, setThemeMode] = useState<'auto' | 'light' | 'dark'>('auto');
+  const [themeAccessibility, setThemeAccessibility] = useState<'aa' | 'aaa'>('aa');
+  const [themeCircadian, setThemeCircadian] = useState<'morning' | 'afternoon' | 'evening' | 'night_shift' | null>(null);
+
+  // Saved presets persisted in localStorage
+  const [savedPresets, setSavedPresets] = useState<SymphonyTheme[]>([]);
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('symphony:theme-presets');
+      if (raw) setSavedPresets(JSON.parse(raw) as SymphonyTheme[]);
+    } catch {
+      // ignore
+    }
+  }, []);
+  const persistPresets = useCallback((next: SymphonyTheme[]) => {
+    setSavedPresets(next);
+    try {
+      window.localStorage.setItem('symphony:theme-presets', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }, []);
 
   // BYOAI Privacy Airlock interactive sample input
   const [airlockInput, setAirlockInput] = useState(
@@ -878,12 +922,42 @@ export const AdminRolesView: React.FC = () => {
     setShowCreateStaff(false);
   };
 
-  const handleComposeTheme = (e?: React.FormEvent) => {
+  const handleComposeTheme = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!themePrompt.trim()) return;
-    const synthesized = synthesizeThemeFromPrompt(themePrompt.trim());
-    setComposedTheme(synthesized);
-    setPreviewTheme(synthesized);
+    setComposing(true);
+    setComposeError(null);
+    setContrastScore(null);
+    try {
+      const ctx = getApiClientContext();
+      const composed = await composeTheme(
+        {
+          prompt: themePrompt.trim(),
+          base_mode: themeMode,
+          accessibility_target: themeAccessibility,
+          circadian_hint: themeCircadian,
+        },
+        ctx
+      );
+      const tokens = composed.tokens as Record<string, string>;
+      const theme: SymphonyTheme = {
+        id: `custom-${Date.now()}`,
+        name: composed.theme_name,
+        mode: (composed.mode as 'light' | 'dark') ?? (themeMode === 'auto' ? 'light' : themeMode),
+        isBuiltIn: false,
+        description: composed.description,
+        promptOrigin: themePrompt.trim(),
+        contrastBadge: `WCAG ${(composed.contrast_report as Record<string, unknown>).wcag_level?.toString()?.toUpperCase() ?? 'AA'} · ${(composed.contrast_report as Record<string, unknown>).body_ratio}:1`,
+        tokens: (tokens as unknown) as SymphonyThemeTokens,
+      };
+      setComposedTheme(theme);
+      setPreviewTheme(theme);
+      setContrastScore(verifyThemeContrast(tokens, themeAccessibility));
+    } catch (err) {
+      setComposeError(formatFriendlyApiError(err, 'Unable to compose theme.'));
+    } finally {
+      setComposing(false);
+    }
   };
 
   return (
@@ -1764,14 +1838,14 @@ export const AdminRolesView: React.FC = () => {
                       tone: 'matcha',
                     });
                   }}
-                  className="rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30 cursor-pointer"
+                  className="rounded-lg border border-[var(--accent-success)]/40 bg-[var(--accent-success)]/20 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-success)] hover:bg-[var(--accent-success)]/30 cursor-pointer"
                 >
                   Copy Credentials
                 </button>
                 <button
                   type="button"
                   onClick={() => setProvisionedCredBanner(null)}
-                  className="rounded-lg border border-white/15 px-2 py-1 text-[11px] text-slate-300 hover:text-white cursor-pointer"
+                  className="rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   Dismiss
                 </button>
@@ -1887,8 +1961,8 @@ export const AdminRolesView: React.FC = () => {
                                   <span
                                     className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
                                       effectiveGeo.geo_enforcement_mode === 'enforce'
-                                        ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
-                                        : 'border-amber-400/30 bg-amber-500/12 text-amber-300'
+                                        ? 'border-emerald-400/30 bg-emerald-500/12 text-[var(--accent-success)]'
+                                        : 'border-amber-400/30 bg-amber-500/12 text-[var(--accent-warm)]'
                                     }`}
                                     title={`${t.platformHud.geoSecuritySectionTitle}: ${effectiveGeo.geo_enforcement_mode}`}
                                   >
@@ -1954,7 +2028,7 @@ export const AdminRolesView: React.FC = () => {
                                 WebAuthn Enrolled
                               </span>
                             ) : s.hasPassword ? (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-warm)]">
                                 <Fingerprint className="h-3 w-3" />
                                 Password Only · No Passkey
                               </span>
@@ -1964,7 +2038,7 @@ export const AdminRolesView: React.FC = () => {
                               </span>
                             )}
                             {s.hasShiftPin && (
-                              <span className="inline-flex items-center rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-300">
+                              <span className="inline-flex items-center rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--accent-primary)]">
                                 Shift PIN Set
                               </span>
                             )}
@@ -2344,7 +2418,7 @@ export const AdminRolesView: React.FC = () => {
             </div>
           </section>
 
-          {/* Interactive AI Natural-Language Theme Composer */}
+          {/* Interactive AI Adaptive Theme Composer */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]">
@@ -2352,33 +2426,122 @@ export const AdminRolesView: React.FC = () => {
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  AI Natural-Language Theme Composer
+                  AI Adaptive Theme Composer
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Describe a mood, shift environment, or palette in English or any language —
-                  Symphony synthesizes a WCAG-accessible palette and previews it live.
+                  Describe a mood, shift environment, or palette. Pure styling tokens — zero PHI leaves the app.
                 </p>
               </div>
             </div>
 
+            {/* Compose controls */}
             <form onSubmit={handleComposeTheme} className="space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   value={themePrompt}
                   onChange={(e) => setThemePrompt(e.target.value)}
-                  placeholder='e.g., "Warm Kyoto autumn maple with soft parchment" or "High-contrast night shift cobalt"'
+                  placeholder='e.g., "Warm Japanese Washi studio with deep sumi ink for bright morning med passes"'
                   className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
                 <button
                   type="submit"
+                  disabled={composing}
                   style={{ backgroundColor: 'var(--accent-primary)' }}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60 cursor-pointer"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Generate &amp; Preview Live
+                  {composing ? (
+                    <>
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      Composing…
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Compose Theme
+                    </>
+                  )}
                 </button>
               </div>
+
+              {/* Mode / accessibility / circadian controls */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">Mode</div>
+                  <div className="flex gap-1">
+                    {(['auto', 'light', 'dark'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setThemeMode(m)}
+                        className={`rounded-lg border px-2 py-1 text-[10px] font-medium transition cursor-pointer ${
+                          themeMode === m
+                            ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                            : 'border-transparent bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">WCAG Floor</div>
+                  <div className="flex gap-1">
+                    {(['aa', 'aaa'] as const).map((a) => (
+                      <button
+                        key={a}
+                        type="button"
+                        onClick={() => setThemeAccessibility(a)}
+                        className={`rounded-lg border px-2 py-1 text-[10px] font-medium transition cursor-pointer ${
+                          themeAccessibility === a
+                            ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                            : 'border-transparent bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        WCAG {a.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">Shift / Circadian</div>
+                  <div className="flex gap-1 flex-wrap">
+                    {([
+                      null,
+                      'morning',
+                      'afternoon',
+                      'evening',
+                      'night_shift',
+                    ] as const).map((c) => (
+                      <button
+                        key={c ?? 'none'}
+                        type="button"
+                        onClick={() => setThemeCircadian(c)}
+                        className={`rounded-lg border px-2 py-1 text-[10px] font-medium transition cursor-pointer ${
+                          themeCircadian === c
+                            ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                            : 'border-transparent bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {c ?? 'Auto'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2 flex items-center">
+                  <span className="text-[10px] font-medium text-[var(--text-primary)]">
+                    {composeError ? 'Error' : 'Ready'}
+                  </span>
+                </div>
+              </div>
+
+              {composeError && (
+                <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-200">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  <span>{composeError}</span>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[10.5px] text-[var(--text-muted)]">Try:</span>
@@ -2388,9 +2551,6 @@ export const AdminRolesView: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setThemePrompt(s);
-                      const synth = synthesizeThemeFromPrompt(s);
-                      setComposedTheme(synth);
-                      setPreviewTheme(synth);
                     }}
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
@@ -2400,6 +2560,7 @@ export const AdminRolesView: React.FC = () => {
               </div>
             </form>
 
+            {/* Composed theme preview + contrast scorecard */}
             {composedTheme && (
               <div className="rounded-2xl border border-[var(--accent-primary)]/50 bg-[var(--bg-subtle)]/70 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2407,6 +2568,11 @@ export const AdminRolesView: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold text-[var(--text-primary)]">
                         {composedTheme.name}
+                        {composedTheme.source ? (
+                          <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--bg-card)] px-1.5 py-0.5 border border-[var(--border-subtle)]">
+                            <span className="font-mono text-[9px] text-[var(--text-muted)] uppercase">{composedTheme.source}</span>
+                          </span>
+                        ) : null}
                       </span>
                       <span
                         style={{
@@ -2439,11 +2605,74 @@ export const AdminRolesView: React.FC = () => {
                       className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
                     >
                       <Save className="h-3.5 w-3.5" />
-                      Save to Facility Library
+                      Apply & Save
                     </button>
                   </div>
                 </div>
 
+                {/* WCAG Contrast Scorecard */}
+                {contrastScore && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 space-y-2">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        WCAG Contrast Scorecard
+                      </span>
+                      <span className={`font-mono text-[10px] font-semibold ${
+                        contrastScore.allPassed
+                          ? 'text-[var(--accent-success)]'
+                          : 'text-[var(--accent-danger)]'
+                      }`}>
+                        {contrastScore.allPassed ? 'All Passed' : 'Review Needed'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                      <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50">
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">Ink (textPrimary)</span>
+                        <span className="flex-1 text-right font-mono text-[10px] text-[var(--text-primary)]">
+                          {formatRatio(contrastScore.body)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50">
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">Muted (textMuted)</span>
+                        <span className="flex-1 text-right font-mono text-[10px] text-[var(--text-primary)]">
+                          {formatRatio(contrastScore.muted)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50">
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">Accent (accentPrimary)</span>
+                        <span className="flex-1 text-right font-mono text-[10px] text-[var(--text-primary)]">
+                          {formatRatio(contrastScore.accent)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50">
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">Amber Alert</span>
+                        <span className="flex-1 text-right font-mono text-[10px] text-[var(--text-primary)]">
+                          {formatRatio(contrastScore.amber)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50">
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">Rose Allergy</span>
+                        <span className="flex-1 text-right font-mono text-[10px] text-[var(--text-primary)]">
+                          {formatRatio(contrastScore.rose)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50">
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">Emerald Med</span>
+                        <span className="flex-1 text-right font-mono text-[10px] text-[var(--text-primary)]">
+                          {formatRatio(contrastScore.emerald)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50">
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">Card Border</span>
+                        <span className="flex-1 text-right font-mono text-[10px] text-[var(--text-primary)]">
+                          {formatRatio(contrastScore.border)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Swatch preview bar */}
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 font-mono text-[10px]">
                   {[
                     { name: 'Canvas', hex: composedTheme.tokens.bgCanvas },
@@ -2466,6 +2695,97 @@ export const AdminRolesView: React.FC = () => {
                     </div>
                   ))}
                 </div>
+
+                {/* Action row: save preset / revert / delete */}
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = [composedTheme, ...savedPresets.filter((p) => p.id !== composedTheme.id)];
+                      persistPresets(next);
+                      pushToast({ title: 'Preset saved', detail: composedTheme.name, tone: 'matcha' });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Save className="h-3 w-3" />
+                    Save Preset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTheme(null)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Revert
+                  </button>
+                  {savedPresets.some((p) => p.id === composedTheme.id) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        persistPresets(savedPresets.filter((p) => p.id !== composedTheme.id));
+                        pushToast({ title: 'Preset deleted', detail: composedTheme.name, tone: 'amber' });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Delete Preset
+                    </button>
+                  )}
+                </div>
+
+                {/* Saved presets list */}
+                {savedPresets.length > 0 && (
+                  <div className="mt-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Saved Presets</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          persistPresets([]);
+                          pushToast({ title: 'Presets cleared', tone: 'amber' });
+                        }}
+                        className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer underline"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                    <div className="space-y-1">
+                      {savedPresets.map((p) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2"
+                        >
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-semibold text-[var(--text-primary)] truncate">{p.name}</div>
+                            <div className="text-[10px] text-[var(--text-muted)] truncate">{p.description}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setComposedTheme(p);
+                              setPreviewTheme(p);
+                              setContrastScore(verifyThemeContrast((p.tokens as unknown) as Record<string, string>, themeAccessibility));
+                            }}
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[10px] font-medium text-[var(--text-primary)] cursor-pointer hover:border-[var(--accent-primary)]"
+                          >
+                            Apply
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              persistPresets(savedPresets.filter((x) => x.id !== p.id));
+                              pushToast({ title: 'Preset deleted', detail: p.name, tone: 'amber' });
+                            }}
+                            className="text-[10px] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </section>

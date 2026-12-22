@@ -1260,7 +1260,7 @@ export const ja: TranslationDict = {
     leaseUnitLabel: 'ユニット',
     leaseSinceLabel: '入居',
     residentsTitle: '入居者',
-    admitResidentBtn: '+ 入居者を受け入れ',
+    admitResidentBtn: '入居者を受け入れ',
     moveInTenantBtn: '+ 入居手続き',
     emptyAdmitHint: '手動で受け入れるか、HL7 ADTフィードを接続してください。',
     openChecklistBtn: 'ターンチェックリストを開く',

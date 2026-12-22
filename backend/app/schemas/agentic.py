@@ -267,3 +267,41 @@ class HypothesisVerdictRead(BaseModel):
     clinician_verdict: str
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# ---------------------------------------------------------------------------
+# AI Adaptive Theme Composer (Baton C.5)
+# ---------------------------------------------------------------------------
+
+class ThemeComposeRequest(BaseModel):
+    prompt: str = Field(
+        ...,
+        examples=["Warm Japanese Washi studio with deep sumi ink for bright morning med passes"],
+        description="Natural-language styling description (zero PHI).",
+    )
+    base_mode: str = Field(
+        "auto",
+        examples=["auto", "light", "dark"],
+        description="'auto', 'light', or 'dark'.",
+    )
+    accessibility_target: str = Field(
+        "aa",
+        examples=["aa", "aaa"],
+        description="'aa' (4.5:1 text / 3:1 UI) or 'aaa' (7.0:1 text / 3:1 UI).",
+    )
+    circadian_hint: Optional[str] = Field(
+        None,
+        examples=["morning", "afternoon", "evening", "night_shift"],
+        description="Optional shift / circadian preset.",
+    )
+
+
+class ThemeComposeResponse(BaseModel):
+    theme_name: str
+    mode: str
+    description: str
+    tokens: dict[str, str]
+    contrast_report: dict[str, Any]
+    source: str  # 'llm' | 'deterministic'
+
+    model_config = ConfigDict(from_attributes=True)

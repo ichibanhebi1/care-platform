@@ -1261,7 +1261,7 @@ export const es: TranslationDict = {
     leaseUnitLabel: 'Unidad',
     leaseSinceLabel: 'Mudanza',
     residentsTitle: 'Residentes',
-    admitResidentBtn: '+ Ingresar residente',
+    admitResidentBtn: 'Ingresar residente',
     moveInTenantBtn: '+ Registrar inquilino',
     emptyAdmitHint: 'Ingrese manualmente o conecte un canal HL7 ADT.',
     openChecklistBtn: 'Abrir lista de preparación',
