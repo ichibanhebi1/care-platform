@@ -931,6 +931,137 @@ async def get_order_history(
         ]
 
 
+RAW_HL7_ALLOWED_ROLES = {
+    "platform_super_admin",
+    "platform_impl",
+    "it_admin",
+    "super_admin",
+    "corp_admin",
+    "org_admin",
+}
+
+
+@router.get("/orders/{order_id}/administrations")
+async def get_order_administrations(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_clinical_role(),
+):
+    """Order-scoped chronological administration log (Admin History tab)."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+    res = await db.execute(
+        text(
+            """
+            SELECT
+                ma.id, ma.order_id, ma.order_part_id, ma.status, ma.dose_given,
+                ma.scheduled_time, ma.administered_at, ma.administered_by,
+                ma.administered_by_name, ma.vitals_snapshot, ma.hold_override_reason,
+                ma.prn_reason, ma.prn_baseline_score, ma.prn_followup_score,
+                ma.prn_followup_notes, ma.notes, ma.is_late_entry, ma.late_entry_reason,
+                ma.created_at
+            FROM core_emar.med_administrations ma
+            WHERE ma.order_id = :oid AND ma.facility_id = :fac_id
+            ORDER BY COALESCE(ma.administered_at, ma.created_at) DESC
+            LIMIT 100
+            """
+        ),
+        {"oid": order_id, "fac_id": facility_id},
+    )
+    items = []
+    for r in res.all():
+        items.append(
+            {
+                "id": str(r[0]),
+                "order_id": str(r[1]),
+                "order_part_id": str(r[2]) if r[2] else None,
+                "status": r[3],
+                "dose_given": r[4],
+                "scheduled_time": r[5].isoformat() if hasattr(r[5], "isoformat") else r[5],
+                "administered_at": r[6].isoformat() if hasattr(r[6], "isoformat") else r[6],
+                "administered_by": str(r[7]) if r[7] else None,
+                "administered_by_name": r[8],
+                "vitals_snapshot": r[9],
+                "hold_override_reason": r[10],
+                "prn_reason": r[11],
+                "prn_baseline_score": r[12],
+                "prn_followup_score": r[13],
+                "prn_followup_notes": r[14],
+                "notes": r[15],
+                "is_late_entry": bool(r[16]) if r[16] is not None else False,
+                "late_entry_reason": r[17],
+                "created_at": r[18].isoformat() if hasattr(r[18], "isoformat") else r[18],
+            }
+        )
+    return {"order_id": str(order_id), "administrations": items}
+
+
+@router.get("/orders/{order_id}/technical")
+async def get_order_technical_details(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_clinical_role(),
+):
+    """Structured feed metadata + RBAC-gated raw HL7/SCRIPT message for Technical / HL7 tab."""
+    _user_id_raw, _org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+    role_lower = str(ctx.get("platform_role") or ctx.get("role") or "").strip().lower()
+    can_view_raw = role_lower in RAW_HL7_ALLOWED_ROLES
+
+    ord_res = await db.execute(
+        select(MedicationOrder).where(
+            MedicationOrder.id == order_id,
+            MedicationOrder.facility_id == facility_id,
+        )
+    )
+    order = ord_res.scalar_one_or_none()
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Medication order not found",
+        )
+
+    raw_msg = None
+    msg_type = None
+    source_channel = getattr(order, "order_source", None)
+    if can_view_raw:
+        raw_msg = getattr(order, "raw_hl7_message", None) or getattr(order, "raw_payload", None)
+        if not raw_msg:
+            try:
+                im_res = await db.execute(
+                    text(
+                        """
+                        SELECT message_type, raw_payload, source_channel
+                        FROM core_emar.interface_messages
+                        WHERE facility_id = :fac_id
+                          AND (linked_order_id = :oid OR payload_json->>'order_id' = :oid_s)
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {"fac_id": facility_id, "oid": order_id, "oid_s": str(order_id)},
+                )
+                im_row = im_res.first()
+                if im_row:
+                    msg_type = im_row[0]
+                    raw_msg = im_row[1]
+                    source_channel = im_row[2] or source_channel
+            except Exception:
+                pass
+
+    return {
+        "order_id": str(order.id),
+        "rx_number": getattr(order, "rx_number", None),
+        "ndc": getattr(order, "ndc", None),
+        "rxcui": getattr(order, "rxcui", None),
+        "order_source": source_channel,
+        "message_type": msg_type,
+        "can_view_raw_message": can_view_raw,
+        "raw_message": raw_msg if can_view_raw else None,
+        "raw_message_restricted": not can_view_raw,
+    }
+
+
 # =============================================================================
 # Step 10A: eMAR Pass, Receive Meds HL7 Intake Queue, PID-3 Linking
 # =============================================================================

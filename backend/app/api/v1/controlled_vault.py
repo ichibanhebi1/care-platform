@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -2322,7 +2323,24 @@ async def get_shift_readiness(
     )
     completed_this_shift = int(sc_res.scalar() or 0) > 0
 
-    # 4. Resolve active shift template (facility override -> org default -> fallback 8h window)
+    # 4. Resolve active shift template in the facility's stored IANA timezone
+    fac_tz_name = "America/Denver"
+    try:
+        tz_res = await db.execute(
+            text("SELECT timezone FROM core_org.facilities WHERE id = :fac_id"),
+            {"fac_id": fac_id},
+        )
+        tz_val = tz_res.scalar()
+        if tz_val:
+            fac_tz_name = str(tz_val).strip()
+    except Exception:
+        fac_tz_name = "America/Denver"
+    try:
+        fac_tz = ZoneInfo(fac_tz_name)
+    except (ZoneInfoNotFoundError, Exception):
+        fac_tz = timezone.utc
+
+    now_local = now.astimezone(fac_tz)
     shift_label = "Current Shift"
     shift_ends_at: Optional[datetime] = None
     minutes_until_end: Optional[int] = None
@@ -2341,17 +2359,17 @@ async def get_shift_readiness(
             {"org_id": ctx.org_id, "fac_id": fac_id},
         )
         templates = st_res.all()
-        now_t = now.time()
+        now_t = now_local.time()
         for t_row in templates:
             t_name, t_start, t_end, crosses = t_row[0], t_row[1], t_row[2], bool(t_row[3])
             in_shift = (now_t >= t_start or now_t < t_end) if crosses else (t_start <= now_t < t_end)
             if in_shift:
                 shift_label = str(t_name)
-                end_dt = datetime.combine(now.date(), t_end, tzinfo=timezone.utc)
+                end_dt_local = datetime.combine(now_local.date(), t_end, tzinfo=fac_tz)
                 if crosses and now_t >= t_start:
-                    end_dt += timedelta(days=1)
-                shift_ends_at = end_dt
-                minutes_until_end = int((end_dt - now).total_seconds() // 60)
+                    end_dt_local += timedelta(days=1)
+                shift_ends_at = end_dt_local.astimezone(timezone.utc)
+                minutes_until_end = int((end_dt_local - now_local).total_seconds() // 60)
                 break
     except Exception:
         pass

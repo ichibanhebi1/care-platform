@@ -40,7 +40,17 @@ from backend.app.schemas.analytics import (
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
 
 # Roles permitted to read diversion analytics and review diversion alerts
-DIVERSION_ANALYTICS_ROLES = ["director_nursing", "rph", "org_admin", "super_admin"]
+DIVERSION_ANALYTICS_ROLES = [
+    "director_nursing",
+    "rph",
+    "org_admin",
+    "super_admin",
+    "corp_admin",
+    "facility_admin",
+    "executive_director",
+    "platform_super_admin",
+    "platform_impl",
+]
 
 # After-hours window (UTC): 22:00–06:00
 AFTER_HOURS_START = time(22, 0)

@@ -184,6 +184,7 @@ class NursingStation(Base):
     floor_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     wing_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     care_level: Mapped[str] = mapped_column(Text, nullable=False, default="GENERAL")
+    room_range: Mapped[str | None] = mapped_column(Text, nullable=True)
     location_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())

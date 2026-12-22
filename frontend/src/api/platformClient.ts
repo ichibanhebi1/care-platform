@@ -1638,6 +1638,7 @@ export interface NursingStationRead {
   floor_label?: string | null;
   wing_label?: string | null;
   care_level: StationCareLevel | string;
+  room_range?: string | null;
   location_notes?: string | null;
   is_active: boolean;
   resident_count: number;
@@ -1689,6 +1690,7 @@ export async function createNursingStation(
     floor_label?: string | null;
     wing_label?: string | null;
     care_level?: StationCareLevel | string;
+    room_range?: string | null;
     location_notes?: string | null;
   },
   ctx?: ApiClientContext
@@ -1709,6 +1711,7 @@ export async function updateNursingStation(
     floor_label?: string | null;
     wing_label?: string | null;
     care_level?: StationCareLevel | string;
+    room_range?: string | null;
     location_notes?: string | null;
     is_active?: boolean;
   },

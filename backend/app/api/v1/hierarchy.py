@@ -2362,6 +2362,7 @@ class NursingStationRead(BaseModel):
     floor_label: Optional[str] = None
     wing_label: Optional[str] = None
     care_level: str = "GENERAL"
+    room_range: Optional[str] = None
     location_notes: Optional[str] = None
     is_active: bool = True
     resident_count: int = 0
@@ -2384,6 +2385,7 @@ class NursingStationCreate(BaseModel):
     floor_label: Optional[str] = Field(None, max_length=64)
     wing_label: Optional[str] = Field(None, max_length=64)
     care_level: str = Field("GENERAL", max_length=16)
+    room_range: Optional[str] = Field(None, max_length=120)
     location_notes: Optional[str] = Field(None, max_length=500)
 
 
@@ -2393,6 +2395,7 @@ class NursingStationUpdate(BaseModel):
     floor_label: Optional[str] = Field(None, max_length=64)
     wing_label: Optional[str] = Field(None, max_length=64)
     care_level: Optional[str] = Field(None, max_length=16)
+    room_range: Optional[str] = Field(None, max_length=120)
     location_notes: Optional[str] = Field(None, max_length=500)
     is_active: Optional[bool] = None
 
@@ -2544,6 +2547,7 @@ async def list_facility_stations_and_carts(
                 floor_label=s.floor_label,
                 wing_label=s.wing_label,
                 care_level=s.care_level,
+                room_range=getattr(s, "room_range", None),
                 location_notes=s.location_notes,
                 is_active=bool(s.is_active),
                 resident_count=sum(c.resident_count for c in s_carts),
@@ -2605,6 +2609,7 @@ async def create_nursing_station(
             floor_label=(payload.floor_label or "").strip() or None,
             wing_label=(payload.wing_label or "").strip() or None,
             care_level=care_level,
+            room_range=(payload.room_range or "").strip() or None,
             location_notes=(payload.location_notes or "").strip() or None,
             is_active=True,
             created_at=now,
@@ -2637,6 +2642,7 @@ async def create_nursing_station(
         floor_label=station.floor_label,
         wing_label=station.wing_label,
         care_level=station.care_level,
+        room_range=getattr(station, "room_range", None),
         location_notes=station.location_notes,
         is_active=station.is_active,
         resident_count=0,
@@ -2688,6 +2694,8 @@ async def update_nursing_station(
         station.floor_label = payload.floor_label.strip() or None
     if payload.wing_label is not None:
         station.wing_label = payload.wing_label.strip() or None
+    if payload.room_range is not None:
+        station.room_range = payload.room_range.strip() or None
     if payload.location_notes is not None:
         station.location_notes = payload.location_notes.strip() or None
     if payload.is_active is not None:
@@ -2737,6 +2745,7 @@ async def update_nursing_station(
         floor_label=station.floor_label,
         wing_label=station.wing_label,
         care_level=station.care_level,
+        room_range=getattr(station, "room_range", None),
         location_notes=station.location_notes,
         is_active=station.is_active,
         resident_count=0,

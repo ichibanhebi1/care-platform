@@ -615,6 +615,7 @@ async def test_shift_readiness_prompts_on_complete_or_ending_soon_and_flips_when
             [(CART_ID, "Cart A — Maple AL", assigned_at)],  # checked-out cart
             [2],  # active controlled cards
             [0],  # shift counts completed this shift
+            ["UTC"],  # facility timezone
             [("Day", time(6, 0), time(14, 0), False)],  # shift template
             [3],  # 3 scheduled meds remaining
         ]
@@ -632,6 +633,7 @@ async def test_shift_readiness_prompts_on_complete_or_ending_soon_and_flips_when
             [(CART_ID, "Cart A — Maple AL", assigned_at)],
             [2],
             [0],
+            ["UTC"],
             [("Day", time(6, 0), time(14, 0), False)],
             [0],  # med pass complete
         ]
@@ -647,6 +649,7 @@ async def test_shift_readiness_prompts_on_complete_or_ending_soon_and_flips_when
             [(CART_ID, "Cart A — Maple AL", assigned_at)],
             [2],
             [1],  # shift count completed!
+            ["UTC"],
             [("Day", time(6, 0), time(14, 0), False)],
             [0],
         ]
@@ -655,6 +658,24 @@ async def test_shift_readiness_prompts_on_complete_or_ending_soon_and_flips_when
     assert r_counted.shift_count_completed_this_shift is True
     assert r_counted.should_prompt_shift_count is False
     assert r_counted.prompt_reason is None
+
+    # Case D: America/Denver (MST = UTC-7 in December): 20:30 UTC == 13:30 MST -> 30m before 14:00 Day shift end
+    denver_utc = datetime(2026, 12, 21, 20, 30, tzinfo=timezone.utc)
+    db_denver = FakeSession(
+        execute_results=[
+            [(True, True)],
+            [(CART_ID, "Cart A — Maple AL", denver_utc - timedelta(hours=7))],
+            [2],
+            [0],
+            ["America/Denver"],
+            [("Day", time(6, 0), time(14, 0), False)],
+            [3],
+        ]
+    )
+    r_denver = await get_shift_readiness(facility_id=FAC_ID, now_override=denver_utc, db=db_denver, ctx=rn_ctx)
+    assert r_denver.shift_label == "Day"
+    assert r_denver.minutes_until_shift_end == 30
+    assert r_denver.prompt_reason == "shift_ending_soon"
 
 
 # ---------------------------------------------------------------------------
@@ -667,7 +688,7 @@ async def test_ekit_pull_dose_deducts_balance_updates_seal_and_enforces_sod_and_
     rn_ctx = _make_ctx(RN_USER_ID, "rn")
     ekit_id = uuid4()
     card_id = uuid4()
-    witness = _make_witness_user()
+    witness = _make_witness()
     now = datetime.now(timezone.utc)
 
     # Case A: Valid emergency pull deducts balance, updates seal, logs ekit_dose_pulled

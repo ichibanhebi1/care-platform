@@ -164,11 +164,18 @@ async function requestLyricJson<T>(
   };
 
   let res: Response;
+  const timeoutCtrl = new AbortController();
+  const timer = window.setTimeout(() => timeoutCtrl.abort(), 75000);
+  const onExternalAbort = () => timeoutCtrl.abort();
+  if (signal) {
+    if (signal.aborted) timeoutCtrl.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   try {
     res = await fetch(`${base}${path}`, {
       ...init,
       headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
-      signal,
+      signal: timeoutCtrl.signal,
     });
   } catch (err) {
     // Let AbortError pass through so callers can distinguish cancellation from network failure.
@@ -180,6 +187,9 @@ async function requestLyricJson<T>(
       err instanceof Error ? err.message : 'Backend API unreachable.',
       'NETWORK'
     );
+  } finally {
+    window.clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
   }
 
   if (!res.ok) {

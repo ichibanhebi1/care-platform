@@ -314,16 +314,11 @@ export const PharmacyWorkspace: React.FC = () => {
                 ? [
                     {
                       id: 'controlled-vault' as const,
-                      label: 'C-II Narcotics Vault',
+                      label: `C-II Narcotics Vault (${discrepancySummary?.unresolved_count ?? 0})`,
                       icon: ShieldAlert,
                     },
                   ]
                 : []),
-              {
-                id: 'narcotics',
-                label: `Narcotics & Waste (${discrepancySummary?.unresolved_count ?? 0})`,
-                icon: Lock,
-              },
               {
                 id: 'diversion',
                 label:
@@ -419,9 +414,7 @@ export const PharmacyWorkspace: React.FC = () => {
             <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs gap-1">
               {[
                 { id: 'all', label: 'All Storage' },
-                { id: 'med_cart_a', label: 'Med Cart A' },
                 { id: 'narcotic_safe', label: 'Narcotic Safe' },
-                { id: 'emergency_kit', label: 'Emergency Kit' },
               ].map((loc) => (
                 <button
                   key={loc.id}

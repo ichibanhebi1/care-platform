@@ -1036,7 +1036,7 @@ class LyricLLMClient:
             payload["thinking"] = {"type": "enabled", "budget_tokens": 1024}
         elif self.reasoning_effort == "low":
             payload["thinking"] = {"type": "disabled"}
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=10.0)) as client:
             resp = await client.post(
                 url,
                 json=payload,
@@ -1093,10 +1093,10 @@ class LyricLLMClient:
             payload["generationConfig"]["thinkingConfig"] = {
                 "thinkingBudget": effort_map.get(self.reasoning_effort, 512)
             }
-            # Retry once on 503 / timeout with short backoff
-            for attempt in range(2):
+            # Retry up to 2 times on 429 / 503 / timeout with exponential backoff
+            for attempt in range(3):
                 try:
-                    async with httpx.AsyncClient(timeout=30.0) as client:
+                    async with httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=10.0)) as client:
                         resp = await client.post(
                             url,
                             json=payload,
@@ -1113,12 +1113,12 @@ class LyricLLMClient:
                             # Try next API version
                             last_err = f"Google API returned HTTP 404 (model '{model}' not found at {api_version})"
                             break
-                        if resp.status_code == 503:
-                            last_err = f"Google API returned HTTP 503 (temporary outage)"
-                            if attempt == 0:
+                        if resp.status_code in (429, 503):
+                            last_err = f"Google API returned HTTP {resp.status_code} (temporary outage / rate limit)"
+                            if attempt < 2:
                                 import asyncio
 
-                                await asyncio.sleep(1.5)
+                                await asyncio.sleep(1.5 * (2 ** attempt))
                                 continue
                             raise HTTPException(
                                 status_code=502, detail=last_err
@@ -1128,10 +1128,10 @@ class LyricLLMClient:
                         )
                 except httpx.TimeoutException:
                     last_err = "Google API request timed out"
-                    if attempt == 0:
+                    if attempt < 2:
                         import asyncio
 
-                        await asyncio.sleep(1.5)
+                        await asyncio.sleep(1.5 * (2 ** attempt))
                         continue
                     raise HTTPException(status_code=504, detail=last_err)
                 except HTTPException:
@@ -1161,21 +1161,35 @@ class LyricLLMClient:
         # OpenAI o-series models support reasoning_effort
         if self.reasoning_effort in ("low", "medium", "high"):
             payload["reasoning_effort"] = self.reasoning_effort
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                url,
-                json=payload,
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "content-type": "application/json",
-                },
-            )
-            if resp.status_code != 200:
-                raise HTTPException(
-                    status_code=502, detail=f"OpenAI error: HTTP {resp.status_code}"
-                )
-            data = resp.json()
-            return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        for attempt in range(3):
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=10.0)) as client:
+                    resp = await client.post(
+                        url,
+                        json=payload,
+                        headers={
+                            "Authorization": f"Bearer {self.api_key}",
+                            "content-type": "application/json",
+                        },
+                    )
+                    if resp.status_code in (429, 503) and attempt < 2:
+                        import asyncio
+
+                        await asyncio.sleep(1.5 * (2 ** attempt))
+                        continue
+                    if resp.status_code != 200:
+                        raise HTTPException(
+                            status_code=502, detail=f"OpenAI error: HTTP {resp.status_code}"
+                        )
+                    data = resp.json()
+                    return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+            except httpx.TimeoutException:
+                if attempt < 2:
+                    import asyncio
+
+                    await asyncio.sleep(1.5 * (2 ** attempt))
+                    continue
+                raise HTTPException(status_code=504, detail="OpenAI API request timed out")
 
     async def _complete_nvidia_nim(
         self, messages: list[dict[str, str]], temperature: float, max_tokens: int
@@ -1195,21 +1209,35 @@ class LyricLLMClient:
         # NVIDIA NIM supports reasoning_effort as an extra body field
         if self.reasoning_effort in ("low", "medium", "high"):
             payload["reasoning_effort"] = self.reasoning_effort
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                url,
-                json=payload,
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "content-type": "application/json",
-                },
-            )
-            if resp.status_code != 200:
-                raise HTTPException(
-                    status_code=502, detail=f"NVIDIA NIM error: HTTP {resp.status_code}"
-                )
-            data = resp.json()
-            return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        for attempt in range(3):
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=10.0)) as client:
+                    resp = await client.post(
+                        url,
+                        json=payload,
+                        headers={
+                            "Authorization": f"Bearer {self.api_key}",
+                            "content-type": "application/json",
+                        },
+                    )
+                    if resp.status_code in (429, 503) and attempt < 2:
+                        import asyncio
+
+                        await asyncio.sleep(1.5 * (2 ** attempt))
+                        continue
+                    if resp.status_code != 200:
+                        raise HTTPException(
+                            status_code=502, detail=f"NVIDIA NIM error: HTTP {resp.status_code}"
+                        )
+                    data = resp.json()
+                    return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+            except httpx.TimeoutException:
+                if attempt < 2:
+                    import asyncio
+
+                    await asyncio.sleep(1.5 * (2 ** attempt))
+                    continue
+                raise HTTPException(status_code=504, detail="NVIDIA NIM API request timed out")
 
 
 # ---------------------------------------------------------------------------

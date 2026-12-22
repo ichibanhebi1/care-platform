@@ -58,6 +58,7 @@ export const StationsMedCartsTab: React.FC = () => {
   const [stCode, setStCode] = useState('');
   const [stFloor, setStFloor] = useState('');
   const [stWing, setStWing] = useState('');
+  const [stRoomRange, setStRoomRange] = useState('');
   const [stCareLevel, setStCareLevel] = useState<StationCareLevel>('AL');
   const [savingStation, setSavingStation] = useState(false);
 
@@ -159,6 +160,7 @@ export const StationsMedCartsTab: React.FC = () => {
           code: stCode.trim() || undefined,
           floor_label: stFloor.trim() || undefined,
           wing_label: stWing.trim() || undefined,
+          room_range: stRoomRange.trim() || undefined,
           care_level: stCareLevel,
         },
         getApiClientContext()
@@ -172,6 +174,7 @@ export const StationsMedCartsTab: React.FC = () => {
       setStCode('');
       setStFloor('');
       setStWing('');
+      setStRoomRange('');
       setShowAddStation(false);
       await load();
       await refreshStationsAndCarts();
@@ -405,6 +408,18 @@ export const StationsMedCartsTab: React.FC = () => {
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
               />
             </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                Room Range <span className="font-normal text-[var(--text-muted)]">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={stRoomRange}
+                onChange={(e) => setStRoomRange(e.target.value)}
+                placeholder="e.g., Rooms 201–224"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+              />
+            </div>
           </div>
           <div className="flex justify-end gap-2">
             <button
@@ -603,7 +618,7 @@ export const StationsMedCartsTab: React.FC = () => {
                       <>
                         <div className="text-sm font-semibold text-[var(--text-primary)]">{st.name}</div>
                         <div className="text-[11px] text-[var(--text-muted)]">
-                          {[st.code, st.floor_label, st.wing_label].filter(Boolean).join(' · ')}
+                          {[st.code, st.floor_label, st.wing_label, st.room_range].filter(Boolean).join(' · ')}
                         </div>
                       </>
                     )}
