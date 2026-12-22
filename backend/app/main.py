@@ -32,6 +32,8 @@ from backend.app.api.v1.hierarchy import router as hierarchy_router
 from backend.app.api.v1.controlled_vault import router as controlled_vault_router
 from backend.app.api.v1.clinical_libraries import router as clinical_libraries_router
 from backend.app.api.v1.agentic import router as agentic_router
+from backend.app.api.v1.mcp import mcp_admin_router, mcp_root_router
+from backend.app.api.v1.pairing import router as pairing_router
 
 
 @asynccontextmanager
@@ -73,6 +75,9 @@ app.include_router(hierarchy_router)
 app.include_router(controlled_vault_router)
 app.include_router(clinical_libraries_router)
 app.include_router(agentic_router)
+app.include_router(mcp_root_router)
+app.include_router(mcp_admin_router)
+app.include_router(pairing_router)
 
 
 @app.get("/api/v1/healthz", tags=["health"])
