@@ -16,6 +16,7 @@ import {
   type OrderDetailRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import { OrderCardFooterTabs } from './OrderCardFooterTabs';
 
 type DetailTab = 'details' | 'changelog' | 'history';
 
@@ -357,6 +358,46 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                   {saving ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>
+              {/* Full Prescription Summary: Split/Titration Parts & Vitals Hold Rules */}
+              {((detail.order.parts && detail.order.parts.length > 0) || detail.order.vitals_hold_rule) && (
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-2 text-xs">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
+                    Prescription Schedule Steps &amp; Safety Guardrails
+                  </div>
+                  {detail.order.parts && detail.order.parts.length > 0 && (
+                    <div className="space-y-1.5">
+                      {detail.order.parts.map((p, idx) => (
+                        <div
+                          key={p.id}
+                          className="rounded-lg border border-white/[0.06] bg-[#121826] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div>
+                            <span className="font-mono text-[10px] text-indigo-300 mr-1.5">
+                              Step {p.tq1_sequence || p.part_number || idx + 1}
+                            </span>
+                            <span className="font-semibold text-white">{p.dose}</span>
+                            <span className="text-slate-300"> · {p.frequency}</span>
+                            {p.part_instructions && (
+                              <div className="text-[11px] text-slate-400 mt-0.5">{p.part_instructions}</div>
+                            )}
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-400">
+                            {(p.scheduled_times ?? []).join(', ') || p.part_type}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {detail.order.vitals_hold_rule && (
+                    <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+                      <strong>Vitals Hold Rule:</strong> {JSON.stringify(detail.order.vitals_hold_rule)}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 3-Tab Order Footer: Admin History · Change Log · Technical / HL7 */}
+              <OrderCardFooterTabs orderId={orderId} />
             </form>
           ) : tab === 'changelog' && detail ? (
             <div className="space-y-3">

@@ -5451,23 +5451,6 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
           />
         </div>
 
-        {/* Require Vitals + Enforce Vitals Hold Rule — driven by the vital-definitions catalog */}
-        <VitalRequirementsEditor
-          vitalDefinitions={mvitalDefinitions}
-          onManageCustomVitals={() => setCustomVitalsOpen(true)}
-          requireVitalsEnabled={mrequireVitalsEnabled}
-          setRequireVitalsEnabled={setRequireVitalsEnabled}
-          requireVitalIds={mrequireVitalIds}
-          setRequireVitalIds={setRequireVitalIds}
-          parsedRequireVitals={parsedRequireVitals}
-          enableHoldRule={mvitalsHoldRuleEnabled}
-          setEnableHoldRule={setVitalsHoldRuleEnabled}
-          holdMatch={mvitalsHoldMatch}
-          setHoldMatch={setVitalsHoldMatch}
-          holdRules={mvitalsHoldRules}
-          setHoldRules={setVitalsHoldRules}
-        />
-
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {/* Searchable Resident Combobox */}
@@ -5990,6 +5973,28 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 onNoteChange={setMRelationshipNote}
               />
             )}
+
+            {/* Unified Safety & Vitals Guardrails */}
+            <div className="w-full space-y-2 rounded-xl border border-white/10 bg-[#0B0F17]/70 p-3">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-200/90">
+                Safety &amp; Vitals Guardrails
+              </div>
+              <VitalRequirementsEditor
+                vitalDefinitions={mvitalDefinitions}
+                onManageCustomVitals={() => setCustomVitalsOpen(true)}
+                requireVitalsEnabled={mrequireVitalsEnabled}
+                setRequireVitalsEnabled={setRequireVitalsEnabled}
+                requireVitalIds={mrequireVitalIds}
+                setRequireVitalIds={setRequireVitalIds}
+                parsedRequireVitals={parsedRequireVitals}
+                enableHoldRule={mvitalsHoldRuleEnabled}
+                setEnableHoldRule={setVitalsHoldRuleEnabled}
+                holdMatch={mvitalsHoldMatch}
+                setHoldMatch={setVitalsHoldMatch}
+                holdRules={mvitalsHoldRules}
+                setHoldRules={setVitalsHoldRules}
+              />
+            </div>
 
             <button
               type="submit"

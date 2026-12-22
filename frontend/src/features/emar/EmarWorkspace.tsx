@@ -259,8 +259,11 @@ export const EmarWorkspace: React.FC = () => {
   const [board, setBoard] = useState<MarBoardRead | null>(null);
   const [inboundQueue, setInboundQueue] = useState<InboundPharmacyOrderRead[]>([]);
   const [recvResidentFilter, setRecvResidentFilter] = useState<string>('');
+  const [recvCartFilter, setRecvCartFilter] = useState<string>('');
+  const [recvStationFilter, setRecvStationFilter] = useState<string>('');
+  const [recvRoomFilter, setRecvRoomFilter] = useState<string>('');
   const [recvControlledOnly, setRecvControlledOnly] = useState<boolean>(false);
-  const [recvSortBy, setRecvSortBy] = useState<'received' | 'resident'>('received');
+  const [recvSortBy, setRecvSortBy] = useState<'received' | 'resident' | 'room' | 'cart'>('received');
   const [residents, setResidents] = useState<ResidentRead[]>([]);
   const [wings, setWings] = useState<WingWithBeds[]>([]);
   const [dataSource, setDataSource] = useState<'live' | 'fallback'>('live');
@@ -1718,9 +1721,32 @@ export const EmarWorkspace: React.FC = () => {
                     </span>
                   </div>
 
-                  {/* Parent Prescriptions */}
+                  {/* Parent Prescriptions (visually groups split/titration siblings sharing rx_number) */}
                   <div className="divide-y divide-white/[0.08]">
-                    {group.orders.map((order) => {
+                    {(() => {
+                      const rxCounts = new Map<string, number>();
+                      for (const ord of group.orders) {
+                        const k = (ord.rx_number ?? '').trim();
+                        if (k) rxCounts.set(k, (rxCounts.get(k) ?? 0) + 1);
+                      }
+                      const groupedOrders: Array<{ groupKey: string | null; rxLabel: string | null; orders: typeof group.orders }> = [];
+                      const groupIndexByKey = new Map<string, number>();
+                      for (const o of group.orders) {
+                        const parentId = (o as unknown as { parent_order_id?: string | null }).parent_order_id?.trim() ?? '';
+                        const rk = (o.rx_number ?? '').trim();
+                        const gk = parentId || (rk && (rxCounts.get(rk) ?? 0) > 1 ? `rx:${rk}` : '');
+                        if (gk && groupIndexByKey.has(gk)) {
+                          groupedOrders[groupIndexByKey.get(gk)!].orders.push(o);
+                        } else if (gk) {
+                          groupIndexByKey.set(gk, groupedOrders.length);
+                          groupedOrders.push({ groupKey: gk, rxLabel: rk || parentId, orders: [o] });
+                        } else {
+                          groupedOrders.push({ groupKey: null, rxLabel: null, orders: [o] });
+                        }
+                      }
+                      return groupedOrders.map((oGroup, ogIdx) => {
+                        const isCohesiveSplit = Boolean(oGroup.groupKey && oGroup.orders.length > 1);
+                        const renderOrderCard = (order: (typeof group.orders)[number]) => {
                       const overallDates = resolveOverallDateSpan(order);
                       const orderResidentName = resolveResidentIdentity(
                         order.resident_id,
@@ -1780,7 +1806,10 @@ export const EmarWorkspace: React.FC = () => {
                           ];
 
                       return (
-                        <div key={order.order_id} className="p-4 sm:px-5 space-y-3">
+                        <div
+                          key={order.order_id}
+                          className="p-4 sm:px-5 space-y-3"
+                        >
                           {/* Parent Rx Header */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
@@ -2170,7 +2199,30 @@ export const EmarWorkspace: React.FC = () => {
                           </div>
                         </div>
                       );
-                    })}
+                        };
+                        if (isCohesiveSplit) {
+                          return (
+                            <div
+                              key={oGroup.groupKey ?? `split-${ogIdx}`}
+                              className="mx-3 my-3 overflow-hidden rounded-xl border border-indigo-400/30 bg-indigo-500/[0.03] divide-y divide-indigo-400/15"
+                            >
+                              <div className="flex items-center justify-between gap-2 bg-indigo-500/10 px-4 py-2 text-[11px] font-medium text-indigo-200">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Link2 className="h-3.5 w-3.5 shrink-0" />
+                                  Linked Split / Titration Prescription
+                                  {oGroup.rxLabel ? ` · Rx ${oGroup.rxLabel}` : ''}
+                                </span>
+                                <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold">
+                                  {oGroup.orders.length} linked orders
+                                </span>
+                              </div>
+                              {oGroup.orders.map((order) => renderOrderCard(order))}
+                            </div>
+                          );
+                        }
+                        return renderOrderCard(oGroup.orders[0]);
+                      });
+                    })()}
                   </div>
                 </section>
               ))}
@@ -2231,27 +2283,94 @@ export const EmarWorkspace: React.FC = () => {
                   Controlled only
                 </label>
                 <select
+                  value={recvStationFilter}
+                  onChange={(e) => setRecvStationFilter(e.target.value)}
+                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-white"
+                  aria-label="Filter by nursing station"
+                >
+                  <option value="">All Stations</option>
+                  {(stationsAndCarts?.stations ?? []).map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={recvCartFilter}
+                  onChange={(e) => setRecvCartFilter(e.target.value)}
+                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-white"
+                  aria-label="Filter by med cart"
+                >
+                  <option value="">All Med Carts</option>
+                  {allFacilityCarts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={recvRoomFilter}
+                  onChange={(e) => setRecvRoomFilter(e.target.value)}
+                  placeholder="Room…"
+                  className="w-24 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500"
+                />
+                <select
                   value={recvSortBy}
-                  onChange={(e) => setRecvSortBy(e.target.value as 'received' | 'resident')}
+                  onChange={(e) => setRecvSortBy(e.target.value as 'received' | 'resident' | 'room' | 'cart')}
                   className="ml-auto rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-white"
                   aria-label="Sort pending orders"
                 >
                   <option value="received">Sort: Received / Urgency</option>
                   <option value="resident">Sort: Resident</option>
+                  <option value="room">Sort: Room</option>
+                  <option value="cart">Sort: Med Cart</option>
                 </select>
               </div>
               {inboundQueue
                 .filter((item) => {
+                  const resObj = item.resident_id ? residentMap.get(item.resident_id) : null;
                   if (recvResidentFilter && item.resident_id !== recvResidentFilter) return false;
                   if (recvControlledOnly && !item.is_controlled) return false;
+                  if (recvCartFilter && resObj?.med_cart_id !== recvCartFilter) return false;
+                  if (recvStationFilter) {
+                    const st = stationsAndCarts?.stations.find((s) => s.id === recvStationFilter);
+                    const stCartIds = new Set((st?.carts ?? []).map((c) => c.id));
+                    if (!resObj?.med_cart_id || !stCartIds.has(resObj.med_cart_id)) return false;
+                  }
+                  if (recvRoomFilter.trim()) {
+                    const q = recvRoomFilter.trim().toLowerCase();
+                    const resolvedRoom =
+                      item.matched_room_label ??
+                      (resObj ? resolveResidentIdentity(resObj.id, resObj.mrn).roomLabel : null) ??
+                      '';
+                    if (!resolvedRoom.toLowerCase().includes(q)) return false;
+                  }
                   return true;
                 })
                 .slice()
-                .sort((a, b) =>
-                  recvSortBy === 'resident'
-                    ? String(a.patient_name_raw ?? '').localeCompare(String(b.patient_name_raw ?? ''))
-                    : 0
-                )
+                .sort((a, b) => {
+                  const resA = a.resident_id ? residentMap.get(a.resident_id) : null;
+                  const resB = b.resident_id ? residentMap.get(b.resident_id) : null;
+                  if (recvSortBy === 'resident') {
+                    return String(a.patient_name_raw ?? '').localeCompare(String(b.patient_name_raw ?? ''));
+                  }
+                  if (recvSortBy === 'room') {
+                    const rmA =
+                      a.matched_room_label ??
+                      (resA ? resolveResidentIdentity(resA.id, resA.mrn).roomLabel : null) ??
+                      '';
+                    const rmB =
+                      b.matched_room_label ??
+                      (resB ? resolveResidentIdentity(resB.id, resB.mrn).roomLabel : null) ??
+                      '';
+                    return rmA.localeCompare(rmB);
+                  }
+                  if (recvSortBy === 'cart') {
+                    return String(resA?.med_cart_id ?? '').localeCompare(String(resB?.med_cart_id ?? ''));
+                  }
+                  return 0;
+                })
                 .map((item) => {
                 const isUnmatched = item.status === 'unmatched' || !item.resident_id;
                 const matchedResident = item.resident_id ? residentMap.get(item.resident_id) : null;

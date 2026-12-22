@@ -28,9 +28,11 @@ import {
   assignResidentMedCart,
   deleteResidentPhoto,
   fetchEmarBoard,
+  fetchReceiveMedsQueue,
   formatFriendlyApiError,
   updateCensusResident,
   uploadResidentPhoto,
+  type InboundPharmacyOrderRead,
   type MarBoardOrder,
   type ResidentRead,
 } from '../../api';
@@ -131,8 +133,9 @@ export const ResidentChartView: React.FC = () => {
   const [savingEdit, setSavingEdit] = useState(false);
   const [savingCart, setSavingCart] = useState(false);
 
-  // Live medication orders scoped strictly to this resident
+  // Live medication orders scoped strictly to this resident (Active + Pending Review)
   const [liveOrders, setLiveOrders] = useState<MarBoardOrder[]>([]);
+  const [pendingOrders, setPendingOrders] = useState<InboundPharmacyOrderRead[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [adminTarget, setAdminTarget] = useState<MarBoardOrder | null>(null);
 
@@ -194,18 +197,25 @@ export const ResidentChartView: React.FC = () => {
     }
     setLoadingOrders(true);
     try {
-      const res = await fetchEmarBoard(
-        {
-          facility_id: facId,
-          resident_id: targetId,
-          shift_window: 'all',
-          local_hour: new Date().getHours(),
-        },
-        getApiClientContext()
-      );
+      const [res, pendRes] = await Promise.all([
+        fetchEmarBoard(
+          {
+            facility_id: facId,
+            resident_id: targetId,
+            shift_window: 'all',
+            local_hour: new Date().getHours(),
+          },
+          getApiClientContext()
+        ),
+        fetchReceiveMedsQueue(facId, getApiClientContext()).catch(() => ({
+          data: [] as InboundPharmacyOrderRead[],
+        })),
+      ]);
       setLiveOrders((res.data.orders ?? []).filter((o) => o.resident_id === targetId));
+      setPendingOrders((pendRes.data ?? []).filter((o) => o.resident_id === targetId));
     } catch {
       setLiveOrders([]);
+      setPendingOrders([]);
     } finally {
       setLoadingOrders(false);
     }
@@ -813,9 +823,16 @@ export const ResidentChartView: React.FC = () => {
         {tab === 'medications' && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Resident Medications ({liveOrders.length})
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Active Medications ({liveOrders.length})
+                </h2>
+                {pendingOrders.length > 0 && (
+                  <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
+                    {pendingOrders.length} Pending Review
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setActiveWorkspace('emar')}
@@ -824,6 +841,41 @@ export const ResidentChartView: React.FC = () => {
                 Open Full eMAR &amp; Monthly MAR →
               </button>
             </div>
+            {pendingOrders.length > 0 && (
+              <div className="rounded-2xl border border-amber-400/30 bg-amber-500/[0.06] p-4 space-y-2">
+                <div className="text-xs font-semibold text-amber-200">
+                  Pending Review Orders ({pendingOrders.length})
+                </div>
+                <div className="space-y-2">
+                  {pendingOrders.map((po) => (
+                    <div
+                      key={po.id}
+                      className="rounded-xl border border-white/10 bg-[var(--bg-card)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-[var(--text-primary)]">
+                          {po.medication_name}{' '}
+                          <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                            {po.strength} {po.dosage}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          {po.route} · {po.frequency} · {po.pharmacy_source}
+                          {po.rx_number ? ` · Rx ${po.rx_number}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveWorkspace('emar')}
+                        className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                      >
+                        Review in Receive Meds →
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {loadingOrders ? (
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
                 <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" /> Loading resident medications…
