@@ -1369,42 +1369,21 @@ export const EmarWorkspace: React.FC = () => {
           {/* Quiet Filter Bar */}
           <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedResidentFilter('ALL')}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                    selectedResidentFilter === 'ALL'
-                      ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                  }`}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedResidentFilter}
+                  onChange={(e) => setSelectedResidentFilter(e.target.value)}
+                  className="rounded-lg border border-white/15 bg-[#121826] px-2.5 py-1.5 text-xs font-medium text-slate-100 max-w-[260px]"
+                  title="Filter by resident"
                 >
-                  {eh.allResidentsFilter}
-                </button>
-                {boardResidents.map((res) => (
-                  <button
-                    key={res.id}
-                    type="button"
-                    onClick={() => setSelectedResidentFilter(res.id)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                      selectedResidentFilter === res.id
-                        ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                        : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                    }`}
-                  >
-                    {res.preferredName ? (
-                      <>
-                        <span className="text-amber-200 font-semibold mr-1">
-                          &ldquo;{res.preferredName}&rdquo;
-                        </span>
-                        <span className="mr-1.5">{res.legalName}</span>
-                      </>
-                    ) : (
-                      res.legalName !== res.mrn && <span className="mr-1.5">{res.legalName}</span>
-                    )}
-                    <span className="font-mono text-[10px] opacity-80">{res.mrn}</span>
-                  </button>
-                ))}
+                  <option value="ALL">{eh.allResidentsFilter}</option>
+                  {boardResidents.map((res) => (
+                    <option key={res.id} value={res.id}>
+                      {res.preferredName ? `"${res.preferredName}" ` : ''}
+                      {res.legalName !== res.mrn ? `${res.legalName} ` : ''}({res.mrn})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="relative w-full sm:w-64">
@@ -1424,7 +1403,6 @@ export const EmarWorkspace: React.FC = () => {
                 {(
                   [
                     { id: 'ALL', label: eh.filterAllOrders },
-                    { id: 'due_now', label: eh.kpiDueNow },
                     { id: 'scheduled', label: eh.typeScheduled },
                     { id: 'prn', label: eh.typePrn },
                     { id: 'sliding_scale', label: eh.typeSlidingScale },
@@ -1516,21 +1494,30 @@ export const EmarWorkspace: React.FC = () => {
                     title="Filter Med Pass by Nursing Station or Med Cart"
                   >
                     <option value="">All Carts &amp; Stations</option>
-                    {stationsAndCarts?.stations.map((st) => (
-                      <optgroup key={st.id} label={`${st.name} (${st.care_level})`}>
-                        <option value={`station:${st.id}`}>All of {st.name}</option>
-                        {st.carts.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            ↳ {c.name} ({c.resident_count} res)
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                    {stationsAndCarts?.unassigned_carts.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.resident_count} res)
-                      </option>
-                    ))}
+                    {stationsAndCarts?.stations.map((st) => {
+                      const activeCarts = st.carts.filter((c) => c.resident_count > 0);
+                      const emptyCarts = st.carts.filter((c) => c.resident_count === 0);
+                      return (
+                        <optgroup key={st.id} label={`${st.name} (${st.care_level})`}>
+                          {st.carts.length >= 2 && (
+                            <option value={`station:${st.id}`}>All of {st.name}</option>
+                          )}
+                          {[...activeCarts, ...emptyCarts].map((c) => (
+                            <option key={c.id} value={c.id}>
+                              ↳ {c.name} ({c.resident_count} res)
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                    {stationsAndCarts?.unassigned_carts
+                      .slice()
+                      .sort((a, b) => (a.resident_count === 0 ? 1 : 0) - (b.resident_count === 0 ? 1 : 0))
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.resident_count} res)
+                        </option>
+                      ))}
                   </select>
 
                   {activeCartObj && (

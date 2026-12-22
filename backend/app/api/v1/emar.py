@@ -958,7 +958,7 @@ async def get_order_administrations(
                 ma.scheduled_time, ma.administered_at, ma.administered_by,
                 ma.administered_by_name, ma.vitals_snapshot, ma.hold_override_reason,
                 ma.prn_reason, ma.prn_baseline_score, ma.prn_followup_score,
-                ma.prn_followup_notes, ma.notes, ma.is_late_entry, ma.late_entry_reason,
+                ma.prn_followup_note, ma.notes, ma.is_late_entry, ma.late_entry_reason,
                 ma.created_at
             FROM core_emar.med_administrations ma
             WHERE ma.order_id = :oid AND ma.facility_id = :fac_id
@@ -986,7 +986,7 @@ async def get_order_administrations(
                 "prn_reason": r[11],
                 "prn_baseline_score": r[12],
                 "prn_followup_score": r[13],
-                "prn_followup_notes": r[14],
+                "prn_followup_note": r[14],
                 "notes": r[15],
                 "is_late_entry": bool(r[16]) if r[16] is not None else False,
                 "late_entry_reason": r[17],
@@ -1009,13 +1009,19 @@ async def get_order_technical_details(
     can_view_raw = role_lower in RAW_HL7_ALLOWED_ROLES
 
     ord_res = await db.execute(
-        select(MedicationOrder).where(
-            MedicationOrder.id == order_id,
-            MedicationOrder.facility_id == facility_id,
-        )
+        text(
+            """
+            SELECT
+                id, rx_number, ndc, rxcui, order_source
+            FROM core_emar.medication_orders
+            WHERE id = :oid AND facility_id = :fac_id
+            LIMIT 1
+            """
+        ),
+        {"oid": order_id, "fac_id": facility_id},
     )
-    order = ord_res.scalar_one_or_none()
-    if not order:
+    ord_row = ord_res.first()
+    if not ord_row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Medication order not found",
@@ -1023,37 +1029,35 @@ async def get_order_technical_details(
 
     raw_msg = None
     msg_type = None
-    source_channel = getattr(order, "order_source", None)
+    source_channel = ord_row[4]
     if can_view_raw:
-        raw_msg = getattr(order, "raw_hl7_message", None) or getattr(order, "raw_payload", None)
-        if not raw_msg:
-            try:
-                im_res = await db.execute(
-                    text(
-                        """
-                        SELECT message_type, raw_payload, source_channel
-                        FROM core_emar.interface_messages
-                        WHERE facility_id = :fac_id
-                          AND (linked_order_id = :oid OR payload_json->>'order_id' = :oid_s)
-                        ORDER BY created_at DESC
-                        LIMIT 1
-                        """
-                    ),
-                    {"fac_id": facility_id, "oid": order_id, "oid_s": str(order_id)},
-                )
-                im_row = im_res.first()
-                if im_row:
-                    msg_type = im_row[0]
-                    raw_msg = im_row[1]
-                    source_channel = im_row[2] or source_channel
-            except Exception:
-                pass
+        try:
+            im_res = await db.execute(
+                text(
+                    """
+                    SELECT message_type, raw_payload, source_channel
+                    FROM core_emar.interface_messages
+                    WHERE facility_id = :fac_id
+                      AND (linked_order_id = :oid OR payload_json->>'order_id' = :oid_s)
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    """
+                ),
+                {"fac_id": facility_id, "oid": order_id, "oid_s": str(order_id)},
+            )
+            im_row = im_res.first()
+            if im_row:
+                msg_type = im_row[0]
+                raw_msg = im_row[1]
+                source_channel = im_row[2] or source_channel
+        except Exception:
+            pass
 
     return {
-        "order_id": str(order.id),
-        "rx_number": getattr(order, "rx_number", None),
-        "ndc": getattr(order, "ndc", None),
-        "rxcui": getattr(order, "rxcui", None),
+        "order_id": str(ord_row[0]),
+        "rx_number": ord_row[1],
+        "ndc": ord_row[2],
+        "rxcui": ord_row[3],
         "order_source": source_channel,
         "message_type": msg_type,
         "can_view_raw_message": can_view_raw,

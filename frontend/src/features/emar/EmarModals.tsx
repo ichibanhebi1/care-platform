@@ -1730,7 +1730,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+      <div className="fixed inset-0" aria-hidden="true" />
       <div
         role="dialog"
         aria-modal="true"
@@ -2716,7 +2716,7 @@ function CustomVitalsModal({
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+      <div className="fixed inset-0" aria-hidden="true" />
       <div className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0B0F17] p-5 text-[var(--text-primary)] shadow-2xl">
         <div className="flex items-start justify-between gap-4 mb-3">
           <h3 className="text-sm font-semibold text-white">Custom Vitals</h3>
@@ -3541,7 +3541,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
     <LyricErrorBoundary
       fallback={
         <div className="fixed inset-0 z-[100] flex justify-end bg-black/60 backdrop-blur-sm">
-          <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+          <div className="fixed inset-0" aria-hidden="true" />
           <aside
             role="dialog"
             aria-modal="true"
@@ -3567,7 +3567,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
       }
     >
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-        <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+        <div className="fixed inset-0" aria-hidden="true" />
         <div
           role="dialog"
           aria-modal="true"
@@ -4461,7 +4461,7 @@ export const QuickAdmitModal: React.FC<QuickAdmitModalProps> = ({
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex justify-center items-center bg-black/60 backdrop-blur-sm">
-      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+      <div className="fixed inset-0" aria-hidden="true" />
       <aside
         role="dialog"
         aria-modal="true"
@@ -5203,7 +5203,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
   return createPortal(
     <>
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+      <div className="fixed inset-0" aria-hidden="true" />
       <div
         role="dialog"
         aria-modal="true"
@@ -6114,7 +6114,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
+      <div className="fixed inset-0" aria-hidden="true" />
       <div
         role="dialog"
         aria-modal="true"

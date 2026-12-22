@@ -76,6 +76,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
   const [city, setCity] = useState('');
   const [stateCode, setStateCode] = useState('');
   const [zipCode, setZipCode] = useState('');
+  const [facilityTimezone, setFacilityTimezone] = useState('America/Denver');
   const [creating, setCreating] = useState(false);
 
   // Per-facility pharmacy linking state
@@ -201,6 +202,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
           city: city.trim() || null,
           state: stateCode.trim().toUpperCase() || null,
           zip_code: zipCode.trim() || null,
+          timezone: facilityTimezone,
         },
         getApiClientContext()
       );
@@ -439,6 +441,25 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
                 placeholder="83702"
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
               />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                Timezone (IANA)
+              </label>
+              <select
+                value={facilityTimezone}
+                onChange={(e) => setFacilityTimezone(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+              >
+                <option value="America/Boise">America/Boise (MT)</option>
+                <option value="America/Denver">America/Denver (MT)</option>
+                <option value="America/Los_Angeles">America/Los_Angeles (PT)</option>
+                <option value="America/Phoenix">America/Phoenix (MST)</option>
+                <option value="America/Chicago">America/Chicago (CT)</option>
+                <option value="America/New_York">America/New_York (ET)</option>
+                <option value="America/Anchorage">America/Anchorage (AKT)</option>
+                <option value="Pacific/Honolulu">Pacific/Honolulu (HST)</option>
+              </select>
             </div>
           </div>
           <div className="flex justify-end gap-2">

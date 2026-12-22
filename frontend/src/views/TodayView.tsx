@@ -743,26 +743,67 @@ const ClinicalTodayView: React.FC = () => {
               >
                 All Shifts
               </button>
-              {(facilityShiftConfig?.shifts ?? []).map((sh) => (
-                <button
-                  key={sh.code}
-                  type="button"
-                  onClick={() => {
-                    setSelectedShiftCode(sh.code);
-                    setShiftWindow('all');
-                  }}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                    selectedShiftCode === sh.code
-                      ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
-                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                  }`}
-                >
-                  {sh.name}{' '}
-                  <span className="font-mono text-[9.5px] opacity-75">
-                    ({sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)})
-                  </span>
-                </button>
-              ))}
+              {(facilityShiftConfig?.shifts ?? []).map((sh) => {
+                // Detect currently active shift using the facility's IANA timezone
+                const facTz =
+                  (activeProperty as { timezone?: string | null } | null)?.timezone ||
+                  'America/Denver';
+                let isActiveNow = false;
+                try {
+                  const parts = new Intl.DateTimeFormat('en-US', {
+                    timeZone: facTz,
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  }).formatToParts(new Date());
+                  const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? '0') % 24;
+                  const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+                  const nowMin = hh * 60 + mm;
+                  const [shH, shM] = sh.start_time.split(':').map(Number);
+                  const [ehH, ehM] = sh.end_time.split(':').map(Number);
+                  const startMin = shH * 60 + (shM || 0);
+                  const endMin = ehH * 60 + (ehM || 0);
+                  isActiveNow =
+                    endMin <= startMin
+                      ? nowMin >= startMin || nowMin < endMin
+                      : nowMin >= startMin && nowMin < endMin;
+                } catch {
+                  isActiveNow = false;
+                }
+                return (
+                  <button
+                    key={sh.code}
+                    type="button"
+                    onClick={() => {
+                      setSelectedShiftCode(sh.code);
+                      setShiftWindow('all');
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                      selectedShiftCode === sh.code
+                        ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                        : isActiveNow
+                          ? 'border-emerald-400/40 bg-emerald-500/[0.08] text-emerald-100 hover:border-emerald-400/60'
+                          : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                    }`}
+                  >
+                    {isActiveNow && (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                        title={`Active now (${facTz})`}
+                      />
+                    )}
+                    {sh.name}{' '}
+                    <span className="font-mono text-[9.5px] opacity-75">
+                      ({sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)})
+                    </span>
+                    {isActiveNow && (
+                      <span className="rounded bg-emerald-500/20 px-1 py-px text-[8.5px] font-semibold uppercase tracking-wide text-emerald-200">
+                        Active
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
 
