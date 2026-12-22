@@ -17,6 +17,7 @@ import {
 import { useSymphony } from '../../context/SymphonyContext';
 import { formatClinicalDate, formatClinicalTime } from '../../i18n';
 import { OrderCardFooterTabs } from '../emar/OrderCardFooterTabs';
+import { ResidentPulseAndRadar } from './ResidentPulseAndRadar';
 import {
   AdministerMedModal,
   ModalErrorBoundary,
@@ -325,7 +326,9 @@ export const ResidentChartView: React.FC = () => {
 
         {/* TAB 1: Overview (Face Sheet) */}
         {tab === 'overview' && (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="space-y-4">
+            <ResidentPulseAndRadar residentId={resident.id} />
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
               <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
                 <User className="h-4 w-4 text-[var(--accent-primary)]" />
@@ -392,6 +395,7 @@ export const ResidentChartView: React.FC = () => {
                 </div>
               </div>
             </section>
+          </div>
           </div>
         )}
 

@@ -33,6 +33,7 @@ import {
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
+import { SearchableResidentCombobox } from '../../components/SearchableResidentCombobox';
 
 type ReportTabId = 'monthly-mar' | 'exceptions' | 'prn' | 'controlled' | 'vitals' | 'missed-variances';
 
@@ -377,18 +378,17 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
       <div className="flex flex-wrap items-end gap-3 border-t border-white/[0.06] pt-3 text-xs print:hidden">
         <div>
           <label className="block text-[10.5px] text-[var(--text-muted)] mb-1">Resident</label>
-          <select
+          <SearchableResidentCombobox
             value={residentId}
-            onChange={(e) => setResidentId(e.target.value)}
-            className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white"
-          >
-            <option value="">All Residents</option>
-            {residents.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.first_name} {r.last_name} ({r.mrn})
-              </option>
-            ))}
-          </select>
+            onChange={setResidentId}
+            allLabel="All Residents"
+            options={residents.map((r) => ({
+              id: r.id,
+              label: `${r.first_name} ${r.last_name}`.trim(),
+              sublabel: r.mrn ?? undefined,
+              searchText: `${r.first_name} ${r.last_name} ${r.preferred_name ?? ''} ${r.mrn ?? ''}`,
+            }))}
+          />
         </div>
 
         {reportTab === 'monthly-mar' ? (

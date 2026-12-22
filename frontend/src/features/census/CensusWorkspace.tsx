@@ -68,6 +68,7 @@ export const CensusWorkspace: React.FC = () => {
     setActivePropertyId,
     registerCreatedProperty,
     unregisterArchivedProperty,
+    openResidentChart,
     refreshAssignedProperties,
     censusTargetResidentId,
     setCensusTargetResidentId,
@@ -642,11 +643,11 @@ export const CensusWorkspace: React.FC = () => {
                         key={bed.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => setSelectedOccupant(occupant)}
+                        onClick={() => openResidentChart(occupant.id)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setSelectedOccupant(occupant);
+                            openResidentChart(occupant.id);
                           }
                         }}
                         className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 text-left transition hover:border-indigo-400/50 hover:bg-white/[0.03] cursor-pointer min-h-[144px]"
@@ -882,11 +883,11 @@ export const CensusWorkspace: React.FC = () => {
                   key={r.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => setSelectedOccupant(r)}
+                  onClick={() => openResidentChart(r.id)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setSelectedOccupant(r);
+                      openResidentChart(r.id);
                     }
                   }}
                   className="flex w-full flex-wrap items-center justify-between gap-4 px-5 py-4 text-left transition hover:bg-white/[0.025] cursor-pointer"

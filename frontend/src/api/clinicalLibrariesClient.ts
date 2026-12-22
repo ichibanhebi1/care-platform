@@ -200,6 +200,7 @@ export async function deactivateCustomDropdown(
 }
 
 export type LibrarySourceMode = 'both' | 'corp_only' | 'facility_only';
+export type ControlledWitnessPolicy = 'none' | 'c2_only' | 'all_controlled';
 
 export interface PassTimeBucket {
   id: string;
@@ -226,6 +227,7 @@ export interface ClinicalPassPolicyRead {
     liberal: TimingWindowBounds;
     strict_time_critical: TimingWindowBounds;
   };
+  controlled_admin_witness_policy?: ControlledWitnessPolicy;
   updated_at?: string | null;
 }
 
@@ -241,6 +243,7 @@ export interface ClinicalPassPolicyUpdatePayload {
     liberal: TimingWindowBounds;
     strict_time_critical: TimingWindowBounds;
   };
+  controlled_admin_witness_policy?: ControlledWitnessPolicy;
 }
 
 export async function fetchClinicalPassPolicy(

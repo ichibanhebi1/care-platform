@@ -23,6 +23,7 @@ import {
   resetFacilityPolicyToCorp,
   saveClinicalPassPolicy,
   type ClinicalPassPolicyRead,
+  type ControlledWitnessPolicy,
   type PassTimeBucket,
   type ShiftTemplateInput,
 } from '../../api';
@@ -93,6 +94,7 @@ export const ShiftsPassWindowsTab: React.FC = () => {
     { id: 'hs', label: 'HS', start: '21:00', end: '05:59' },
   ]);
   const [useShiftsAsRounds, setUseShiftsAsRounds] = useState(false);
+  const [witnessPolicy, setWitnessPolicy] = useState<ControlledWitnessPolicy>('c2_only');
   const [polStdBefore, setPolStdBefore] = useState('60');
   const [polStdAfter, setPolStdAfter] = useState('60');
   const [polLibBefore, setPolLibBefore] = useState('120');
@@ -107,6 +109,7 @@ export const ShiftsPassWindowsTab: React.FC = () => {
       const p = res.data;
       setPassPolicy(p);
       setUseShiftsAsRounds(Boolean(p.use_shifts_as_pass_rounds));
+      setWitnessPolicy(p.controlled_admin_witness_policy ?? 'c2_only');
       if (p.pass_time_buckets?.length) setPolBuckets(p.pass_time_buckets);
       setPolStdBefore(String(p.timing_windows?.standard?.before_min ?? 60));
       setPolStdAfter(String(p.timing_windows?.standard?.after_min ?? 60));
@@ -786,6 +789,7 @@ export const ShiftsPassWindowsTab: React.FC = () => {
                 facility_id: scope === 'facility' ? resolvedFacilityId : null,
                 library_source_mode: passPolicy?.library_source_mode ?? 'both',
                 use_shifts_as_pass_rounds: useShiftsAsRounds,
+                controlled_admin_witness_policy: witnessPolicy,
                 pass_time_buckets: polBuckets,
                 timing_windows: {
                   standard: {
@@ -914,6 +918,35 @@ export const ShiftsPassWindowsTab: React.FC = () => {
               </div>
             </div>
           )}
+
+          <div className="space-y-2">
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Controlled Substance 2nd Witness Policy
+            </label>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {(
+                [
+                  { id: 'none', label: 'Off / None', desc: 'Single nurse sign-off unless partial waste > 0' },
+                  { id: 'c2_only', label: 'Schedule II Only (Default)', desc: '2nd witness PIN required for C-II Given' },
+                  { id: 'all_controlled', label: 'All Controlled (C-II–C-V)', desc: '2nd witness PIN required for all DEA C-II–C-V' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setWitnessPolicy(opt.id)}
+                  className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                    witnessPolicy === opt.id
+                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">{opt.label}</div>
+                  <div className="text-[10.5px] text-[var(--text-muted)]">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div className="space-y-2">
             <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
