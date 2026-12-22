@@ -1504,6 +1504,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   const [prnFollowupMinutes, setPrnFollowupMinutes] = useState<number>(60);
   const [notes, setNotes] = useState<string>('');
   const [customDropdowns, setCustomDropdowns] = useState<CustomDropdownOptionRead[]>([]);
+  const [witnessPolicy, setWitnessPolicy] = useState<'none' | 'c2_only' | 'all_controlled'>('c2_only');
 
   useEffect(() => {
     let cancelled = false;
@@ -1512,10 +1513,30 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
         if (!cancelled) setCustomDropdowns(res.data ?? []);
       })
       .catch(() => {});
+    fetchClinicalPassPolicy(undefined, getApiClientContext())
+      .then((res) => {
+        if (!cancelled && res.data?.controlled_admin_witness_policy) {
+          setWitnessPolicy(res.data.controlled_admin_witness_policy);
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [getApiClientContext]);
+
+  const isC2Order = useMemo(() => {
+    if (!order.is_controlled) return false;
+    const norm = String(order.dea_schedule ?? '').toUpperCase().replace(/[^IV]/g, '');
+    return !norm || norm === 'II';
+  }, [order.dea_schedule, order.is_controlled]);
+
+  const policyRequiresWitnessForGiven = useMemo(() => {
+    if (!order.is_controlled) return false;
+    if (witnessPolicy === 'none') return false;
+    if (witnessPolicy === 'all_controlled') return true;
+    return isC2Order;
+  }, [isC2Order, order.is_controlled, witnessPolicy]);
 
   const eligibleWitnesses = useMemo(() => {
     const roleMap = new Map((roles ?? []).map((r) => [r.id, r]));
@@ -1653,7 +1674,9 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
 
     const requiresControlledWitness =
       order.is_controlled &&
-      (status === 'given' || (status === 'missed' && missedDisposalOpen) || Boolean(wasteQuantity.trim()));
+      ((status === 'given' && policyRequiresWitnessForGiven) ||
+        (status === 'missed' && missedDisposalOpen) ||
+        Boolean(wasteQuantity.trim()));
     if (requiresControlledWitness) {
       if (!witnessName.trim() && !witnessUserId) {
         setErrorMsg(eh.witnessRequiredError);
@@ -2045,9 +2068,10 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
             </label>
           )}
 
-          {/* Controlled Substance Witness & Partial-Dose Waste (SoD + PIN) — hidden for Hold & Refused */}
+          {/* Controlled Substance Witness & Partial-Dose Waste (SoD + PIN) — policy-gated for Given, hidden for Hold & Refused */}
           {order.is_controlled &&
-            (status === 'given' || (status === 'missed' && missedDisposalOpen)) && (
+            ((status === 'given' && (policyRequiresWitnessForGiven || Boolean(wasteQuantity.trim()))) ||
+              (status === 'missed' && missedDisposalOpen)) && (
             <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-[11px] font-semibold text-rose-200">

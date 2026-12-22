@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { OrderCardFooterTabs } from './OrderCardFooterTabs';
 import { EmarReportsPanel } from './EmarReportsPanel';
+import { SearchableResidentCombobox } from '../../components/SearchableResidentCombobox';
 import { OrderDetailModal } from './OrderDetailModal';
 import { MedCooldownButton } from './MedCooldownButton';
 import {
@@ -257,6 +258,9 @@ export const EmarWorkspace: React.FC = () => {
 
   const [board, setBoard] = useState<MarBoardRead | null>(null);
   const [inboundQueue, setInboundQueue] = useState<InboundPharmacyOrderRead[]>([]);
+  const [recvResidentFilter, setRecvResidentFilter] = useState<string>('');
+  const [recvControlledOnly, setRecvControlledOnly] = useState<boolean>(false);
+  const [recvSortBy, setRecvSortBy] = useState<'received' | 'resident'>('received');
   const [residents, setResidents] = useState<ResidentRead[]>([]);
   const [wings, setWings] = useState<WingWithBeds[]>([]);
   const [dataSource, setDataSource] = useState<'live' | 'fallback'>('live');
@@ -2204,7 +2208,51 @@ export const EmarWorkspace: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-3">
-              {inboundQueue.map((item) => {
+              {/* Compact Receive Meds Filter & Sort Bar */}
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[var(--bg-card)] px-3.5 py-2.5 text-xs">
+                <SearchableResidentCombobox
+                  value={recvResidentFilter}
+                  onChange={setRecvResidentFilter}
+                  allLabel="All Residents"
+                  options={residents.map((r) => ({
+                    id: r.id,
+                    label: `${r.first_name} ${r.last_name}`.trim(),
+                    sublabel: r.mrn ?? undefined,
+                    searchText: `${r.first_name} ${r.last_name} ${r.preferred_name ?? ''} ${r.mrn ?? ''}`,
+                  }))}
+                />
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={recvControlledOnly}
+                    onChange={(e) => setRecvControlledOnly(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-rose-500"
+                  />
+                  Controlled only
+                </label>
+                <select
+                  value={recvSortBy}
+                  onChange={(e) => setRecvSortBy(e.target.value as 'received' | 'resident')}
+                  className="ml-auto rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-white"
+                  aria-label="Sort pending orders"
+                >
+                  <option value="received">Sort: Received / Urgency</option>
+                  <option value="resident">Sort: Resident</option>
+                </select>
+              </div>
+              {inboundQueue
+                .filter((item) => {
+                  if (recvResidentFilter && item.resident_id !== recvResidentFilter) return false;
+                  if (recvControlledOnly && !item.is_controlled) return false;
+                  return true;
+                })
+                .slice()
+                .sort((a, b) =>
+                  recvSortBy === 'resident'
+                    ? String(a.patient_name_raw ?? '').localeCompare(String(b.patient_name_raw ?? ''))
+                    : 0
+                )
+                .map((item) => {
                 const isUnmatched = item.status === 'unmatched' || !item.resident_id;
                 const matchedResident = item.resident_id ? residentMap.get(item.resident_id) : null;
                 const matchedIdInfo = matchedResident
