@@ -328,7 +328,8 @@ async def test_policy_library_source_mode_and_custom_timing_windows():
         "corp_only",
         [{"id": "am", "label": "Breakfast", "start": "06:00", "end": "10:59"}],
         custom_tw,
-        datetime.now(timezone.utc),
+        "c2_only",   # controlled_admin_witness_policy
+        datetime.now(timezone.utc),  # updated_at
     )
     cap_db = CapturingSession(execute_results=[[policy_row], []])
     await list_clinical_order_templates(

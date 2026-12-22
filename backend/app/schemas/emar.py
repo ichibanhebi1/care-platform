@@ -26,8 +26,19 @@ class AdministerMedication(BaseModel):
     refusal_reason: Optional[str] = Field(None, description="Reason for refusal if was_refused is true")
     respiratory_rate: Optional[int] = Field(None, ge=5, le=60, description="Respiratory rate at administration")
     # Med-Pass guardrails
-    witness_id: Optional[UUID] = Field(None, description="Witness UUID for C-II / controlled-override dual-sign")
+    witness_id: Optional[UUID] = Field(None, description="Witness UUID for controlled dual-sign")
     witness_pin: Optional[str] = Field(None, description="Witness shift PIN (Argon2id-verified against core_auth.users.pin_hash)")
+    witness_name: Optional[str] = Field(None, description="Display name of the 2nd controlled-substance witness")
+    status: Optional[str] = Field(
+        "given",
+        description="Administration status: given, held, refused, missed, late",
+    )
+    waste_qty: Optional[str] = Field(
+        None, description="Controlled-substance waste quantity (e.g. '2.5 mg')"
+    )
+    waste_reason: Optional[str] = Field(
+        None, description="Reason for controlled-substance waste/disposal"
+    )
     inventory_id: Optional[UUID] = Field(None, description="Facility inventory item to decrement on administered dose")
     override_id: Optional[UUID] = Field(None, description="Active controlled override reference for this administration")
 
@@ -83,6 +94,9 @@ class AdministerMedicationRead(BaseModel):
     was_refused: bool
     refusal_reason: str | None = None
     witnessed_by: UUID | None = None
+    witness_name: str | None = None
+    waste_qty: str | None = None
+    waste_reason: str | None = None
     systolic_bp: int | None = None
     diastolic_bp: int | None = None
     heart_rate: int | None = None
@@ -304,6 +318,7 @@ class MedicationOrderRead(BaseModel):
     created_by: UUID
     created_at: datetime
     updated_at: datetime
+    controlled_admin_witness_policy: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -385,6 +400,7 @@ class MedAdministrationRead(BaseModel):
     administered_by: UUID
     administered_by_name: str
     created_at: datetime
+    controlled_admin_witness_policy: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -474,6 +490,7 @@ class MarBoardSummary(BaseModel):
     prn_followups_due: int = 0
     receive_meds_pending: int = 0
     controlled_count: int = 0
+    controlled_admin_witness_policy: str = "c2_only"
 
 
 class MarBoardOrder(BaseModel):

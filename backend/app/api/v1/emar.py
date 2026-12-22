@@ -7,6 +7,7 @@ from sqlalchemy import select, func, or_, and_, text
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta, timezone, date
+from decimal import Decimal
 from typing import Any, Optional, Iterable
 import re
 
@@ -434,6 +435,51 @@ async def _resolve_effective_schedule(
     return medication.dea_schedule or "Legend", None
 
 
+def _is_dea_controlled(schedule: Optional[str]) -> bool:
+    """True for DEA schedules C-II through C-V (accepts 'C-II' or 'II' forms)."""
+    if not schedule:
+        return False
+    s = str(schedule).strip().upper()
+    if s.startswith("C"):
+        s = s[1:].lstrip("-")
+    return s in {"II", "III", "IV", "V"}
+
+
+def _is_c2(schedule: Optional[str]) -> bool:
+    """True only for schedule C-II (exact, accepts 'C-II' form)."""
+    return str(schedule or "").strip().upper() == "C-II"
+
+
+async def _resolve_controlled_witness_policy(
+    db: AsyncSession, org_id: UUID, facility_id: UUID
+) -> str:
+    """Resolve the facility's controlled_admin_witness_policy ('none' | 'c2_only' | 'all_controlled').
+
+    Falls back to 'c2_only' when no policy row exists or the column is not yet
+    available, so a missing/old policy never widens witness requirements.
+    """
+    try:
+        res = await db.execute(
+            text(
+                """
+                SELECT controlled_admin_witness_policy
+                FROM core_emar.clinical_pass_policies
+                WHERE org_id = :org_id
+                  AND (facility_id = :fac_id OR facility_id IS NULL)
+                ORDER BY CASE WHEN facility_id = :fac_id THEN 0 ELSE 1 END
+                LIMIT 1
+                """
+            ),
+            {"org_id": org_id, "fac_id": facility_id},
+        )
+        row = res.first()
+        if row and row[0]:
+            return str(row[0])
+    except Exception:
+        pass
+    return "c2_only"
+
+
 router = APIRouter(prefix="/api/v1/emar", tags=["emar"])
 
 
@@ -486,19 +532,80 @@ async def administer_medication(
                 detail="Medication not found in formulary",
             )
 
-        # Resolve effective controlled schedule (medication + active override)
+        # Resolve effective controlled schedule (medication + active facility override)
         effective_schedule, active_override = await _resolve_effective_schedule(
             db, medication, facility_id
         )
-        requires_dual_witness = effective_schedule == "C-II" or active_override is not None
-
-        # Witness enforcement for C-II or active facility override
-        witnessed_by = None
-        override_applied = False
         effective_override_id = (
             admin_data.override_id or (active_override.id if active_override else None)
         )
-        if requires_dual_witness:
+        override_applied = bool(effective_override_id)
+
+        # Administration status (default 'given'). Hold/refused never require controlled
+        # witness or disposal fields.
+        admin_status = str(getattr(admin_data, "status", None) or "given").strip().lower()
+        if admin_status not in ("given", "held", "refused", "missed", "late"):
+            admin_status = "given"
+        was_held = admin_status == "held"
+        was_refused = bool(admin_data.was_refused) or admin_status == "refused"
+
+        # Controlled-substance determination: order/med flag, DEA schedule C-II..C-V,
+        # or an active controlled override at this facility.
+        is_controlled_med = bool(
+            getattr(order, "is_controlled", False)
+            or getattr(medication, "is_controlled", False)
+            or active_override is not None
+            or _is_dea_controlled(effective_schedule)
+        )
+        effective_is_c2 = _is_dea_controlled(effective_schedule)
+
+        # Parse any controlled waste quantity (e.g. '2.5 mg (0.5 tab)').
+        waste_qty_text = (getattr(admin_data, "waste_qty", None) or "").strip() or None
+        waste_qty = None
+        if waste_qty_text:
+            _waste_match = re.search(r"[-+]?\d+(?:\.\d+)?", waste_qty_text)
+            waste_qty = Decimal(_waste_match.group(0)) if _waste_match else None
+        waste_reason = (getattr(admin_data, "waste_reason", None) or "").strip() or None
+        witness_name_in = (getattr(admin_data, "witness_name", None) or "").strip() or None
+
+        # Controlled witness / disposal enforcement.
+        witnessed_by = None
+        witness_name = None
+        waste_disposal = False
+        if admin_status in ("held", "refused"):
+            # Hold / refusal: no controlled witness or disposal fields required.
+            witness_required = False
+        elif is_controlled_med and admin_status in ("given", "missed"):
+            # Any controlled waste/disposal ALWAYS requires witness name + PIN + reason,
+            # regardless of the routine admin witness policy.
+            waste_disposal = bool(waste_qty is not None and waste_qty > 0)
+            if waste_disposal:
+                witness_required = True
+            else:
+                # Routine controlled administration without waste: witness only when the
+                # facility's controlled_admin_witness_policy demands it.
+                policy = await _resolve_controlled_witness_policy(db, org_id, facility_id)
+                if policy == "none":
+                    witness_required = False
+                elif policy == "all_controlled":
+                    witness_required = True
+                else:  # "c2_only"
+                    witness_required = _is_c2(effective_schedule) or active_override is not None
+        else:
+            witness_required = False
+
+        if witness_required:
+            if waste_disposal:
+                if not witness_name_in:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Witness name is required for controlled-substance waste disposal",
+                    )
+                if not waste_reason:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Waste reason is required for controlled-substance waste disposal",
+                    )
             if not admin_data.witness_id:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -509,56 +616,18 @@ async def administer_medication(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Clinician cannot witness their own administration (Segregation of Duties)",
                 )
-            if not admin_data.witness_pin:
+            if not admin_data.witness_pin or not admin_data.witness_pin.strip():
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Witness shift PIN required for controlled-substance administration",
                 )
             witness = await _verify_witness_pin(
-                db, admin_data.witness_id, facility_id, admin_data.witness_pin
+                db, admin_data.witness_id, facility_id, admin_data.witness_pin.strip()
             )
             witnessed_by = admin_data.witness_id
-
-        # Check for active controlled override applied to this administration
-        if effective_override_id:
-            override_result = await db.execute(
-                select(ControlledOverride).where(
-                    ControlledOverride.id == effective_override_id,
-                    ControlledOverride.facility_id == facility_id,
-                    ControlledOverride.is_active == True,  # noqa: E712
-                )
-            )
-            override = override_result.scalar_one_or_none()
-            if not override:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Active controlled override not found for this facility",
-                )
-            override_applied = True
-            # Override implies dual-witness requirement regardless of base schedule
-            if not witnessed_by:
-                if not admin_data.witness_id:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Controlled override requires witness co-sign",
-                    )
-                if admin_data.witness_id == clinician_id:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Clinician cannot witness their own override administration (Segregation of Duties)",
-                    )
-                if not admin_data.witness_pin:
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Witness shift PIN required for controlled-override administration",
-                    )
-                witness = await _verify_witness_pin(
-                    db, admin_data.witness_id, facility_id, admin_data.witness_pin
-                )
-                witnessed_by = admin_data.witness_id
+            witness_name = witness_name_in or getattr(witness, "full_name", None)
 
         # Vital-sign hold guardrail
-        was_held = False
         hold_reason = None
         hold_params = medication.hold_parameters or {}
 
@@ -585,7 +654,6 @@ async def administer_medication(
             hold_reason = "Vital-sign hold per medication hold parameters"
 
         # Refusal handling
-        was_refused = admin_data.was_refused if admin_data.was_refused is not None else False
         refusal_reason = admin_data.refusal_reason if admin_data.refusal_reason else None
 
         # Inventory decrement on administered (not held/refused) dose
@@ -603,11 +671,12 @@ async def administer_medication(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Inventory item not found in this facility",
                 )
-            new_qty = inventory.quantity_on_hand - 1
+            dose_units = Decimal("1") if admin_status == "given" else Decimal("0")
+            new_qty = inventory.quantity_on_hand - dose_units - (waste_qty or Decimal("0"))
             if new_qty < 0:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Insufficient stock: administration would drop quantity below zero",
+                    detail="Insufficient stock: administration/waste would drop quantity below zero",
                 )
             inventory.quantity_on_hand = new_qty
             inventory_decremented = True
@@ -695,11 +764,15 @@ async def administer_medication(
                 "medication_id": str(order.medication_id),
                 "dose_given": admin_data.dose_given,
                 "effective_schedule": effective_schedule,
+                "status": status,
                 "was_held": was_held,
                 "hold_reason": hold_reason,
                 "was_refused": was_refused,
                 "systolic_bp": admin_data.systolic_bp,
                 "witnessed_by": str(witnessed_by) if witnessed_by else None,
+                "witness_name": witness_name,
+                "waste_qty": str(waste_qty) if waste_qty is not None else None,
+                "waste_reason": waste_reason,
                 "inventory_id": str(admin_data.inventory_id) if admin_data.inventory_id else None,
                 "override_id": str(admin_data.override_id) if admin_data.override_id else None,
             },
@@ -721,6 +794,9 @@ async def administer_medication(
             was_refused=was_refused,
             refusal_reason=refusal_reason,
             witnessed_by=witnessed_by,
+            witness_name=witness_name,
+            waste_qty=admin_data.waste_qty,
+            waste_reason=waste_reason,
             systolic_bp=administration.systolic_bp,
             diastolic_bp=administration.diastolic_bp,
             heart_rate=administration.heart_rate,
@@ -866,11 +942,51 @@ async def create_controlled_override(
 # ---------------------------------------------------------------------------
 # Order Change History Endpoint
 # ---------------------------------------------------------------------------
+# Roles permitted to resolve MAR holes / missed-med variances / late-entry
+# resolutions. Narcotic diversion risk keeps this strictly administrator /
+# leadership: rn, lpn, med_tech, cna receive HTTP 403.
+ADMIN_VARIANCE_ROLES = [
+    "platform_super_admin",
+    "super_admin",
+    "org_admin",
+    "corp_admin",
+    "executive_director",
+    "clinical_director",
+    "don",
+    "director_nursing",
+]
+
+# Roles permitted to read order administration history / change logs (OrderCardFooterTabs
+# Admin History & Change Log tabs). Broadened beyond require_clinical_role() so
+# platform_super_admin / corp_admin / executive_director / don / clinical_director and
+# med_tech can read their active facility's order admin history, while raw HL7/SCRIPT on
+# /technical stays strictly RBAC-gated.
+ORDER_TAB_READ_ROLES = [
+    "platform_super_admin",
+    "super_admin",
+    "org_admin",
+    "corp_admin",
+    "executive_director",
+    "clinical_director",
+    "don",
+    "director_nursing",
+    "rn",
+    "lpn",
+    "np",
+    "pa",
+    "md",
+    "do",
+    "rph",
+    "med_tech",
+    "med_aide",
+]
+
+
 @router.get("/orders/{order_id}/history", response_model=list[OrderAuditEntryRead])
 async def get_order_history(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = require_clinical_role(),
+    ctx: dict = require_any_role(ORDER_TAB_READ_ROLES),
 ):
     """Get chronological audit history for a medication order."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
@@ -896,7 +1012,7 @@ async def get_order_history(
             ),
             {"oid": order_id, "fac_id": facility_id},
         )
-        if not order_result.first():
+        if not order_result.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Medication order not found",
@@ -949,7 +1065,7 @@ RAW_HL7_ALLOWED_ROLES = {
 async def get_order_administrations(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = require_clinical_role(),
+    ctx: dict = require_any_role(ORDER_TAB_READ_ROLES),
 ):
     """Order-scoped chronological administration log (Admin History tab)."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
@@ -1070,6 +1186,195 @@ async def get_order_technical_details(
     }
 
 
+@router.get("/orders/{order_id}", response_model=MedicationOrderRead)
+async def get_medication_order(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(ORDER_TAB_READ_ROLES),
+):
+    """Return the complete medication order with all linked split/titration parts,
+    so clicking View Details on any part displays the entire order as originally reviewed."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    async with apply_audit_context(
+        db,
+        actor_id=user_id_raw,
+        actor_role=ctx.get("role"),
+        session_id=ctx.get("session_id"),
+        org_id=org_id_raw,
+        facility_id=facility_id_raw,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        order_res = await db.execute(
+            select(EmarMedicationOrder).where(
+                EmarMedicationOrder.id == order_id,
+                EmarMedicationOrder.facility_id == facility_id,
+            )
+        )
+        order = order_res.scalar_one_or_none()
+        if not order:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Medication order not found",
+            )
+
+        parts_res = await db.execute(
+            select(MedicationOrderPart)
+            .where(MedicationOrderPart.order_id == order_id)
+            .order_by(MedicationOrderPart.part_number.asc())
+        )
+        parts = parts_res.scalars().all()
+
+    policy = await _resolve_controlled_witness_policy(db, UUID(org_id_raw), facility_id)
+
+    part_reads = [
+        MedicationOrderPartRead(
+            id=p.id,
+            org_id=p.org_id,
+            facility_id=p.facility_id,
+            order_id=p.order_id,
+            part_number=p.part_number,
+            tq1_sequence=p.tq1_sequence,
+            part_label=p.part_label,
+            part_type=p.part_type,
+            dose=p.dose,
+            frequency=p.frequency,
+            scheduled_times=normalize_schedule_times(p.scheduled_times),
+            part_instructions=p.part_instructions,
+            prn_indication=p.prn_indication,
+            prn_max_doses_per_day=getattr(p, "prn_max_doses_per_day", None),
+            prn_min_interval_minutes=getattr(p, "prn_min_interval_minutes", None),
+            min_interval_minutes=getattr(p, "min_interval_minutes", None),
+            max_doses_per_24h=getattr(p, "max_doses_per_24h", None),
+            hold_rules=p.hold_rules,
+            start_date=p.start_date,
+            end_date=p.end_date,
+            weekly_weekdays=getattr(p, "weekly_weekdays", None),
+            status=p.status,
+            created_at=p.created_at,
+            updated_at=p.updated_at,
+        )
+        for p in parts
+    ]
+
+    return MedicationOrderRead(
+        id=order.id,
+        org_id=order.org_id,
+        facility_id=order.facility_id,
+        resident_id=order.resident_id,
+        inbound_order_id=order.inbound_order_id,
+        order_source=order.order_source,
+        medication_name=order.medication_name,
+        ndc=order.ndc,
+        strength=order.strength,
+        dosage=order.dosage,
+        route=order.route,
+        frequency=order.frequency,
+        order_type=order.order_type,
+        schedules=normalize_schedule_times(order.schedules or []),
+        sliding_scale=order.sliding_scale,
+        vitals_hold_rule=order.vitals_hold_rule,
+        is_controlled=bool(order.is_controlled),
+        dea_schedule=order.dea_schedule,
+        instructions=order.instructions,
+        prescriber_name=order.prescriber_name,
+        start_date=order.start_date,
+        end_date=order.end_date,
+        weekly_weekdays=order.weekly_weekdays,
+        status=order.status,
+        rx_number=order.rx_number,
+        signed_off_by=order.signed_off_by,
+        signed_off_at=order.signed_off_at,
+        lyric_assisted=bool(order.lyric_assisted),
+        reviewed_by=order.reviewed_by,
+        reviewed_at=order.reviewed_at,
+        required_vital_ids=list(order.required_vital_ids or []),
+        parts=part_reads,
+        created_by=order.created_by,
+        created_at=order.created_at,
+        updated_at=order.updated_at,
+        controlled_admin_witness_policy=policy,
+    )
+
+
+@router.get("/administrations/{admin_id}")
+async def get_administration_detail(
+    admin_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(ORDER_TAB_READ_ROLES),
+):
+    """Full transaction detail for a single MAR administration cell (interactive grid drill-down)."""
+    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    facility_id = UUID(facility_id_raw)
+
+    res = await db.execute(
+        select(MedAdministration).where(
+            MedAdministration.id == admin_id,
+            MedAdministration.facility_id == facility_id,
+        )
+    )
+    admin = res.scalar_one_or_none()
+    if not admin:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Administration record not found",
+        )
+
+    administered_by_name = admin.administered_by_name
+    administered_by_role = None
+    if admin.administered_by:
+        ures = await db.execute(select(User).where(User.id == admin.administered_by))
+        urow = ures.scalar_one_or_none()
+        if urow:
+            administered_by_role = (
+                getattr(urow, "platform_role", None) or getattr(urow, "role", None) or None
+            )
+            if not administered_by_name:
+                administered_by_name = (
+                    getattr(urow, "full_name", None) or getattr(urow, "email", None)
+                )
+
+    witness_role = None
+    if admin.witness_user_id:
+        wres = await db.execute(select(User).where(User.id == admin.witness_user_id))
+        wrow = wres.scalar_one_or_none()
+        if wrow:
+            witness_role = (
+                getattr(wrow, "platform_role", None) or getattr(wrow, "role", None) or None
+            )
+
+    policy = await _resolve_controlled_witness_policy(db, UUID(org_id_raw), facility_id)
+
+    return {
+        "id": str(admin.id),
+        "order_id": str(admin.order_id),
+        "order_part_id": str(admin.order_part_id) if admin.order_part_id else None,
+        "resident_id": str(admin.resident_id),
+        "status": admin.status,
+        "administered_at": admin.administered_at.isoformat()
+        if admin.administered_at
+        else None,
+        "administered_by_name": administered_by_name,
+        "administered_by_role": administered_by_role,
+        "dose_given": admin.dose_given,
+        "notes": admin.notes,
+        "hold_reason": admin.hold_override_reason,
+        "refusal_reason": None,
+        "variance_reason": admin.late_entry_reason if admin.is_late_entry else None,
+        "vitals_snapshot": admin.vitals_snapshot,
+        "witness_name": admin.witness_name,
+        "witness_role": witness_role,
+        "waste_qty": admin.waste_quantity,
+        "waste_reason": admin.waste_reason,
+        "prn_followup_note": admin.prn_followup_note,
+        "prn_effectiveness": admin.prn_followup_outcome,
+        "is_late_entry": bool(admin.is_late_entry),
+        "resolved_by_name": None,
+        "controlled_admin_witness_policy": policy,
+    }
+
+
 # =============================================================================
 # Step 10A: eMAR Pass, Receive Meds HL7 Intake Queue, PID-3 Linking
 # =============================================================================
@@ -1080,7 +1385,6 @@ EMAR_BOARD_ROLES = ["director_nursing", "rn", "lpn", "rph", "med_aide", "org_adm
 EMAR_ORDER_ROLES = ["director_nursing", "rph", "rn", "lpn", "org_admin", "platform_super_admin", "super_admin"]
 
 EMAR_ADMIN_ROLES = ["rn", "lpn", "np", "pa", "md", "do", "rph", "med_aide", "director_nursing", "org_admin", "platform_super_admin", "super_admin"]
-
 
 def _part_due_bucket(
     part,
@@ -1526,6 +1830,9 @@ async def emar_board(
                 prn_followups_due=0,
                 receive_meds_pending=pending_count,
                 controlled_count=controlled_count,
+                controlled_admin_witness_policy=str(
+                    clinical_policy.get("controlled_admin_witness_policy") or "c2_only"
+                ),
             ),
             orders=order_reads,
         )
@@ -3283,13 +3590,14 @@ async def record_administration(
             )
         hold_rule_overridden = bool(hold_required and effective_status == "given" and override_reason_clean)
 
-        # Late Entry validation (resolving open MAR holes): restricted to licensed/authorized roles
+        # Late Entry validation (resolving open MAR holes): restricted to
+        # administrator/leadership roles to mitigate narcotic diversion risk.
         if admin_data.is_late_entry:
             caller_role = str(ctx.get("role") or "").lower()
-            if caller_role not in EMAR_ORDER_ROLES:
+            if caller_role not in ADMIN_VARIANCE_ROLES:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Only licensed/authorized clinical staff may record Late Entry resolutions",
+                    detail="Late-entry / MAR variance resolution is restricted to administrator and leadership roles",
                 )
             if not (admin_data.late_entry_reason and admin_data.late_entry_reason.strip()):
                 raise HTTPException(

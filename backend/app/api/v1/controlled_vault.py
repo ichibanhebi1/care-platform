@@ -55,14 +55,12 @@ CLINICAL_VAULT_ROLES = {
 }
 
 DISCREPANCY_RESOLVER_ROLES = {
-    "director_nursing",
-    "don",
-    "facility_admin",
-    "executive_director",
-    "corp_admin",
-    "org_admin",
-    "super_admin",
     "platform_super_admin",
+    "corp_admin",
+    "executive_director",
+    "don",
+    "director_nursing",
+    "clinical_director",
 }
 
 
@@ -296,7 +294,20 @@ class ControlledDiscrepancyRead(BaseModel):
 
 
 class ResolveDiscrepancyRequest(BaseModel):
-    resolution_note: str = Field(..., min_length=3, max_length=1000)
+    """Resolve a controlled substance discrepancy."""
+
+    discrepancy_status: str = Field(
+        "resolved",
+        description="Status: resolved (only allowed value for resolution)",
+    )
+    resolution_note: Optional[str] = Field(
+        None,
+        description="Resolution notes; required when reason is 'other'.",
+        max_length=1000,
+    )
+    reason: Optional[str] = Field(
+        None, description="Reason for the variance (e.g. 'over-waste', 'other')"
+    )
     adjust_balance: bool = False
     adjusted_balance: Optional[float] = Field(default=None, ge=0)
     witness_user_id: Optional[UUID] = None
@@ -1303,11 +1314,12 @@ async def resolve_controlled_discrepancy(
     """Resolve a controlled substance discrepancy (DON / Facility Admin / Corp Admin / Platform Super Admin only)."""
     _require_discrepancy_resolver(ctx)
 
-    note = payload.resolution_note.strip()
-    if not note:
+    note = (payload.resolution_note or "").strip()
+    reason = (payload.reason or "").strip()
+    if reason.lower() == "other" and not note:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A resolution_note is required.",
+            detail="A resolution_note is required when reason is 'other'.",
         )
 
     d_res = await db.execute(

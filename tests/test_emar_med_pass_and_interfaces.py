@@ -89,7 +89,7 @@ class FakeSession:
         self.flushed = False
         self.refreshed = []
 
-    async def execute(self, stmt):
+    async def execute(self, stmt, params=None):
         self.executed.append(stmt)
         if self.queue:
             return FakeResult(self.queue.pop(0))
@@ -327,8 +327,8 @@ async def test_administer_c2_requires_witness_and_pin():
     order = _order(medication_id=med.id)
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select, RESET_LOCAL
-    db = FakeSession(execute_rows=[[], [order], [med], [], []])
+    # Queue: SET_LOCAL, Order select, Med select, Override select, Pass-policy select, RESET_LOCAL
+    db = FakeSession(execute_rows=[[], [order], [med], [], [("c2_only",)], []])
 
     data = AdministerMedication(
         medication_order_id=order.id,
@@ -348,7 +348,7 @@ async def test_administer_c2_self_witness_denied_403():
     order = _order(medication_id=med.id)
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    db = FakeSession(execute_rows=[[], [order], [med], [], []])
+    db = FakeSession(execute_rows=[[], [order], [med], [], [("c2_only",)], []])
 
     data = AdministerMedication(
         medication_order_id=order.id,
@@ -370,8 +370,8 @@ async def test_administer_c2_valid_witness_succeeds():
     witness = _witness_user("1234")
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select, Witness select, RESET_LOCAL
-    db = FakeSession(execute_rows=[[], [order], [med], [], [witness], []])
+    # Queue: SET_LOCAL, Order select, Med select, Override select, Pass-policy select, Witness select, RESET_LOCAL
+    db = FakeSession(execute_rows=[[], [order], [med], [], [("c2_only",)], [witness], []])
 
     data = AdministerMedication(
         medication_order_id=order.id,
@@ -393,9 +393,9 @@ async def test_administer_c2_invalid_pin_denied_401():
     order = _order(medication_id=med.id)
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select(effective), Witness select, RESET_LOCAL
+    # Queue: SET_LOCAL, Order select, Med select, Override select(effective), Pass-policy select, Witness select, RESET_LOCAL
     witness_user = _witness_user("1234")  # pin_hash set to hash of "1234"
-    db = FakeSession(execute_rows=[[], [order], [med], [], [witness_user], []])
+    db = FakeSession(execute_rows=[[], [order], [med], [], [("c2_only",)], [witness_user], []])
 
     data = AdministerMedication(
         medication_order_id=order.id,
@@ -418,10 +418,9 @@ async def test_administer_controlled_override_witness_required():
     witness = _witness_user("1234")
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select(effective),
-    #         Witness select, Override select(override_id check), RESET_LOCAL
+    # Queue: SET_LOCAL, Order select, Med select, Override select(effective), Pass-policy select, Witness select, RESET_LOCAL
     witness_user = _witness_user("1234")
-    db = FakeSession(execute_rows=[[], [order], [med], [override], [witness_user], [override], []])
+    db = FakeSession(execute_rows=[[], [order], [med], [override], [("c2_only",)], [witness_user], []])
 
     data = AdministerMedication(
         medication_order_id=order.id,

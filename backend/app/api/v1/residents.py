@@ -3,10 +3,11 @@
 
 from typing import Optional, List
 from uuid import UUID
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func, or_
 
 from backend.app.core.rbac import require_any_role, require_clinical_role
 from backend.app.api.v1.hierarchy import (
@@ -19,6 +20,13 @@ from backend.app.db.session import get_db
 from backend.app.models import User
 from backend.app.models.mod_org_census import Resident, Unit, RoomBed
 from backend.app.models.core_org import Organization, Facility
+from backend.app.models.emar import (
+    MedAdministration,
+    EmarMedicationOrder,
+    InboundPharmacyOrder,
+    VitalReading,
+    VitalDefinition,
+)
 from backend.app.schemas.residents import ResidentRead, UnitRead, RoomBedRead
 
 
@@ -234,3 +242,216 @@ async def list_rooms_beds(
         )
         for r in rooms
     ]
+
+
+_CLINICAL_PULSE_ROLES = [
+    "rn", "lpn", "np", "pa", "md", "do", "rph",
+    "director_nursing", "don", "clinical_director",
+    "org_admin", "facility_admin", "super_admin", "platform_super_admin",
+]
+
+
+def _risk_signals(admins, vitals, prn_admins, now, days):
+    """Deterministic clinical risk signals for the unified Face Sheet / Lyric AI brief."""
+    signals = []
+    refusals = [a for a in admins if (a.get("status") or "").lower() == "refused"]
+    if len(refusals) >= 3:
+        signals.append({
+            "signal": "repeated_refusals",
+            "severity": "high",
+            "detail": f"{len(refusals)} refused doses in the last {days} days",
+        })
+    prn_given = [a for a in prn_admins if (a.get("status") or "").lower() == "given"]
+    if len(prn_given) >= 5:
+        signals.append({
+            "signal": "rising_prn_use",
+            "severity": "moderate",
+            "detail": f"{len(prn_given)} PRN doses administered in the last {days} days",
+        })
+    ineffective_prn = [a for a in prn_admins if (a.get("prn_effectiveness") or "").lower() == "ineffective"]
+    if ineffective_prn:
+        signals.append({
+            "signal": "prn_ineffective",
+            "severity": "moderate",
+            "detail": f"{len(ineffective_prn)} PRN dose(s) logged ineffective",
+        })
+    # Trend: compare first vs last half of BP readings
+    bps = [v for v in vitals if v.get("code") in ("sbp", "bp_systolic") and v.get("value") is not None]
+    if len(bps) >= 4:
+        mid = len(bps) // 2
+        first_avg = sum(v["value"] for v in bps[:mid]) / mid
+        last_avg = sum(v["value"] for v in bps[mid:]) / (len(bps) - mid)
+        if last_avg > first_avg * 1.10:
+            signals.append({
+                "signal": "trending_high_bp",
+                "severity": "moderate",
+                "detail": f"Systolic BP trending up ({first_avg:.0f} -> {last_avg:.0f} mmHg)",
+            })
+        elif last_avg < first_avg * 0.90:
+            signals.append({
+                "signal": "trending_low_bp",
+                "severity": "moderate",
+                "detail": f"Systolic BP trending down ({first_avg:.0f} -> {last_avg:.0f} mmHg)",
+            })
+    return signals
+
+
+@router.get("/{resident_id}/clinical-pulse")
+async def get_resident_clinical_pulse(
+    resident_id: UUID,
+    days: int = Query(30, ge=1, le=365, description="Lookback window in days"),
+    db: AsyncSession = Depends(get_db),
+    ctx: dict = require_any_role(_CLINICAL_PULSE_ROLES),
+):
+    """Resident clinical command summary ("clinical pulse").
+
+    Returns DB-backed vitals history series (last N days), 30-day medication
+    adherence rate, PRN utilization & effectiveness, active / pending-review
+    medication counts, and deterministic clinical risk signals — ready for the
+    unified Face Sheet + Lyric AI brief.
+    """
+    org_id = ctx.get("org_id", "")
+    now = datetime.now(timezone.utc)
+    start_dt = now - timedelta(days=days)
+
+    result = await db.execute(
+        select(Resident).where(
+            Resident.id == resident_id,
+            Resident.org_id == org_id,
+            Resident.is_active == True,  # noqa: E712
+        )
+    )
+    resident = result.scalar_one_or_none()
+    if not resident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Resident not found",
+        )
+    facility_id = getattr(resident, "facility_id", None) or ctx.get("facility_id", "")
+
+    # --- Vitals history series (last N days) ---
+    vitals = []
+    try:
+        vr_res = await db.execute(
+            select(VitalReading, VitalDefinition)
+            .join(VitalDefinition, VitalDefinition.id == VitalReading.vital_definition_id)
+            .where(
+                VitalReading.resident_id == resident_id,
+                VitalReading.recorded_at >= start_dt,
+                VitalReading.recorded_at <= now,
+            )
+            .order_by(VitalReading.recorded_at.asc())
+        )
+        for vr, vd in vr_res.all():
+            val = vr.value_numeric if vr.value_numeric is not None else vr.value_text
+            vitals.append({
+                "reading_id": str(vr.id),
+                "recorded_at": vr.recorded_at.isoformat() if vr.recorded_at else None,
+                "code": vd.code,
+                "name": vd.name,
+                "unit": vr.unit or vd.unit,
+                "value": float(val) if isinstance(val, (int, float)) else val,
+                "notes": vr.notes,
+            })
+    except Exception:
+        vitals = []
+
+    # --- Adherence: given / scheduled over the window ---
+    admins = []
+    try:
+        a_res = await db.execute(
+            select(MedAdministration).where(
+                MedAdministration.resident_id == resident_id,
+                MedAdministration.administered_at >= start_dt,
+                MedAdministration.administered_at <= now,
+            ).order_by(MedAdministration.administered_at.asc())
+        )
+        admins = [
+            {
+                "id": str(a.id),
+                "order_id": str(a.order_id),
+                "status": a.status,
+                "administered_at": a.administered_at.isoformat() if a.administered_at else None,
+                "dose_given": a.dose_given,
+                "notes": a.notes,
+                "is_late_entry": bool(a.is_late_entry),
+                "prn_reason": a.prn_reason,
+                "prn_effectiveness": a.prn_followup_outcome,
+                "prn_followup_note": a.prn_followup_note,
+                "waste_qty": a.waste_quantity,
+                "waste_reason": a.waste_reason,
+            }
+            for a in a_res.scalars().all()
+        ]
+    except Exception:
+        admins = []
+    scheduled_count = len(admins)
+    given_count = sum(1 for a in admins if (a.get("status") or "").lower() == "given")
+    adherence_pct = (
+        round((given_count / scheduled_count) * 100.0, 1) if scheduled_count > 0 else 100.0
+    )
+
+    # --- PRN utilization & effectiveness ---
+    prn_admins = [a for a in admins if a.get("prn_reason")]
+    prn_given = [a for a in admins if (a.get("status") or "").lower() == "given"]
+    prn_total = len(prn_given)
+    prn_outcomes = {}
+    for a in prn_admins:
+        oc = (a.get("prn_effectiveness") or "pending")
+        prn_outcomes[oc] = prn_outcomes.get(oc, 0) + 1
+    prn_effectiveness_pct = (
+        round((prn_outcomes.get("effective", 0) / prn_total) * 100.0, 1) if prn_total > 0 else 100.0
+    )
+
+    # --- Active + pending-review medication counts ---
+    active_meds = 0
+    pending_meds = 0
+    try:
+        active_meds = int(
+            (await db.execute(
+                select(func.count(EmarMedicationOrder.id)).where(
+                    EmarMedicationOrder.resident_id == resident_id,
+                    EmarMedicationOrder.status == "active",
+                )
+            )).scalar_one() or 0
+        )
+    except Exception:
+        active_meds = 0
+    try:
+        pending_meds = int(
+            (await db.execute(
+                select(func.count(InboundPharmacyOrder.id)).where(
+                    InboundPharmacyOrder.resident_id == resident_id,
+                    InboundPharmacyOrder.status == "pending_review",
+                )
+            )).scalar_one() or 0
+        )
+    except Exception:
+        pending_meds = 0
+
+    signals = _risk_signals(admins, vitals, prn_admins, now, days)
+
+    return {
+        "resident_id": str(resident.id),
+        "resident_name": f"{resident.first_name} {resident.last_name}".strip(),
+        "mrn": resident.mrn,
+        "facility_id": str(facility_id) if facility_id else None,
+        "lookback_days": days,
+        "as_of": now.isoformat(),
+        "vitals_history": vitals,
+        "adherence": {
+            "scheduled_count": scheduled_count,
+            "given_count": given_count,
+            "adherence_rate_pct": adherence_pct,
+        },
+        "prn": {
+            "total_given": prn_total,
+            "outcomes": prn_outcomes,
+            "effectiveness_rate_pct": prn_effectiveness_pct,
+        },
+        "medications": {
+            "active_count": active_meds,
+            "pending_review_count": pending_meds,
+        },
+        "risk_signals": signals,
+    }

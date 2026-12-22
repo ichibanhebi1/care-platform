@@ -110,7 +110,8 @@ async def resolve_effective_clinical_policy(
                 text(
                     """
                     SELECT facility_id, inherit_from_corp, library_source_mode,
-                           pass_time_buckets, timing_windows, updated_at
+                           pass_time_buckets, timing_windows,
+                           controlled_admin_witness_policy, updated_at
                     FROM core_emar.clinical_pass_policies
                     WHERE org_id = :org_id
                       AND (facility_id = :fac_id OR facility_id IS NULL)
@@ -124,7 +125,8 @@ async def resolve_effective_clinical_policy(
                 text(
                     """
                     SELECT facility_id, inherit_from_corp, library_source_mode,
-                           pass_time_buckets, timing_windows, updated_at
+                           pass_time_buckets, timing_windows,
+                           controlled_admin_witness_policy, updated_at
                     FROM core_emar.clinical_pass_policies
                     WHERE org_id = :org_id AND facility_id IS NULL
                     LIMIT 1
@@ -150,6 +152,7 @@ async def resolve_effective_clinical_policy(
             "use_shifts_as_pass_rounds": False,
             "pass_time_buckets": list(DEFAULT_PASS_TIME_BUCKETS),
             "timing_windows": dict(DEFAULT_TIMING_WINDOWS),
+            "controlled_admin_witness_policy": "c2_only",
             "updated_at": None,
         }
     raw_windows = dict(chosen[4]) if isinstance(chosen[4], dict) and chosen[4] else dict(DEFAULT_TIMING_WINDOWS)
@@ -163,7 +166,8 @@ async def resolve_effective_clinical_policy(
         "use_shifts_as_pass_rounds": use_shifts,
         "pass_time_buckets": list(chosen[3]) if isinstance(chosen[3], list) and chosen[3] else list(DEFAULT_PASS_TIME_BUCKETS),
         "timing_windows": raw_windows if raw_windows else dict(DEFAULT_TIMING_WINDOWS),
-        "updated_at": chosen[5],
+        "controlled_admin_witness_policy": str(chosen[5] or "c2_only"),
+        "updated_at": chosen[6],
     }
 
 
@@ -297,6 +301,7 @@ class ClinicalPassPolicyRead(BaseModel):
     use_shifts_as_pass_rounds: bool = False
     pass_time_buckets: List[dict[str, Any]] = Field(default_factory=list)
     timing_windows: dict[str, dict[str, int]] = Field(default_factory=dict)
+    controlled_admin_witness_policy: str = "c2_only"
     updated_at: Optional[datetime] = None
 
 
@@ -308,6 +313,9 @@ class ClinicalPassPolicyUpdate(BaseModel):
     use_shifts_as_pass_rounds: bool = False
     pass_time_buckets: Optional[List[dict[str, Any]]] = None
     timing_windows: Optional[dict[str, dict[str, int]]] = None
+    controlled_admin_witness_policy: Optional[str] = Field(
+        None, description="'none' | 'c2_only' | 'all_controlled'"
+    )
 
 
 class CopyCorpItemsResponse(BaseModel):
@@ -1076,6 +1084,16 @@ async def upsert_clinical_pass_policy(
             detail=f"Invalid library_source_mode '{mode}'. Must be both, corp_only, or facility_only.",
         )
 
+    witness_policy = (payload.controlled_admin_witness_policy or "c2_only").strip().lower()
+    if witness_policy not in ("none", "c2_only", "all_controlled"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Invalid controlled_admin_witness_policy '{witness_policy}'. "
+                "Must be none, c2_only, or all_controlled."
+            ),
+        )
+
     target_fac_id: Optional[UUID] = None if is_corp else (payload.facility_id or getattr(ctx, "facility_id", None))
     if not is_corp and target_fac_id is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="facility_id required for facility policy.")
@@ -1117,6 +1135,7 @@ async def upsert_clinical_pass_policy(
                         library_source_mode = :mode,
                         pass_time_buckets = CAST(:buckets AS jsonb),
                         timing_windows = CAST(:windows AS jsonb),
+                        controlled_admin_witness_policy = :witness_policy,
                         updated_at = :now
                     WHERE id = :pid
                     """
@@ -1126,6 +1145,7 @@ async def upsert_clinical_pass_policy(
                     "mode": mode,
                     "buckets": json.dumps(buckets),
                     "windows": json.dumps(windows_to_store),
+                    "witness_policy": witness_policy,
                     "now": now,
                     "pid": pid,
                 },
@@ -1138,12 +1158,12 @@ async def upsert_clinical_pass_policy(
                     INSERT INTO core_emar.clinical_pass_policies (
                         id, org_id, facility_id, inherit_from_corp,
                         library_source_mode, pass_time_buckets, timing_windows,
-                        created_at, updated_at
+                        controlled_admin_witness_policy, created_at, updated_at
                     )
                     VALUES (
                         :pid, :org_id, :fac_id, :inherit,
                         :mode, CAST(:buckets AS jsonb), CAST(:windows AS jsonb),
-                        :now, :now
+                        :witness_policy, :now, :now
                     )
                     """
                 ),
@@ -1155,6 +1175,7 @@ async def upsert_clinical_pass_policy(
                     "mode": mode,
                     "buckets": json.dumps(buckets),
                     "windows": json.dumps(windows_to_store),
+                    "witness_policy": witness_policy,
                     "now": now,
                 },
             )

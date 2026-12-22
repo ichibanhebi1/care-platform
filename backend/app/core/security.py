@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+from fastapi import HTTPException, status
 from pydantic import BaseModel
 
 from backend.app.config import settings
@@ -129,14 +130,27 @@ def create_refresh_token(
 
 
 def decode_token(token: str) -> TokenPayload:
-    """Decode and validate a JWT token."""
+    """Decode and validate a JWT token.
+
+    Expired or invalid tokens are surfaced as HTTP 401 (never as a 500) so
+    expired client sessions fail closed with a clean unauthenticated response
+    instead of an Internal Server Error.
+    """
     try:
         payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
         return TokenPayload(**payload)
     except jwt.ExpiredSignatureError:
-        raise ValueError("Token has expired")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     except jwt.InvalidTokenError as e:
-        raise ValueError(f"Invalid token: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Invalid token: {e}",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 def decode_refresh_token(token: str) -> tuple[UUID, UUID]:
