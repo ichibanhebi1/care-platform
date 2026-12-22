@@ -1384,7 +1384,7 @@ EMAR_BOARD_ROLES = ["director_nursing", "rn", "lpn", "rph", "med_aide", "org_adm
 
 EMAR_ORDER_ROLES = ["director_nursing", "rph", "rn", "lpn", "org_admin", "platform_super_admin", "super_admin"]
 
-EMAR_ADMIN_ROLES = ["rn", "lpn", "np", "pa", "md", "do", "rph", "med_aide", "director_nursing", "org_admin", "platform_super_admin", "super_admin"]
+EMAR_ADMIN_ROLES = ["rn", "lpn", "np", "pa", "md", "do", "rph", "med_aide", "director_nursing", "org_admin", "platform_super_admin", "super_admin", "corp_admin", "executive_director", "don", "clinical_director"]
 
 def _part_due_bucket(
     part,
@@ -3604,6 +3604,14 @@ async def record_administration(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="late_entry_reason is required when recording a Late Entry",
                 )
+            # When the late-entry reason is "other", a non-empty notes narrative
+            # is required so the variance is auditable and not hand-waved away.
+            if (admin_data.late_entry_reason or "").strip().lower() == "other":
+                if not (admin_data.notes or "").strip():
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="notes is required when late_entry_reason is 'other'.",
+                    )
 
         # Controlled-substance witness / co-sign & PIN verification (SoD: distinct licensed witness)
         requires_witness = bool(
