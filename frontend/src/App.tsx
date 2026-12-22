@@ -12,10 +12,10 @@ import { LiveAuthSignInModal } from './features/auth/LiveAuthSignInCard';
 import { ShiftLockOverlay } from './features/auth/ShiftLockOverlay';
 import { CensusWorkspace } from './features/census/CensusWorkspace';
 import { EmarWorkspace } from './features/emar/EmarWorkspace';
+import { ResidentChartView } from './features/residents/ResidentChartView';
 import { PlatformConsoleView } from './features/platform/PlatformConsoleView';
 import { AdminRolesView } from './views/AdminRolesView';
 import { UserSettingsTab } from './views/admin/AdminSubTabsPanels';
-import { EhrWorkspace } from './views/EhrWorkspace';
 import {
   BillingView,
   PropertyView,
@@ -111,7 +111,7 @@ const SymphonyShell: React.FC = () => {
       case 'census':
         return <CensusWorkspace />;
       case 'ehr':
-        return <EhrWorkspace />;
+        return <ResidentChartView />;
       case 'emar':
         return <EmarWorkspace />;
       case 'pharmacy':
