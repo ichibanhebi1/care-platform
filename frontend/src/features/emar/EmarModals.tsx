@@ -1498,6 +1498,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   const [witnessPin, setWitnessPin] = useState<string>('');
   const [wasteQuantity, setWasteQuantity] = useState<string>('');
   const [wasteReason, setWasteReason] = useState<string>('');
+  const [missedDisposalOpen, setMissedDisposalOpen] = useState<boolean>(false);
   const [prnReason, setPrnReason] = useState<string>('');
   const [prnBaselineScore, setPrnBaselineScore] = useState<string>('');
   const [prnFollowupMinutes, setPrnFollowupMinutes] = useState<number>(60);
@@ -1651,7 +1652,8 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
     }
 
     const requiresControlledWitness =
-      order.is_controlled && (status === 'given' || Boolean(wasteQuantity.trim()));
+      order.is_controlled &&
+      (status === 'given' || (status === 'missed' && missedDisposalOpen) || Boolean(wasteQuantity.trim()));
     if (requiresControlledWitness) {
       if (!witnessName.trim() && !witnessUserId) {
         setErrorMsg(eh.witnessRequiredError);
@@ -2024,8 +2026,28 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
             />
           </div>
 
-          {/* Controlled Substance Witness & Partial-Dose Waste (SoD + PIN) */}
-          {order.is_controlled && (status === 'given' || Boolean(wasteQuantity.trim())) && (
+          {/* Controlled Missed-Dose Disposal Toggle */}
+          {order.is_controlled && status === 'missed' && (
+            <label className="flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/[0.08] px-3 py-2 text-xs text-amber-100 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={missedDisposalOpen}
+                onChange={(e) => {
+                  setMissedDisposalOpen(e.target.checked);
+                  if (!e.target.checked) {
+                    setWasteQuantity('');
+                    setWasteReason('');
+                  }
+                }}
+                className="h-3.5 w-3.5 accent-amber-400"
+              />
+              <span>Document Dropped / Contaminated Disposal (Optional)</span>
+            </label>
+          )}
+
+          {/* Controlled Substance Witness & Partial-Dose Waste (SoD + PIN) — hidden for Hold & Refused */}
+          {order.is_controlled &&
+            (status === 'given' || (status === 'missed' && missedDisposalOpen)) && (
             <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-[11px] font-semibold text-rose-200">
@@ -2086,10 +2108,25 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   type="text"
                   value={wasteReason}
                   onChange={(e) => setWasteReason(e.target.value)}
-                  placeholder="Waste reason (optional)"
+                  placeholder={status === 'missed' ? 'Disposal reason (required) *' : 'Waste reason (optional)'}
+                  required={status === 'missed' && missedDisposalOpen}
                   className="w-full rounded-xl border border-white/10 bg-[#0B0F17]/80 px-3 py-1.5 text-xs text-white focus:border-rose-400 focus:outline-none"
                 />
               </div>
+              {status === 'missed' && missedDisposalOpen && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {['Dropped on floor', 'Contaminated', 'Spilled / Broken', 'Other'].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setWasteReason(chip)}
+                      className="rounded-full border border-rose-400/30 bg-rose-500/10 px-2 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

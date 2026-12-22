@@ -93,11 +93,60 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   const [vitalsReport, setVitalsReport] = useState<VitalsReportRead | null>(null);
   const [missedReport, setMissedReport] = useState<MissedVariancesReportRead | null>(null);
 
-  // Inline Late Entry resolution state for open MAR holes
+  // Inline Late Entry resolution state for open MAR holes (Admin / DON only)
   const [resolvingHole, setResolvingHole] = useState<MissedVarianceRow | null>(null);
   const [lateStatus, setLateStatus] = useState<EmarAdminStatus>('missed');
-  const [lateReason, setLateReason] = useState<string>('');
+  const [lateReasonCode, setLateReasonCode] = useState<string>('Charting omission');
+  const [lateReason, setLateReason] = useState<string>('Charting omission');
   const [resolvingBusy, setResolvingBusy] = useState<boolean>(false);
+
+  // Interactive Monthly MAR cell detail popover state
+  const [marDetailOpen, setMarDetailOpen] = useState(false);
+  const [marDetailLoading, setMarDetailLoading] = useState(false);
+  const [marDetail, setMarDetail] = useState<Record<string, unknown> | null>(null);
+  const [marDetailFallback, setMarDetailFallback] = useState<{ status: string; initials: string; name: string; notes?: string | null; hold?: string | null } | null>(null);
+
+  const canResolveVariances = (() => {
+    const role = String(liveProfile?.platform_role || liveProfile?.active_role || '').trim().toLowerCase();
+    return [
+      'platform_super_admin',
+      'corp_admin',
+      'org_admin',
+      'super_admin',
+      'executive_director',
+      'don',
+      'director_nursing',
+      'clinical_director',
+    ].includes(role);
+  })();
+
+  const openMarCellDetail = async (cell: { id?: string; administration_id?: string; status: string; initials: string; administered_by_name: string; notes?: string | null; hold_reason?: string | null }) => {
+    const adminId = cell.administration_id || cell.id;
+    setMarDetailFallback({
+      status: cell.status,
+      initials: cell.initials,
+      name: cell.administered_by_name,
+      notes: cell.notes,
+      hold: cell.hold_reason,
+    });
+    setMarDetail(null);
+    setMarDetailOpen(true);
+    if (!adminId) return;
+    setMarDetailLoading(true);
+    try {
+      const ctx = getApiClientContext();
+      const headers: Record<string, string> = {};
+      if (ctx.authToken) headers.Authorization = `Bearer ${ctx.authToken}`;
+      const res = await fetch(`/api/v1/emar/administrations/${encodeURIComponent(adminId)}`, { headers });
+      if (res.ok) {
+        setMarDetail((await res.json()) as Record<string, unknown>);
+      }
+    } catch {
+      // fall back cleanly to cell summary metadata
+    } finally {
+      setMarDetailLoading(false);
+    }
+  };
 
   const loadReport = useCallback(async () => {
     const ctx = getApiClientContext();
@@ -529,10 +578,14 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                           .join(' | ');
                         return (
                           <td key={d} className="px-1 py-1.5 text-center" title={tip}>
-                            <span className={`inline-block rounded border px-1 py-0.5 font-mono text-[9.5px] font-semibold ${cellCodeStyle(cell.code)}`}>
+                            <button
+                              type="button"
+                              onClick={() => void openMarCellDetail(cell as unknown as { id?: string; administration_id?: string; status: string; initials: string; administered_by_name: string; notes?: string | null; hold_reason?: string | null })}
+                              className={`inline-block rounded border px-1 py-0.5 font-mono text-[9.5px] font-semibold transition hover:scale-105 hover:border-white/60 cursor-pointer ${cellCodeStyle(cell.code)}`}
+                            >
                               {cell.code}
                               <span className="block text-[8px] opacity-80">{cell.initials}</span>
-                            </span>
+                            </button>
                           </td>
                         );
                       })}
@@ -908,17 +961,31 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                   <option value="held">Held</option>
                   <option value="refused">Refused</option>
                 </select>
+                <select
+                  value={lateReasonCode}
+                  onChange={(e) => {
+                    setLateReasonCode(e.target.value);
+                    if (e.target.value !== 'Other') setLateReason(e.target.value);
+                    else setLateReason('');
+                  }}
+                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="Charting omission">Charting omission</option>
+                  <option value="Resident away / appointment">Resident away / appointment</option>
+                  <option value="Medication unavailable / awaiting pharmacy">Medication unavailable / awaiting pharmacy</option>
+                  <option value="Other">Other (explain below)</option>
+                </select>
                 <input
                   type="text"
-                  required
+                  required={lateReasonCode === 'Other'}
                   value={lateReason}
                   onChange={(e) => setLateReason(e.target.value)}
-                  placeholder="Mandatory Late Entry clinical reason..."
+                  placeholder={lateReasonCode === 'Other' ? 'Required explanation note for Other...' : 'Optional clinical note...'}
                   className="flex-1 min-w-[220px] rounded-lg border border-white/10 bg-[#121826] px-3 py-1.5 text-xs text-white"
                 />
                 <button
                   type="submit"
-                  disabled={resolvingBusy || !lateReason.trim()}
+                  disabled={resolvingBusy || (lateReasonCode === 'Other' ? !lateReason.trim() : false)}
                   className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
                 >
                   {resolvingBusy ? 'Saving…' : 'Save Late Entry'}
@@ -985,17 +1052,24 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                     </td>
                     <td className="px-3 py-2 text-right print:hidden">
                       {r.variance_type === 'mar_hole' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setResolvingHole(r);
-                            setLateStatus('missed');
-                            setLateReason('');
-                          }}
-                          className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
-                        >
-                          Resolve Hole (Late Entry)
-                        </button>
+                        canResolveVariances ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResolvingHole(r);
+                              setLateStatus('missed');
+                              setLateReasonCode('Charting omission');
+                              setLateReason('Charting omission');
+                            }}
+                            className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                          >
+                            Resolve Hole (Late Entry)
+                          </button>
+                        ) : (
+                          <span className="inline-block rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                            Admin / DON resolution required
+                          </span>
+                        )
                       )}
                     </td>
                   </tr>
@@ -1009,6 +1083,88 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Monthly MAR Cell Detail Popover */}
+      {marDetailOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setMarDetailOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0F1522] p-5 text-xs text-slate-200 shadow-2xl space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Administration Record</h3>
+                <p className="text-[11px] text-slate-400">
+                  Status: <strong className="uppercase text-emerald-300">{String(marDetail?.status ?? marDetailFallback?.status ?? '—')}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMarDetailOpen(false)}
+                className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:text-white cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            {marDetailLoading ? (
+              <div className="py-4 text-center text-slate-400">Loading administration record…</div>
+            ) : (
+              <dl className="space-y-1.5">
+                <div className="flex justify-between gap-3">
+                  <dt className="text-slate-400">Administered By</dt>
+                  <dd className="font-medium text-white text-right">
+                    {String(marDetail?.administered_by_name ?? marDetailFallback?.name ?? '—')}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-slate-400">Timestamp</dt>
+                  <dd className="font-mono text-right">
+                    {marDetail?.administered_at ? new Date(String(marDetail.administered_at)).toLocaleString() : '—'}
+                  </dd>
+                </div>
+                {marDetail?.dose_given != null && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-400">Dose Given</dt>
+                    <dd className="font-mono text-right">{String(marDetail.dose_given)}</dd>
+                  </div>
+                )}
+                {marDetail?.witness_name != null && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-400">2nd Witness</dt>
+                    <dd className="text-right text-amber-200">{String(marDetail.witness_name)}</dd>
+                  </div>
+                )}
+                {marDetail?.waste_quantity != null && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-400">Waste / Disposal</dt>
+                    <dd className="text-right text-rose-200">
+                      {String(marDetail.waste_quantity)} {marDetail.waste_reason ? `(${String(marDetail.waste_reason)})` : ''}
+                    </dd>
+                  </div>
+                )}
+                {marDetail?.prn_followup_note != null && (
+                  <div className="rounded-lg border border-sky-400/25 bg-sky-500/10 p-2 text-sky-200">
+                    <strong>PRN Follow-up:</strong> {String(marDetail.prn_followup_note)}
+                  </div>
+                )}
+                {(marDetail?.notes || marDetailFallback?.notes) && (
+                  <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2 text-slate-200">
+                    <strong>Notes:</strong> {String(marDetail?.notes ?? marDetailFallback?.notes)}
+                  </div>
+                )}
+                {(marDetail?.hold_override_reason || marDetailFallback?.hold) && (
+                  <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-2 text-amber-200">
+                    <strong>Hold / Override:</strong> {String(marDetail?.hold_override_reason ?? marDetailFallback?.hold)}
+                  </div>
+                )}
+              </dl>
+            )}
           </div>
         </div>
       )}

@@ -34,7 +34,6 @@ import {
   MoveInAdmitModal,
   TransferModal,
 } from './CensusActionModals';
-import { OccupantDrawer } from './OccupantDrawer';
 import { TurnChecklistModal } from './TurnChecklistModal';
 import { ResidentAvatar } from '../../components/ResidentAvatar';
 
@@ -114,19 +113,19 @@ export const CensusWorkspace: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Slide-over drawer & guided modals
-  const [selectedOccupant, setSelectedOccupant] = useState<ResidentRead | null>(null);
+  // Guided modals
+  const [, setSelectedOccupant] = useState<ResidentRead | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [addPropertyOpen, setAddPropertyOpen] = useState(false);
 
-  // Command Palette: deep-link directly to a resident's Profile / Face Sheet drawer
+  // Command Palette: deep-link directly to the full-canvas Resident Chart
   useEffect(() => {
     if (!censusTargetResidentId || residents.length === 0) return;
     const match = residents.find((r) => r.id === censusTargetResidentId);
     if (!match) return;
-    setSelectedOccupant(match);
+    openResidentChart(match.id);
     setCensusTargetResidentId(null);
-  }, [censusTargetResidentId, residents, setCensusTargetResidentId]);
+  }, [censusTargetResidentId, residents, setCensusTargetResidentId, openResidentChart]);
 
   const handleCopyId = (value: string, e: React.MouseEvent, customLabel?: string) => {
     e.stopPropagation();
@@ -971,21 +970,6 @@ export const CensusWorkspace: React.FC = () => {
           </div>
         </section>
       )}
-
-      {/* Deep Slide-Over Occupant Drawer */}
-      <OccupantDrawer
-        occupant={selectedOccupant}
-        bed={
-          selectedOccupant?.current_bed_id
-            ? bedById.get(selectedOccupant.current_bed_id) ?? null
-            : null
-        }
-        clinicalEnabled={clinicalEnabled}
-        onClose={() => setSelectedOccupant(null)}
-        onOpenTransfer={(occ) => setTransferOccupant(occ)}
-        onOpenDischarge={(occ) => setDischargeOccupant(occ)}
-        onUpdated={() => refreshCurrent()}
-      />
 
       {/* 30-Second Guided Modals */}
       <AddPropertyModal
