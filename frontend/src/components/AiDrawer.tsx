@@ -266,8 +266,8 @@ export const AiDrawer: React.FC = () => {
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
 
-    // Client-side timeout: abort the request if the provider doesn't respond within 20s.
-    const timeoutId = setTimeout(() => abortController.abort(), 20000);
+    // Client-side timeout: match lyric.ts (75s) and backend provider timeout (65s).
+    const timeoutId = setTimeout(() => abortController.abort(), 75000);
 
     const userTurn: ChatTurn = {
       id: `u-${Date.now()}`,
@@ -315,9 +315,16 @@ export const AiDrawer: React.FC = () => {
       clearTimeout(timeoutId);
       abortControllerRef.current = null;
       if (err instanceof DOMException && err.name === 'AbortError') {
-        setChatError('Request timed out. Please try again.');
+        setChatError('Lyric timed out waiting for the AI provider. Please try again in a few seconds.');
       } else {
-        setChatError(formatFriendlyApiError(err, 'Unable to reach Lyric right now.'));
+        const friendly = formatFriendlyApiError(err, 'Unable to reach Lyric right now.');
+        if (/429|503|rate limit|temporary|busy|outage/i.test(friendly)) {
+          setChatError(
+            'AI provider rate limit or temporary busy state — try again in a few seconds or switch provider/model in AI Settings.'
+          );
+        } else {
+          setChatError(friendly);
+        }
       }
     } finally {
       setSendingChat(false);

@@ -460,12 +460,12 @@ async def administer_medication(
         facility_id=facility_id_raw,
         source_channel=ctx.get("source_channel", "api"),
     ):
-        # Fetch the medication order (facility-scoped)
+        # Fetch the medication order (schema-qualified core_emar.medication_orders)
         order_result = await db.execute(
-            select(MedicationOrder).where(
-                MedicationOrder.id == admin_data.medication_order_id,
-                MedicationOrder.facility_id == facility_id,
-                MedicationOrder.is_active == True,  # noqa: E712
+            select(EmarMedicationOrder).where(
+                EmarMedicationOrder.id == admin_data.medication_order_id,
+                EmarMedicationOrder.facility_id == facility_id,
+                EmarMedicationOrder.status == "active",
             )
         )
         order = order_result.scalar_one_or_none()
@@ -885,14 +885,18 @@ async def get_order_history(
         facility_id=facility_id_raw,
         source_channel=ctx.get("source_channel", "api"),
     ):
-        # Verify the order exists in this facility
+        # Verify the order exists in this facility (schema-qualified core_emar.medication_orders)
         order_result = await db.execute(
-            select(MedicationOrder).where(
-                MedicationOrder.id == order_id,
-                MedicationOrder.facility_id == facility_id,
-            )
+            text(
+                """
+                SELECT id FROM core_emar.medication_orders
+                WHERE id = :oid AND facility_id = :fac_id
+                LIMIT 1
+                """
+            ),
+            {"oid": order_id, "fac_id": facility_id},
         )
-        if not order_result.scalar_one_or_none():
+        if not order_result.first():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Medication order not found",
@@ -1012,7 +1016,7 @@ async def get_order_technical_details(
         text(
             """
             SELECT
-                id, rx_number, ndc, rxcui, order_source
+                id, rx_number, ndc, order_source
             FROM core_emar.medication_orders
             WHERE id = :oid AND facility_id = :fac_id
             LIMIT 1
@@ -1029,7 +1033,7 @@ async def get_order_technical_details(
 
     raw_msg = None
     msg_type = None
-    source_channel = ord_row[4]
+    source_channel = ord_row[3]
     if can_view_raw:
         try:
             im_res = await db.execute(
@@ -1057,7 +1061,7 @@ async def get_order_technical_details(
         "order_id": str(ord_row[0]),
         "rx_number": ord_row[1],
         "ndc": ord_row[2],
-        "rxcui": ord_row[3],
+        "rxcui": None,
         "order_source": source_channel,
         "message_type": msg_type,
         "can_view_raw_message": can_view_raw,

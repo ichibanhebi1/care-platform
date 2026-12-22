@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { OrderCardFooterTabs } from './OrderCardFooterTabs';
 import { EmarReportsPanel } from './EmarReportsPanel';
 import { OrderDetailModal } from './OrderDetailModal';
 import { MedCooldownButton } from './MedCooldownButton';
@@ -2141,23 +2142,8 @@ export const EmarWorkspace: React.FC = () => {
                             })}
                           </div>
 
-                          {/* Collapsed Technical / HL7 Details for Pharmacy / IT */}
-                          <details className="text-[10.5px] text-[var(--text-muted)]">
-                            <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)] w-fit">
-                              {eh.technicalDetailsToggle}
-                            </summary>
-                            <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[10px] space-y-0.5">
-                              <div>
-                                Order ID: {order.order_id} · Source: {order.order_source ?? 'manual_entry'}
-                              </div>
-                              <div>
-                                Segments:{' '}
-                                {displayParts
-                                  .map((p) => `TQ1-${p.tq1Sequence} (${p.partType})`)
-                                  .join(', ')}
-                              </div>
-                            </div>
-                          </details>
+                          {/* 3-Tab Medication Card Footer: Admin History · Change Log · Technical / HL7 */}
+                          <OrderCardFooterTabs orderId={order.order_id} />
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"

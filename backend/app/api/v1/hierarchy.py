@@ -3326,6 +3326,7 @@ class FacilityModuleUpdateRequest(BaseModel):
     clinical_enabled: Optional[bool] = None
     enable_controlled_inventory_count: Optional[bool] = None
     enable_ekits: Optional[bool] = None
+    timezone: Optional[str] = None
     modules: Optional[dict[str, bool]] = None
 
 
@@ -3374,6 +3375,18 @@ async def update_facility_modules(
     if payload.enable_ekits is not None:
         fac.enable_ekits = bool(payload.enable_ekits)
         vault_toggled = True
+    if payload.timezone is not None and payload.timezone.strip():
+        tz_clean = payload.timezone.strip()
+        try:
+            from zoneinfo import ZoneInfo
+
+            ZoneInfo(tz_clean)
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid IANA timezone '{tz_clean}'.",
+            )
+        fac.timezone = tz_clean
     fac.updated_at = datetime.now(timezone.utc)
 
     async with apply_audit_context(
@@ -3412,5 +3425,6 @@ async def update_facility_modules(
         "clinical_enabled": fac.clinical_enabled,
         "enable_controlled_inventory_count": getattr(fac, "enable_controlled_inventory_count", True),
         "enable_ekits": getattr(fac, "enable_ekits", False),
+        "timezone": getattr(fac, "timezone", "America/Denver"),
         "modules": payload.modules or {},
     }

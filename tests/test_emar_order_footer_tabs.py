@@ -10,6 +10,7 @@ import pytest
 
 from backend.app.api.v1.emar import (
     get_order_administrations,
+    get_order_history,
     get_order_technical_details,
 )
 
@@ -92,7 +93,7 @@ async def test_order_technical_schema_qualified_and_rbac_gates_raw_hl7():
     # RN cannot view raw HL7 payload
     db_rn = FakeSession(
         queue=[
-            [(ORDER_ID, "RX-1001", "00093-3109", "310431", "hl7")],
+            [(ORDER_ID, "RX-1001", "00093-3109", "hl7")],
         ]
     )
     ctx_rn = {
@@ -106,11 +107,12 @@ async def test_order_technical_schema_qualified_and_rbac_gates_raw_hl7():
     assert res_rn["raw_message_restricted"] is True
     assert res_rn["raw_message"] is None
     assert "core_emar.medication_orders" in db_rn.executed_sql[0]
+    assert "rxcui" not in db_rn.executed_sql[0].lower()
 
     # platform_super_admin sees raw HL7 payload
     db_admin = FakeSession(
         queue=[
-            [(ORDER_ID, "RX-1001", "00093-3109", "310431", "hl7")],
+            [(ORDER_ID, "RX-1001", "00093-3109", "hl7")],
             [("OMP^O09", "MSH|^~\\&|PHARM|FAC|SYM|FAC|20261221||OMP^O09", "hl7")],
         ]
     )
@@ -126,3 +128,36 @@ async def test_order_technical_schema_qualified_and_rbac_gates_raw_hl7():
     assert res_admin["raw_message_restricted"] is False
     assert "OMP^O09" in (res_admin["raw_message"] or "")
     assert "core_emar.medication_orders" in db_admin.executed_sql[0]
+    assert "rxcui" not in db_admin.executed_sql[0].lower()
+
+
+@pytest.mark.asyncio
+async def test_order_history_uses_schema_qualified_core_emar_table():
+    class ScalarEmpty:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return []
+
+    class HistoryFakeSession(FakeSession):
+        async def execute(self, stmt, params=None):
+            self.executed_sql.append(str(stmt))
+            sql = str(stmt).lower()
+            if "set_config" in sql or "set local" in sql:
+                return FakeResult([])
+            if "core_emar.medication_orders" in sql:
+                return FakeResult([(ORDER_ID,)])
+            return ScalarEmpty()
+
+    db = HistoryFakeSession()
+    ctx = {
+        "user_id": str(USER_ID),
+        "org_id": str(ORG_ID),
+        "facility_id": str(FAC_ID),
+        "role": "rn",
+        "session_id": str(uuid4()),
+    }
+    res = await get_order_history(order_id=ORDER_ID, db=db, ctx=ctx)
+    assert res == []
+    assert any("core_emar.medication_orders" in s.lower() for s in db.executed_sql)

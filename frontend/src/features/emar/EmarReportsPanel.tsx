@@ -422,6 +422,32 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
         ) : (
           <>
             <div>
+              <label className="block text-[10.5px] text-[var(--text-muted)] mb-1">Range Presets</label>
+              <div className="inline-flex rounded-lg border border-white/10 bg-[#121826] p-0.5 text-[11px] gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate(isoDateOffset(-30));
+                    setEndDate(isoDateOffset(0));
+                  }}
+                  className="rounded px-2 py-1 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                >
+                  Last 30d
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate(isoDateOffset(-90));
+                    setEndDate(isoDateOffset(0));
+                  }}
+                  className="rounded px-2 py-1 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                >
+                  Last 90d
+                </button>
+                <span className="rounded px-2 py-1 text-indigo-200/80">Custom</span>
+              </div>
+            </div>
+            <div>
               <label className="block text-[10.5px] text-[var(--text-muted)] mb-1">Start Date</label>
               <input
                 type="date"

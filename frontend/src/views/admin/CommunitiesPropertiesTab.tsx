@@ -542,11 +542,57 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
                       {fac.clinical_enabled ? 'Clinical + Property' : 'Residential'}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-[var(--text-secondary)]">
+                  <td className="px-4 py-3 text-[var(--text-secondary)] space-y-1">
                     <span className="inline-flex items-center gap-1">
                       <MapPin className="h-3 w-3 text-[var(--text-muted)]" />
                       {[fac.city, fac.state].filter(Boolean).join(', ') || '—'}
                     </span>
+                    <div>
+                      <select
+                        value={fac.timezone || 'America/Denver'}
+                        onChange={(e) => {
+                          const nextTz = e.target.value;
+                          const ctx = getApiClientContext();
+                          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+                          if (ctx.authToken) headers.Authorization = `Bearer ${ctx.authToken}`;
+                          void fetch(`/api/v1/facilities/${encodeURIComponent(fac.id)}/modules`, {
+                            method: 'PATCH',
+                            headers,
+                            body: JSON.stringify({ timezone: nextTz }),
+                          })
+                            .then((r) => {
+                              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                              setFacilities((prev) =>
+                                prev.map((f) => (f.id === fac.id ? { ...f, timezone: nextTz } : f))
+                              );
+                              void refreshAssignedProperties();
+                              pushToast({
+                                title: 'Timezone Updated',
+                                detail: `${fac.name} → ${nextTz}`,
+                                tone: 'matcha',
+                              });
+                            })
+                            .catch((err) =>
+                              pushToast({
+                                title: 'Unable to update timezone',
+                                detail: formatFriendlyApiError(err),
+                                tone: 'coral',
+                              })
+                            );
+                        }}
+                        className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-primary)]"
+                        title="Facility IANA Timezone"
+                      >
+                        <option value="America/Boise">America/Boise (MT)</option>
+                        <option value="America/Denver">America/Denver (MT)</option>
+                        <option value="America/Los_Angeles">America/Los_Angeles (PT)</option>
+                        <option value="America/Phoenix">America/Phoenix (MST)</option>
+                        <option value="America/Chicago">America/Chicago (CT)</option>
+                        <option value="America/New_York">America/New_York (ET)</option>
+                        <option value="America/Anchorage">America/Anchorage (AKT)</option>
+                        <option value="Pacific/Honolulu">Pacific/Honolulu (HST)</option>
+                      </select>
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
