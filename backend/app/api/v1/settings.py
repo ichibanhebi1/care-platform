@@ -200,7 +200,7 @@ def _apply_ai_update_to_row(row: OrgAISettings, update: OrgAISettingsUpdate, *, 
     if update.base_url is not None:
         row.base_url = update.base_url
         changed_fields.append("base_url")
-    if update.provider is not None and update.provider != "openai" and row.base_url is not None:
+    if update.provider is not None and update.provider not in ("openai", "nvidia-nim", "local") and row.base_url is not None:
         row.base_url = None
         if "base_url" not in changed_fields:
             changed_fields.append("base_url")
@@ -638,11 +638,10 @@ async def put_ai_settings(
         row.base_url = update.base_url
         changed_fields.append("base_url")
 
-    # When provider changes to non-OpenAI, clear any stale base_url so an
-    # OpenAI endpoint URL never gets sent to Google/Anthropic/etc.
+    # When provider changes to a non-OpenAI-compatible provider, clear any stale base_url.
     if (
         update.provider is not None
-        and update.provider != 'openai'
+        and update.provider not in ("openai", "nvidia-nim", "local")
         and row.base_url is not None
     ):
         row.base_url = None
@@ -802,19 +801,25 @@ async def test_ai_connection(
     )
 
     # Determine base URL and auth header for the provider
-    base_url = req.base_url or settings.NVIDIA_NIM_BASE_URL or ""
+    if provider == "nvidia-nim":
+        base_url = (req.base_url or settings.NVIDIA_NIM_BASE_URL or "https://integrate.api.nvidia.com/v1").strip()
+    elif provider == "openai":
+        base_url = (req.base_url or "https://api.openai.com/v1").strip()
+    else:
+        base_url = (req.base_url or settings.NVIDIA_NIM_BASE_URL or "").strip()
 
     start = time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             if provider in ("openai", "nvidia-nim"):
-                url = base_url.rstrip("/") + "/v1/models"
+                clean_base = base_url.rstrip("/")
+                url = f"{clean_base}/models" if clean_base.endswith("/v1") else f"{clean_base}/v1/models"
                 headers = {
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                 }
                 # Redact the full URL for logging (host only)
-                print(f"[LYRIC TEST] url={base_url.rstrip('/')}/v1/models (redacted)")
+                print(f"[LYRIC TEST] url={url} (redacted)")
                 resp = await client.get(url, headers=headers)
             elif provider == "anthropic":
                 url = "https://api.anthropic.com/v1/models"

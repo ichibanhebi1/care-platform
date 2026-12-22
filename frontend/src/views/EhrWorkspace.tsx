@@ -1,12 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   Boxes,
   CheckCircle2,
   ClipboardList,
-  Clock,
   FileText,
-  Flag,
   HeartPulse,
   History,
   Lock,
@@ -22,7 +19,6 @@ import {
   X,
 } from 'lucide-react';
 import { SymphonyApiError } from '../api';
-import { MedPassAdministerModal } from '../components/MedPassAdministerModal';
 import { OrderHistoryDrawer } from '../components/OrderHistoryDrawer';
 import { StatusChipBadge } from '../components/StatusChipBadge';
 import { useSymphony } from '../context/SymphonyContext';
@@ -46,7 +42,6 @@ export const EhrWorkspace: React.FC = () => {
     activeStaff,
     staffAccounts,
     roles,
-    featureFlags,
     activeCommunity,
     activeStateRulebook,
     submitControlledOverride,
@@ -72,8 +67,6 @@ export const EhrWorkspace: React.FC = () => {
   const [bpDia, setBpDia] = useState(String(resident.vitals.diastolic));
   const [hrVal, setHrVal] = useState(String(resident.vitals.heartRate));
   const [spo2Val, setSpo2Val] = useState(String(resident.vitals.spo2));
-
-  const [medPassTarget, setMedPassTarget] = useState<MedicationOrder | null>(null);
 
   const [overrideMed, setOverrideMed] = useState<MedicationOrder | null>(null);
   const [overrideClass, setOverrideClass] = useState<ControlledSchedule | 'Non-Controlled'>('C-V');
@@ -154,7 +147,12 @@ export const EhrWorkspace: React.FC = () => {
       });
       return;
     }
-    setMedPassTarget(med);
+    pushToast({
+      title: 'Opening Unified eMAR Pass',
+      detail: `${med.name} — use the live eMAR Administer modal to sign & record.`,
+      tone: 'indigo',
+    });
+    setActiveEhrTab('emar');
   };
 
   useEffect(() => {
@@ -227,48 +225,25 @@ export const EhrWorkspace: React.FC = () => {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 overflow-y-auto pb-24">
+      <div className="flex-1 overflow-y-auto pb-8">
         <div className="mx-auto max-w-6xl space-y-5 p-5 sm:p-6">
-          {/* Resident Switcher Strip (Floor & Nursing Station Scoped) */}
+          {/* Scalable Resident Selector (Replaces horizontal pill strip) */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-            <div className="flex items-center gap-1.5 overflow-x-auto">
-              {scopedResidents.map((r) => {
-                const active = r.id === resident.id;
-                const hasHold = r.chips.some((c) => c.kind === 'vitals-hold');
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => setSelectedResidentId(r.id)}
-                    style={
-                      active
-                        ? {
-                            backgroundColor: 'var(--accent-primary)',
-                            borderColor: 'var(--accent-primary)',
-                            color: '#FFFFFF',
-                          }
-                        : undefined
-                    }
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition cursor-pointer ${
-                      active
-                        ? 'font-semibold shadow-xs'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-                    }`}
-                  >
-                    <span className="font-mono text-[11px]">{r.id}</span>
-                    <span className="opacity-50">·</span>
-                    <span>{r.room}</span>
-                    {hasHold && (
-                      <span
-                        style={{
-                          backgroundColor: active ? '#FDE68A' : 'var(--accent-danger)',
-                        }}
-                        className="h-1.5 w-1.5 rounded-full"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Resident
+              </label>
+              <select
+                value={resident.id}
+                onChange={(e) => setSelectedResidentId(e.target.value)}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] max-w-sm"
+              >
+                {scopedResidents.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.displayName} · {r.room} ({r.id})
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="flex items-center gap-1.5 text-[10.5px] font-mono">
               <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2 py-1 text-[var(--text-secondary)]">
@@ -1011,97 +986,7 @@ export const EhrWorkspace: React.FC = () => {
         </div>
       </div>
 
-      {/* Fixed Role-Adaptive Bottom Action Bar (F1-F4) */}
-      <div className="sticky bottom-0 z-10 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-5 py-2.5 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
-            <Activity className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-            <span className="font-semibold text-[var(--text-primary)]">{resident.id}</span>
-            <span>·</span>
-            <span>Role HUD: {activeRole.name}</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {activeRole.permissions.canAdministerMeds ? (
-              <button
-                type="button"
-                onClick={handleSignPassQuick}
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-90 cursor-pointer"
-              >
-                <span className="rounded bg-white/20 px-1 py-0.2 font-mono text-[10px]">F1</span>
-                {t.ehr.f1SignPass}
-              </button>
-            ) : (
-              <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)]">
-                Read-Only eMAR ({activeRole.shortCode})
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setVitalsModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] cursor-pointer"
-            >
-              <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-1 py-0.2 font-mono text-[10px] text-[var(--text-muted)]">
-                F2
-              </span>
-              {t.ehr.f2RecordVitals}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPrnModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] cursor-pointer"
-            >
-              <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-1 py-0.2 font-mono text-[10px] text-[var(--text-muted)]">
-                F3
-              </span>
-              <Clock className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-              {t.ehr.f3PrnFollowUp}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const dueMed =
-                  resident.medications.find((m) => m.status === 'due-now') ??
-                  resident.medications[0];
-                if (featureFlags.ENABLE_PHARMACY) {
-                  openTicketModal({
-                    defaultModule: 'pharmacy',
-                    linkedResidentId: resident.id,
-                    linkedRoom: resident.room,
-                    linkedMedName: dueMed?.name,
-                    prefillTitle: dueMed
-                      ? `Pharmacy clarification: ${dueMed.name} (${resident.id})`
-                      : `Pharmacy request (${resident.id})`,
-                  });
-                } else if (dueMed) {
-                  requestMedicationRefill(resident.id, dueMed.id);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-warm)] cursor-pointer"
-            >
-              <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-1 py-0.2 font-mono text-[10px] text-[var(--text-muted)]">
-                F4
-              </span>
-              <Flag className="h-3.5 w-3.5 text-[var(--accent-warm)]" />
-              {featureFlags.ENABLE_PHARMACY ? t.ehr.f4FlagPharmacy : 'Send Refill'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Modal: Unified Step 5 Med-Pass Execution & Vital-Sign Hold Guardrail (POST /api/v1/emar/administer) */}
-      <MedPassAdministerModal
-        med={medPassTarget}
-        resident={resident}
-        eligibleWitnesses={eligibleWitnesses}
-        onClose={() => setMedPassTarget(null)}
-      />
-
-      {/* Modal: Record Vitals [F2] */}
+      {/* Modal: Record Vitals */}
       {vitalsModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"

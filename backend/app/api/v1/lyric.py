@@ -1194,14 +1194,15 @@ class LyricLLMClient:
     async def _complete_nvidia_nim(
         self, messages: list[dict[str, str]], temperature: float, max_tokens: int
     ) -> str:
-        if not self.base_url or not self.api_key:
+        if not self.api_key:
             raise HTTPException(
                 status_code=503,
-                detail="NVIDIA_NIM_BASE_URL and NVIDIA_NIM_API_KEY not configured",
+                detail="NVIDIA NIM API key not configured",
             )
-        url = f"{self.base_url.rstrip('/')}/chat/completions"
+        clean_base = (self.base_url or "https://integrate.api.nvidia.com/v1").strip().rstrip("/")
+        url = f"{clean_base}/chat/completions" if clean_base.endswith("/v1") else f"{clean_base}/v1/chat/completions"
         payload = {
-            "model": self.model or "meta/llama-3.1-70b-instruct",
+            "model": self.model or "nvidia/nemotron-3.5-lightning-30b-a3b",
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,

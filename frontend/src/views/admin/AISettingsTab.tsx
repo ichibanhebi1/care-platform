@@ -73,6 +73,9 @@ const MODEL_OPTIONS: Record<string, Array<{ value: string; label: string }>> = {
     { value: 'custom', label: 'Custom model ID...' },
   ],
   'nvidia-nim': [
+    { value: 'nvidia/nemotron-3.5-lightning-30b-a3b', label: 'Nemotron 3.5 Lightning 30B (Fastest · Lyric Chat)' },
+    { value: 'nvidia/nemotron-3.5-super-vl-120b-a12b', label: 'Nemotron 3.5 Super VL 120B (Balanced · Multimodal)' },
+    { value: 'nvidia/nemotron-3-ultra-550b-a55b', label: 'Nemotron 3 Ultra 550B (Deep Reasoning · 1M)' },
     { value: 'meta/llama-3.1-70b-instruct', label: 'Llama 3.1 70B Instruct' },
     { value: 'meta/llama-3.1-405b-instruct', label: 'Llama 3.1 405B Instruct' },
     { value: 'custom', label: 'Custom model ID...' },
@@ -614,7 +617,12 @@ const [customModelValue, setCustomModelValue] = useState('');
                     ...prev,
                     provider: newProvider,
                     model: firstModel,
-                    base_url: BASE_URL_PROVIDERS.has(newProvider) ? prev.base_url : '',
+                    base_url:
+                      newProvider === 'nvidia-nim'
+                        ? prev.base_url || 'https://integrate.api.nvidia.com/v1'
+                        : BASE_URL_PROVIDERS.has(newProvider)
+                          ? prev.base_url
+                          : '',
                   }));
                 }}
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
@@ -629,70 +637,77 @@ const [customModelValue, setCustomModelValue] = useState('');
 
             <div>
               <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
-                Model ID
+                Model ID <span className="font-normal text-[var(--text-muted)]">(Preset or Custom)</span>
               </label>
-              <select
-                value={form.model}
+              <input
+                type="text"
+                list={`ai-model-presets-${form.provider}`}
+                value={isCustomModel ? customModelValue : form.model}
                 onChange={(e) => {
-                  const newModel = e.target.value;
-                  setForm((prev) => ({ ...prev, model: newModel }));
-                  if (newModel === 'custom') {
-                    setCustomModelValue(form.model === 'custom' ? customModelValue : '');
-                  } else {
-                    setCustomModelValue('');
-                  }
+                  const val = e.target.value;
+                  setCustomModelValue(val);
+                  setForm((prev) => ({ ...prev, model: val }));
                 }}
-                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
-              >
-                {providerModelOptions.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-              {isCustomModel && (
-                <>
-                  <input
-                    type="text"
-                    value={customModelValue}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCustomModelValue(val);
-                      setForm((prev) => ({ ...prev, model: val }));
-                    }}
-                    placeholder="e.g., gemini-2.0-flash"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none mt-1"
-                  />
-                  <p className="mt-1 text-[10px] text-[var(--text-muted)]">
-                    Enter a custom model ID (e.g., gemini-2.0-flash)
-                  </p>
-                </>
-              )}
-              {!isCustomModel && (
-                <p className="mt-1 text-[10px] text-[var(--text-muted)]">
-                  Select a model ID from the dropdown above.
-                </p>
-              )}
+                placeholder="Pick a preset or type any custom model ID…"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+              />
+              <datalist id={`ai-model-presets-${form.provider}`}>
+                {providerModelOptions
+                  .filter((m) => m.value !== 'custom')
+                  .map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+              </datalist>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {providerModelOptions
+                  .filter((m) => m.value !== 'custom')
+                  .slice(0, 3)
+                  .map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      onClick={() => {
+                        setCustomModelValue('');
+                        setForm((prev) => ({ ...prev, model: m.value }));
+                      }}
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-medium cursor-pointer ${
+                        form.model === m.value
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {m.label.split('(')[0].trim()}
+                    </button>
+                  ))}
+              </div>
             </div>
-            <div sm:col-span="2">
+            <div className="sm:col-span-2">
               <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
-                Custom Base URL (OpenAI-compatible)
+                API Base URL {form.provider === 'nvidia-nim' ? '(NVIDIA NIM)' : '(OpenAI-compatible)'}
               </label>
               <input
                 type="url"
                 value={form.base_url}
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, base_url: e.target.value }))}
-                placeholder="https://api.openai.com/v1"
+                placeholder={
+                  form.provider === 'nvidia-nim'
+                    ? 'https://integrate.api.nvidia.com/v1'
+                    : 'https://api.openai.com/v1'
+                }
                 className={`w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none ${
                   !isBaseUrlProvider ? 'opacity-50 cursor-not-allowed' : ''
                 }`}
                 disabled={!isBaseUrlProvider}
               />
               <p className={`mt-1 text-[10px] text-[var(--text-muted)] ${!isBaseUrlProvider ? 'opacity-60' : ''}`}>
-                {isBaseUrlProvider
-                  ? 'Leave blank to use the provider default endpoint.'
-                  : 'Custom base URL is only used for OpenAI-compatible providers (openai, local, nvidia-nim).'}
+                {form.provider === 'nvidia-nim'
+                  ? 'Leave default for NVIDIA hosted cloud NIM (nvapi-... key). Change only for self-hosted NIM containers.'
+                  : isBaseUrlProvider
+                    ? 'Leave blank to use the provider default endpoint.'
+                    : 'Custom base URL is only used for OpenAI-compatible providers (openai, local, nvidia-nim).'}
               </p>
             </div>
           </div>
