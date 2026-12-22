@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bot,
   Building2,
   Check,
   ClipboardList,
@@ -54,6 +55,7 @@ import {
 import { CorporateAndStateTab } from './admin/CorporateAndStateTab';
 import { ModulesAndPharmacyTab } from './admin/ModulesAndPharmacyTab';
 import { AISettingsTab } from './admin/AISettingsTab';
+import { AgenticGovernanceTab } from './admin/AgenticGovernanceTab';
 import { SanctuaryStaffRolesPanel } from './admin/SanctuaryStaffRolesPanel';
 import { CommunitiesPropertiesTab } from './admin/CommunitiesPropertiesTab';
 import { ShiftsPassWindowsTab } from './admin/ShiftsPassWindowsTab';
@@ -71,6 +73,7 @@ type PrimaryAdminTab =
   | 'clinical-libraries'
   | 'modules-integrations'
   | 'ai-models'
+  | 'agentic-governance'
   | 'regulatory-log'
   | 'security-policies'
   | 'facility-settings';
@@ -312,6 +315,15 @@ export const AdminRolesView: React.FC = () => {
         label: t.adminHub.tabAiModels,
         icon: Cpu,
       });
+      if (
+        ['platform_super_admin', 'super_admin', 'org_admin', 'corp_admin'].includes(canonicalRole)
+      ) {
+        list.push({
+          id: 'agentic-governance',
+          label: 'Agentic Governance',
+          icon: Bot,
+        });
+      }
       list.push({ id: 'regulatory-log', label: t.adminHub.tabRegulatoryLog, icon: Scale });
     }
     const canManageCommunities =
@@ -382,6 +394,8 @@ export const AdminRolesView: React.FC = () => {
       mapped = 'modules-integrations';
     } else if (adminActiveTab === 'byoai' || adminActiveTab === 'ai-models') {
       mapped = 'ai-models';
+    } else if (adminActiveTab === 'agentic-governance') {
+      mapped = 'agentic-governance';
     } else if (
       adminActiveTab === 'corporate' ||
       adminActiveTab === 'appearance' ||
@@ -948,6 +962,12 @@ export const AdminRolesView: React.FC = () => {
 
       {/* SUB-TAB: Modules & Integrations (director_nursing, rph, facility_admin, org_admin, super_admin) */}
       {activePrimaryTab === 'modules-integrations' && <ModulesAndPharmacyTab />}
+
+      {/* SUB-TAB: Agentic Governance & MCP Console (platform_super_admin, super_admin, org_admin, corp_admin) */}
+      {activePrimaryTab === 'agentic-governance' &&
+        ['platform_super_admin', 'super_admin', 'org_admin', 'corp_admin'].includes(
+          canonicalRole
+        ) && <AgenticGovernanceTab />}
 
       {/* SUB-TAB: Regulatory Log (director_nursing, rph, facility_admin, org_admin, super_admin) */}
       {activePrimaryTab === 'regulatory-log' && (

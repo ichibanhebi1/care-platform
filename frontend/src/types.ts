@@ -338,6 +338,7 @@ export type AdminSubTab =
   | 'clinical-libraries'
   | 'modules-integrations'
   | 'ai-models'
+  | 'agentic-governance'
   | 'regulatory-log'
   | 'security-policies'
   | 'facility-settings'

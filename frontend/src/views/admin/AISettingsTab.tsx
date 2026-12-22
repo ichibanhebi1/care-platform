@@ -2,11 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  Brain,
   Building2,
   CheckCircle2,
+  Eye,
   Lock,
+  RefreshCw,
   RotateCcw,
   Save,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -16,6 +20,8 @@ import {
   deleteAIFacilityOverride,
   fetchAISettings,
   fetchAIUsageAttribution,
+  listPrivacyShieldEvents,
+  previewPrivacyShield,
   testAISettingsConnection,
   updateAIFacilityOverride,
   updateAIOrgDefaults,
@@ -25,6 +31,8 @@ import {
   type AIUsageSummaryRead,
   type OrgAISettingsRead,
   type OrgAISettingsUpdate,
+  type PrivacyShieldEventRead,
+  type PrivacyShieldPreviewResponse,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../../features/auth/LiveAuthContext';
@@ -109,6 +117,64 @@ const REASONING_EFFORT_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'high', label: 'High — deeper reasoning, slower' },
 ];
 
+const BAA_PROVIDER_CATALOG: Array<{
+  key: string;
+  label: string;
+  tier: 'baa_eligible' | 'enterprise_zdr' | 'sandbox_dev';
+  badge: string;
+  desc: string;
+}> = [
+  {
+    key: 'aws_bedrock',
+    label: 'AWS Bedrock (HIPAA Eligible)',
+    tier: 'baa_eligible',
+    badge: 'Verified BAA Route',
+    desc: 'AWS BAA + VPC PrivateLink zero-retention inference.',
+  },
+  {
+    key: 'gcp_vertex',
+    label: 'GCP Vertex AI (HIPAA Eligible)',
+    tier: 'baa_eligible',
+    badge: 'Verified BAA Route',
+    desc: 'Google Cloud BAA + zero data retention regional endpoints.',
+  },
+  {
+    key: 'azure_openai',
+    label: 'Azure OpenAI / AI Foundry',
+    tier: 'baa_eligible',
+    badge: 'Verified BAA Route',
+    desc: 'Microsoft BAA + abuse-monitoring opt-out (ZDR).',
+  },
+  {
+    key: 'nvidia-nim',
+    label: 'Private / Self-Hosted NVIDIA NIM',
+    tier: 'baa_eligible',
+    badge: 'Private / BAA',
+    desc: 'Self-hosted or private VPC Nemotron NIM containers.',
+  },
+  {
+    key: 'anthropic',
+    label: 'Anthropic Enterprise ZDR',
+    tier: 'enterprise_zdr',
+    badge: 'Enterprise ZDR + BAA',
+    desc: 'Requires signed Anthropic BAA + Zero Data Retention addendum.',
+  },
+  {
+    key: 'openai',
+    label: 'OpenAI Enterprise ZDR',
+    tier: 'enterprise_zdr',
+    badge: 'Enterprise ZDR + BAA',
+    desc: 'Requires signed OpenAI BAA + Zero Data Retention org flag.',
+  },
+  {
+    key: 'google',
+    label: 'Google Gemini Developer API (Consumer/Dev)',
+    tier: 'sandbox_dev',
+    badge: 'Dev / Non-BAA',
+    desc: 'Blocked in HIPAA Strict Mode unless routed via GCP Vertex AI BAA.',
+  },
+];
+
 interface AISettingsForm {
   provider: string;
   model: string;
@@ -122,6 +188,22 @@ interface AISettingsForm {
   reasoning_effort: string;
   hitl_confidence_threshold: number;
   intent_routing: string; // JSON string for the routing editor
+  // System 1 / System 2 Continuum (045)
+  system1_provider: string;
+  system1_model: string;
+  system2_provider: string;
+  system2_model: string;
+  routing_escalation_threshold: number;
+  // Two-Layer HIPAA Privacy Shield (047)
+  ai_deployment_mode: 'managed_baa' | 'enterprise_byo_ai';
+  hipaa_strict_mode: boolean;
+  phi_minimization_enabled: boolean;
+  zdr_attestation_confirmed: boolean;
+  baa_provider_attestations: Record<
+    string,
+    { baa_signed?: boolean; zdr_enabled?: boolean; region?: string | null }
+  >;
+  allow_synthetic_sandbox_keys: boolean;
 }
 
 const FEATURE_TOGGLE_DEFS: Array<{
@@ -191,7 +273,13 @@ export const AISettingsTab: React.FC = () => {
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<AITestResponse | null>(null);
-  const [sampleText, setSampleText] = useState('');
+  const [sampleText, setSampleText] = useState(
+    'Resident Jane Doe (SYNTH-0001, age 93) in Room AL-204 had BP 154/88 on 2026-12-12; hold Metoprolol 25mg if SBP < 100.'
+  );
+  const [shieldPreview, setShieldPreview] = useState<PrivacyShieldPreviewResponse | null>(null);
+  const [previewingShield, setPreviewingShield] = useState(false);
+  const [shieldEvents, setShieldEvents] = useState<PrivacyShieldEventRead[]>([]);
+  const [loadingShieldEvents, setLoadingShieldEvents] = useState(false);
 
   const [form, setForm] = useState<AISettingsForm>({
     provider: 'local',
@@ -206,6 +294,17 @@ export const AISettingsTab: React.FC = () => {
     reasoning_effort: 'medium',
     hitl_confidence_threshold: 0.85,
     intent_routing: '{}',
+    system1_provider: 'local',
+    system1_model: '',
+    system2_provider: 'anthropic',
+    system2_model: 'claude-3-7-sonnet-latest',
+    routing_escalation_threshold: 0.65,
+    ai_deployment_mode: 'managed_baa',
+    hipaa_strict_mode: true,
+    phi_minimization_enabled: true,
+    zdr_attestation_confirmed: false,
+    baa_provider_attestations: {},
+    allow_synthetic_sandbox_keys: false,
   });
 
   const [showKey, setShowKey] = useState(false);
@@ -253,6 +352,23 @@ const [customModelValue, setCustomModelValue] = useState('');
               typeof res.data.intent_routing === 'string'
                 ? res.data.intent_routing
                 : JSON.stringify(res.data.intent_routing ?? {}),
+            system1_provider: res.data.system1_provider ?? 'local',
+            system1_model: res.data.system1_model ?? '',
+            system2_provider: res.data.system2_provider ?? 'anthropic',
+            system2_model: res.data.system2_model ?? 'claude-3-7-sonnet-latest',
+            routing_escalation_threshold:
+              typeof res.data.routing_escalation_threshold === 'number'
+                ? res.data.routing_escalation_threshold
+                : 0.65,
+            ai_deployment_mode:
+              res.data.ai_deployment_mode === 'enterprise_byo_ai'
+                ? 'enterprise_byo_ai'
+                : 'managed_baa',
+            hipaa_strict_mode: res.data.hipaa_strict_mode ?? true,
+            phi_minimization_enabled: res.data.phi_minimization_enabled ?? true,
+            zdr_attestation_confirmed: Boolean(res.data.zdr_attestation_confirmed),
+            baa_provider_attestations: res.data.baa_provider_attestations ?? {},
+            allow_synthetic_sandbox_keys: Boolean(res.data.allow_synthetic_sandbox_keys),
           });
           if (res.data.is_corporation === false) {
             setEditScope('facility_override');
@@ -274,6 +390,18 @@ const [customModelValue, setCustomModelValue] = useState('');
       })
       .catch(() => {
         if (!cancelled) setUsageSummary(null);
+      });
+
+    setLoadingShieldEvents(true);
+    void listPrivacyShieldEvents(ctx)
+      .then((events) => {
+        if (!cancelled) setShieldEvents(events);
+      })
+      .catch(() => {
+        if (!cancelled) setShieldEvents([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingShieldEvents(false);
       });
 
     return () => {
@@ -307,6 +435,17 @@ const [customModelValue, setCustomModelValue] = useState('');
         ...(editScope === 'org_default'
           ? { allow_facility_ai_override: form.allow_facility_ai_override }
           : {}),
+        system1_provider: form.system1_provider || null,
+        system1_model: form.system1_model.trim() || null,
+        system2_provider: form.system2_provider || null,
+        system2_model: form.system2_model.trim() || null,
+        routing_escalation_threshold: form.routing_escalation_threshold,
+        ai_deployment_mode: form.ai_deployment_mode,
+        hipaa_strict_mode: form.hipaa_strict_mode,
+        phi_minimization_enabled: form.phi_minimization_enabled,
+        zdr_attestation_confirmed: form.zdr_attestation_confirmed,
+        baa_provider_attestations: form.baa_provider_attestations,
+        allow_synthetic_sandbox_keys: form.allow_synthetic_sandbox_keys,
       };
       const isCorp = settings?.is_corporation ?? isActiveOrgCorporation;
       const ctx = getApiClientContext();
@@ -447,6 +586,60 @@ const [customModelValue, setCustomModelValue] = useState('');
     } finally {
       setTesting(false);
     }
+  };
+
+  const handleRunShieldPreview = async () => {
+    setPreviewingShield(true);
+    setError(null);
+    try {
+      const res = await previewPrivacyShield(
+        {
+          provider: form.provider || 'local',
+          model_id: form.model.trim() || null,
+          instruction: sampleText,
+          ai_deployment_mode: form.ai_deployment_mode,
+          hipaa_strict_mode: form.hipaa_strict_mode,
+        },
+        getApiClientContext()
+      );
+      setShieldPreview(res);
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to run Privacy Shield preview.'));
+    } finally {
+      setPreviewingShield(false);
+    }
+  };
+
+  const refreshShieldEvents = async () => {
+    setLoadingShieldEvents(true);
+    try {
+      const events = await listPrivacyShieldEvents(getApiClientContext());
+      setShieldEvents(events);
+    } catch {
+      // keep existing
+    } finally {
+      setLoadingShieldEvents(false);
+    }
+  };
+
+  const toggleProviderAttestation = (
+    providerKey: string,
+    field: 'baa_signed' | 'zdr_enabled',
+    checked: boolean
+  ) => {
+    setForm((prev) => {
+      const current = prev.baa_provider_attestations[providerKey] ?? {};
+      return {
+        ...prev,
+        baa_provider_attestations: {
+          ...prev.baa_provider_attestations,
+          [providerKey]: {
+            ...current,
+            [field]: checked,
+          },
+        },
+      };
+    });
   };
 
   if (!settings) return null;
@@ -595,13 +788,210 @@ const [customModelValue, setCustomModelValue] = useState('');
       )}
 
       <form onSubmit={handleSave} className="space-y-4">
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-4 space-y-4">
-          <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
-            <Lock className="h-4 w-4 text-[var(--accent-primary)]" />
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              Provider & Credentials
-            </h3>
+        {/* Two-Mode Deployment Selector (Migration 047) */}
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Shield className="h-4 w-4 text-emerald-400" />
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                AI Deployment Mode &amp; Two-Layer HIPAA Privacy Shield
+              </h3>
+            </div>
+            <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+              {form.ai_deployment_mode === 'managed_baa' ? 'SYMPHONY MANAGED BAA' : 'ENTERPRISE BYO-AI'}
+            </span>
           </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setForm((prev) => ({ ...prev, ai_deployment_mode: 'managed_baa' }))}
+              className={`rounded-xl border p-4 text-left transition cursor-pointer ${
+                form.ai_deployment_mode === 'managed_baa'
+                  ? 'border-emerald-400/60 bg-emerald-500/10 shadow-sm'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 hover:border-white/20'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Symphony Managed BAA Mode
+                </span>
+                <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-200">
+                  Recommended · Default
+                </span>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                Turnkey single-BAA routing through Symphony&apos;s verified BAA + Zero Data Retention
+                gateway. Zero external API key management required.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setForm((prev) => ({ ...prev, ai_deployment_mode: 'enterprise_byo_ai' }))
+              }
+              className={`rounded-xl border p-4 text-left transition cursor-pointer ${
+                form.ai_deployment_mode === 'enterprise_byo_ai'
+                  ? 'border-indigo-400/60 bg-indigo-500/10 shadow-sm'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 hover:border-white/20'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Enterprise BYO-AI Mode
+                </span>
+                <span className="rounded-full border border-indigo-400/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-indigo-200">
+                  Customer Cloud BAA
+                </span>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                Bring your own BAA-covered AWS Bedrock, GCP Vertex AI, Azure OpenAI/Foundry,
+                Private NVIDIA NIM, or Enterprise ZDR provider with explicit attestations.
+              </p>
+            </button>
+          </div>
+
+          {/* Privacy Shield Guardrail Controls */}
+          <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 cursor-pointer">
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  HIPAA Strict Mode (Route Lock)
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  Blocks any outbound LLM route lacking verified BAA + Zero Data Retention.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={form.hipaa_strict_mode}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, hipaa_strict_mode: e.target.checked }))
+                }
+                className="mt-0.5 h-4 w-4 accent-emerald-500"
+              />
+            </label>
+
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 cursor-pointer">
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  PHI Minimization (Safe Harbor Airlock)
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  Tokenizes names, rooms, dates, and ages ≥ 90 before outbound inference.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={form.phi_minimization_enabled}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, phi_minimization_enabled: e.target.checked }))
+                }
+                className="mt-0.5 h-4 w-4 accent-emerald-500"
+              />
+            </label>
+
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 cursor-pointer">
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  Zero Data Retention (ZDR) Attestation Confirmed
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  Org-level confirmation that configured enterprise providers retain zero prompt data.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={form.zdr_attestation_confirmed}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, zdr_attestation_confirmed: e.target.checked }))
+                }
+                className="mt-0.5 h-4 w-4 accent-indigo-500"
+              />
+            </label>
+
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-amber-400/25 bg-amber-500/[0.05] p-3 cursor-pointer">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                  Allow Synthetic Sandbox Keys
+                  <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] uppercase">
+                    Sandbox / Synthetic Data Only
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-amber-100/75">
+                  Permits dev/sandbox keys only when HIPAA Strict Mode is off. Never use with real PHI.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={form.allow_synthetic_sandbox_keys}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    allow_synthetic_sandbox_keys: e.target.checked,
+                  }))
+                }
+                className="mt-0.5 h-4 w-4 accent-amber-500"
+              />
+            </label>
+          </div>
+
+          {!form.hipaa_strict_mode && (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+              <div>
+                <span className="font-semibold">HIPAA Strict Mode is disabled.</span> Unverified
+                or consumer LLM routes will not be hard-blocked. Keep Strict Mode enabled for all
+                production clinical communities handling real PHI.
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Provider & Credentials (Hidden raw API keys in Managed BAA mode; full BYO-AI + BAA Attestations in Enterprise BYO-AI mode) */}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-[var(--accent-primary)]" />
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                {form.ai_deployment_mode === 'managed_baa'
+                  ? 'Symphony Managed BAA Gateway'
+                  : 'Enterprise BYO-AI Provider, Credentials & BAA Attestations'}
+              </h3>
+            </div>
+            {form.ai_deployment_mode === 'managed_baa' && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                <ShieldCheck className="h-3 w-3" />
+                Zero API Key Setup · BAA + ZDR Verified
+              </span>
+            )}
+          </div>
+
+          {form.ai_deployment_mode === 'managed_baa' ? (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.06] p-3.5 text-xs text-emerald-100">
+                Inference is routed through Symphony&apos;s HIPAA-compliant managed gateway under your
+                master Business Associate Agreement with Zero Data Retention enabled. Switch to{' '}
+                <span className="font-semibold">Enterprise BYO-AI Mode</span> above only if your
+                organization requires direct cloud billing or custom VPC model endpoints.
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={form.is_enabled}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, is_enabled: e.target.checked }))
+                  }
+                  className="rounded border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent-primary)] focus:ring-[var(--accent-primary)]"
+                />
+                <label className="text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
+                  Enable Lyric AI &amp; Agentic Workflows for this organization
+                </label>
+              </div>
+            </div>
+          ) : (
+            <>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -758,6 +1148,206 @@ const [customModelValue, setCustomModelValue] = useState('');
               Enable Lyric AI provider for this organization
             </label>
           </div>
+
+          {/* Per-Provider BAA & ZDR Attestations */}
+          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  Enterprise BAA &amp; Zero Data Retention Attestations
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  Confirm active BAA and ZDR agreements per provider route so HIPAA Strict Mode
+                  permits outbound traffic.
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {BAA_PROVIDER_CATALOG.map((p) => {
+                const att = form.baa_provider_attestations[p.key] ?? {};
+                const badgeCls =
+                  p.tier === 'baa_eligible'
+                    ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                    : p.tier === 'enterprise_zdr'
+                      ? 'border-indigo-400/35 bg-indigo-500/10 text-indigo-200'
+                      : 'border-amber-400/35 bg-amber-500/10 text-amber-200';
+                return (
+                  <div
+                    key={p.key}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                          {p.label}
+                        </div>
+                        <div className="text-[10.5px] text-[var(--text-muted)]">{p.desc}</div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${badgeCls}`}
+                      >
+                        {p.badge}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px]">
+                      <label className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(att.baa_signed)}
+                          onChange={(e) =>
+                            toggleProviderAttestation(p.key, 'baa_signed', e.target.checked)
+                          }
+                          className="h-3.5 w-3.5 accent-emerald-500"
+                        />
+                        BAA Signed
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(att.zdr_enabled)}
+                          onChange={(e) =>
+                            toggleProviderAttestation(p.key, 'zdr_enabled', e.target.checked)
+                          }
+                          className="h-3.5 w-3.5 accent-indigo-500"
+                        />
+                        ZDR Enabled
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+            </>
+          )}
+        </div>
+
+        {/* Neuro-Architected System 1 <-> System 2 Continuum (Migration 045) */}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+            <div className="flex items-center gap-2">
+              <Brain className="h-4 w-4 text-indigo-400" />
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Neuro-Architected System 1 ↔ System 2 Continuum
+              </h3>
+            </div>
+            <span className="rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-0.5 font-mono text-[10px] text-indigo-200">
+              Deterministic → System 1 → System 2
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 space-y-2.5">
+              <div className="text-xs font-semibold text-emerald-300">
+                System 1 — Fast / Low-Cost Routine Sweeps
+              </div>
+              <div className="grid grid-cols-1 gap-2">
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-[var(--text-secondary)] mb-1">
+                    System 1 Provider
+                  </label>
+                  <select
+                    value={form.system1_provider}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, system1_provider: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  >
+                    {PROVIDER_OPTIONS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-[var(--text-secondary)] mb-1">
+                    System 1 Model ID
+                  </label>
+                  <input
+                    type="text"
+                    value={form.system1_model}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, system1_model: e.target.value }))
+                    }
+                    placeholder="e.g. nvidia/nemotron-3.5-lightning-30b-a3b"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 space-y-2.5">
+              <div className="text-xs font-semibold text-indigo-300">
+                System 2 — Frontier Clinical Reasoning
+              </div>
+              <div className="grid grid-cols-1 gap-2">
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-[var(--text-secondary)] mb-1">
+                    System 2 Provider
+                  </label>
+                  <select
+                    value={form.system2_provider}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, system2_provider: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  >
+                    {PROVIDER_OPTIONS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-[var(--text-secondary)] mb-1">
+                    System 2 Model ID
+                  </label>
+                  <input
+                    type="text"
+                    value={form.system2_model}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, system2_model: e.target.value }))
+                    }
+                    placeholder="e.g. claude-3-7-sonnet-latest"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-[var(--text-primary)]">
+                Dynamic Escalation Threshold
+              </label>
+              <span className="rounded-md border border-indigo-400/35 bg-indigo-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-200">
+                {form.routing_escalation_threshold.toFixed(2)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={form.routing_escalation_threshold}
+              onChange={(e) =>
+                setForm((prev) => ({
+                  ...prev,
+                  routing_escalation_threshold: parseFloat(e.target.value),
+                }))
+              }
+              className="w-full h-2 rounded-lg bg-[var(--bg-input)] appearance-none cursor-pointer accent-indigo-500"
+            />
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Routine checks resolve deterministically at zero LLM cost; moderate signals route to{' '}
+              <span className="font-semibold text-emerald-300">System 1</span>; complexity scores
+              above <span className="font-mono text-indigo-200">{form.routing_escalation_threshold.toFixed(2)}</span>{' '}
+              escalate automatically to <span className="font-semibold text-indigo-300">System 2</span>.
+            </p>
+          </div>
         </div>
 
         {/* Compliance & Governance */}
@@ -867,51 +1457,106 @@ const [customModelValue, setCustomModelValue] = useState('');
           </p>
         </div>
 
-        {/* Live HIPAA / SOX Pre-Flight Tokenization Airlock Preview (Tier C scrubbing) */}
+        {/* Live Backend PHI Shield Preview (POST /api/v1/agentic/privacy-shield/preview) */}
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-4 space-y-4">
-          <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
-            <ShieldAlert className="h-4 w-4 text-[var(--accent-primary)]" />
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              Tokenization Airlock Preview (Tier C)
-            </h3>
-          </div>
-          <p className="text-[10px] text-[var(--text-muted)] mb-3">
-            Test how PHI/PII is scrubbed before reaching the LLM. Enter sample
-            text with resident names, room numbers, or unit identifiers to see
-            the pre-flight de-identification in action.
-          </p>
-          <div className="space-y-3">
-            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
-              Sample Text (with PHI)
-            </label>
-            <textarea
-              rows={3}
-              value={sampleText}
-              onChange={(e) =>
-                setSampleText(e.target.value)}
-              placeholder="e.g., Peter Abbott in Unit 102 needs Insulin lispro 10 units AC & HS"
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
-            />
-            <div className="flex items-start gap-3">
-              <div className="flex-1">
-                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
-                  Scrubbed Output (Tier C)
-                </label>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[#0B0F17] p-3 font-mono text-xs text-[var(--text-secondary)] break-words whitespace-pre-wrap">
-                  {maskFallbackPrompt(sampleText)}
-                </div>
-              </div>
-              <div className="flex-none">
-                <button
-                  type="button"
-                  onClick={() => setSampleText('Peter Abbott in Unit 102 needs Insulin lispro 10 units AC & HS')}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition cursor-pointer"
-                >
-                  Load Sample
-                </button>
-              </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+            <div className="flex items-center gap-2">
+              <Eye className="h-4 w-4 text-emerald-400" />
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Live HIPAA Privacy Shield Preview
+              </h3>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setSampleText(
+                    'Resident Jane Doe (SYNTH-0001, age 93) in Room AL-204 had BP 154/88 on 2026-12-12; hold Metoprolol 25mg if SBP < 100.'
+                  )
+                }
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                Load Synthetic Sample
+              </button>
+              <button
+                type="button"
+                disabled={previewingShield || !sampleText.trim()}
+                onClick={() => void handleRunShieldPreview()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {previewingShield ? 'Validating…' : 'Preview Shield & Route'}
+              </button>
             </div>
           </div>
+
+          <p className="text-[11px] text-[var(--text-secondary)]">
+            Runs the live backend Safe Harbor redaction &amp; HIPAA route check without calling any
+            external LLM. Paste synthetic text below to inspect redaction counts and route decision.
+          </p>
+
+          <textarea
+            rows={3}
+            value={sampleText}
+            onChange={(e) => setSampleText(e.target.value)}
+            placeholder="Paste sample synthetic clinical text…"
+            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+          />
+
+          {shieldPreview ? (
+            <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold ${
+                      shieldPreview.route_decision.startsWith('allow')
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                    }`}
+                  >
+                    Route: {shieldPreview.route_decision}
+                  </span>
+                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                    BAA: {shieldPreview.baa_signed ? 'Verified' : 'Unverified'}
+                  </span>
+                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                    ZDR: {shieldPreview.zdr_enabled ? 'Confirmed' : 'Unconfirmed'}
+                  </span>
+                </div>
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  {shieldPreview.reason}
+                </span>
+              </div>
+
+              {Object.keys(shieldPreview.redacted_counts ?? {}).length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {Object.entries(shieldPreview.redacted_counts).map(([k, count]) => (
+                    <span
+                      key={k}
+                      className="rounded-md border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] text-indigo-200"
+                    >
+                      {k}: {count}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div>
+                <div className="text-[10.5px] font-semibold text-[var(--text-muted)] mb-1">
+                  Safe Harbor Minimized Payload
+                </div>
+                <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-2.5 font-mono text-xs text-emerald-200/90 whitespace-pre-wrap break-words">
+                  {shieldPreview.sanitized_instruction ?? maskFallbackPrompt(sampleText)}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[#0B0F17]/60 p-3 font-mono text-[11px] text-[var(--text-muted)]">
+              Local preview: {maskFallbackPrompt(sampleText)} — click{' '}
+              <span className="text-emerald-300">Preview Shield &amp; Route</span> to run full
+              Safe Harbor &amp; HIPAA Strict Mode verification.
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-4 border-t border-[var(--border-subtle)]">
@@ -1056,6 +1701,94 @@ const [customModelValue, setCustomModelValue] = useState('');
             );
           })}
         </div>
+      </section>
+
+      {/* Recent Privacy Shield Events (GET /api/v1/agentic/privacy-shield/events — counts only, never raw PHI) */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              Recent Privacy Shield Events
+            </h3>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Live route decisions and Safe Harbor redaction entity counts from{' '}
+              <span className="font-mono">core_ai.phi_shield_events</span> — zero raw PHI logged.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={loadingShieldEvents}
+            onClick={() => void refreshShieldEvents()}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <RefreshCw className={`h-3 w-3 ${loadingShieldEvents ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+
+        {shieldEvents.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-muted)]">
+            No Privacy Shield events recorded yet for this organization.
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                <tr>
+                  <th className="px-3 py-2">Timestamp</th>
+                  <th className="px-3 py-2">Provider / Model</th>
+                  <th className="px-3 py-2">Route Decision</th>
+                  <th className="px-3 py-2">Redacted Entity Counts</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {shieldEvents.slice(0, 15).map((ev) => {
+                  const isAllowed = ev.route_decision.startsWith('allow');
+                  const counts = Object.entries(ev.redacted_entity_counts ?? {});
+                  return (
+                    <tr key={ev.id}>
+                      <td className="px-3 py-2 font-mono text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
+                        {new Date(ev.created_at).toLocaleString()}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-[var(--text-primary)]">
+                        {ev.provider}
+                        {ev.model_id ? ` · ${ev.model_id}` : ''}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                            isAllowed
+                              ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                              : 'border-rose-400/35 bg-rose-500/10 text-rose-300'
+                          }`}
+                        >
+                          {ev.route_decision}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">
+                        {counts.length === 0 ? (
+                          <span className="text-[11px] text-[var(--text-muted)]">None</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1">
+                            {counts.map(([entity, n]) => (
+                              <span
+                                key={entity}
+                                className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                              >
+                                {entity}: {n}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* Per-Property AI Usage & Cost Attribution (30-day rollup) */}

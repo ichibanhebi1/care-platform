@@ -68,6 +68,7 @@ import {
 import { useSymphony } from '../../context/SymphonyContext';
 import { ResidentAvatar } from '../../components/ResidentAvatar';
 import { LyricAvatar } from '../../components/LyricAvatar';
+import { PairWithLyricBar } from '../../components/PairWithLyricBar';
 import { LyricErrorBoundary } from './LyricErrorBoundary';
 import { VitalsCapture } from './VitalsCapture';
 import type { LyricAmbientState } from '../../types';
@@ -5424,6 +5425,54 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
             </div>
           )}
         </div>
+
+        {/* Shared-Canvas AI Pairing (Migration 046 Pillar 8) */}
+        <PairWithLyricBar
+          entityType="manual_order"
+          residentId={residentId}
+          canvasState={{
+            medication_name: medicationName,
+            strength,
+            dosage,
+            route,
+            frequency,
+            rx_number: rxNumber,
+            ndc,
+            prescriber_name: prescriberName,
+            order_type: orderType,
+            instructions,
+            prn_max_frequency: prnMaxFrequency,
+            prn_reason_for_admin: prnReasonForAdmin,
+          }}
+          fieldLabels={{
+            medication_name: 'Medication',
+            strength: 'Strength',
+            dosage: 'Dose',
+            route: 'Route',
+            frequency: 'Frequency',
+            rx_number: 'Rx Number',
+            ndc: 'NDC',
+            prescriber_name: 'Prescriber',
+            order_type: 'Order Type',
+            instructions: 'Instructions / Sig',
+            prn_max_frequency: 'PRN Max Frequency',
+            prn_reason_for_admin: 'PRN Indication',
+          }}
+          onApplyField={(field, val) => {
+            const s = val == null ? '' : String(val);
+            if (field === 'medication_name') setMedicationName(s);
+            else if (field === 'strength') setStrength(s);
+            else if (field === 'dosage') setDosage(s);
+            else if (field === 'route') setRoute(s);
+            else if (field === 'frequency') setFrequency(s);
+            else if (field === 'rx_number') setRxNumber(s);
+            else if (field === 'ndc') setNdc(s);
+            else if (field === 'prescriber_name') setPrescriberName(s);
+            else if (field === 'instructions') setInstructions(s);
+            else if (field === 'prn_max_frequency') setPrnMaxFrequency(s);
+            else if (field === 'prn_reason_for_admin') setPrnReasonForAdmin(s);
+          }}
+        />
 
         {/* Lyric Free-Text Order Extraction Bar */}
         <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-4 space-y-2.5">

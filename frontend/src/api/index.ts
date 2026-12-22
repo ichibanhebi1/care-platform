@@ -11,4 +11,5 @@ export * from './emar';
 export * from './reports';
 export * from './controlledVaultClient';
 export * from './clinicalLibrariesClient';
+export * from './agenticClient';
 export { appendFallbackOrderAudit } from './inventoryNarcoticsMockStore';

@@ -544,6 +544,26 @@ export interface OrgAISettingsRead {
   reasoning_effort: string;
   hitl_confidence_threshold: number;
   intent_routing: Record<string, { provider?: string; model?: string }>;
+  system1_provider?: string | null;
+  system1_model?: string | null;
+  system2_provider?: string | null;
+  system2_model?: string | null;
+  routing_escalation_threshold?: number;
+  ai_deployment_mode?: 'managed_baa' | 'enterprise_byo_ai' | string;
+  hipaa_strict_mode?: boolean;
+  phi_minimization_enabled?: boolean;
+  zdr_attestation_confirmed?: boolean;
+  baa_provider_attestations?: Record<
+    string,
+    {
+      baa_signed?: boolean;
+      zdr_enabled?: boolean;
+      region?: string | null;
+      attested_at?: string | null;
+      attested_by_user_id?: string | null;
+    }
+  >;
+  allow_synthetic_sandbox_keys?: boolean;
   can_edit_credentials?: boolean;
   can_edit_corp_defaults?: boolean;
   updated_by?: string | null;
@@ -565,6 +585,26 @@ export interface OrgAISettingsUpdate {
   reasoning_effort?: string;
   hitl_confidence_threshold?: number;
   intent_routing?: Record<string, { provider?: string; model?: string }>;
+  system1_provider?: string | null;
+  system1_model?: string | null;
+  system2_provider?: string | null;
+  system2_model?: string | null;
+  routing_escalation_threshold?: number;
+  ai_deployment_mode?: 'managed_baa' | 'enterprise_byo_ai' | string;
+  hipaa_strict_mode?: boolean;
+  phi_minimization_enabled?: boolean;
+  zdr_attestation_confirmed?: boolean;
+  baa_provider_attestations?: Record<
+    string,
+    {
+      baa_signed?: boolean;
+      zdr_enabled?: boolean;
+      region?: string | null;
+      attested_at?: string | null;
+      attested_by_user_id?: string | null;
+    }
+  >;
+  allow_synthetic_sandbox_keys?: boolean;
 }
 
 export interface AIUsageRowRead {
