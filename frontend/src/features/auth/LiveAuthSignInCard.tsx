@@ -139,17 +139,19 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
                 key={p.key}
                 type="button"
                 onClick={() => applyPersona(p)}
-                className={`rounded-xl border px-2.5 py-2 text-left transition cursor-pointer ${
+                className={`rounded-xl border px-2.5 py-2 text-left overflow-hidden min-w-0 transition cursor-pointer ${
                   active
                     ? 'border-indigo-400/70 bg-indigo-500/20 text-white'
                     : 'border-slate-700/80 bg-[#0B0F17]/80 text-slate-300 hover:border-slate-500'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-mono text-[11px] font-bold text-indigo-300">
+                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                  <span className="font-mono text-[11px] font-bold text-indigo-300 shrink-0">
                     {p.shortTag}
                   </span>
-                  <span className="font-mono text-[9.5px] text-slate-400">{p.roleHint}</span>
+                  <span className="font-mono text-[9.5px] text-slate-400 truncate min-w-0 overflow-hidden">
+                    {p.roleHint}
+                  </span>
                 </div>
                 <div className="mt-0.5 truncate text-[10.5px] text-slate-300">
                   {personaLabel(p.key)}
