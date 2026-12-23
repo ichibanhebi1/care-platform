@@ -47,6 +47,7 @@ import {
   cleanPartSublabel,
   formatClinicalPartBadge,
 } from '../features/emar/EmarModals';
+import { OrderDetailModal } from '../features/emar/OrderDetailModal';
 import type { TriageItem } from '../types';
 
 const FALLBACK_FACILITY_UUID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
@@ -294,6 +295,7 @@ const ClinicalTodayView: React.FC = () => {
     activeStateRulebook,
     getApiClientContext,
     openEmarTab,
+    setEmarsScheduleOrderId,
     pushToast,
     t,
   } = useSymphony();
@@ -328,6 +330,11 @@ const ClinicalTodayView: React.FC = () => {
     order: MarBoardOrder;
     part: MedicationOrderPartRead | null;
     totalParts: number;
+  } | null>(null);
+  const [selectedCardKey, setSelectedCardKey] = useState<string | null>(null);
+  const [detailModalTarget, setDetailModalTarget] = useState<{
+    order: MarBoardOrder;
+    residentName: string;
   } | null>(null);
 
   // Live facility carts from DB (matches top-left 3-level switcher)
@@ -909,19 +916,26 @@ const ClinicalTodayView: React.FC = () => {
               const sub = cleanPartSublabel(part?.part_label);
               const times = part?.scheduled_times?.length ? part.scheduled_times : order.schedules;
               const isOverdue = part?.due_bucket === 'overdue';
+              const isCardSelected = selectedCardKey === key;
               return (
                 <div
                   key={key}
-                  className={`rounded-xl border p-4 space-y-3 ${
-                    isOverdue
-                      ? 'border-amber-400/35 bg-amber-500/[0.05]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
+                  onClick={() => setSelectedCardKey(key)}
+                  className={`rounded-xl border p-4 space-y-3 transition cursor-pointer ${
+                    isCardSelected
+                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]/25 ring-2 ring-[var(--accent-primary)]/40'
+                      : isOverdue
+                        ? 'border-amber-400/35 bg-amber-500/[0.05] hover:border-amber-400/60'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
                   }`}
                 >
                   <div className="flex items-start gap-3">
                     <button
                       type="button"
-                      onClick={() => openResidentChart(order.resident_id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openResidentChart(order.resident_id);
+                      }}
                       className="shrink-0 cursor-pointer"
                       title={`Open Face Sheet for ${info.legal}`}
                     >
@@ -936,8 +950,11 @@ const ClinicalTodayView: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => openResidentChart(order.resident_id)}
-                          className="text-sm font-semibold text-white hover:text-indigo-200 hover:underline truncate cursor-pointer text-left"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openResidentChart(order.resident_id);
+                          }}
+                          className="text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline truncate cursor-pointer text-left"
                           title={`Open Face Sheet for ${info.legal}`}
                         >
                           {info.formatted}
@@ -949,10 +966,10 @@ const ClinicalTodayView: React.FC = () => {
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                        <span className="font-mono text-indigo-300">{order.resident_mrn}</span>
+                        <span className="font-mono text-[var(--accent-primary)]">{order.resident_mrn}</span>
                         {info.room && <span>· {info.room}</span>}
                         {(order.med_cart_name ?? order.wing_name) && (
-                          <span className="rounded border border-white/10 px-1.5 py-0.5">
+                          <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">
                             {order.med_cart_name ?? order.wing_name}
                           </span>
                         )}
@@ -961,7 +978,7 @@ const ClinicalTodayView: React.FC = () => {
                   </div>
 
                   <div className="space-y-1">
-                    <div className="text-xs font-semibold text-white">
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
                       {order.medication_name}{' '}
                       <span className="font-normal text-[var(--text-secondary)]">
                         · {order.strength} · {order.route}
@@ -971,7 +988,7 @@ const ClinicalTodayView: React.FC = () => {
                       <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-200">
                         {badge}
                       </span>
-                      {sub && <span className="text-[11px] text-white">{sub}</span>}
+                      {sub && <span className="text-[11px] text-[var(--text-primary)]">{sub}</span>}
                       {order.is_controlled && (
                         <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200">
                           {order.dea_schedule ?? 'DEA'}
@@ -1004,11 +1021,27 @@ const ClinicalTodayView: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedCardKey(key);
+                        setDetailModalTarget({ order, residentName: info.formatted });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer"
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5" />
+                      View Details
+                    </button>
                     <button
                       type="button"
                       data-solid-cta
-                      onClick={() => setAdminTarget({ order, part, totalParts })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedCardKey(key);
+                        setAdminTarget({ order, part, totalParts });
+                      }}
                       style={{ backgroundColor: 'var(--accent-primary)' }}
                       className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
                     >
@@ -1044,6 +1077,28 @@ const ClinicalTodayView: React.FC = () => {
                 detail: `${target.order.medication_name} · ${admin.status.toUpperCase()}`,
                 tone: admin.status === 'held' ? 'amber' : 'matcha',
               });
+              void loadMedPass();
+            }}
+          />
+        </ModalErrorBoundary>
+      )}
+
+      {detailModalTarget && (
+        <ModalErrorBoundary
+          onClose={() => setDetailModalTarget(null)}
+          title="Unable to open Order Details modal"
+        >
+          <OrderDetailModal
+            orderId={detailModalTarget.order.order_id}
+            residentName={detailModalTarget.residentName}
+            onClose={() => setDetailModalTarget(null)}
+            onEditSchedule={() => {
+              const targetOrderId = detailModalTarget.order.order_id;
+              setDetailModalTarget(null);
+              setEmarsScheduleOrderId(targetOrderId);
+              openEmarTab('orders');
+            }}
+            onUpdated={() => {
               void loadMedPass();
             }}
           />

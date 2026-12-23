@@ -57,6 +57,16 @@ export class SymphonyApiError extends Error {
                 : status === 0
                   ? 'NETWORK'
                   : 'UNKNOWN');
+
+    // Notify shell auth listeners when a live JWT expires so views cleanly sign out
+    // instead of spamming 401 / Failed to fetch errors.
+    if (
+      typeof window !== 'undefined' &&
+      status === 401 &&
+      /token has expired|session expired|token expired/i.test(detail)
+    ) {
+      window.dispatchEvent(new CustomEvent('symphony:session-expired', { detail }));
+    }
   }
 }
 

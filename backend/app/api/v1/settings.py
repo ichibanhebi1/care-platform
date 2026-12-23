@@ -88,7 +88,7 @@ PLATFORM_LLM_ENV_KEYS = (
 
 
 def _platform_llm_key_configured() -> bool:
-    return bool(getattr(settings, name, None) for name in PLATFORM_LLM_ENV_KEYS)
+    return any(bool(getattr(settings, name, None)) for name in PLATFORM_LLM_ENV_KEYS)
 
 
 def _has_live_llm_key_for_row(row: OrgAISettings) -> bool:

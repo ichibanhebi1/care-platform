@@ -131,7 +131,7 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
           <Sparkles className="h-3 w-3" />
           {t.authLive.seededPersonasLabel}
         </div>
-        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
           {SEEDED_DEV_PERSONAS.map((p) => {
             const active = email.trim().toLowerCase() === p.email;
             return (

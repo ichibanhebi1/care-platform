@@ -31,7 +31,7 @@ PLATFORM_ENV_KEYS = (
     settings.GOOGLE_API_KEY,
     settings.OPENAI_API_KEY,
 )
-ENV_LLM_KEY_CONFIGURED = bool(PLATFORM_ENV_KEYS)
+ENV_LLM_KEY_CONFIGURED = any(bool(k) for k in PLATFORM_ENV_KEYS)
 
 
 def make_ctx(org_id, facility_id=None, user_id=None, role="org_admin"):

@@ -22,6 +22,8 @@ DEFAULT_FEATURE_TOGGLES: dict[str, bool] = {
 }
 CLINICAL_AI_FEATURES = {"emar_copilot", "voice_scribing"}
 PHARMACY_ORG_TYPES = {"pharmacy", "ltc_pharmacy"}
+PLATFORM_ROOT_ORG_CODE = "SYM-00000"
+PLATFORM_ROOT_ORG_ID = UUID("00000000-0000-0000-0000-000000000001")
 
 # Platform-env LLM keys that constitute a "live key" even when the org has not
 # entered its own credentials (honest degradation: never pretend a live LLM).
@@ -35,10 +37,56 @@ PLATFORM_LLM_ENV_KEYS = (
 
 def _platform_llm_key_configured() -> bool:
     """True if any platform-provided LLM API key is configured in this deployment."""
-    return bool(
-        getattr(settings, name, None)
+    return any(
+        bool(getattr(settings, name, None))
         for name in PLATFORM_LLM_ENV_KEYS
     )
+
+
+def _has_nonlocal_encrypted_key(row: Optional[OrgAISettings]) -> bool:
+    """True if a settings row has a non-local provider and an encrypted API key."""
+    if row is None:
+        return False
+    provider = str(getattr(row, "provider", "local") or "local")
+    if provider == "local":
+        return False
+    return has_encrypted_key(getattr(row, "api_key_encrypted", None))
+
+
+async def load_platform_default_ai_row(
+    db: AsyncSession,
+) -> Optional[OrgAISettings]:
+    """Load the Symphony Orchestrator platform default OrgAISettings row (org_code='SYM-00000'
+    or platform root UUID) when it has a configured non-local provider + encrypted API key.
+    """
+    try:
+        plat_org_res = await db.execute(
+            text(
+                """
+                SELECT id
+                FROM core_org.organizations
+                WHERE org_code = :code OR id = :root_id
+                ORDER BY CASE WHEN org_code = :code THEN 0 ELSE 1 END
+                LIMIT 1
+                """
+            ),
+            {"code": PLATFORM_ROOT_ORG_CODE, "root_id": PLATFORM_ROOT_ORG_ID},
+        )
+        plat_org_row = plat_org_res.first()
+        plat_org_id = UUID(str(plat_org_row[0])) if plat_org_row and plat_org_row[0] else PLATFORM_ROOT_ORG_ID
+
+        plat_res = await db.execute(
+            select(OrgAISettings).where(
+                OrgAISettings.org_id == plat_org_id,
+                OrgAISettings.facility_id.is_(None),
+            )
+        )
+        plat_row = plat_res.scalar_one_or_none()
+        if _has_nonlocal_encrypted_key(plat_row):
+            return plat_row
+    except Exception:
+        pass
+    return None
 
 
 def _merge_feature_toggles(
@@ -150,6 +198,18 @@ async def resolve_facility_ai_config(
     effective_row = fac_override if use_fac_override else org_default
     source = "facility_override" if use_fac_override else "org_default"
 
+    # Resolution order:
+    # 1. Facility-level override (when allowed & configured)
+    # 2. Org-level default (when configured with a non-local provider + encrypted key)
+    # 3. Platform Default (Symphony Orchestrator row with non-local provider + encrypted key)
+    # 4. Environment variable fallback (handled by _has_live_llm_key / theme_composer)
+    cred_row = effective_row
+    if not _has_nonlocal_encrypted_key(effective_row):
+        platform_default = await load_platform_default_ai_row(db)
+        if platform_default is not None and getattr(platform_default, "org_id", None) != org_id:
+            cred_row = platform_default
+            source = "platform_default"
+
     merged_toggles = _merge_feature_toggles(
         getattr(org_default, "feature_toggles", None) if org_default else None,
         getattr(fac_override, "feature_toggles", None) if fac_override else None,
@@ -168,18 +228,20 @@ async def resolve_facility_ai_config(
         "clinical_enabled": clinical_enabled,
         "resident_scoped_only": resident_scoped_only,
         "allow_facility_ai_override": allow_override,
-        "provider": getattr(effective_row, "provider", "local") if effective_row else "local",
-        "model": getattr(effective_row, "model", "") if effective_row else "",
-        "base_url": getattr(effective_row, "base_url", None) if effective_row else None,
-        "api_key_encrypted": getattr(effective_row, "api_key_encrypted", None) if effective_row else None,
-        "has_api_key": has_encrypted_key(getattr(effective_row, "api_key_encrypted", None)) if effective_row else False,
-        "api_key_masked": getattr(effective_row, "api_key_masked", None) if effective_row else None,
-        "is_enabled": bool(getattr(effective_row, "is_enabled", False)) if effective_row else False,
-        "baa_verified": bool(getattr(effective_row, "baa_verified", False)) if effective_row else False,
-        "allowed_region": getattr(effective_row, "allowed_region", None) if effective_row else None,
+        "provider": getattr(cred_row, "provider", "local") if cred_row else "local",
+        "model": getattr(cred_row, "model", "") if cred_row else "",
+        "base_url": getattr(cred_row, "base_url", None) if cred_row else None,
+        "api_key_encrypted": getattr(cred_row, "api_key_encrypted", None) if cred_row else None,
+        "has_api_key": has_encrypted_key(getattr(cred_row, "api_key_encrypted", None)) if cred_row else False,
+        "api_key_masked": getattr(cred_row, "api_key_masked", None) if cred_row else None,
+        "is_enabled": bool(getattr(effective_row, "is_enabled", False)) if effective_row else (
+            bool(getattr(cred_row, "is_enabled", False)) if cred_row else False
+        ),
+        "baa_verified": bool(getattr(cred_row, "baa_verified", False)) if cred_row else False,
+        "allowed_region": getattr(cred_row, "allowed_region", None) if cred_row else None,
         "compliance_trust_tier": (
-            getattr(effective_row, "compliance_trust_tier", "tier_c_standard")
-            if effective_row
+            getattr(cred_row, "compliance_trust_tier", "tier_c_standard")
+            if cred_row
             else "tier_c_standard"
         ),
         "reasoning_effort": getattr(effective_row, "reasoning_effort", "medium") if effective_row else "medium",
@@ -250,10 +312,10 @@ async def resolve_facility_ai_config(
             if effective_row
             else False
         ),
-        # Honest degradation: true only when a decrypted non-local org/facility
+        # Honest degradation: true only when a decrypted non-local org/facility/platform
         # key exists OR a platform env LLM key is configured. Never exposes key
         # material; deterministic/offline fallbacks must never pretend to be live.
-        "has_live_llm_key": _has_live_llm_key(effective_row),
+        "has_live_llm_key": _has_live_llm_key(cred_row),
     }
 
 

@@ -33,8 +33,12 @@ export const ToastStack: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => dismissToast(toast.id)}
-              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label="Dismiss notification"
+              onClick={(e) => {
+                e.stopPropagation();
+                dismissToast(toast.id);
+              }}
+              className="shrink-0 rounded-lg p-1 -m-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>

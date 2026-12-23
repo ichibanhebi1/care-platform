@@ -1231,9 +1231,22 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+    let added = false;
+    setToasts((prev) => {
+      const duplicate = prev.some(
+        (item) =>
+          item.title === toast.title &&
+          (item.detail ?? '') === (toast.detail ?? '') &&
+          item.tone === toast.tone
+      );
+      if (duplicate) return prev;
+      added = true;
+      return [...prev.slice(-3), { ...toast, id }];
+    });
     window.setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
+      if (added) {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }
     }, 4500);
   }, []);
 
@@ -1533,6 +1546,24 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       tone: 'indigo',
     });
   }, [activeStaff.id, pushToast]);
+
+  // Cleanly redirect to sign-in when a live JWT expires (HTTP 401 Token has expired)
+  useEffect(() => {
+    const onSessionExpired = () => {
+      setIsAuthenticated(false);
+      setLockedByStaffId(null);
+      setAuthScreenMode('signed-out');
+      setCommandPaletteOpen(false);
+      setAiDrawerOpen(false);
+      pushToast({
+        title: 'Session expired',
+        detail: 'Your security token has expired. Please sign in again.',
+        tone: 'amber',
+      });
+    };
+    window.addEventListener('symphony:session-expired', onSessionExpired);
+    return () => window.removeEventListener('symphony:session-expired', onSessionExpired);
+  }, [pushToast]);
 
   const syncCorporateTemplates = useCallback(() => {
     const ts = `2026-12-13 ${nowTime()}`;

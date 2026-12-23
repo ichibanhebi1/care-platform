@@ -101,9 +101,9 @@ export const CrmWorkspace: React.FC = () => {
   const [newReferralOpen, setNewReferralOpen] = useState(false);
   const [drawerProspect, setDrawerProspect] = useState<ProspectDetailOut | null>(null);
 
-  const ctx = getApiClientContext();
-
   const load = useCallback(async () => {
+    const ctx = getApiClientContext();
+    if (!ctx.authToken) return;
     setLoading(true);
     try {
       const [summaryRes, prospectsRes, referralRes] = await Promise.all([
@@ -123,7 +123,7 @@ export const CrmWorkspace: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [ctx, pushToast]);
+  }, [getApiClientContext, pushToast]);
 
   useEffect(() => {
     void load();
@@ -136,13 +136,13 @@ export const CrmWorkspace: React.FC = () => {
   const handleOpenDrawer = useCallback(
     async (p: ProspectOut) => {
       try {
-        const d = await fetchProspectDetail(String(p.id), ctx);
+        const d = await fetchProspectDetail(String(p.id), getApiClientContext());
         setDrawerProspect(d);
       } catch (err) {
         pushToast({ title: 'Unable to load prospect', detail: formatFriendlyApiError(err), tone: 'coral' });
       }
     },
-    [ctx, pushToast]
+    [getApiClientContext, pushToast]
   );
 
   const filteredProspects = useMemo(() => {
@@ -161,6 +161,7 @@ export const CrmWorkspace: React.FC = () => {
 
   const handleNewInquirySubmit = useCallback(
     async (form: Record<string, string>) => {
+      const ctx = getApiClientContext();
       const referralSource =
         form.referral_source_id && referralSources.some((r) => r.id === form.referral_source_id)
           ? form.referral_source_id
@@ -195,11 +196,12 @@ export const CrmWorkspace: React.FC = () => {
         });
       }
     },
-    [ctx, refresh, pushToast, referralSources]
+    [getApiClientContext, refresh, pushToast, referralSources]
   );
 
   const handleNewReferralSubmit = useCallback(
     async (form: Record<string, string>) => {
+      const ctx = getApiClientContext();
       try {
         await createReferralSource(
           {
@@ -224,7 +226,7 @@ export const CrmWorkspace: React.FC = () => {
         });
       }
     },
-    [ctx, refresh, pushToast]
+    [getApiClientContext, refresh, pushToast]
   );
 
   return (

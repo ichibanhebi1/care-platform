@@ -16,7 +16,6 @@ import {
   type OrderDetailRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
-import { OrderCardFooterTabs } from './OrderCardFooterTabs';
 
 type DetailTab = 'details' | 'changelog' | 'history';
 
@@ -139,26 +138,32 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-4 shrink-0">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] px-6 py-4 shrink-0">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold text-indigo-300">{residentName}</span>
+              <span className="font-semibold text-[var(--accent-primary)]">{residentName}</span>
               {detail?.order.rx_number && (
-                <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
+                <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
                   {detail.order.rx_number}
                 </span>
               )}
               {locked && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                <span
+                  style={{
+                    backgroundColor: 'var(--accent-warm-soft)',
+                    color: 'var(--accent-warm)',
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm)]/40 px-2 py-0.5 text-[10px] font-semibold"
+                >
                   <Lock className="h-3 w-3" />
                   Clinically Locked ({detail?.administration_count} MAR admin{detail?.administration_count === 1 ? '' : 's'})
                 </span>
               )}
             </div>
-            <h2 className="text-lg font-semibold text-white">
+            <h2 className="text-lg font-semibold text-[var(--text-primary)]">
               {detail ? `${detail.order.medication_name} ${detail.order.strength}` : 'Medication Details'}
             </h2>
           </div>
@@ -169,7 +174,11 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                 onClose();
                 onEditSchedule();
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent-primary-soft)',
+                color: 'var(--accent-primary)',
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-semibold hover:opacity-90 cursor-pointer"
             >
               <Clock className="h-3.5 w-3.5" />
               Edit Schedule
@@ -178,7 +187,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="rounded-lg border border-white/10 p-1.5 text-[var(--text-secondary)] hover:text-white cursor-pointer"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -186,7 +195,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
         </div>
 
         {/* Tab Bar */}
-        <div className="flex items-center gap-1.5 border-b border-white/10 px-6 py-2.5 shrink-0 text-xs">
+        <div className="flex items-center gap-1.5 border-b border-[var(--border-subtle)] px-6 py-2.5 shrink-0 text-xs">
           {(
             [
               { id: 'details', label: 'Details', icon: FileText },
@@ -195,15 +204,25 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             ] as const
           ).map((tItem) => {
             const Icon = tItem.icon;
+            const active = tab === tItem.id;
             return (
               <button
                 key={tItem.id}
                 type="button"
                 onClick={() => setTab(tItem.id)}
+                style={
+                  active
+                    ? {
+                        backgroundColor: 'var(--accent-primary-soft)',
+                        color: 'var(--accent-primary)',
+                        borderColor: 'var(--accent-primary)',
+                      }
+                    : undefined
+                }
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-semibold transition cursor-pointer ${
-                  tab === tItem.id
-                    ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-100'
-                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                  active
+                    ? ''
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -252,7 +271,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                     disabled={locked}
                     value={medicationName}
                     onChange={(e) => setMedicationName(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
@@ -262,7 +281,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                     disabled={locked}
                     value={strength}
                     onChange={(e) => setStrength(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
@@ -272,7 +291,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                     disabled={locked}
                     value={route}
                     onChange={(e) => setRoute(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
@@ -282,7 +301,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                     disabled={locked}
                     value={rxNumber}
                     onChange={(e) => setRxNumber(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 font-mono text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
@@ -292,7 +311,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                     disabled={locked}
                     value={ndc}
                     onChange={(e) => setNdc(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 font-mono text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
@@ -302,7 +321,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                     disabled={locked}
                     value={prescriberName}
                     onChange={(e) => setPrescriberName(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -314,21 +333,53 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                   disabled={locked}
                   value={instructions}
                   onChange={(e) => setInstructions(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
                 />
               </div>
 
-              <label className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.02] px-3.5 py-2.5 text-xs text-white cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isRelatedMed}
-                  onChange={(e) => setIsRelatedMed(e.target.checked)}
-                  className="h-4 w-4 accent-indigo-500"
-                />
-                <span>
-                  <strong>Related Med</strong> — remains editable even after MAR administrations
-                </span>
-              </label>
+              {/* Full Prescription Summary: Split/Titration Parts & Vitals Hold Rules */}
+              {((detail.order.parts && detail.order.parts.length > 0) || detail.order.vitals_hold_rule) && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 space-y-2 text-xs">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+                    Prescription Schedule Steps &amp; Safety Guardrails
+                  </div>
+                  {detail.order.parts && detail.order.parts.length > 0 && (
+                    <div className="space-y-1.5">
+                      {detail.order.parts.map((p, idx) => (
+                        <div
+                          key={p.id}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div>
+                            <span className="font-mono text-[10px] text-[var(--accent-primary)] mr-1.5">
+                              Step {p.tq1_sequence || p.part_number || idx + 1}
+                            </span>
+                            <span className="font-semibold text-[var(--text-primary)]">{p.dose}</span>
+                            <span className="text-[var(--text-secondary)]"> · {p.frequency}</span>
+                            {p.part_instructions && (
+                              <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{p.part_instructions}</div>
+                            )}
+                          </div>
+                          <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                            {(p.scheduled_times ?? []).join(', ') || p.part_type}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {detail.order.vitals_hold_rule && (
+                    <div
+                      style={{
+                        backgroundColor: 'var(--accent-warm-soft)',
+                        color: 'var(--accent-warm)',
+                      }}
+                      className="rounded-lg border border-[var(--accent-warm)]/35 px-3 py-1.5 text-[11px]"
+                    >
+                      <strong>Vitals Hold Rule:</strong> {JSON.stringify(detail.order.vitals_hold_rule)}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Audit Reason / Note</label>
@@ -337,67 +388,40 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                   value={editReason}
                   onChange={(e) => setEditReason(e.target.value)}
                   placeholder="Reason logged to core_audit.ledger"
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
               </div>
+
+              <label className="flex items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isRelatedMed}
+                  onChange={(e) => setIsRelatedMed(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--accent-primary)]"
+                />
+                <span>
+                  <strong>Related Med</strong> — remains editable even after MAR administrations
+                </span>
+              </label>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-xl border border-white/10 px-4 py-2 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   Close
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
                   <Save className="h-3.5 w-3.5" />
                   {saving ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>
-              {/* Full Prescription Summary: Split/Titration Parts & Vitals Hold Rules */}
-              {((detail.order.parts && detail.order.parts.length > 0) || detail.order.vitals_hold_rule) && (
-                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-2 text-xs">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
-                    Prescription Schedule Steps &amp; Safety Guardrails
-                  </div>
-                  {detail.order.parts && detail.order.parts.length > 0 && (
-                    <div className="space-y-1.5">
-                      {detail.order.parts.map((p, idx) => (
-                        <div
-                          key={p.id}
-                          className="rounded-lg border border-white/[0.06] bg-[#121826] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
-                        >
-                          <div>
-                            <span className="font-mono text-[10px] text-indigo-300 mr-1.5">
-                              Step {p.tq1_sequence || p.part_number || idx + 1}
-                            </span>
-                            <span className="font-semibold text-white">{p.dose}</span>
-                            <span className="text-slate-300"> · {p.frequency}</span>
-                            {p.part_instructions && (
-                              <div className="text-[11px] text-slate-400 mt-0.5">{p.part_instructions}</div>
-                            )}
-                          </div>
-                          <div className="font-mono text-[10px] text-slate-400">
-                            {(p.scheduled_times ?? []).join(', ') || p.part_type}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {detail.order.vitals_hold_rule && (
-                    <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
-                      <strong>Vitals Hold Rule:</strong> {JSON.stringify(detail.order.vitals_hold_rule)}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* 3-Tab Order Footer: Admin History · Change Log · Technical / HL7 */}
-              <OrderCardFooterTabs orderId={orderId} />
             </form>
           ) : tab === 'changelog' && detail ? (
             <div className="space-y-3">

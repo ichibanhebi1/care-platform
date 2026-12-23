@@ -2066,9 +2066,17 @@ export const EmarWorkspace: React.FC = () => {
                                         <span className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-300">
                                           {eh.partCompletedBadge}
                                         </span>
-                                      ) : (
+                                      ) : row.partType === 'prn' ||
+                                        row.part?.due_bucket === 'due_now' ||
+                                        row.part?.due_bucket === 'overdue' ? (
                                         <MedCooldownButton
-                                          label={administeringKey === row.key ? 'Saving…' : 'Give Dose'}
+                                          label={
+                                            administeringKey === row.key
+                                              ? 'Saving…'
+                                              : row.partType === 'prn'
+                                                ? 'Give PRN'
+                                                : 'Give Dose'
+                                          }
                                           cooldownActive={Boolean(
                                             row.part?.cooldown_active ?? order.cooldown_active
                                           )}
@@ -2112,6 +2120,10 @@ export const EmarWorkspace: React.FC = () => {
                                             })
                                           }
                                         />
+                                      ) : (
+                                        <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
+                                          Scheduled · Pass in Today
+                                        </span>
                                       )}
                                     </div>
                                   </div>
@@ -2187,14 +2199,6 @@ export const EmarWorkspace: React.FC = () => {
                             >
                               <ClipboardCheck className="h-3.5 w-3.5" />
                               View Details
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenScheduleEditor(order, orderResidentName)}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:border-[var(--border-subtle)] hover:text-[var(--text-primary)] transition cursor-pointer"
-                            >
-                              <Clock className="h-3.5 w-3.5" />
-                              {eh.editScheduleBtn}
                             </button>
                           </div>
                         </div>

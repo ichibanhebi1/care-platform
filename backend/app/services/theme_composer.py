@@ -672,13 +672,20 @@ async def _llm_compose_palette(
     The prompt sent to the LLM contains zero PHI.
     """
     try:
-        from backend.app.core.ai_governance import resolve_facility_ai_config
+        from backend.app.core.ai_governance import (
+            load_platform_default_ai_row,
+            resolve_facility_ai_config,
+        )
         from backend.app.core.ai_crypto import decrypt_api_key
     except Exception:
         logger.debug("theme_composer: ai_governance not importable; skipping LLM")
         return None
 
-    # Resolution chain: facility-level org_ai_settings → org-level → platform env key.
+    # Resolution chain:
+    # 1. Facility-level override (org_ai_settings)
+    # 2. Org-level default (org_ai_settings)
+    # 3. Platform Default (Symphony Orchestrator row with non-local provider + key)
+    # 4. Platform env key fallback (NVIDIA_NIM_API_KEY, etc.)
     provider: str = "local"
     model = ""
     base_url: str | None = None
@@ -686,7 +693,7 @@ async def _llm_compose_palette(
     resolution_source = "none"
     fallback_reason: str | None = None
 
-    if org_id is not None:
+    if org_id is not None and db is not None:
         try:
             resolved = await resolve_facility_ai_config(db, org_id, facility_id)
         except Exception as exc:
@@ -707,9 +714,22 @@ async def _llm_compose_palette(
                     api_key = None
             else:
                 fallback_reason = (
-                    f"no usable facility/org LLM key (provider={provider}, "
+                    f"no usable facility/org/platform LLM key (provider={provider}, "
                     f"has_api_key={resolved.get('has_api_key')})"
                 )
+    elif db is not None:
+        # No org_id provided: still check Symphony Orchestrator Platform Default row before env vars.
+        try:
+            plat_row = await load_platform_default_ai_row(db)
+            if plat_row is not None and getattr(plat_row, "api_key_encrypted", None):
+                provider = str(getattr(plat_row, "provider", "local") or "local")
+                model = str(getattr(plat_row, "model", "") or "")
+                base_url = getattr(plat_row, "base_url", None)
+                api_key = decrypt_api_key(plat_row.api_key_encrypted)
+                resolution_source = "platform_default"
+        except Exception as exc:
+            logger.debug("theme_composer: could not resolve platform default AI row: %s", exc)
+            fallback_reason = "no org_id provided; checking platform env LLM keys"
     else:
         fallback_reason = "no org_id provided; checking platform env LLM keys"
 

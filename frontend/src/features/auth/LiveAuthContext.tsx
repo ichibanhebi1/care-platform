@@ -156,6 +156,17 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setLockAfterPinSave(false);
   }, []);
 
+  // Automatically clear expired live JWT sessions when any API client reports 401 Token has expired
+  useEffect(() => {
+    const onSessionExpired = () => {
+      if (getLiveAccessToken()) {
+        clearSessionState();
+      }
+    };
+    window.addEventListener('symphony:session-expired', onSessionExpired);
+    return () => window.removeEventListener('symphony:session-expired', onSessionExpired);
+  }, [clearSessionState]);
+
   const hydrateCurrentShift = useCallback(
     async (
       token: string,

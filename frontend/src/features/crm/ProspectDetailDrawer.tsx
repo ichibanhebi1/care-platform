@@ -101,7 +101,7 @@ export const ProspectDetailDrawer: React.FC<{
   onRefresh: () => void;
 }> = ({ prospect, onClose, onRefresh }) => {
   const { getApiClientContext, pushToast, openResidentChart } = useSymphony();
-  const ctx = getApiClientContext();
+  const ctx = useMemo(() => getApiClientContext(), [getApiClientContext]);
 
   const [tab, setTab] = useState<Tab>('overview');
   const [detail, setDetail] = useState<ProspectDetailOut | null>(null);

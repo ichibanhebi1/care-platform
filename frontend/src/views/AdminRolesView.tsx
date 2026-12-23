@@ -2865,6 +2865,8 @@ export const AdminRolesView: React.FC = () => {
           {/* AI / Lyric Settings (org-scoped BYO-model configuration) */}
           <AISettingsTab />
 
+          {advancedGovernanceEnabled && (
+            <>
           {/* Lyric Intent-to-Model Assignment & HITL Confidence Floor */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -3026,6 +3028,8 @@ export const AdminRolesView: React.FC = () => {
               </div>
             )}
           </section>
+            </>
+          )}
         </div>
       )}
     </div>

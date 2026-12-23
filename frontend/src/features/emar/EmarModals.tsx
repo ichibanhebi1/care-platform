@@ -1763,7 +1763,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
         className="relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
           <div className="flex items-start gap-3">
           <ResidentAvatar
             residentId={order.resident_id}
@@ -1773,12 +1773,18 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
           />
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-200">
+              <span
+                style={{
+                  backgroundColor: 'var(--accent-primary-soft)',
+                  color: 'var(--accent-primary)',
+                }}
+                className="rounded-md border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-semibold"
+              >
                 {order.resident_mrn ?? 'RESIDENT'}
               </span>
-              <span className="text-xs font-medium text-white">{residentName}</span>
+              <span className="text-xs font-medium text-[var(--text-primary)]">{residentName}</span>
               {order.rx_number && (
-                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
                   {order.rx_number}
                 </span>
               )}
@@ -1791,7 +1797,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                 deaSchedule={order.dea_schedule}
               />
             </div>
-            <h3 className="text-base font-semibold text-white">
+            <h3 className="text-base font-semibold text-[var(--text-primary)]">
               {order.medication_name} {order.strength}
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
@@ -1806,7 +1812,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/10 bg-white/[0.03] p-1.5 text-[var(--text-secondary)] hover:text-white cursor-pointer"
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -1815,25 +1821,31 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
 
         {/* Plain Clinical Schedule / Step Instructions Banner */}
         {part && (
-          <div className="rounded-xl border border-indigo-400/30 bg-indigo-500/[0.08] p-3.5 space-y-1.5">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="rounded-md border border-indigo-400/40 bg-indigo-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-100">
+                <span
+                  style={{
+                    backgroundColor: 'var(--accent-primary-soft)',
+                    color: 'var(--accent-primary)',
+                  }}
+                  className="rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[10.5px] font-semibold"
+                >
                   {partClinicalBadge}
                 </span>
                 {partCleanSub && (
-                  <span className="text-xs font-medium text-white">{partCleanSub}</span>
+                  <span className="text-xs font-medium text-[var(--text-primary)]">{partCleanSub}</span>
                 )}
               </div>
               {(part.start_date || part.end_date) && (
-                <span className="inline-flex items-center gap-1 text-[10.5px] tabular-nums text-indigo-200/85">
+                <span className="inline-flex items-center gap-1 text-[10.5px] tabular-nums text-[var(--text-muted)]">
                   <Calendar className="h-3 w-3" />
                   {formatShortDate(part.start_date)} →{' '}
                   {part.end_date ? formatShortDate(part.end_date) : eh.ongoingDateLabel}
                 </span>
               )}
             </div>
-            <p className="text-xs leading-relaxed text-indigo-100">{part.part_instructions}</p>
+            <p className="text-xs leading-relaxed text-[var(--text-primary)]">{part.part_instructions}</p>
           </div>
         )}
 
@@ -1857,28 +1869,68 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
             <div className="grid grid-cols-4 gap-2">
               {(
                 [
-                  { id: 'given', keycap: '1', label: eh.statusGiven, active: 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' },
-                  { id: 'held', keycap: '2', label: eh.statusHold, active: 'border-amber-400/60 bg-amber-500/20 text-amber-200' },
-                  { id: 'refused', keycap: '3', label: eh.statusRefused, active: 'border-rose-400/60 bg-rose-500/20 text-rose-200' },
-                  { id: 'missed', keycap: '4', label: eh.statusMissed, active: 'border-slate-400/60 bg-slate-500/20 text-slate-200' },
+                  {
+                    id: 'given',
+                    keycap: '1',
+                    label: eh.statusGiven,
+                    activeBg: 'var(--accent-success-soft)',
+                    activeColor: 'var(--accent-success)',
+                    activeBorder: 'var(--accent-success)',
+                  },
+                  {
+                    id: 'held',
+                    keycap: '2',
+                    label: eh.statusHold,
+                    activeBg: 'var(--accent-warm-soft)',
+                    activeColor: 'var(--accent-warm)',
+                    activeBorder: 'var(--accent-warm)',
+                  },
+                  {
+                    id: 'refused',
+                    keycap: '3',
+                    label: eh.statusRefused,
+                    activeBg: 'var(--accent-danger-soft)',
+                    activeColor: 'var(--accent-danger)',
+                    activeBorder: 'var(--accent-danger)',
+                  },
+                  {
+                    id: 'missed',
+                    keycap: '4',
+                    label: eh.statusMissed,
+                    activeBg: 'var(--bg-subtle)',
+                    activeColor: 'var(--text-primary)',
+                    activeBorder: 'var(--border-strong)',
+                  },
                 ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setStatus(opt.id)}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                    status === opt.id
-                      ? opt.active
-                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                  }`}
-                >
-                  <kbd className="rounded border border-white/15 bg-black/30 px-1 py-0.5 font-mono text-[9.5px] leading-none text-white/75">
-                    {opt.keycap}
-                  </kbd>
-                  <span>{opt.label}</span>
-                </button>
-              ))}
+              ).map((opt) => {
+                const isSelected = status === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setStatus(opt.id)}
+                    style={
+                      isSelected
+                        ? {
+                            backgroundColor: opt.activeBg,
+                            color: opt.activeColor,
+                            borderColor: opt.activeBorder,
+                          }
+                        : undefined
+                    }
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                      isSelected
+                        ? ''
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-1 py-0.5 font-mono text-[9.5px] leading-none text-[var(--text-muted)]">
+                      {opt.keycap}
+                    </kbd>
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -2004,14 +2056,14 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                       onClick={() => setDoseGiven(`${tier.dose_units} units`)}
                       className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] tabular-nums transition cursor-pointer ${
                         isActive
-                          ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
-                          : 'border-white/10 bg-[#0B0F17]/70 text-[var(--text-secondary)] hover:border-white/20'
+                          ? 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
                       }`}
                     >
                       <div className="font-mono">
                         BG {tier.bg_low}–{tier.bg_high}
                       </div>
-                      <div className="font-semibold text-white">{tier.dose_units} units</div>
+                      <div className="font-semibold text-[var(--text-primary)]">{tier.dose_units} units</div>
                     </button>
                   );
                 })}
@@ -2022,7 +2074,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
           {/* Hold Override Reason */}
           {vitalsHoldViolated && status === 'given' && (
             <div>
-              <label className="block text-[11px] font-semibold text-rose-200 mb-1">
+              <label className="block text-[11px] font-semibold text-[var(--accent-danger)] mb-1">
                 {eh.holdOverrideReasonLabel} *
               </label>
               <input
@@ -2031,7 +2083,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                 value={holdOverrideReason}
                 onChange={(e) => setHoldOverrideReason(e.target.value)}
                 placeholder={eh.holdOverrideReasonPlaceholder}
-                className="w-full rounded-xl border border-rose-500/40 bg-[#121826] px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--accent-danger)]/50 bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-danger)] focus:outline-none"
               />
             </div>
           )}
@@ -2127,7 +2179,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   value={wasteQuantity}
                   onChange={(e) => setWasteQuantity(e.target.value)}
                   placeholder="Partial waste qty (optional, e.g. 0.5 tab)"
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17]/80 px-3 py-1.5 text-xs text-white focus:border-rose-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-danger)] focus:outline-none"
                 />
                 <input
                   type="text"
@@ -2135,7 +2187,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   onChange={(e) => setWasteReason(e.target.value)}
                   placeholder={status === 'missed' ? 'Disposal reason (required) *' : 'Waste reason (optional)'}
                   required={status === 'missed' && missedDisposalOpen}
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17]/80 px-3 py-1.5 text-xs text-white focus:border-rose-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-danger)] focus:outline-none"
                 />
               </div>
               {status === 'missed' && missedDisposalOpen && (
@@ -2247,7 +2299,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                       onClick={() =>
                         setNotes((prev) => (prev.trim() ? `${prev.trim()} · ${opt.label}` : opt.label))
                       }
-                      className="rounded-full border border-white/15 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-200 hover:border-indigo-400/50 hover:text-white cursor-pointer"
+                      className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       + {opt.label}
                     </button>
@@ -2265,8 +2317,8 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
           </div>
 
           {/* Collapsed Technical / HL7 Details */}
-          <details className="rounded-xl border border-white/[0.07] bg-white/[0.015] px-3 py-2 text-[11px] text-[var(--text-muted)]">
-            <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-white">
+          <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
+            <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
               {eh.technicalDetailsToggle}
             </summary>
             <div className="mt-2 space-y-1 font-mono text-[10.5px]">
@@ -2281,11 +2333,11 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
           </details>
 
           {/* Footer */}
-          <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-4">
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-white cursor-pointer"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               {eh.cancelBtn}
             </button>

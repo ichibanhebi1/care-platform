@@ -248,7 +248,13 @@ export const AISettingsTab: React.FC = () => {
     pushToast,
     t,
   } = useSymphony();
-  const { orgId: liveOrgId, enteredOrgName } = useLiveAuth();
+  const {
+    orgId: liveOrgId,
+    enteredOrgName,
+    isPlatformSuperAdmin,
+    isInPlatformRootOrg,
+  } = useLiveAuth();
+  const isPlatformDefaultScope = Boolean(isPlatformSuperAdmin && isInPlatformRootOrg);
 
   const activeOrgName =
     (liveOrgId ? platformOrganizations.find((o) => o.id === liveOrgId)?.name : null) ||
@@ -811,18 +817,24 @@ const [customModelValue, setCustomModelValue] = useState('');
           <div>
             <div className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-primary)]">
               <Sparkles className="h-3.5 w-3.5" />
-              {settings.is_corporation ?? isActiveOrgCorporation
-                ? 'Corporate AI Defaults & BAA Governance'
-                : 'BYO-Model Configuration'}
+              {isPlatformDefaultScope
+                ? 'Platform Default AI · Symphony Managed BAA'
+                : settings.is_corporation ?? isActiveOrgCorporation
+                  ? 'Corporate AI Defaults & BAA Governance'
+                  : 'BYO-Model Configuration'}
             </div>
             <h2 className="mt-0.5 font-serif text-2xl text-[var(--text-primary)]">
-              {t.adminHub.aiSettingsTitle ?? 'AI / Lyric Model Settings'}
+              {isPlatformDefaultScope
+                ? 'Platform Default AI (Symphony Managed BAA — inherited by all communities unless overridden)'
+                : t.adminHub.aiSettingsTitle ?? 'AI / Lyric Model Settings'}
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              {settings.is_corporation ?? isActiveOrgCorporation
-                ? 'Healthcare corporations inherit one BAA-covered AI gateway & model by default. Corporate Admins may optionally unlock per-community overrides.'
-                : t.adminHub.aiSettingsDesc ??
-                  'Configure the Lyric AI provider for structured order parsing. API keys are encrypted at rest and never exposed in responses.'}
+              {isPlatformDefaultScope
+                ? 'Configure Symphony’s managed BAA provider, model, and encrypted API key (e.g., NVIDIA NIM / Nemotron). All communities automatically inherit this key unless overridden at the organization or facility level.'
+                : settings.is_corporation ?? isActiveOrgCorporation
+                  ? 'Healthcare corporations inherit one BAA-covered AI gateway & model by default. Corporate Admins may optionally unlock per-community overrides.'
+                  : t.adminHub.aiSettingsDesc ??
+                    'Configure the Lyric AI provider for structured order parsing. API keys are encrypted at rest and never exposed in responses.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1125,7 +1137,7 @@ const [customModelValue, setCustomModelValue] = useState('');
             )}
           </div>
 
-          {form.ai_deployment_mode === 'managed_baa' ? (
+          {form.ai_deployment_mode === 'managed_baa' && !isPlatformDefaultScope ? (
             <div className="space-y-3">
               <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.06] p-3.5 text-xs text-emerald-100">
                 Inference is routed through Symphony&apos;s HIPAA-compliant managed gateway under your
@@ -2092,52 +2104,229 @@ const [customModelValue, setCustomModelValue] = useState('');
           </div>
         </div>
       ) : (
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-primary)]">
                 <Sparkles className="h-3.5 w-3.5" />
-                Lyric AI · HIPAA Managed BAA
+                {isPlatformDefaultScope
+                  ? 'Platform Default AI · Symphony Orchestrator'
+                  : 'Lyric AI · HIPAA Managed BAA'}
               </div>
               <h2 className="mt-0.5 font-serif text-2xl text-[var(--text-primary)]">
-                Lyric AI · Active (HIPAA Managed BAA)
+                {isPlatformDefaultScope
+                  ? 'Platform Default AI (Symphony Managed BAA — inherited by all communities unless overridden)'
+                  : 'Lyric AI · Active (HIPAA Managed BAA)'}
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                Calm default experience for small and independent communities. One switch governs Lyric AI for this
-                community; upgrade unlocks Enterprise Cockpit governance.
+                {isPlatformDefaultScope
+                  ? 'Save Symphony’s managed BAA provider, model (e.g. NVIDIA NIM / Nemotron), and encrypted API key here. Every community inherits this gateway automatically unless overridden.'
+                  : 'Calm default experience for small and independent communities. One switch governs Lyric AI for this community; upgrade unlocks Enterprise Cockpit governance.'}
               </p>
             </div>
-            <span
-              style={{
-                backgroundColor: aiEnabled
-                  ? 'var(--accent-success-soft)'
-                  : 'var(--accent-warm-soft)',
-                color: aiEnabled ? 'var(--accent-success)' : 'var(--accent-warm)',
-              }}
-              className={`rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
-                hasLiveKey
-                  ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
-                  : 'border-amber-400/35 bg-amber-500/10 text-amber-300'
-              }`}
-            >
-              {offlinePill}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {!isPlatformDefaultScope && settings.source === 'platform_default' && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                  <ShieldCheck className="h-3 w-3" />
+                  Inherited · Symphony Managed BAA
+                </span>
+              )}
+              <span
+                style={{
+                  backgroundColor: aiEnabled
+                    ? 'var(--accent-success-soft)'
+                    : 'var(--accent-warm-soft)',
+                  color: aiEnabled ? 'var(--accent-success)' : 'var(--accent-warm)',
+                }}
+                className={`rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  hasLiveKey
+                    ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-400/35 bg-amber-500/10 text-amber-300'
+                }`}
+              >
+                {offlinePill}
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-3">
-            <input
-              type="checkbox"
-              checked={aiEnabled}
-              onChange={(e) => void handleToggleAiEnabled(e.target.checked)}
-              className="rounded border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent-primary)] focus:ring-[var(--accent-primary)] h-4 w-4"
-            />
-            <label className="text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
-              Enable Lyric AI for this community
-            </label>
-          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {isPlatformDefaultScope ? (
+            <form onSubmit={handleSave} className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
+                    Platform Default Provider
+                  </label>
+                  <select
+                    value={form.provider}
+                    onChange={(e) => {
+                      const newProvider = e.target.value;
+                      const firstModel = (MODEL_OPTIONS[newProvider] ?? MODEL_OPTIONS.local)[0]?.value ?? '';
+                      setForm((prev) => ({
+                        ...prev,
+                        provider: newProvider,
+                        model: firstModel,
+                        base_url:
+                          newProvider === 'nvidia-nim'
+                            ? prev.base_url || 'https://integrate.api.nvidia.com/v1'
+                            : BASE_URL_PROVIDERS.has(newProvider)
+                              ? prev.base_url
+                              : '',
+                      }));
+                    }}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  >
+                    {PROVIDER_OPTIONS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
+                    Model ID <span className="font-normal text-[var(--text-muted)]">(Preset or Custom)</span>
+                  </label>
+                  <input
+                    type="text"
+                    list={`platform-ai-model-presets-${form.provider}`}
+                    value={isCustomModel ? customModelValue : form.model}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomModelValue(val);
+                      setForm((prev) => ({ ...prev, model: val }));
+                    }}
+                    placeholder="e.g. nvidia/nemotron-3.5-lightning-30b-a3b"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  />
+                  <datalist id={`platform-ai-model-presets-${form.provider}`}>
+                    {providerModelOptions
+                      .filter((m) => m.value !== 'custom')
+                      .map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                  </datalist>
+                </div>
+
+                {isBaseUrlProvider && (
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
+                      API Base URL {form.provider === 'nvidia-nim' ? '(NVIDIA NIM)' : '(OpenAI-compatible)'}
+                    </label>
+                    <input
+                      type="url"
+                      value={form.base_url}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, base_url: e.target.value }))
+                      }
+                      placeholder={
+                        form.provider === 'nvidia-nim'
+                          ? 'https://integrate.api.nvidia.com/v1'
+                          : 'https://api.openai.com/v1'
+                      }
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)]">
+                    Platform Managed BAA API Key
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowKey(!showKey)}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {showKey ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showKey ? 'text' : 'password'}
+                    value={form.api_key}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, api_key: e.target.value }))
+                    }
+                    placeholder={
+                      hasKey
+                        ? '•••••••• (key stored — leave blank to keep)'
+                        : 'nvapi-… or provider API key'
+                    }
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  />
+                  {hasKey && (
+                    <span className="absolute right-3 top-2.5 text-[10px] text-[var(--text-muted)]">
+                      Stored: {maskedKey}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.is_enabled}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, is_enabled: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-[var(--accent-primary)]"
+                  />
+                  Enable Platform Default AI (Symphony Managed BAA)
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleTest}
+                    disabled={testing || (!hasKey && !form.api_key.trim())}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition disabled:opacity-45 cursor-pointer"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    {testing ? 'Testing…' : 'Test Connection'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    style={{ backgroundColor: 'var(--accent-primary)' }}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {saving ? t.common.loading ?? 'Saving…' : 'Save Platform Default'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : (
+            <div className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                checked={aiEnabled}
+                onChange={(e) => void handleToggleAiEnabled(e.target.checked)}
+                className="rounded border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent-primary)] focus:ring-[var(--accent-primary)] h-4 w-4"
+              />
+              <label className="text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
+                Enable Lyric AI for this community
+              </label>
+            </div>
+          )}
+
           {aiEnabled && !hasLiveKey && (
             <div className="rounded-xl border border-amber-400/25 bg-amber-500/[0.05] p-3 text-xs text-amber-200">
               No live LLM key configured. Deterministic offline fallbacks are active; no provider will receive PHI
-              until a key is connected in Enterprise Cockpit.
+              until a Platform Default key or Enterprise BYO-AI key is connected.
             </div>
           )}
           <div className="border-t border-[var(--border-subtle)] pt-4">
