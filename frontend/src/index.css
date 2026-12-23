@@ -400,11 +400,22 @@
    .bg-rose-600, [data-solid-cta]) keep white text.
    ============================================================================ */
 
-/* Solid CTAs stay white-on-color */
+/* Solid CTAs stay white-on-color (never overridden by the light-mode text safety net).
+   Inline-style colored buttons, var(--accent-*) solid backgrounds, every named
+   accent/slate dark surface, and [data-solid-cta] keep crisp #FFFFFF text. */
+[data-theme-mode="light"] button[style*="background-color"].text-white,
+[data-theme-mode="light"] [class*="bg-[var(--accent-"].text-white,
+[data-theme-mode="light"] [class*="bg-indigo-"].text-white,
+[data-theme-mode="light"] [class*="bg-blue-"].text-white,
+[data-theme-mode="light"] [class*="bg-emerald-"].text-white,
+[data-theme-mode="light"] [class*="bg-rose-"].text-white,
+[data-theme-mode="light"] [class*="bg-violet-"].text-white,
+[data-theme-mode="light"] [class*="bg-slate-800"].text-white,
+[data-theme-mode="light"] [class*="bg-slate-900"].text-white,
+[data-theme-mode="light"] [data-solid-cta].text-white,
 [data-theme-mode="light"] .bg-indigo-600.text-white,
 [data-theme-mode="light"] .bg-emerald-600.text-white,
-[data-theme-mode="light"] .bg-rose-600.text-white,
-[data-theme-mode="light"] [data-solid-cta].text-white {
+[data-theme-mode="light"] .bg-rose-600.text-white {
   color: #FFFFFF !important;
 }
 

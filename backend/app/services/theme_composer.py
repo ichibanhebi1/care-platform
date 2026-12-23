@@ -411,26 +411,36 @@ def _detect_color_words(q: str) -> tuple[Optional[float], Optional[float]]:
     return dominant_hue, accent_hue
 
 
+def _surface(hue_deg: float, saturation: float, lightness: float) -> str:
+    """Solid sRGB color from the prompt hue; keeps every surface tied to the
+    chosen tone while staying distinct from its siblings."""
+    h = _clamp(hue_deg, 0.0, 360.0) / 360.0
+    r, g, b = colorsys.hsv_to_rgb(h, saturation, lightness)
+    return _rgb_to_hex(int(r * 255), int(g * 255), int(b * 255))
+
+
 def _base_tokens_for_mode(
     mode: str, hue: float, seed_rng, accent_hue: Optional[float] = None
 ) -> dict[str, str]:
     """Build a full token dict for a given mode + hue using deterministic values."""
     rnd = seed_rng
     if mode == "light":
-        canvas = "#F4F0E8"  # warm washi paper
-        surface = "#FFFFFF"
-        subtle = "#EBE5DA"
-        input_bg = "#F4F0E8"
-        border = "#BFB6A6"
+        # Surfaces tinted by the prompt hue so every deterministic theme is
+        # visibly distinct instead of repeating the same washi base.
+        canvas = _surface(hue, 0.16, 0.97)   # tinted paper base
+        surface = _surface(hue, 0.19, 0.94)  # elevated sheet
+        subtle = _surface(hue, 0.25, 0.85)   # hover regions
+        input_bg = _surface(hue, 0.17, 0.93) # input fields
+        border = _surface(hue, 0.45, 0.55)   # visible but soft
         text_primary = "#1C1917"
         text_secondary = "#3F3A34"
         text_muted = "#57534E"
     else:
-        canvas = "#0B1120"
-        surface = "#131C31"
-        subtle = "#1A2642"
-        input_bg = "#0F172A"
-        border = "#27354F"
+        canvas = _surface(hue, 0.45, 0.06)   # deep tinted void
+        surface = _surface(hue, 0.40, 0.10)  # elevated sheet
+        subtle = _surface(hue, 0.40, 0.19)   # hover regions
+        input_bg = _surface(hue, 0.40, 0.09) # input fields
+        border = _surface(hue, 0.50, 0.28)   # visible but soft
         text_primary = "#F8FAFC"
         text_secondary = "#94A3B8"
         text_muted = "#64748B"
@@ -595,6 +605,7 @@ def deterministic_synthesize(
         "tokens": tokens,
         "mood_name": mood_name,
         "description": description,
+        "mode": mode,
         "source": "deterministic",
     }
 
@@ -726,8 +737,18 @@ async def _llm_compose_palette(
         "  bgCanvas, bgElevated, bgCard, bgSubtle, bgInput (hex),\n"
         "  borderSubtle, borderStrong (hex),\n"
         "  textPrimary, textSecondary, textMuted (hex),\n"
-        "  accentPrimary, accentPrimaryHover (hex),\n"
-        "  accentWarm, accentSuccess, accentDanger (hex)\n"
+        "  accentPrimary, accentPrimaryHover, accentWarm, accentSuccess, accentDanger (hex)\n"
+        "Design the FULL palette yourself — every token is an independent color "
+        "decision, not a shade derived from a single hue. Pick a distinct, "
+        "deliberate hex for each token so the theme feels tailored to the prompt:\n"
+        "  * bgCanvas / bgElevated / bgCard / bgSubtle / bgInput form a layered "
+        "    surface hierarchy (canvas base, elevated sheet, card surface, subtle "
+        "    hover regions, input fields).\n"
+        "  * borderSubtle and borderStrong must sit visibly between surfaces.\n"
+        "  * textPrimary / textSecondary / textMuted must each be legible on "
+        "    bgCanvas at the target WCAG level.\n"
+        "  * accentPrimary, accentWarm, accentSuccess, accentDanger are saturated, "
+        "    clearly different from each other and from the surface tokens.\n"
         "All colors must be hex strings (#RRGGBB). Choose high-contrast clinical "
         "colors suitable for a light or dark medical UI. No prose, no markdown fences."
     )
@@ -906,11 +927,7 @@ async def compose_theme(
         source = "deterministic"
         det = deterministic_synthesize(prompt, base_mode, circadian_hint)
         tokens = det["tokens"]
-        mode = "light" if base_mode == "light" or (
-            base_mode == "auto" and det["tokens"]["bgCanvas"] == "#F4F0E8"
-        ) else "dark"
-        if base_mode == "dark":
-            mode = "dark"
+        mode = det["mode"]
         theme_name = det["mood_name"]
         description = det["description"]
 

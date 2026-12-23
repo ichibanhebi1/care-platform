@@ -981,7 +981,7 @@ const ClinicalTodayView: React.FC = () => {
                         times.map((slot) => (
                           <span
                             key={slot}
-                            className="rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-primary)] text-[10px] tabular-nums"
                           >
                             {slot}
                           </span>
@@ -1007,6 +1007,7 @@ const ClinicalTodayView: React.FC = () => {
                   <div className="flex justify-end">
                     <button
                       type="button"
+                      data-solid-cta
                       onClick={() => setAdminTarget({ order, part, totalParts })}
                       style={{ backgroundColor: 'var(--accent-primary)' }}
                       className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"

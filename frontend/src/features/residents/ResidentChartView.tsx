@@ -906,6 +906,7 @@ export const ResidentChartView: React.FC = () => {
                     </div>
                     <button
                       type="button"
+                      data-solid-cta
                       onClick={() => setAdminTarget(ord)}
                       style={{ backgroundColor: 'var(--accent-primary)' }}
                       className="rounded-xl px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
