@@ -78,6 +78,31 @@ AI_CREDENTIAL_FIELDS = {
     "is_enabled",
 }
 
+# Baton D — platform-env LLM keys that count as a live key for honest degradation.
+PLATFORM_LLM_ENV_KEYS = (
+    "NVIDIA_NIM_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GOOGLE_API_KEY",
+    "OPENAI_API_KEY",
+)
+
+
+def _platform_llm_key_configured() -> bool:
+    return bool(getattr(settings, name, None) for name in PLATFORM_LLM_ENV_KEYS)
+
+
+def _has_live_llm_key_for_row(row: OrgAISettings) -> bool:
+    """Computed read-only: decrypted non-local org key, or platform env LLM key.
+
+    Never exposes key material; deterministic/offline fallbacks must never
+    pretend to be a live LLM.
+    """
+    if _platform_llm_key_configured():
+        return True
+    if str(getattr(row, "provider", "local") or "local") == "local":
+        return False
+    return has_encrypted_key(getattr(row, "api_key_encrypted", None))
+
 
 def _is_corp_ai_admin(ctx: AuthContext) -> bool:
     u = getattr(ctx, "user", None)
@@ -151,6 +176,16 @@ def _build_ai_settings_read(resolved: dict, ctx: AuthContext) -> OrgAISettingsRe
         zdr_attestation_confirmed=bool(resolved.get("zdr_attestation_confirmed", False)),
         baa_provider_attestations=dict(resolved.get("baa_provider_attestations") or {}),
         allow_synthetic_sandbox_keys=bool(resolved.get("allow_synthetic_sandbox_keys", False)),
+        # Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+        advanced_governance_enabled=bool(
+            resolved.get("advanced_governance_enabled", False)
+        ),
+        enable_mcp_console=bool(resolved.get("enable_mcp_console", False)),
+        enable_skill_certifications=bool(
+            resolved.get("enable_skill_certifications", False)
+        ),
+        # Honest degradation — computed read-only, never exposes key material.
+        has_live_llm_key=bool(resolved.get("has_live_llm_key", False)),
         can_edit_credentials=can_edit_credentials,
         can_edit_corp_defaults=can_edit_corp_defaults,
         updated_by=getattr(eff, "updated_by", None) if eff else None,
@@ -196,6 +231,10 @@ async def _get_or_create_settings(
             zdr_attestation_confirmed=False,
             baa_provider_attestations={},
             allow_synthetic_sandbox_keys=False,
+            # Baton D defaults (Migration 049).
+            advanced_governance_enabled=False,
+            enable_mcp_console=False,
+            enable_skill_certifications=False,
             updated_by=UUID(str(ctx.user_id)) if ctx.user_id else None,
         )
         db.add(row)
@@ -298,6 +337,16 @@ def _apply_ai_update_to_row(row: OrgAISettings, update: OrgAISettingsUpdate, *, 
     if getattr(update, "allow_synthetic_sandbox_keys", None) is not None:
         row.allow_synthetic_sandbox_keys = bool(update.allow_synthetic_sandbox_keys)
         changed_fields.append("allow_synthetic_sandbox_keys")
+    # Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+    if getattr(update, "advanced_governance_enabled", None) is not None:
+        row.advanced_governance_enabled = bool(update.advanced_governance_enabled)
+        changed_fields.append("advanced_governance_enabled")
+    if getattr(update, "enable_mcp_console", None) is not None:
+        row.enable_mcp_console = bool(update.enable_mcp_console)
+        changed_fields.append("enable_mcp_console")
+    if getattr(update, "enable_skill_certifications", None) is not None:
+        row.enable_skill_certifications = bool(update.enable_skill_certifications)
+        changed_fields.append("enable_skill_certifications")
     if allow_override_flag and update.allow_facility_ai_override is not None:
         row.allow_facility_ai_override = bool(update.allow_facility_ai_override)
         changed_fields.append("allow_facility_ai_override")
@@ -780,6 +829,12 @@ async def put_ai_settings(
         reasoning_effort=row.reasoning_effort,
         hitl_confidence_threshold=row.hitl_confidence_threshold,
         intent_routing=row.intent_routing,
+        # Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+        advanced_governance_enabled=row.advanced_governance_enabled,
+        enable_mcp_console=row.enable_mcp_console,
+        enable_skill_certifications=row.enable_skill_certifications,
+        # Honest degradation — computed read-only, never exposes key material.
+        has_live_llm_key=_has_live_llm_key_for_row(row),
         updated_by=row.updated_by,
         updated_at=row.updated_at.isoformat() if row.updated_at else None,
         created_at=row.created_at.isoformat() if row.created_at else None,

@@ -23,6 +23,7 @@ import {
   compactAgentRun,
   createAgentGrant,
   createMcpClient,
+  fetchAISettings,
   fetchMcpDiscoveryMetadata,
   formatFriendlyApiError,
   killSwitchAgent,
@@ -45,6 +46,7 @@ import {
   type McpClientRead,
   type McpDiscoveryMetadata,
   type McpInvocationRead,
+  type OrgAISettingsRead,
   type SkillCertificationRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
@@ -90,6 +92,7 @@ export const AgenticGovernanceTab: React.FC = () => {
     activePropertyId && activePropertyId !== 'all' ? activePropertyId : activeProperty?.id ?? '';
 
   const [subTab, setSubTab] = useState<GovernanceSubTab>('agents');
+  const [settings, setSettings] = useState<OrgAISettingsRead | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -141,14 +144,16 @@ export const AgenticGovernanceTab: React.FC = () => {
     setError(null);
     const ctx = getApiClientContext();
     try {
-      const [agentList, runList, certList, disc, clients, invs] = await Promise.all([
-        listAgents(ctx).catch(() => []),
-        listAgentRuns(ctx).catch(() => []),
-        listSkillCertifications(ctx).catch(() => []),
-        fetchMcpDiscoveryMetadata(ctx).catch(() => null),
-        listMcpClients(ctx).catch(() => []),
-        listMcpInvocations(ctx).catch(() => []),
-      ]);
+      const [agentList, runList, certList, disc, clients, invs, settingsRes] =
+        await Promise.all([
+          listAgents(ctx).catch(() => []),
+          listAgentRuns(ctx).catch(() => []),
+          listSkillCertifications(ctx).catch(() => []),
+          fetchMcpDiscoveryMetadata(ctx).catch(() => null),
+          listMcpClients(ctx).catch(() => []),
+          listMcpInvocations(ctx).catch(() => []),
+          fetchAISettings(ctx, resolvedFacilityId || undefined).catch(() => null),
+        ]);
       setAgents(agentList);
       if (agentList.length > 0 && !grantAgentId) {
         setGrantAgentId(agentList[0].id);
@@ -159,6 +164,7 @@ export const AgenticGovernanceTab: React.FC = () => {
       setDiscovery(disc);
       setMcpClients(clients);
       setMcpInvocations(invs);
+      if (settingsRes?.data) setSettings(settingsRes.data);
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to load Agentic Governance data.'));
     } finally {
@@ -169,6 +175,12 @@ export const AgenticGovernanceTab: React.FC = () => {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (subTab === 'mcp' && !settings?.enable_mcp_console) {
+      setSubTab('agents');
+    }
+  }, [subTab, settings?.enable_mcp_console]);
 
   const handleSelectRun = async (runId: string) => {
     setSelectedRunId(runId);
@@ -503,7 +515,9 @@ export const AgenticGovernanceTab: React.FC = () => {
                 icon: Server,
               },
             ] as const
-          ).map((tab) => {
+          )
+            .filter((tab) => tab.id !== 'mcp' || Boolean(settings?.enable_mcp_console))
+            .map((tab) => {
             const Icon = tab.icon;
             const active = subTab === tab.id;
             return (
@@ -891,7 +905,8 @@ export const AgenticGovernanceTab: React.FC = () => {
           </div>
 
           {/* Verifiable SHA-256 Skill Certifications */}
-          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
+          {Boolean(settings?.enable_skill_certifications) && (
+            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
             <div className="flex items-center gap-2">
               <Award className="h-4 w-4 text-emerald-400" />
               <h3 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -948,11 +963,13 @@ export const AgenticGovernanceTab: React.FC = () => {
               </div>
             )}
           </section>
+          )}
         </div>
       )}
 
       {/* SUB-TAB 3: Symphony MCP 2026-07-28 Console */}
-      {subTab === 'mcp' && (
+      {subTab === 'mcp' &&
+        Boolean(settings?.enable_mcp_console) && (
         <div className="space-y-5">
           {/* RFC 9728 Discovery Card */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">

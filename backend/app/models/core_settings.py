@@ -87,3 +87,16 @@ class OrgAISettings(Base):
     allow_synthetic_sandbox_keys: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    # Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+    # FALSE = Symphony Essentials Mode; TRUE = Enterprise Cockpit.
+    advanced_governance_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    # Dormant sleep mode for the MCP 2026-07-28 Console (Enterprise Module Flag).
+    enable_mcp_console: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    # Dormant sleep mode for SHA-256 Skill Certifications (Enterprise Module Flag).
+    enable_skill_certifications: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )

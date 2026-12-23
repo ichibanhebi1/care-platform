@@ -647,8 +647,119 @@ const [customModelValue, setCustomModelValue] = useState('');
   const maskedKey = settings.api_key_masked || null;
   const hasKey = settings.has_api_key;
 
+  const advancedGovernanceEnabled = Boolean(settings.advanced_governance_enabled);
+  const hasLiveKey = Boolean(settings.has_live_llm_key);
+  const aiEnabled = Boolean(settings.is_enabled);
+
+  const offlinePill =
+    !aiEnabled
+      ? 'AI Disabled'
+      : hasLiveKey
+      ? 'Live AI Connected'
+      : 'Offline Mode · Connect AI Key in Settings';
+
+  const handleToggleAiEnabled = async (nextVal: boolean) => {
+    setError(null);
+    setSaving(true);
+    try {
+      const ctx = getApiClientContext();
+      const payload: OrgAISettingsUpdate = { is_enabled: nextVal };
+      const res =
+        settings?.is_corporation === false || editScope === 'facility_override'
+          ? resolvedFacilityId
+            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
+            : await updateAISettings(payload, ctx)
+          : await updateAIOrgDefaults(payload, ctx);
+      setSettings(res.data);
+      pushToast({
+        title: nextVal ? 'Lyric AI enabled' : 'Lyric AI disabled',
+        tone: 'matcha',
+      });
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to update AI status.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUnlockEnterprise = async () => {
+    setError(null);
+    setSaving(true);
+    try {
+      const ctx = getApiClientContext();
+      const payload: OrgAISettingsUpdate = { advanced_governance_enabled: true };
+      const res =
+        settings?.is_corporation === false || editScope === 'facility_override'
+          ? resolvedFacilityId
+            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
+            : await updateAISettings(payload, ctx)
+          : await updateAIOrgDefaults(payload, ctx);
+      setSettings(res.data);
+      pushToast({
+        title: 'Enterprise Governance unlocked',
+        detail: 'BYO-AI models, System 1/2 routing, Agent Kill-Switches, MCP Console & Skill Certifications are now available.',
+        tone: 'matcha',
+      });
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to unlock Enterprise Governance.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleModuleFlag = async (
+    key: 'enable_mcp_console' | 'enable_skill_certifications',
+    nextVal: boolean
+  ) => {
+    setError(null);
+    setSavingToggles(true);
+    try {
+      const ctx = getApiClientContext();
+      const payload: OrgAISettingsUpdate = { [key]: nextVal };
+      const res =
+        settings?.is_corporation === false || editScope === 'facility_override'
+          ? resolvedFacilityId
+            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
+            : await updateAISettings(payload, ctx)
+          : await updateAIOrgDefaults(payload, ctx);
+      setSettings(res.data);
+      pushToast({ title: 'Enterprise module updated', tone: 'matcha' });
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to update enterprise module flag.'));
+    } finally {
+      setSavingToggles(false);
+    }
+  };
+
+  const handleReturnToEssentials = async () => {
+    setError(null);
+    setSaving(true);
+    try {
+      const ctx = getApiClientContext();
+      const payload: OrgAISettingsUpdate = { advanced_governance_enabled: false };
+      const res =
+        settings?.is_corporation === false || editScope === 'facility_override'
+          ? resolvedFacilityId
+            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
+            : await updateAISettings(payload, ctx)
+          : await updateAIOrgDefaults(payload, ctx);
+      setSettings(res.data);
+      pushToast({
+        title: 'Symphony Essentials Mode',
+        detail: 'Calm, single-switch Lyric AI experience restored.',
+        tone: 'matcha',
+      });
+    } catch (err) {
+      setError(formatFriendlyApiError(err, 'Unable to return to Essentials Mode.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
+      {advancedGovernanceEnabled && (
+        <>
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -1862,6 +1973,149 @@ const [customModelValue, setCustomModelValue] = useState('');
             </div>
           )}
         </section>
+      )}
+        </>
+      )}
+      {advancedGovernanceEnabled ? (
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Enterprise Module Flags
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Dormant sleep-mode modules. Flip a switch to turn the module on live for enterprise demos.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label
+              className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  MCP 2026-07-28 Console
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  RFC 9728 resource server, CIMD clients &amp; resource-bound tokens.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.enable_mcp_console)}
+                onChange={(e) =>
+                  void handleToggleModuleFlag('enable_mcp_console', e.target.checked)
+                }
+                className="mt-0.5 h-4 w-4 accent-[var(--accent-primary)]"
+              />
+            </label>
+            <label
+              className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  Skill Certifications
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  Verifiable SHA-256 skill certifications &amp; nurse continual-learning gates.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.enable_skill_certifications)}
+                onChange={(e) =>
+                  void handleToggleModuleFlag(
+                    'enable_skill_certifications',
+                    e.target.checked
+                  )
+                }
+                className="mt-0.5 h-4 w-4 accent-[var(--accent-primary)]"
+              />
+            </label>
+          </div>
+          <div className="mt-4 flex justify-end">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleReturnToEssentials()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Return to Essentials Mode
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-primary)]">
+                <Sparkles className="h-3.5 w-3.5" />
+                Lyric AI · HIPAA Managed BAA
+              </div>
+              <h2 className="mt-0.5 font-serif text-2xl text-[var(--text-primary)]">
+                Lyric AI · Active (HIPAA Managed BAA)
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Calm default experience for small and independent communities. One switch governs Lyric AI for this
+                community; upgrade unlocks Enterprise Cockpit governance.
+              </p>
+            </div>
+            <span
+              style={{
+                backgroundColor: aiEnabled
+                  ? 'var(--accent-success-soft)'
+                  : 'var(--accent-warm-soft)',
+                color: aiEnabled ? 'var(--accent-success)' : 'var(--accent-warm)',
+              }}
+              className={`rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                hasLiveKey
+                  ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-400/35 bg-amber-500/10 text-amber-300'
+              }`}
+            >
+              {offlinePill}
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <input
+              type="checkbox"
+              checked={aiEnabled}
+              onChange={(e) => void handleToggleAiEnabled(e.target.checked)}
+              className="rounded border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent-primary)] focus:ring-[var(--accent-primary)] h-4 w-4"
+            />
+            <label className="text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
+              Enable Lyric AI for this community
+            </label>
+          </div>
+          {aiEnabled && !hasLiveKey && (
+            <div className="rounded-xl border border-amber-400/25 bg-amber-500/[0.05] p-3 text-xs text-amber-200">
+              No live LLM key configured. Deterministic offline fallbacks are active; no provider will receive PHI
+              until a key is connected in Enterprise Cockpit.
+            </div>
+          )}
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            <label
+              className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 cursor-pointer"
+            >
+              <input
+                type="checkbox"
+                checked={advancedGovernanceEnabled}
+                onChange={() => void handleUnlockEnterprise()}
+                disabled={saving}
+                className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+              />
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  Unlock Enterprise Governance
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  Enables BYO-AI models, System 1/2 routing, Agent Kill-Switches, MCP 2026-07-28 &amp; Skill Certifications
+                </div>
+              </div>
+            </label>
+          </div>
+        </div>
       )}
     </div>
   );

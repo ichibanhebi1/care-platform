@@ -15,9 +15,11 @@ import {
 } from 'lucide-react';
 import {
   formatFriendlyApiError,
+  fetchAISettings,
   listResidentHypotheses,
   runResidentRadarScan,
   submitHypothesisVerdict,
+  type OrgAISettingsRead,
   type RadarHypothesisRead,
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
@@ -108,6 +110,23 @@ export const ResidentPulseAndRadar: React.FC<ResidentPulseAndRadarProps> = ({ re
   const [verdictNotes, setVerdictNotes] = useState<Record<string, string>>({});
   const [verdictBusyId, setVerdictBusyId] = useState<string | null>(null);
   const [lastGradedBanner, setLastGradedBanner] = useState<string | null>(null);
+
+  // Honest AI degradation: whether this org/facility has a live LLM key.
+  const [aiSettings, setAiSettings] = useState<OrgAISettingsRead | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchAISettings(getApiClientContext())
+      .then((res) => {
+        if (!cancelled) setAiSettings(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setAiSettings(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [getApiClientContext]);
+  const hasLiveKey = Boolean(aiSettings?.has_live_llm_key);
 
   const loadPulseAndHypotheses = useCallback(async () => {
     if (!residentId || !/^[0-9a-f-]{36}$/i.test(residentId)) {
@@ -281,6 +300,11 @@ export const ResidentPulseAndRadar: React.FC<ResidentPulseAndRadarProps> = ({ re
               AI Surveillance
             </span>
           </div>
+          {!hasLiveKey && (
+            <span className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] text-amber-200">
+              Offline Mode · Connect AI Key in Settings
+            </span>
+          )}
           <div className="flex items-center gap-1.5">
             <button
               type="button"

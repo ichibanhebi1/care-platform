@@ -11,6 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.ai_crypto import has_encrypted_key
+from backend.app.config import settings
 from backend.app.models.core_settings import OrgAISettings
 
 DEFAULT_FEATURE_TOGGLES: dict[str, bool] = {
@@ -21,6 +22,23 @@ DEFAULT_FEATURE_TOGGLES: dict[str, bool] = {
 }
 CLINICAL_AI_FEATURES = {"emar_copilot", "voice_scribing"}
 PHARMACY_ORG_TYPES = {"pharmacy", "ltc_pharmacy"}
+
+# Platform-env LLM keys that constitute a "live key" even when the org has not
+# entered its own credentials (honest degradation: never pretend a live LLM).
+PLATFORM_LLM_ENV_KEYS = (
+    "NVIDIA_NIM_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GOOGLE_API_KEY",
+    "OPENAI_API_KEY",
+)
+
+
+def _platform_llm_key_configured() -> bool:
+    """True if any platform-provided LLM API key is configured in this deployment."""
+    return bool(
+        getattr(settings, name, None)
+        for name in PLATFORM_LLM_ENV_KEYS
+    )
 
 
 def _merge_feature_toggles(
@@ -215,7 +233,40 @@ async def resolve_facility_ai_config(
             if effective_row
             else False
         ),
+        # Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+        # FALSE = Symphony Essentials Mode; TRUE = Enterprise Cockpit.
+        "advanced_governance_enabled": (
+            bool(getattr(effective_row, "advanced_governance_enabled", False))
+            if effective_row
+            else False
+        ),
+        "enable_mcp_console": (
+            bool(getattr(effective_row, "enable_mcp_console", False))
+            if effective_row
+            else False
+        ),
+        "enable_skill_certifications": (
+            bool(getattr(effective_row, "enable_skill_certifications", False))
+            if effective_row
+            else False
+        ),
+        # Honest degradation: true only when a decrypted non-local org/facility
+        # key exists OR a platform env LLM key is configured. Never exposes key
+        # material; deterministic/offline fallbacks must never pretend to be live.
+        "has_live_llm_key": _has_live_llm_key(effective_row),
     }
+
+
+def _has_live_llm_key(row: Optional[OrgAISettings]) -> bool:
+    """Decrypted non-local org key, or any platform env LLM key configured."""
+    if _platform_llm_key_configured():
+        return True
+    if row is None:
+        return False
+    provider = str(getattr(row, "provider", "local") or "local")
+    if provider == "local":
+        return False
+    return has_encrypted_key(getattr(row, "api_key_encrypted", None))
 
 
 async def get_pharmacy_ai_scoped_resident_ids(

@@ -31,10 +31,12 @@ import {
 } from 'lucide-react';
 import {
   composeTheme,
+  fetchAISettings,
   fetchOrgUsersWithGeo,
   formatFriendlyApiError,
   provisionOrgStaffUser,
   updateOrgUserGeoAndFacilities,
+  type OrgAISettingsRead,
   type UserGeoPolicy,
   type UserWithGeo,
 } from '../api';
@@ -269,6 +271,32 @@ export const AdminRolesView: React.FC = () => {
   const [staffRolesSub, setStaffRolesSub] = useState<'roles' | 'staff'>('roles');
   const [facilitySub, setFacilitySub] = useState<'corporate' | 'appearance'>('corporate');
 
+  // Org AI settings (progressive-disclosure flags + honest degradation signal)
+  const [aiSettings, setAiSettings] = useState<OrgAISettingsRead | null>(null);
+
+  const resolvedAdminFacilityId =
+    activePropertyId && activePropertyId !== 'all' ? activePropertyId : activeProperty?.id ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    const ctx = getApiClientContext();
+    void fetchAISettings(ctx, resolvedAdminFacilityId)
+      .then((res) => {
+        if (!cancelled) setAiSettings(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setAiSettings(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [getApiClientContext, resolvedAdminFacilityId]);
+
+  const advancedGovernanceEnabled = Boolean(
+    aiSettings?.advanced_governance_enabled
+  );
+  const hasLiveLlmKey = Boolean(aiSettings?.has_live_llm_key);
+
   // Lyric Intent-to-Model routing & confidence threshold state
   const [intentAssignments, setIntentAssignments] = useState<{
     'vision-ocr': string;
@@ -328,6 +356,7 @@ export const AdminRolesView: React.FC = () => {
         icon: Cpu,
       });
       if (
+        advancedGovernanceEnabled &&
         ['platform_super_admin', 'super_admin', 'org_admin', 'corp_admin'].includes(canonicalRole)
       ) {
         list.push({
@@ -388,6 +417,7 @@ export const AdminRolesView: React.FC = () => {
     return list;
   }, [
     canonicalRole,
+    advancedGovernanceEnabled,
     isActiveOrgCorporation,
     isClinicalOrg,
     isActiveFacilityClinical,
@@ -1044,6 +1074,7 @@ export const AdminRolesView: React.FC = () => {
 
       {/* SUB-TAB: Agentic Governance & MCP Console (platform_super_admin, super_admin, org_admin, corp_admin) */}
       {activePrimaryTab === 'agentic-governance' &&
+        advancedGovernanceEnabled &&
         ['platform_super_admin', 'super_admin', 'org_admin', 'corp_admin'].includes(
           canonicalRole
         ) && <AgenticGovernanceTab />}
@@ -2450,6 +2481,21 @@ export const AdminRolesView: React.FC = () => {
                 </p>
               </div>
             </div>
+            {!hasLiveLlmKey && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-400/25 bg-amber-500/[0.05] p-3 text-xs text-amber-200 w-full">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>
+                  Offline Mode · Connect an AI key in{' '}
+                  <span
+                    className="font-semibold underline underline-offset-4 hover:text-amber-200 cursor-pointer"
+                    onClick={() => void setAdminActiveTab('ai-models')}
+                  >
+                    AI / Lyric Model Settings
+                  </span>
+                  → so composed themes never pretend to be a live LLM.
+                </span>
+              </div>
+            )}
 
             {/* Compose controls */}
             <form onSubmit={handleComposeTheme} className="space-y-3">

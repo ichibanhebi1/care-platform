@@ -81,6 +81,19 @@ class OrgAISettingsBase(BaseModel):
         False,
         description="When TRUE, permits synthetic/dev sandbox keys in non-strict mode (never in hipaa_strict_mode)",
     )
+    # Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+    advanced_governance_enabled: bool = Field(
+        False,
+        description="FALSE = Symphony Essentials Mode; TRUE = Enterprise Cockpit (BYO-AI, System 1/2 routing, kill-switches, MCP console, skill certifications)",
+    )
+    enable_mcp_console: bool = Field(
+        False,
+        description="Dormant sleep-mode flag for the MCP 2026-07-28 Console (Enterprise Module Flag)",
+    )
+    enable_skill_certifications: bool = Field(
+        False,
+        description="Dormant sleep-mode flag for SHA-256 Skill Certifications (Enterprise Module Flag)",
+    )
 
 
 class OrgAISettingsCreate(OrgAISettingsBase):
@@ -111,6 +124,10 @@ class OrgAISettingsUpdate(BaseModel):
     zdr_attestation_confirmed: Optional[bool] = None
     baa_provider_attestations: Optional[dict[str, Any]] = None
     allow_synthetic_sandbox_keys: Optional[bool] = None
+    # Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+    advanced_governance_enabled: Optional[bool] = None
+    enable_mcp_console: Optional[bool] = None
+    enable_skill_certifications: Optional[bool] = None
 
 
 class OrgAISettingsRead(BaseModel):
@@ -155,6 +172,15 @@ class OrgAISettingsRead(BaseModel):
     zdr_attestation_confirmed: bool = False
     baa_provider_attestations: dict[str, Any] = Field(default_factory=dict)
     allow_synthetic_sandbox_keys: bool = False
+    # Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+    advanced_governance_enabled: bool = False
+    enable_mcp_console: bool = False
+    enable_skill_certifications: bool = False
+    # Computed read-only: honest AI degradation signal. Never exposes key material.
+    has_live_llm_key: bool = Field(
+        False,
+        description="True when a decrypted non-local org/facility API key exists or a platform env LLM key is configured",
+    )
     can_edit_credentials: bool = False
     can_edit_corp_defaults: bool = False
     updated_by: Optional[UUID] = None

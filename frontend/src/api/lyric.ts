@@ -564,6 +564,12 @@ export interface OrgAISettingsRead {
     }
   >;
   allow_synthetic_sandbox_keys?: boolean;
+  // Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+  advanced_governance_enabled?: boolean;
+  enable_mcp_console?: boolean;
+  enable_skill_certifications?: boolean;
+  // Computed read-only: honest AI degradation signal. Never exposes key material.
+  has_live_llm_key?: boolean;
   can_edit_credentials?: boolean;
   can_edit_corp_defaults?: boolean;
   updated_by?: string | null;
@@ -605,6 +611,10 @@ export interface OrgAISettingsUpdate {
     }
   >;
   allow_synthetic_sandbox_keys?: boolean;
+  // Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+  advanced_governance_enabled?: boolean;
+  enable_mcp_console?: boolean;
+  enable_skill_certifications?: boolean;
 }
 
 export interface AIUsageRowRead {

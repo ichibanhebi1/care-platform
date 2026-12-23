@@ -14,6 +14,7 @@ import {
   applyPairingHumanEdit,
   commitPairingSession,
   createPairingSession,
+  fetchAISettings,
   formatFriendlyApiError,
   getPairingSession,
   handoffPairingToAgent,
@@ -21,6 +22,7 @@ import {
   SymphonyApiError,
   type PairingEntityType,
   type PairingSessionRead,
+  type OrgAISettingsRead,
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
 
@@ -70,9 +72,28 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
   const [gradeNote, setGradeNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editingField, setEditingField] = useState<string | null>(null);
-  const [editDraftValue, setEditDraftValue] = useState<string>('');
+  const [editDraftValue, setEditDraftValue] = useState('');
+
+  const [collapsed, setCollapsed] = useState(true);
+  const [aiSettings, setAiSettings] = useState<OrgAISettingsRead | null>(null);
 
   const lastSyncedRef = useRef<string>('');
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchAISettings(getApiClientContext())
+      .then((res) => {
+        if (!cancelled) setAiSettings(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setAiSettings(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [getApiClientContext]);
+
+  const hasLiveKey = Boolean(aiSettings?.has_live_llm_key);
 
   const labelFor = (field: string) =>
     fieldLabels[field] ??
@@ -270,7 +291,32 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
 
   return (
     <div className="rounded-2xl border border-indigo-400/30 bg-indigo-500/[0.06] p-3.5 space-y-3">
-      {/* Header Bar */}
+      {collapsed ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-3 w-3 text-indigo-300" />
+            <span className="text-xs font-semibold text-indigo-100">Pair with Lyric</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {!hasLiveKey && (
+              <span className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[9.5px] text-amber-200">
+                Offline Mode · Connect AI Key in Settings
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={starting}
+              onClick={() => void setCollapsed(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/45 bg-indigo-600 text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-indigo-500 disabled:opacity-45 cursor-pointer"
+            >
+              <Sparkles className="h-3 w-3" />
+              Pair with Lyric
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Sparkles className="h-4 w-4 text-indigo-300" />
@@ -524,6 +570,8 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
             )}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
