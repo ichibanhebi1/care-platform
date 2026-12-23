@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import {
   convertProspectToResident,
+  fetchWings,
   formatFriendlyApiError,
   logProspectActivity,
   fetchProspectDetail,
@@ -31,6 +32,7 @@ import {
   startOrGetCrmPairingSession,
   updateChecklistItem,
   updateProspect,
+  type BedRead,
   type ChecklistItemOut,
   type ChecklistStatus,
   type ConvertOut,
@@ -85,15 +87,11 @@ const STATUS_COLOR: Record<string, string> = {
   waived: 'var(--accent-warm)',
 };
 
-// Client-side demo bed catalog. The /api/v1/crm contract has no beds endpoint,
-// so available units are shown here; placeUnitHold is wired to the real API and
-// surfaces HTTP 409 when another prospect already holds the selected unit.
-const DEMO_BEDS: Array<{ id: string; label: string; unit: string }> = [
-  { id: '11111111-1111-1111-1111-111111111001', label: '101-A', unit: 'Willow AL' },
-  { id: '11111111-1111-1111-1111-111111111002', label: '102-B', unit: 'Willow AL' },
-  { id: '11111111-1111-1111-1111-111111111003', label: '201-A', unit: 'Oak SNF' },
-  { id: '11111111-1111-1111-1111-111111111004', label: '202-B', unit: 'Oak SNF' },
-];
+
+const bedLabel = (b: BedRead | null | undefined): string | null => {
+  if (!b) return null;
+  return b.bed_label ? `${b.room_number}-${b.bed_label}` : b.room_number;
+};
 
 const activityLabel = (type: string) => type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
@@ -121,6 +119,11 @@ export const ProspectDetailDrawer: React.FC<{
   const [placeHoldType, setPlaceHoldType] = useState<'soft' | 'deposit_hard'>('soft');
   const [placeHoldDeposit, setPlaceHoldDeposit] = useState('0');
   const [placeHoldExpires, setPlaceHoldExpires] = useState('');
+
+  // Live facility beds for the Unit Hold picker (fetched for prospect.facility_id)
+  const [availableBeds, setAvailableBeds] = useState<BedRead[]>([]);
+  const [bedsLoading, setBedsLoading] = useState(false);
+  const [bedsError, setBedsError] = useState<string | null>(null);
 
   // Checklist tab state
   const [overrideIncomplete, setOverrideIncomplete] = useState(false);
@@ -161,19 +164,49 @@ export const ProspectDetailDrawer: React.FC<{
     }
   }, [ctx, pushToast, prospect.id]);
 
+  const fetchBeds = useCallback(async () => {
+    const facilityId = prospect.facility_id;
+    if (!facilityId) {
+      setAvailableBeds([]);
+      setBedsLoading(false);
+      setBedsError(null);
+      return;
+    }
+    setBedsLoading(true);
+    setBedsError(null);
+    try {
+      const wingsRes = await fetchWings(facilityId, ctx);
+      const wings = wingsRes.data ?? [];
+      const beds = wings.flatMap((w) => w.beds ?? []).filter(
+        (b) => b.status === 'available' && b.turn_status === 'ready'
+      );
+      setAvailableBeds(beds);
+    } catch (err) {
+      setBedsError(formatFriendlyApiError(err, 'Unable to load available beds.'));
+      setAvailableBeds([]);
+    } finally {
+      setBedsLoading(false);
+    }
+  }, [ctx, prospect.facility_id]);
+
+  useEffect(() => {
+    void fetchBeds();
+  }, [fetchBeds]);
+
   useEffect(() => {
     void fetchDetail();
   }, [fetchDetail]);
 
   const refresh = useCallback(() => {
     void fetchDetail();
+    void fetchBeds();
     void onRefresh();
-  }, [fetchDetail, onRefresh]);
+  }, [fetchDetail, fetchBeds, onRefresh]);
 
   const defaultConvertBed = useMemo(() => {
     if (hold?.bed_id) return hold.bed_id;
-    return DEMO_BEDS[0]?.id ?? null;
-  }, [hold]);
+    return availableBeds[0]?.id ?? null;
+  }, [hold, availableBeds]);
 
   useEffect(() => {
     if (!convertBedId) setConvertBedId(defaultConvertBed);
@@ -576,6 +609,12 @@ export const ProspectDetailDrawer: React.FC<{
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4">
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-3">Place a New Unit Hold</h4>
                   <p className="text-xs text-[var(--text-muted)] mb-4">Select an available unit/bed to place a hold for this prospect.</p>
+                  {bedsError && (
+                    <div className="mb-3 flex items-start gap-2 rounded-lg border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-3 py-2">
+                      <AlertCircleInline className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[var(--accent-danger)]" />
+                      <span className="text-[10px] text-[var(--accent-danger)]">{bedsError}</span>
+                    </div>
+                  )}
                   <form onSubmit={handlePlaceHold} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                     <div className="col-span-1 sm:col-span-1">
                       <label className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">Available Unit</label>
@@ -586,11 +625,31 @@ export const ProspectDetailDrawer: React.FC<{
                         required
                       >
                         <option value="">Select a unit</option>
-                        {DEMO_BEDS.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.label} · {b.unit}
+                        {bedsLoading ? (
+                          <option disabled>
+                            Loading available units…
                           </option>
-                        ))}
+                        ) : availableBeds.length === 0 ? (
+                          <option disabled>
+                            No available units for this facility
+                          </option>
+                        ) : (
+                          availableBeds.map((b) => {
+                            const unitTitle = b.bed_label
+                              ? `${b.room_number}-${b.bed_label}`
+                              : b.room_number;
+                            const rate = b.monthly_base_rate_cents
+                              ? ` · $${(b.monthly_base_rate_cents / 100).toLocaleString(undefined, {
+                                  maximumFractionDigits: 0,
+                                })}/mo`
+                              : '';
+                            return (
+                              <option key={b.id} value={b.id}>
+                                {unitTitle} · {b.unit_type}{rate}
+                              </option>
+                            );
+                          })
+                        )}
                       </select>
                     </div>
                     <div className="col-span-1 sm:col-span-1">
@@ -637,7 +696,7 @@ export const ProspectDetailDrawer: React.FC<{
                     </div>
                   )}
                   <p className="mt-3 text-[10px] text-[var(--text-muted)]">
-                    Demo bed inventory shown; connect a live /api/v1/crm/beds endpoint for real unit availability. HTTP 409 is surfaced when another
+                    Live beds fetched for this facility via the census beds API. HTTP 409 is surfaced when another
                     prospect already holds the selected unit.
                   </p>
                 </div>
@@ -744,7 +803,7 @@ export const ProspectDetailDrawer: React.FC<{
                     <Bed className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                     <div>
                       <div className="text-xs font-medium text-[var(--text-primary)]">Bed / Unit</div>
-                      <div className="text-xs text-[var(--text-muted)] font-mono">{hold?.bed_id ?? convertBedId ?? DEMO_BEDS[0]?.label ?? '—'}</div>
+                      <div className="text-xs text-[var(--text-muted)] font-mono">{hold?.bed_id ?? convertBedId ?? bedLabel(availableBeds[0]) ?? '—'}</div>
                     </div>
                   </div>
                   <label className="flex items-center gap-2 cursor-pointer p-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:bg-[var(--accent-primary-soft)]">
