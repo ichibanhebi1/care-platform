@@ -25,6 +25,8 @@ export const enGB: TranslationDict = {
     adminSub: 'Settings · Audit · RBAC',
     audit: 'Audit Ledger',
     auditSub: 'SHA-256 · SOX · IG',
+    crm: 'CRM & Move-In',
+    crmSub: 'Prospects · Holds · Move-In',
   },
   login: {
     badge: 'WILLOWBROOK SANCTUARY · SHIFT GATEWAY',

@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Users,
   Wrench,
 } from 'lucide-react';
 import { useSymphony } from '../context/SymphonyContext';
@@ -146,6 +147,12 @@ export const LeftRail: React.FC = () => {
     },
     { id: 'admin', label: t.nav.admin, subtitle: t.nav.adminSub, icon: Shield },
     {
+      id: 'crm',
+      label: t.nav.crm,
+      subtitle: t.nav.crmSub,
+      icon: Users,
+    },
+    {
       id: 'platform',
       label: t.platformHud.navLabel,
       subtitle: t.platformHud.navSub,
@@ -200,6 +207,10 @@ export const LeftRail: React.FC = () => {
       return Boolean(
         activeRole.permissions.workspaces.emar ?? activeRole.permissions.workspaces.ehr
       );
+    }
+    if (item.id === 'crm') {
+      // CRM & Move-In: admin / admissions (RN) / corporate roles, plus platform staff.
+      return Boolean(activeRole.permissions.workspaces.crm || isPlatformStaff);
     }
     return Boolean(
       activeRole.permissions.workspaces[

@@ -25,6 +25,8 @@ export const ja: TranslationDict = {
     adminSub: '設定・監査・権限',
     audit: '監査台帳',
     auditSub: 'SHA-256・SOX・HIPAA',
+    crm: 'CRM & 引っ越し',
+    crmSub: '見込み客 · ユニット · 引っ越し',
   },
   login: {
     badge: 'ウィローブルック施設 · シフト認証ゲートウェイ',

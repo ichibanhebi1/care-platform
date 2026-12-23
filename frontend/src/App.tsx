@@ -11,6 +11,7 @@ import { LiveAuthProvider, useLiveAuth } from './features/auth/LiveAuthContext';
 import { LiveAuthSignInModal } from './features/auth/LiveAuthSignInCard';
 import { ShiftLockOverlay } from './features/auth/ShiftLockOverlay';
 import { CensusWorkspace } from './features/census/CensusWorkspace';
+import { CrmWorkspace } from './features/crm/CrmWorkspace';
 import { EmarWorkspace } from './features/emar/EmarWorkspace';
 import { ResidentChartView } from './features/residents/ResidentChartView';
 import { PlatformConsoleView } from './features/platform/PlatformConsoleView';
@@ -116,6 +117,8 @@ const SymphonyShell: React.FC = () => {
         return <EmarWorkspace />;
       case 'pharmacy':
         return <PharmacyWorkspace />;
+      case 'crm':
+        return <CrmWorkspace />;
       case 'property':
         return <PropertyView />;
       case 'billing':

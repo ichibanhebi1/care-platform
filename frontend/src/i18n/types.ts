@@ -25,6 +25,8 @@ export interface TranslationDict {
     adminSub: string;
     audit: string;
     auditSub: string;
+    crm: string;
+    crmSub: string;
   };
   login: {
     badge: string;

@@ -25,6 +25,8 @@ export const de: TranslationDict = {
     adminSub: 'Einstellungen · Audit · RBAC',
     audit: 'Prüfprotokoll',
     auditSub: 'SHA-256 · SOX · HIPAA',
+    crm: 'CRM & Einzug',
+    crmSub: 'Interessenten · Einheiten · Einzug',
   },
   login: {
     badge: 'WILLOWBROOK SANCTUARY · SCHICHT-GATEWAY',

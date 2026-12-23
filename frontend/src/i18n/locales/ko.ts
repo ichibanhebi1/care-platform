@@ -25,6 +25,8 @@ export const ko: TranslationDict = {
     adminSub: '설정 · 감사 · RBAC',
     audit: '감사 원장',
     auditSub: 'SHA-256 · SOX · HIPAA',
+    crm: 'CRM & 입주',
+    crmSub: '전망 고객 · 유닛 · 입주',
   },
   login: {
     badge: '윌로우브룩 생츄어리 · 교대 인증 게이트웨이',

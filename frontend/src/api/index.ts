@@ -12,4 +12,5 @@ export * from './reports';
 export * from './controlledVaultClient';
 export * from './clinicalLibrariesClient';
 export * from './agenticClient';
+export * from './crmClient';
 export { appendFallbackOrderAudit } from './inventoryNarcoticsMockStore';

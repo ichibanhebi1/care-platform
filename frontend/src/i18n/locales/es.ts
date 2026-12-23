@@ -25,6 +25,8 @@ export const es: TranslationDict = {
     adminSub: 'Ajustes · Auditoría · RBAC',
     audit: 'Libro de Auditoría',
     auditSub: 'SHA-256 · SOX · HIPAA',
+    crm: 'CRM y Mudanza',
+    crmSub: 'Prospectos · Unidades · Mudanza',
   },
   login: {
     badge: 'SANTUARIO WILLOWBROOK · ACCESO DE TURNO',
