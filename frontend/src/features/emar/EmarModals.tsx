@@ -654,7 +654,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
   const schedSummary = computeScheduleSummary(part);
 
   return (
-    <div className="rounded-xl border border-white/10 bg-[#0B0F17] p-4 space-y-4">
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-4">
       <div className="flex items-center justify-between gap-3">
         <label className="text-[11px] font-semibold text-[var(--text-secondary)]">Schedule Type</label>
         <span className="text-[10px] text-[var(--text-muted)]">Structured scheduling</span>
@@ -686,7 +686,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
             className={`px-2 py-1.5 text-xs rounded-lg border transition ${
               localMode === m.value
                 ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
-                : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+                : 'bg-[var(--bg-subtle)]/50 border-[var(--border-subtle)] text-[var(--text-muted)]'
             }`}
           >
             {m.label}
@@ -706,7 +706,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
                 className={`px-2 py-1.5 text-xs rounded-lg border transition ${
                   localPreset === p.value
                     ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
-                    : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+                    : 'bg-[var(--bg-subtle)]/50 border-[var(--border-subtle)] text-[var(--text-muted)]'
                 }`}
               >
                 {p.label}
@@ -723,12 +723,12 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
             <input
               type="number" min="1" value={localIntervalValue}
               onChange={(e) => { setLocalIntervalValue(e.target.value); patch({schedule_interval_value: e.target.value}); }}
-              className="w-16 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
             <select
               value={localIntervalUnit}
               onChange={(e) => { setLocalIntervalUnit(e.target.value as any); patch({schedule_interval_unit: e.target.value as any}); }}
-              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             >
               <option value="hours">hour(s)</option>
               <option value="days">day(s)</option>
@@ -742,7 +742,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
             <input
               type="time" value={localStartTime}
               onChange={(e) => { setLocalStartTime(e.target.value); patch({schedule_start_time: e.target.value}); }}
-              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
           </div>
         </div>
@@ -764,7 +764,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
                 className={`h-8 rounded-lg border transition flex flex-col items-center ${
                   localDaysOfWeek[d.key]
                     ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
-                    : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+                    : 'bg-[var(--bg-subtle)]/50 border-[var(--border-subtle)] text-[var(--text-muted)]'
                 }`}
               >
                 <span className="text-xs font-semibold">{d.short}</span>
@@ -777,7 +777,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
             <input
               type="time" value={localStartTime}
               onChange={(e) => { setLocalStartTime(e.target.value); patch({schedule_start_time: e.target.value}); }}
-              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
           </div>
         </div>
@@ -802,7 +802,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
                   className={`h-7 w-7 rounded-lg border transition flex items-center justify-center ${
                     localDayOfMonth.includes(dd)
                       ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
-                      : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+                      : 'bg-[var(--bg-subtle)]/50 border-[var(--border-subtle)] text-[var(--text-muted)]'
                   }`}
                 >
                   {dd}
@@ -815,7 +815,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
             <input
               type="time" value={localStartTime}
               onChange={(e) => { setLocalStartTime(e.target.value); patch({schedule_start_time: e.target.value}); }}
-              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
           </div>
         </div>
@@ -833,12 +833,12 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
                   setLocalSpecificDates(next); patch({schedule_specific_dates: next});
                 }
               }}
-              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
             <button
               type="button"
               onClick={() => setCalendarOpen(!calendarOpen)}
-              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             >
               {calendarOpen ? 'Close Calendar' : 'Open Calendar'}
             </button>
@@ -868,7 +868,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
             <input
               type="time" value={localStartTime}
               onChange={(e) => { setLocalStartTime(e.target.value); patch({schedule_start_time: e.target.value}); }}
-              className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
           </div>
         </div>
@@ -1030,7 +1030,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
           return (
             <div
               key={part.localKey}
-              className="rounded-xl border border-white/10 bg-[#0B0F17]/80 p-3.5 space-y-3"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/80 p-3.5 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="rounded-md border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-200">
@@ -1058,7 +1058,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                     readOnly
                     value={part.part_label}
                     placeholder={clinicalBadge}
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17]/50 px-2.5 py-1.5 text-xs text-[var(--text-muted)] focus:border-transparent focus:outline-none"
+                    className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                   />
                   <span className="text-[9px] text-[var(--text-muted)] mt-0.5">
                     System-derived from part type
@@ -1079,7 +1079,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                           nextType === 'prn' ? '' : part.scheduled_times_text || '08:00',
                       });
                     }}
-                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                   >
                     <option value="scheduled">{eh.partTypeRoutine}</option>
                     <option value="prn">{eh.typePrn}</option>
@@ -1098,7 +1098,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                     value={part.dose}
                     onChange={(e) => updatePart(part.localKey, { dose: e.target.value })}
                     placeholder="30 mg (3 tablets)"
-                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                   />
                 </div>
               </div>
@@ -1124,7 +1124,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                       onChange={(e) =>
                         updatePart(part.localKey, { prn_indication: e.target.value })}
                       placeholder={eh.prnIndicationPlaceholder}
-                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
                   ) : (
                     <input
@@ -1133,7 +1133,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                       onChange={(e) =>
                         updatePart(part.localKey, { scheduled_times_text: e.target.value })}
                       placeholder="e.g. 08:00, 20:00"
-                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs font-mono text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-mono text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
                   )}
                 </div>
@@ -1147,7 +1147,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                     value={part.start_date ?? ''}
                     onChange={(e) => updatePart(part.localKey, { start_date: e.target.value })}
                     placeholder="MM/DD/YYYY"
-                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                   />
                   <span className="text-[9px] text-[var(--text-muted)] mt-0.5 block">
                     MM/DD/YYYY
@@ -1163,7 +1163,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                     value={part.end_date ?? ''}
                     onChange={(e) => updatePart(part.localKey, { end_date: e.target.value })}
                     placeholder="MM/DD/YYYY"
-                    className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                   />
                   <span className="text-[9px] text-[var(--text-muted)] mt-0.5 block">
                     MM/DD/YYYY
@@ -1190,7 +1190,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                       onChange={(e) =>
                         updatePart(part.localKey, { prn_max_doses_per_day: e.target.value })}
                       placeholder="4"
-                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1204,7 +1204,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                       onChange={(e) =>
                         updatePart(part.localKey, { prn_min_interval_minutes: e.target.value })}
                       placeholder="120"
-                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1217,7 +1217,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                       onChange={(e) =>
                         updatePart(part.localKey, { prn_repeat_hold_rules: e.target.value })}
                       placeholder="e.g. hold if BP &lt; 100/60"
-                      className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -1233,7 +1233,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                   value={part.part_instructions}
                   onChange={(e) => updatePart(part.localKey, { part_instructions: e.target.value })}
                   placeholder={eh.partInstructionsPlaceholder}
-                  className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               </div>
 
@@ -1760,7 +1760,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        className="relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0B0F17] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
+        className="relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
@@ -1932,7 +1932,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   value={sbp}
                   onChange={(e) => setSbp(e.target.value)}
                   placeholder="120"
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               </div>
               <div>
@@ -1943,7 +1943,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   value={dbp}
                   onChange={(e) => setDbp(e.target.value)}
                   placeholder="76"
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               </div>
               <div>
@@ -1954,7 +1954,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   value={hr}
                   onChange={(e) => setHr(e.target.value)}
                   placeholder="72"
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               </div>
               <div>
@@ -1965,7 +1965,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   value={bg}
                   onChange={(e) => setBg(e.target.value)}
                   placeholder="165"
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               </div>
               </div>
@@ -2046,7 +2046,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
               value={doseGiven}
               onChange={(e) => setDoseGiven(e.target.value)}
               placeholder={part?.dose ?? order.dosage}
-              className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
           </div>
 
@@ -2092,7 +2092,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                       const matched = eligibleWitnesses.find((w) => w.id === val);
                       if (matched) setWitnessName(matched.name);
                     }}
-                    className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                   >
                     <option value="">Select licensed witness…</option>
                     {eligibleWitnesses.map((w) => (
@@ -2108,7 +2108,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                     value={witnessName}
                     onChange={(e) => setWitnessName(e.target.value)}
                     placeholder={eh.witnessNamePlaceholder}
-                    className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                   />
                 )}
                 <input
@@ -2118,7 +2118,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   onChange={(e) => setWitnessPin(e.target.value)}
                   placeholder="Witness Shift PIN / Password *"
                   autoComplete="off"
-                  className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
@@ -2183,7 +2183,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                 value={prnReason}
                 onChange={(e) => setPrnReason(e.target.value)}
                 placeholder={part?.prn_indication || eh.prnReasonPlaceholder}
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
               {status === 'given' && (
                 <div className="grid grid-cols-2 gap-2.5">
@@ -2198,7 +2198,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                       value={prnBaselineScore}
                       onChange={(e) => setPrnBaselineScore(e.target.value)}
                       placeholder="e.g. 7"
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -2208,7 +2208,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                     <select
                       value={prnFollowupMinutes}
                       onChange={(e) => setPrnFollowupMinutes(Number(e.target.value))}
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     >
                       <option value={30}>30 minutes</option>
                       <option value={60}>60 minutes (default)</option>
@@ -2260,7 +2260,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={eh.notesPlaceholder}
-              className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none resize-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none resize-none"
             />
           </div>
 
@@ -2779,7 +2779,7 @@ function CustomVitalsModal({
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
       <div className="fixed inset-0" aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0B0F17] p-5 text-[var(--text-primary)] shadow-2xl">
+      <div className="relative z-10 w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 text-[var(--text-primary)] shadow-2xl">
         <div className="flex items-start justify-between gap-4 mb-3">
           <h3 className="text-sm font-semibold text-white">Custom Vitals</h3>
           <button type="button" onClick={onClose} className="rounded-lg border border-white/10 p-1.5 text-[var(--text-secondary)] hover:text-white"><X className="h-4 w-4" /></button>
@@ -2792,7 +2792,7 @@ function CustomVitalsModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Code *</label>
-              <input type="text" value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. O2FLOW" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white font-mono focus:border-indigo-400 focus:outline-none" required />
+              <input type="text" value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. O2FLOW" className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[10px] text-[var(--text-primary)] font-mono focus:border-[var(--accent-primary)] focus:outline-none" required />
             </div>
             <div>
               <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Name *</label>
@@ -3608,7 +3608,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
           <aside
             role="dialog"
             aria-modal="true"
-            className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+            className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl"
           >
             <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
               <div className="text-rose-400 text-xs font-semibold mb-1">
@@ -3634,7 +3634,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="relative z-10 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+          className="relative z-10 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl"
         >
           <form
             onSubmit={(e) => void handleSubmit(e)}
@@ -3908,7 +3908,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                   value={medicationName}
                   onChange={handleMedicationNameChange}
                   placeholder="e.g. Lisinopril, Tramadol"
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
                 {rxnormSearching && (
                   <div className="absolute right-3 top-3 h-4 w-4 animate-spin rounded-full border-2 border-indigo-400/50 border-t-transparent" />
@@ -3956,7 +3956,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 <select
                   value={strength}
                   onChange={(e) => setStrength(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 >
                   {openFDAData.strength.map((s, i) => (
                     <option key={i} value={s}>
@@ -3970,7 +3970,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                   required
                   value={strength}
                   onChange={(e) => setStrength(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               )}
             </div>
@@ -3982,7 +3982,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 <select
                   value={route}
                   onChange={(e) => setRoute(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 >
                   {openFDAData.route.map((r, i) => (
                     <option key={i} value={r}>
@@ -3996,7 +3996,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                   required
                   value={route}
                   onChange={(e) => setRoute(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               )}
             </div>
@@ -4023,7 +4023,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 value={prescriberName}
                 onChange={(e) => setPrescriberName(e.target.value)}
                 placeholder="Dr. Robert Chen, MD"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
           </div>
@@ -4069,7 +4069,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                             onChange={(e) =>
                               setSlidingScaleRange(idx, 'min_bg', e.target.value)}
                             placeholder="e.g. 151"
-                            className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                           />
                         </td>
                         <td className="px-3 py-2">
@@ -4080,7 +4080,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                             onChange={(e) =>
                               setSlidingScaleRange(idx, 'max_bg', e.target.value)}
                             placeholder="e.g. 200"
-                            className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                           />
                         </td>
                         <td className="px-3 py-2">
@@ -4091,7 +4091,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                             onChange={(e) =>
                               setSlidingScaleRange(idx, 'dose_units', e.target.value)}
                             placeholder="e.g. 2"
-                            className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                           />
                         </td>
                         <td className="px-3 py-2">
@@ -4101,7 +4101,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                             onChange={(e) =>
                               setSlidingScaleRange(idx, 'action', e.target.value)}
                             placeholder="e.g. call MD"
-                            className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                           />
                         </td>
                         <td className="px-3 py-2 text-right">
@@ -4149,7 +4149,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
               rows={2}
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none resize-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none resize-none"
             />
           </div>
 
@@ -4528,7 +4528,7 @@ export const QuickAdmitModal: React.FC<QuickAdmitModalProps> = ({
       <aside
         role="dialog"
         aria-modal="true"
-        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl"
       >
         <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5">
           <div className="space-y-1">
@@ -4564,7 +4564,7 @@ export const QuickAdmitModal: React.FC<QuickAdmitModalProps> = ({
                 value={mrn}
                 onChange={(e) => setMrn(e.target.value)}
                 placeholder="e.g. SYNTH-0101"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
             <div>
@@ -4576,7 +4576,7 @@ export const QuickAdmitModal: React.FC<QuickAdmitModalProps> = ({
                 required
                 value={firstName}
                 onChange={(e) => setFirstName(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
             <div sm:col-span-2>
@@ -4588,7 +4588,7 @@ export const QuickAdmitModal: React.FC<QuickAdmitModalProps> = ({
                 required
                 value={lastName}
                 onChange={(e) => setLastName(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
             <div>
@@ -4618,7 +4618,7 @@ export const QuickAdmitModal: React.FC<QuickAdmitModalProps> = ({
               <select
                 value={gender}
                 onChange={(e) => setGender(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               >
                 <option value="">{eh.genderSelectPlaceholder ?? 'Select gender'}</option>
                 <option value="M">{eh.genderMale ?? 'Male'}</option>
@@ -4636,7 +4636,7 @@ export const QuickAdmitModal: React.FC<QuickAdmitModalProps> = ({
                 value={preferredName}
                 onChange={(e) => setPreferredName(e.target.value)}
                 placeholder="e.g. Mom"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
           </div>
@@ -5271,7 +5271,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        className="relative z-10 w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0B0F17] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
+        className="relative z-10 w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
           <div>
@@ -5519,7 +5519,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                   }, 120);
                 }}
                 placeholder={eh.chooseResidentOption}
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
               {manualResidentComboboxOpen && (
                 <div className="absolute z-10 w-full mt-1 rounded-xl border border-white/20 bg-[#121826] shadow-xl max-h-48 overflow-y-auto">
@@ -5583,7 +5583,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 value={medicationName}
                 onChange={(e) => setMedicationName(e.target.value)}
                 placeholder="Prednisone / Tramadol HCl"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
             <div>
@@ -5596,7 +5596,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 value={strength}
                 onChange={(e) => setStrength(e.target.value)}
                 placeholder="10 mg"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
             <div>
@@ -5609,7 +5609,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 value={route}
                 onChange={(e) => setRoute(e.target.value)}
                 placeholder="PO / SUBQ"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
           </div>
@@ -5635,7 +5635,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
               <select
                 value={orderType}
                 onChange={(e) => setOrderType(e.target.value as EmarOrderType)}
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               >
                 <option value="scheduled">{eh.typeScheduled}</option>
                 <option value="prn">{eh.typePrn}</option>
@@ -5651,7 +5651,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 value={prescriberName}
                 onChange={(e) => setPrescriberName(e.target.value)}
                 placeholder="Dr. Robert Chen, MD"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
           </div>
@@ -5930,7 +5930,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
               placeholder={eh.fieldInstructionsPlaceholder}
-              className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none resize-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none resize-none"
             />
           </div>
 
@@ -6235,7 +6235,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0B0F17] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
+        className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
           <div className="space-y-1">
@@ -6322,7 +6322,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
                   className={`h-8 rounded-lg border transition flex flex-col items-center justify-center text-xs font-semibold ${
                     weekdays.includes(d.key)
                       ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
-                      : 'bg-[#121826]/50 border-white/10 text-[var(--text-secondary)]'
+                      : 'bg-[var(--bg-subtle)]/50 border-[var(--border-subtle)] text-[var(--text-muted)]'
                   }`}
                 >
                   {d.label}
@@ -6343,7 +6343,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
             <div>
@@ -6354,7 +6354,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
           </div>
@@ -6397,7 +6397,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder={eh.scheduleReasonPlaceholder}
-              className="w-full rounded-lg border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
             {reason.trim() && (
               <p className="mt-1 text-[10px] text-indigo-300/80">

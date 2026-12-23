@@ -127,6 +127,11 @@ export const ResidentPulseAndRadar: React.FC<ResidentPulseAndRadarProps> = ({ re
     };
   }, [getApiClientContext]);
   const hasLiveKey = Boolean(aiSettings?.has_live_llm_key);
+  const aiEnabled = Boolean(aiSettings?.is_enabled);
+
+  // True Zero-AI Opt-Out: when the org disables AI entirely, render a pure
+  // clinical/operations surface with zero AI footprint (no Radar, no pills).
+  if (!aiEnabled) return null;
 
   const loadPulseAndHypotheses = useCallback(async () => {
     if (!residentId || !/^[0-9a-f-]{36}$/i.test(residentId)) {

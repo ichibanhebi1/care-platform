@@ -94,6 +94,11 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
   }, [getApiClientContext]);
 
   const hasLiveKey = Boolean(aiSettings?.has_live_llm_key);
+  const aiEnabled = Boolean(aiSettings?.is_enabled);
+
+  // True Zero-AI Opt-Out: when the org disables AI entirely, render a pure
+  // clinical/operations surface with zero AI footprint (no cards, no nagging pills).
+  if (!aiEnabled) return null;
 
   const labelFor = (field: string) =>
     fieldLabels[field] ??

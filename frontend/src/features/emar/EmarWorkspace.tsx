@@ -1343,13 +1343,13 @@ export const EmarWorkspace: React.FC = () => {
               onChange={(e) => setSortBy(e.target.value as EmarSortMode)}
               className="bg-transparent text-xs font-medium text-white focus:outline-none cursor-pointer"
             >
-              <option value="due_time" className="bg-[#0B0F17]">
+              <option value="due_time">
                 {eh.sortDueTime}
               </option>
-              <option value="room_wing" className="bg-[#0B0F17]">
+              <option value="room_wing">
                 {eh.sortRoomWing}
               </option>
-              <option value="resident_name" className="bg-[#0B0F17]">
+              <option value="resident_name">
                 {eh.sortResidentName}
               </option>
             </select>
@@ -1381,7 +1381,7 @@ export const EmarWorkspace: React.FC = () => {
                 <select
                   value={selectedResidentFilter}
                   onChange={(e) => setSelectedResidentFilter(e.target.value)}
-                  className="rounded-lg border border-white/15 bg-[#121826] px-2.5 py-1.5 text-xs font-medium text-slate-100 max-w-[260px]"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] max-w-[260px]"
                   title="Filter by resident"
                 >
                   <option value="ALL">{eh.allResidentsFilter}</option>
@@ -1498,7 +1498,7 @@ export const EmarWorkspace: React.FC = () => {
                         setSelectedStationId(cart?.station_id ?? null);
                       }
                     }}
-                    className="rounded-lg border border-white/15 bg-[#121826] px-2.5 py-1 text-[11px] font-medium text-slate-100"
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)]"
                     title="Filter Med Pass by Nursing Station or Med Cart"
                   >
                     <option value="">All Carts &amp; Stations</option>
@@ -1570,7 +1570,7 @@ export const EmarWorkspace: React.FC = () => {
                   {duePrnFollowups.map((item) => (
                     <div
                       key={item.administration_id}
-                      className="flex flex-col gap-2 rounded-lg border border-white/10 bg-[#0B0F17]/75 p-2.5 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/75 p-2.5 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0 space-y-0.5 text-xs">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1607,7 +1607,7 @@ export const EmarWorkspace: React.FC = () => {
                               [item.administration_id]: e.target.value as PrnFollowupOutcome,
                             }))
                           }
-                          className="rounded-lg border border-white/10 bg-[#121826] px-2 py-1 text-[11px] text-white"
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)]"
                         >
                           <option value="effective">Effective</option>
                           <option value="partially_effective">Partially Effective</option>
@@ -1625,7 +1625,7 @@ export const EmarWorkspace: React.FC = () => {
                             }))
                           }
                           placeholder="Score"
-                          className="w-16 rounded-lg border border-white/10 bg-[#121826] px-2 py-1 text-[11px] tabular-nums text-white"
+                          className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] tabular-nums text-[var(--text-primary)]"
                         />
                         <input
                           type="text"
@@ -1637,7 +1637,7 @@ export const EmarWorkspace: React.FC = () => {
                             }))
                           }
                           placeholder="Follow-up note..."
-                          className="w-40 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1 text-[11px] text-white"
+                          className="w-40 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
                         />
                         <button
                           type="button"
@@ -1950,7 +1950,7 @@ export const EmarWorkspace: React.FC = () => {
                                             {row.times.map((slot) => (
                                               <span
                                                 key={slot}
-                                                className="rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-primary)]"
+                                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-primary)]"
                                               >
                                                 {slot}
                                               </span>
@@ -2033,7 +2033,7 @@ export const EmarWorkspace: React.FC = () => {
                                       <button
                                         type="button"
                                         onClick={() => handleOpenScheduleEditor(order, orderResidentName)}
-                                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-white/20 hover:text-white transition cursor-pointer"
+                                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:border-[var(--border-subtle)] hover:text-[var(--text-primary)] transition cursor-pointer"
                                       >
                                         <Clock className="h-3.5 w-3.5" />
                                         {eh.editScheduleBtn}
@@ -2139,7 +2139,7 @@ export const EmarWorkspace: React.FC = () => {
                                             }))
                                           }
                                           placeholder={eh.prnFollowupNotePlaceholder}
-                                          className="flex-1 rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-1.5 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-sky-400 focus:outline-none"
+                                          className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
                                         />
                                         <button
                                           type="button"
@@ -2191,7 +2191,7 @@ export const EmarWorkspace: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleOpenScheduleEditor(order, orderResidentName)}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-white/20 hover:text-white transition cursor-pointer"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:border-[var(--border-subtle)] hover:text-[var(--text-primary)] transition cursor-pointer"
                             >
                               <Clock className="h-3.5 w-3.5" />
                               {eh.editScheduleBtn}
@@ -2273,7 +2273,7 @@ export const EmarWorkspace: React.FC = () => {
                     searchText: `${r.first_name} ${r.last_name} ${r.preferred_name ?? ''} ${r.mrn ?? ''}`,
                   }))}
                 />
-                <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={recvControlledOnly}
@@ -2285,7 +2285,7 @@ export const EmarWorkspace: React.FC = () => {
                 <select
                   value={recvStationFilter}
                   onChange={(e) => setRecvStationFilter(e.target.value)}
-                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-white"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
                   aria-label="Filter by nursing station"
                 >
                   <option value="">All Stations</option>
@@ -2298,7 +2298,7 @@ export const EmarWorkspace: React.FC = () => {
                 <select
                   value={recvCartFilter}
                   onChange={(e) => setRecvCartFilter(e.target.value)}
-                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-white"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
                   aria-label="Filter by med cart"
                 >
                   <option value="">All Med Carts</option>
@@ -2313,12 +2313,12 @@ export const EmarWorkspace: React.FC = () => {
                   value={recvRoomFilter}
                   onChange={(e) => setRecvRoomFilter(e.target.value)}
                   placeholder="Room…"
-                  className="w-24 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500"
+                  className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder-slate-500"
                 />
                 <select
                   value={recvSortBy}
                   onChange={(e) => setRecvSortBy(e.target.value as 'received' | 'resident' | 'room' | 'cart')}
-                  className="ml-auto rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[11px] text-white"
+                  className="ml-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
                   aria-label="Sort pending orders"
                 >
                   <option value="received">Sort: Received / Urgency</option>
@@ -2521,7 +2521,7 @@ export const EmarWorkspace: React.FC = () => {
               <aside
                 role="dialog"
                 aria-modal="true"
-                className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+                className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl"
               >
                 <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
                   <div className="text-rose-400 text-xs font-semibold mb-1">
@@ -2594,7 +2594,7 @@ export const EmarWorkspace: React.FC = () => {
               <div
                 role="dialog"
                 aria-modal="true"
-                className="relative z-10 w-full max-w-3xl rounded-2xl border border-white/10 bg-[#0B0F17] p-6 text-[var(--text-primary)] shadow-2xl"
+                className="relative z-10 w-full max-w-3xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 text-[var(--text-primary)] shadow-2xl"
               >
                 <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
                   <div className="text-rose-400 text-xs font-semibold mb-1">

@@ -915,7 +915,7 @@ const ClinicalTodayView: React.FC = () => {
                   className={`rounded-xl border p-4 space-y-3 ${
                     isOverdue
                       ? 'border-amber-400/35 bg-amber-500/[0.05]'
-                      : 'border-white/10 bg-white/[0.02]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
                   }`}
                 >
                   <div className="flex items-start gap-3">
@@ -1080,7 +1080,7 @@ const ClinicalTodayView: React.FC = () => {
                 className="group flex items-start justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] p-4 text-left transition hover:border-indigo-400/50 hover:bg-white/[0.04] cursor-pointer"
               >
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className="mt-0.5 rounded-lg border border-white/10 bg-[#0B0F17] p-2 shrink-0">
+                  <div className="mt-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2 shrink-0">
                     {triageIcon(item.category)}
                   </div>
                   <div className="min-w-0 space-y-1">

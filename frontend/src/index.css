@@ -539,3 +539,22 @@
   color: var(--accent-danger) !important;
 }
 
+/* Hardcoded dark inputs can never survive light mode — force semantic theme vars */
+[data-theme-mode="light"] input[class*="bg-slate-900"],
+[data-theme-mode="light"] input[class*="bg-[#0B0F17]"],
+[data-theme-mode="light"] input[class*="bg-[#0F172A]"],
+[data-theme-mode="light"] input[class*="bg-[#121826]"],
+[data-theme-mode="light"] select[class*="bg-slate-900"],
+[data-theme-mode="light"] select[class*="bg-[#0B0F17]"],
+[data-theme-mode="light"] select[class*="bg-[#0F172A]"],
+[data-theme-mode="light"] select[class*="bg-[#121826]"],
+[data-theme-mode="light"] textarea[class*="bg-slate-900"],
+[data-theme-mode="light"] textarea[class*="bg-[#0B0F17]"],
+[data-theme-mode="light"] textarea[class*="bg-[#0F172A]"],
+[data-theme-mode="light"] textarea[class*="bg-[#121826]"] {
+  background-color: var(--bg-input) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+  caret-color: var(--text-primary);
+}
+

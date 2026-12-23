@@ -758,6 +758,52 @@ const [customModelValue, setCustomModelValue] = useState('');
 
   return (
     <div className="space-y-5">
+      {/* Prominent Enterprise Mode ON / Return to Essentials Mode toggle (top header bar) */}
+      <div
+        className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
+          advancedGovernanceEnabled
+            ? 'border-indigo-400/40 bg-indigo-500/10'
+            : 'border-[var(--border-subtle)] bg-[var(--bg-card)]'
+        }`}
+      >
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Enterprise Governance Mode
+          </div>
+          <div className={`mt-0.5 text-sm font-semibold ${
+            advancedGovernanceEnabled ? 'text-indigo-300' : 'text-[var(--text-primary)]'
+          }`}>
+            {advancedGovernanceEnabled ? 'Enterprise Mode ON' : 'Essentials Mode'}
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() =>
+            void (advancedGovernanceEnabled
+              ? handleReturnToEssentials()
+              : handleUnlockEnterprise())
+          }
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-45 ${
+            advancedGovernanceEnabled
+              ? 'border-rose-500/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20'
+              : 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white hover:opacity-90'
+          }`}
+        >
+          {advancedGovernanceEnabled ? (
+            <>
+              <RotateCcw className="h-3.5 w-3.5" />
+              Return to Essentials Mode
+            </>
+          ) : (
+            <>
+              <Building2 className="h-3.5 w-3.5" />
+              Unlock Enterprise Mode
+            </>
+          )}
+        </button>
+      </div>
+
       {advancedGovernanceEnabled && (
         <>
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
