@@ -56,34 +56,43 @@ def _has_nonlocal_encrypted_key(row: Optional[OrgAISettings]) -> bool:
 async def load_platform_default_ai_row(
     db: AsyncSession,
 ) -> Optional[OrgAISettings]:
-    """Load the Symphony Orchestrator platform default OrgAISettings row (org_code='SYM-00000'
+    """Load the Symphony Orchestrator platform default OrgAISettings row (corp_code='SYM-00000'
     or platform root UUID) when it has a configured non-local provider + encrypted API key.
+
+    The fallback lookup runs inside a nested transaction (savepoint) so a swallowed
+    lookup error rolls back only to the savepoint and can never poison the caller's
+    transaction.
     """
     try:
-        plat_org_res = await db.execute(
-            text(
-                """
-                SELECT id
-                FROM core_org.organizations
-                WHERE org_code = :code OR id = :root_id
-                ORDER BY CASE WHEN org_code = :code THEN 0 ELSE 1 END
-                LIMIT 1
-                """
-            ),
-            {"code": PLATFORM_ROOT_ORG_CODE, "root_id": PLATFORM_ROOT_ORG_ID},
-        )
-        plat_org_row = plat_org_res.first()
-        plat_org_id = UUID(str(plat_org_row[0])) if plat_org_row and plat_org_row[0] else PLATFORM_ROOT_ORG_ID
-
-        plat_res = await db.execute(
-            select(OrgAISettings).where(
-                OrgAISettings.org_id == plat_org_id,
-                OrgAISettings.facility_id.is_(None),
+        async with db.begin_nested():
+            plat_org_res = await db.execute(
+                text(
+                    """
+                    SELECT id
+                    FROM core_org.organizations
+                    WHERE corp_code = :code OR id = :root_id
+                    ORDER BY CASE WHEN corp_code = :code THEN 0 ELSE 1 END
+                    LIMIT 1
+                    """
+                ),
+                {"code": PLATFORM_ROOT_ORG_CODE, "root_id": PLATFORM_ROOT_ORG_ID},
             )
-        )
-        plat_row = plat_res.scalar_one_or_none()
-        if _has_nonlocal_encrypted_key(plat_row):
-            return plat_row
+            plat_org_row = plat_org_res.first()
+            plat_org_id = (
+                UUID(str(plat_org_row[0]))
+                if plat_org_row and plat_org_row[0]
+                else PLATFORM_ROOT_ORG_ID
+            )
+
+            plat_res = await db.execute(
+                select(OrgAISettings).where(
+                    OrgAISettings.org_id == plat_org_id,
+                    OrgAISettings.facility_id.is_(None),
+                )
+            )
+            plat_row = plat_res.scalar_one_or_none()
+            if _has_nonlocal_encrypted_key(plat_row):
+                return plat_row
     except Exception:
         pass
     return None
@@ -202,7 +211,7 @@ async def resolve_facility_ai_config(
     # 1. Facility-level override (when allowed & configured)
     # 2. Org-level default (when configured with a non-local provider + encrypted key)
     # 3. Platform Default (Symphony Orchestrator row with non-local provider + encrypted key)
-    # 4. Environment variable fallback (handled by _has_live_llm_key / theme_composer)
+    # 4. Environment variable fallback (handled inline / theme_composer)
     cred_row = effective_row
     if not _has_nonlocal_encrypted_key(effective_row):
         platform_default = await load_platform_default_ai_row(db)
@@ -232,7 +241,10 @@ async def resolve_facility_ai_config(
         "model": getattr(cred_row, "model", "") if cred_row else "",
         "base_url": getattr(cred_row, "base_url", None) if cred_row else None,
         "api_key_encrypted": getattr(cred_row, "api_key_encrypted", None) if cred_row else None,
-        "has_api_key": has_encrypted_key(getattr(cred_row, "api_key_encrypted", None)) if cred_row else False,
+        # has_api_key reflects the org's own credentials only: a fresh org with no
+        # settings row is key-less even when a platform-default row (SYM-00000)
+        # exists. provider/model/creds may still fall back to the platform row.
+        "has_api_key": has_encrypted_key(getattr(effective_row, "api_key_encrypted", None)) if effective_row else False,
         "api_key_masked": getattr(cred_row, "api_key_masked", None) if cred_row else None,
         "is_enabled": bool(getattr(effective_row, "is_enabled", False)) if effective_row else (
             bool(getattr(cred_row, "is_enabled", False)) if cred_row else False
@@ -312,23 +324,15 @@ async def resolve_facility_ai_config(
             if effective_row
             else False
         ),
-        # Honest degradation: true only when a decrypted non-local org/facility/platform
-        # key exists OR a platform env LLM key is configured. Never exposes key
-        # material; deterministic/offline fallbacks must never pretend to be live.
-        "has_live_llm_key": _has_live_llm_key(cred_row),
+        # Honest degradation: live only when a platform env LLM key is configured,
+        # or the org's own org/facility row holds a decrypted non-local key. The
+        # platform-default row (SYM-00000) falls back provider/model/creds but never
+        # makes a fresh org look "live" on its own. Never exposes key material.
+        "has_live_llm_key": _platform_llm_key_configured()
+        or _has_nonlocal_encrypted_key(effective_row),
     }
 
 
-def _has_live_llm_key(row: Optional[OrgAISettings]) -> bool:
-    """Decrypted non-local org key, or any platform env LLM key configured."""
-    if _platform_llm_key_configured():
-        return True
-    if row is None:
-        return False
-    provider = str(getattr(row, "provider", "local") or "local")
-    if provider == "local":
-        return False
-    return has_encrypted_key(getattr(row, "api_key_encrypted", None))
 
 
 async def get_pharmacy_ai_scoped_resident_ids(

@@ -22,7 +22,7 @@ from backend.app.core.rbac import AuthContext, TokenPayload
 from backend.app.config import settings
 from backend.app.schemas.ai_settings import OrgAISettingsUpdate
 
-DEFAULT_DATABASE_URL = "postgresql+asyncpg://symphony:***@postgres:5432/symphony"
+DEFAULT_DATABASE_URL = "postgresql+asyncpg://symphony:symphony_dev@postgres:5432/symphony"
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL", DEFAULT_DATABASE_URL)
 
 PLATFORM_ENV_KEYS = (
@@ -99,12 +99,13 @@ async def seed_org(db, name="Progressive Disclosure Test Org"):
     return org_id
 
 
-async def seed_facility(db, org_id, fac_code="FAC-PD"):
+async def seed_facility(db, org_id, fac_code=None):
     fac_id = uuid4()
+    code = fac_code or f"FAC-PD-{uuid4().hex[:8]}"
     await db.execute(
         text("INSERT INTO core_org.facilities (id, org_id, fac_code, name, clinical_enabled, created_at, updated_at) "
              "VALUES (:id, :org, :code, 'Progressive Disclosure Facility', TRUE, now(), now())"),
-        {"id": fac_id, "org": org_id, "code": fac_code},
+        {"id": fac_id, "org": org_id, "code": code},
     )
     await db.commit()
     return fac_id
@@ -123,6 +124,9 @@ async def seed_user(db, org_id, role="org_admin"):
 
 
 async def cleanup(db, org_id, fac_id, user_id):
+    # Reset any aborted transaction (e.g. from a swallowed lookup error) so the
+    # deletes below execute in a clean transaction even when a test failed early.
+    await db.rollback()
     await db.execute(text("DELETE FROM core_settings.org_ai_settings WHERE org_id = :o"), {"o": org_id})
     if fac_id:
         await db.execute(text("DELETE FROM core_org.facilities WHERE id = :f AND org_id = :o"), {"f": fac_id, "o": org_id})
