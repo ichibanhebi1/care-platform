@@ -242,6 +242,7 @@ interface SymphonyContextValue {
   selectTheme: (themeId: string) => void;
   setPreviewTheme: (theme: SymphonyTheme | null) => void;
   saveCustomTheme: (theme: SymphonyTheme) => void;
+  deleteCustomTheme: (themeId: string) => void;
 
   // Multilingual i18n
   locale: LocaleCode;
@@ -410,6 +411,55 @@ function writeStoredPropertyId(id: string): void {
   }
 }
 
+// Theme persistence: custom composed themes and the last active theme ID
+// survive logouts and are re-hydrated on mount / after login. The active
+// theme ID is intentionally never cleared by signOut().
+const CUSTOM_THEMES_STORAGE_KEY = 'symphony:custom-themes';
+const ACTIVE_THEME_STORAGE_KEY = 'symphony:active-theme-id';
+const DEFAULT_THEME_ID = 'twilight-sanctuary';
+
+function readStoredCustomThemes(): SymphonyTheme[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_THEMES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (t): t is SymphonyTheme =>
+        Boolean(
+          t &&
+          typeof t === 'object' &&
+          t.id &&
+          t.name &&
+          t.mode &&
+          t.tokens &&
+          !t.isBuiltIn
+        )
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredCustomThemes(next: SymphonyTheme[]): void {
+  try {
+    window.localStorage.setItem(
+      CUSTOM_THEMES_STORAGE_KEY,
+      JSON.stringify(next.filter((t) => !t.isBuiltIn))
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function writeStoredActiveThemeId(id: string): void {
+  try {
+    window.localStorage.setItem(ACTIVE_THEME_STORAGE_KEY, id);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     accessToken: liveAccessToken,
@@ -513,8 +563,21 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [lastWatchdogRun, setLastWatchdogRun] = useState<WatchdogRunResponse | null>(null);
 
   // Theme State (Twilight Sanctuary default)
-  const [themes, setThemes] = useState<SymphonyTheme[]>(BUILT_IN_THEMES);
-  const [activeThemeId, setActiveThemeId] = useState<string>('twilight-sanctuary');
+  // Custom AI-composed themes and the last active theme ID are hydrated from
+  // localStorage so the user's theme choice survives logout / login.
+  const [themes, setThemes] = useState<SymphonyTheme[]>(() => [
+    ...BUILT_IN_THEMES,
+    ...readStoredCustomThemes(),
+  ]);
+  const [activeThemeId, setActiveThemeId] = useState<string>(() => {
+    try {
+      const stored = window.localStorage.getItem(ACTIVE_THEME_STORAGE_KEY);
+      if (typeof stored === 'string' && stored.length > 0) return stored;
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_THEME_ID;
+  });
   const [previewTheme, setPreviewTheme] = useState<SymphonyTheme | null>(null);
 
   // Multilingual i18n
@@ -1088,6 +1151,31 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     applyThemeToDocument(effectiveTheme);
   }, [effectiveTheme]);
+
+  // Hydrate persisted custom themes + last active theme after login so the
+  // user lands back on the exact theme they last selected (survives logout).
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const storedCustoms = readStoredCustomThemes();
+    if (storedCustoms.length > 0) {
+      setThemes((prev) => {
+        const builtIn = prev.filter((t) => t.isBuiltIn);
+        const builtInIds = new Set(builtIn.map((t) => t.id));
+        return [
+          ...builtIn,
+          ...storedCustoms.filter((t) => !builtInIds.has(t.id)),
+        ];
+      });
+    }
+    try {
+      const stored = window.localStorage.getItem(ACTIVE_THEME_STORAGE_KEY);
+      if (typeof stored === 'string' && stored.length > 0) {
+        setActiveThemeId(stored);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [isAuthenticated]);
 
   // Lyric real-time ambient pulse state
   const lyricAmbientState = useMemo<LyricAmbientState>(() => {
@@ -1761,6 +1849,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!found) return;
       setPreviewTheme(null);
       setActiveThemeId(themeId);
+      writeStoredActiveThemeId(themeId);
       appendAudit('THEME_UPDATE', `Switched facility theme to "${found.name}" (${found.mode})`);
       pushToast({
         title: `Theme applied: ${found.name}`,
@@ -1777,8 +1866,14 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const exists = prev.some((item) => item.id === theme.id);
         return exists ? prev.map((item) => (item.id === theme.id ? theme : item)) : [...prev, theme];
       });
+      const custom = themes.filter((t) => !t.isBuiltIn);
+      const nextCustom = custom.some((t) => t.id === theme.id)
+        ? custom.map((t) => (t.id === theme.id ? theme : t))
+        : [...custom, theme];
+      writeStoredCustomThemes(nextCustom);
       setPreviewTheme(null);
       setActiveThemeId(theme.id);
+      writeStoredActiveThemeId(theme.id);
       appendAudit('THEME_UPDATE', `Saved AI-composed custom theme "${theme.name}"`, true);
       pushToast({
         title: `Saved "${theme.name}" to Theme Library`,
@@ -1786,7 +1881,30 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         tone: 'matcha',
       });
     },
-    [appendAudit, pushToast]
+    [appendAudit, pushToast, themes]
+  );
+
+  const deleteCustomTheme = useCallback(
+    (themeId: string) => {
+      const target = themes.find((t) => t.id === themeId);
+      if (!target || target.isBuiltIn) return;
+      setThemes((prev) => {
+        const next = prev.filter((t) => t.id !== themeId);
+        writeStoredCustomThemes(next);
+        return next;
+      });
+      if (activeThemeId === themeId) {
+        setActiveThemeId(DEFAULT_THEME_ID);
+        writeStoredActiveThemeId(DEFAULT_THEME_ID);
+      }
+      appendAudit('THEME_DELETE', `Deleted custom theme "${target.name}"`, true);
+      pushToast({
+        title: 'Theme deleted',
+        detail: `"${target.name}" removed from the theme library.`,
+        tone: 'amber',
+      });
+    },
+    [activeThemeId, appendAudit, pushToast, themes]
   );
 
   const updateByoaiProvider = useCallback(
@@ -2793,6 +2911,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     selectTheme,
     setPreviewTheme,
     saveCustomTheme,
+    deleteCustomTheme,
 
     locale,
     setLocale,

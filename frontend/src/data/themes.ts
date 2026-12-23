@@ -535,5 +535,5 @@ export function applyThemeToDocument(theme: SymphonyTheme) {
   root.style.setProperty('--border-avatar-circle', t.borderAvatarCircle);
   root.style.setProperty('--text-avatar-badge', t.textAvatarBadge);
   root.style.setProperty('--grain-dot', t.grainDot);
-  root.dataset.themeMode = theme.mode;
+  root.setAttribute('data-theme-mode', theme.mode);
 }

@@ -241,6 +241,8 @@ export const AdminRolesView: React.FC = () => {
     selectTheme,
     setPreviewTheme,
     saveCustomTheme,
+    deleteCustomTheme,
+    activeByoaiProvider,
     t,
   } = useSymphony();
   const {
@@ -947,6 +949,7 @@ export const AdminRolesView: React.FC = () => {
         isBuiltIn: false,
         description: composed.description,
         promptOrigin: themePrompt.trim(),
+        source: composed.source,
         contrastBadge: `WCAG ${(composed.contrast_report as Record<string, unknown>).wcag_level?.toString()?.toUpperCase() ?? 'AA'} · ${(composed.contrast_report as Record<string, unknown>).body_ratio}:1`,
         tokens: (tokens as unknown) as SymphonyThemeTokens,
       };
@@ -2411,6 +2414,18 @@ export const AdminRolesView: React.FC = () => {
                           {isSelected ? '✓ Active' : 'Apply Theme'}
                         </span>
                       </div>
+                      {!th.isBuiltIn && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteCustomTheme(th.id);
+                          }}
+                          className="mt-2 inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete Theme
+                        </button>
+                      )}
                     </div>
                   </button>
                 );
@@ -2568,11 +2583,15 @@ export const AdminRolesView: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold text-[var(--text-primary)]">
                         {composedTheme.name}
-                        {composedTheme.source ? (
+                        {composedTheme.source === 'llm' ? (
                           <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--bg-card)] px-1.5 py-0.5 border border-[var(--border-subtle)]">
-                            <span className="font-mono text-[9px] text-[var(--text-muted)] uppercase">{composedTheme.source}</span>
+                            <span className="font-mono text-[9px] text-[var(--text-muted)] uppercase">Source: Live AI ({activeByoaiProvider?.model ?? 'LLM'})</span>
                           </span>
-                        ) : null}
+                        ) : (
+                          <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--bg-card)] px-1.5 py-0.5 border border-[var(--border-subtle)]">
+                            <span className="font-mono text-[9px] text-[var(--text-muted)] uppercase">Source: Deterministic Engine (no LLM key configured)</span>
+                          </span>
+                        )}
                       </span>
                       <span
                         style={{

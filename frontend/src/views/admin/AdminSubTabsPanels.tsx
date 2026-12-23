@@ -17,6 +17,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Wand2,
   X,
 } from 'lucide-react';
@@ -54,6 +55,7 @@ export const UserSettingsTab: React.FC = () => {
     selectTheme,
     setPreviewTheme,
     saveCustomTheme,
+    deleteCustomTheme,
     locale,
     setLocale,
     use24hClock,
@@ -66,6 +68,7 @@ export const UserSettingsTab: React.FC = () => {
     pushToast,
     focusAccountPasswordSection,
     setFocusAccountPasswordSection,
+    activeByoaiProvider,
     t,
   } = useSymphony();
   const {
@@ -344,6 +347,18 @@ export const UserSettingsTab: React.FC = () => {
                   <div className="mt-2 text-[10.5px] text-[var(--text-muted)] line-clamp-2">
                     {theme.description}
                   </div>
+                  {!theme.isBuiltIn && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteCustomTheme(theme.id);
+                      }}
+                      className="mt-2 inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete Theme
+                    </button>
+                  )}
                 </button>
               );
             })}
@@ -439,6 +454,7 @@ export const UserSettingsTab: React.FC = () => {
                       isBuiltIn: false,
                       description: composed.description,
                       promptOrigin: aiPrompt.trim(),
+                      source: composed.source,
                       contrastBadge: `WCAG ${(composed.contrast_report as any).wcag_level?.toUpperCase() ?? 'AA'} · ${(composed.contrast_report as any).body_ratio}:1`,
                       tokens: (tokens as unknown) as SymphonyThemeTokens,
                     };
@@ -475,6 +491,19 @@ export const UserSettingsTab: React.FC = () => {
                     {contrastScore.allPassed ? 'WCAG All Passed' : 'WCAG Review'}
                   </span>
                   <span className="font-mono text-[var(--text-muted)]">{formatRatio(contrastScore.body)} · {formatRatio(contrastScore.border)}</span>
+                </div>
+              )}
+              {composedTheme && (
+                <div className="flex items-center gap-2 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[10px]">
+                  <span className={`font-mono font-semibold ${
+                    composedTheme.source === 'llm'
+                      ? 'text-[var(--accent-success)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}>
+                    {composedTheme.source === 'llm'
+                      ? `Source: Live AI (${activeByoaiProvider?.model ?? 'LLM'})`
+                      : 'Source: Deterministic Engine (no LLM key configured)'}
+                  </span>
                 </div>
               )}
               {composedTheme && (

@@ -311,6 +311,7 @@ export interface AuditLedgerEntry {
     | 'BILLING_RATE_UPDATE'
     | 'SESSION_LOCK'
     | 'THEME_UPDATE'
+    | 'THEME_DELETE'
     | 'BYOAI_POLICY_UPDATE';
   actorId: string;
   actorRole: string;

@@ -389,3 +389,59 @@
   }
 }
 
+/* ============================================================================
+   Global Light-Mode Contrast Safety Net
+   Guarantees readable text on every light-mode screen and card across the
+   entire app (Residential Operations Overview, Dashboard KPIs,
+   Move-In/Move-Out lists, modals, drawers). White / pale text on white
+   cards is never allowed in light mode.
+   ----------------------------------------------------------------------------
+   Exclusions: explicitly colored solid CTAs (.bg-indigo-600, .bg-emerald-600,
+   .bg-rose-600, [data-solid-cta]) keep white text.
+   ============================================================================ */
+
+/* Solid CTAs stay white-on-color */
+[data-theme-mode="light"] .bg-indigo-600.text-white,
+[data-theme-mode="light"] .bg-emerald-600.text-white,
+[data-theme-mode="light"] .bg-rose-600.text-white,
+[data-theme-mode="light"] [data-solid-cta].text-white {
+  color: #FFFFFF !important;
+}
+
+/* Pale/white text on light cards/canvas -> semantic dark ink */
+[data-theme-mode="light"] .text-white,
+[data-theme-mode="light"] .text-slate-50,
+[data-theme-mode="light"] .text-slate-100,
+[data-theme-mode="light"] .text-slate-200 {
+  color: var(--text-primary) !important;
+}
+
+/* Muted light text -> semantic muted ink */
+[data-theme-mode="light"] .text-slate-300,
+[data-theme-mode="light"] .text-slate-400 {
+  color: var(--text-muted) !important;
+}
+
+/* Status accent text on light tints -> semantic accent ink */
+[data-theme-mode="light"] .text-emerald-300,
+[data-theme-mode="light"] .text-emerald-400 {
+  color: var(--accent-success) !important;
+}
+
+[data-theme-mode="light"] .text-indigo-300,
+[data-theme-mode="light"] .text-indigo-400,
+[data-theme-mode="light"] .text-blue-300 {
+  color: var(--accent-primary) !important;
+}
+
+[data-theme-mode="light"] .text-amber-300,
+[data-theme-mode="light"] .text-amber-400,
+[data-theme-mode="light"] .text-yellow-300 {
+  color: var(--accent-warm) !important;
+}
+
+[data-theme-mode="light"] .text-rose-300,
+[data-theme-mode="light"] .text-rose-400 {
+  color: var(--accent-danger) !important;
+}
+
