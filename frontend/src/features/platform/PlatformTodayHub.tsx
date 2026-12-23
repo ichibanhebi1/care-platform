@@ -244,49 +244,49 @@ export const PlatformTodayHub: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveWorkspace('platform')}
-          className="rounded-2xl border border-amber-400/30 bg-amber-500/[0.06] p-4 text-left hover:border-amber-400/50 transition cursor-pointer"
+          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 text-left hover:border-[var(--accent-primary)] transition cursor-pointer"
         >
-          <div className="flex items-center justify-between text-xs text-amber-200">
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
             <span>Pending SOX Requests</span>
-            <ShieldCheck className="h-4 w-4" />
+            <ShieldCheck className="h-4 w-4 text-[var(--accent-primary)]" />
           </div>
-          <div className="mt-2 text-2xl font-semibold tabular-nums text-white">
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
             {summary?.pending_sox_requests_count ?? 0}
           </div>
-          <div className="mt-1 text-[11px] text-amber-200/75">Break-glass access approvals</div>
+          <div className="mt-1 text-[11px] text-[var(--text-muted)]">Break-glass access approvals</div>
         </button>
 
-        <div className="rounded-2xl border border-indigo-400/30 bg-indigo-500/[0.06] p-4">
-          <div className="flex items-center justify-between text-xs text-indigo-200">
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4">
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
             <span>Zero-Facility Orgs</span>
-            <Building2 className="h-4 w-4" />
+            <Building2 className="h-4 w-4 text-[var(--accent-primary)]" />
           </div>
-          <div className="mt-2 text-2xl font-semibold tabular-nums text-white">
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
             {summary?.zero_facility_orgs.length ?? 0}
           </div>
-          <div className="mt-1 text-[11px] text-indigo-200/75">Need first property onboarding</div>
+          <div className="mt-1 text-[11px] text-[var(--text-muted)]">Need first property onboarding</div>
         </div>
 
-        <div className="rounded-2xl border border-sky-400/30 bg-sky-500/[0.06] p-4">
-          <div className="flex items-center justify-between text-xs text-sky-200">
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4">
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
             <span>Unmatched Pharmacy Feeds</span>
-            <Inbox className="h-4 w-4" />
+            <Inbox className="h-4 w-4 text-[var(--accent-warm)]" />
           </div>
-          <div className="mt-2 text-2xl font-semibold tabular-nums text-white">
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
             {summary?.unmatched_pharmacy_feeds_count ?? 0}
           </div>
-          <div className="mt-1 text-[11px] text-sky-200/75">Inbound HL7 / eRx awaiting link</div>
+          <div className="mt-1 text-[11px] text-[var(--text-muted)]">Inbound HL7 / eRx awaiting link</div>
         </div>
 
-        <div className="rounded-2xl border border-rose-400/30 bg-rose-500/[0.06] p-4">
-          <div className="flex items-center justify-between text-xs text-rose-200">
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4">
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
             <span>24h Audit &amp; Drift Alerts</span>
-            <AlertTriangle className="h-4 w-4" />
+            <AlertTriangle className="h-4 w-4 text-[var(--accent-danger)]" />
           </div>
-          <div className="mt-2 text-2xl font-semibold tabular-nums text-white">
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
             {summary?.recent_audit_alerts_count ?? 0}
           </div>
-          <div className="mt-1 text-[11px] text-rose-200/75">Controlled discrepancies &amp; overdue PRNs</div>
+          <div className="mt-1 text-[11px] text-[var(--text-muted)]">Controlled discrepancies &amp; overdue PRNs</div>
         </div>
       </div>
 

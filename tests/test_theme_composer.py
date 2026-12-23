@@ -8,12 +8,14 @@
 
 from __future__ import annotations
 
+import colorsys
 import pytest
 from backend.app.services.theme_composer import (
     clamp_for_contrast,
     compose_theme,
     contrast_ratio,
     relative_luminance,
+    _hex_to_rgb,
 )
 
 # ---------------------------------------------------------------------------
@@ -223,3 +225,41 @@ async def test_compose_response_shape():
         "body_ratio", "muted_ratio", "accent_ratio", "amber_ratio",
         "rose_ratio", "emerald_ratio", "border_ratio", "wcag_level", "all_passed",
     }
+
+
+@pytest.mark.asyncio
+async def test_compose_multi_color_prompt_produces_warm_red_palette():
+    # "brown brown brown red" -> warm espresso/walnut base (brown dominant) with
+    # crimson red accent, NOT the default dark-blue theme.
+    result = await compose_theme(
+        prompt="brown brown brown red",
+        base_mode="light",
+        accessibility_target="aa",
+        db=None,
+        org_id=None,
+        facility_id=None,
+    )
+    assert result["source"] == "deterministic"
+    assert result["mode"] == "light"
+    tokens = result["tokens"]
+    assert _all_tokens_valid_hex(tokens)
+    report = result["contrast_report"]
+    assert _report_passes(report, "aa")
+    assert report["all_passed"] is True
+
+    # Accent primary should be a warm brown/orange hue (dominant brown), not
+    # the default indigo (~250 deg).
+    acc_r, acc_g, acc_b = _hex_to_rgb(tokens["accentPrimary"])
+    h, _, _ = colorsys.rgb_to_hls(acc_r / 255.0, acc_g / 255.0, acc_b / 255.0)
+    acc_hue = h * 360.0
+    # Brown/orange family sits roughly between 15 deg and 70 deg.
+    assert 15 <= acc_hue <= 70, f"expected warm brown base, got hue {acc_hue}"
+
+    # Accent danger should be a crimson/red hue (secondary "red" word), roughly
+    # between 330 deg and 360 deg or 0 deg and 25 deg.
+    dr, dg, db_ = _hex_to_rgb(tokens["accentDanger"])
+    dh, _, _ = colorsys.rgb_to_hls(dr / 255.0, dg / 255.0, db_ / 255.0)
+    danger_hue = dh * 360.0
+    assert (330 <= danger_hue <= 360) or (0 <= danger_hue < 25), (
+        f"expected crimson/red accent, got hue {danger_hue}"
+    )

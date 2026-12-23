@@ -76,6 +76,32 @@ MOOD_HUES: dict[str, float] = {
     "warm": 40.0,
     "cool": 200.0,
     "neutral": 200.0,
+    # Basic color words for prompts like "brown brown brown red".
+    # Hue families (degrees 0-360); black/white/gray map to None (mode signals,
+    # handled separately in deterministic_synthesize).
+    "red": 350.0,
+    "crimson": 340.0,
+    "scarlet": 10.0,
+    "brown": 30.0,
+    "espresso": 25.0,
+    "chocolate": 25.0,
+    "mahogany": 15.0,
+    "walnut": 30.0,
+    "tan": 40.0,
+    "beige": 42.0,
+    "sand": 40.0,
+    "gold": 45.0,
+    "orange": 40.0,
+    "yellow": 50.0,
+    "green": 130.0,
+    "teal": 180.0,
+    "cyan": 190.0,
+    "blue": 220.0,
+    "purple": 275.0,
+    "pink": 330.0,
+    "black": None,
+    "white": None,
+    "gray": None,
 }
 
 # Circadian hint -> temperature shift and preferred mode bias.
@@ -353,7 +379,41 @@ def _pick_hue(q: str) -> float:
     return detected
 
 
-def _base_tokens_for_mode(mode: str, hue: float, seed_rng) -> dict[str, str]:
+def _detect_color_words(q: str) -> tuple[Optional[float], Optional[float]]:
+    """Detect dominant + accent hue from color-word counts in the prompt.
+
+    Returns (dominant_hue, accent_hue). When a single color word dominates
+    (e.g. "brown brown brown"), accent_hue is None. When multiple distinct
+    color words appear (e.g. "brown brown brown red"), dominant is the most
+    frequent (brown → warm espresso/walnut base) and accent is the next most
+    frequent (red → crimson accent). Words mapping to None (black/white/gray)
+    are treated as mode signals, not hues, and are ignored here.
+    """
+    counts: dict[str, int] = {}
+    for word in MOOD_HUES:
+        if word in q:
+            c = q.count(word)
+            if c > 0:
+                counts[word] = c
+    if not counts:
+        return None, None
+
+    # Sort by count desc, then keyword length desc (longer/more specific wins ties).
+    ordered = sorted(counts.items(), key=lambda kv: (kv[1], len(kv[0])), reverse=True)
+    dominant_word = ordered[0][0]
+    dominant_hue = MOOD_HUES[dominant_word]
+
+    accent_hue: Optional[float] = None
+    if len(ordered) > 1:
+        accent_word = ordered[1][0]
+        accent_hue = MOOD_HUES[accent_word]
+
+    return dominant_hue, accent_hue
+
+
+def _base_tokens_for_mode(
+    mode: str, hue: float, seed_rng, accent_hue: Optional[float] = None
+) -> dict[str, str]:
     """Build a full token dict for a given mode + hue using deterministic values."""
     rnd = seed_rng
     if mode == "light":
@@ -395,6 +455,22 @@ def _base_tokens_for_mode(mode: str, hue: float, seed_rng) -> dict[str, str]:
     accent_warm = "#92400E" if mode == "light" else "#F59E0B"
     # Rose (danger/allergy)
     accent_danger = "#9F1239" if mode == "light" else "#F43F5E"
+
+    # Honor a distinct secondary color word as the accent/status tint.
+    # "brown brown brown red" → warm espresso/walnut base (accent_primary from
+    # dominant brown hue) with crimson red accent (accent_danger from red hue).
+    if accent_hue is not None:
+        acc_r, acc_g, acc_b = colorsys.hsv_to_rgb(
+            accent_hue / 360.0, 0.70, 0.50 if mode == "light" else 0.70
+        )
+        derived = _rgb_to_hex(int(acc_r * 255), int(acc_g * 255), int(acc_b * 255))
+        # Red/pink family → danger accent; warm family → warm accent.
+        ah = accent_hue % 360.0
+        if 330 <= ah or ah < 25:
+            accent_danger = derived
+        elif 15 <= ah <= 70:
+            accent_warm = derived
+
 
     # Pill tints
     bg_indigo_tint = "#EEF2FF" if mode == "light" else "rgba(99, 102, 241, 0.16)"
@@ -466,15 +542,20 @@ def deterministic_synthesize(
     seed = _prompt_seed(prompt)
     rnd = _rng(seed)
 
-    hue = _pick_hue(q)
+    # Color-word detection: dominant hue drives the base palette; a distinct
+    # secondary color word (e.g. "red" in "brown brown brown red") drives the
+    # accent/status tint. Falls back to mood-keyword detection when no color
+    # words are present.
+    dominant_hue, accent_hue = _detect_color_words(q)
+    hue = dominant_hue if dominant_hue is not None else _pick_hue(q)
 
-    # Resolve mode
+    # Resolve mode. Color words black/white act as mode signals.
     wants_light = any(k in q for k in (
         "light", "parchment", "paper", "washi", "sakura", "morning", "daylight",
-        "ivory", "cream", "snow", "亮", "白", "clair",
+        "ivory", "cream", "snow", "white", "亮", "白", "clair",
     ))
     wants_dark = any(k in q for k in (
-        "dark", "night", "midnight", "obsidian", "shadow", "dim", "夜", "nuit",
+        "dark", "night", "midnight", "obsidian", "shadow", "dim", "black", "夜", "nuit",
     ))
 
     circadian = CIRCADIAN.get(circadian_hint) if circadian_hint else None
@@ -495,7 +576,7 @@ def deterministic_synthesize(
         mode = "light" if rnd() < 0.5 else "dark"
 
     # Apply circadian lightness bias by nudging the canvas
-    tokens = _base_tokens_for_mode(mode, hue, rnd)
+    tokens = _base_tokens_for_mode(mode, hue, rnd, accent_hue)
     if circadian and mode == "light" and circadian["lightness_bias"] < 0.5:
         # Slightly deeper canvas for evening/night hints even in light mode
         tokens["bgCanvas"] = _toward_black(tokens["bgCanvas"], 0.08)
@@ -522,6 +603,47 @@ def deterministic_synthesize(
 # Optional LLM composition
 # ---------------------------------------------------------------------------
 
+# Platform-level (env) LLM key fallbacks, checked only when no facility/org
+# org_ai_settings row supplies a usable key. Order is intentional: prefer the
+# org-configured provider/model, then fall back to whatever env key is present.
+_PLATFORM_LLM_FALLBACKS: list[tuple[str, str, str | None, str | None]] = [
+    (
+        "openai",
+        settings.OPENAI_API_KEY,
+        "gpt-4o-mini",
+        "https://api.openai.com/v1",
+    ),
+    (
+        "anthropic",
+        settings.ANTHROPIC_API_KEY,
+        "claude-3-haiku-20240307",
+        None,
+    ),
+    (
+        "google",
+        settings.GOOGLE_API_KEY,
+        "gemini-flash-latest",
+        None,
+    ),
+    (
+        "nvidia-nim",
+        settings.NVIDIA_NIM_API_KEY,
+        settings.NVIDIA_NIM_MODEL or "",
+        settings.NVIDIA_NIM_BASE_URL or None,
+    ),
+]
+
+
+def _resolve_platform_llm_key() -> Optional[tuple[str, str, str | None, str | None]]:
+    """Return (provider, model, base_url, api_key) from the first configured env LLM key.
+
+    None when no platform-level LLM key is configured.
+    """
+    for provider, api_key, model, base_url in _PLATFORM_LLM_FALLBACKS:
+        if api_key:
+            return provider, model, base_url, api_key
+    return None
+
 async def _llm_compose_palette(
     prompt: str,
     base_mode: str,
@@ -545,29 +667,56 @@ async def _llm_compose_palette(
         logger.debug("theme_composer: ai_governance not importable; skipping LLM")
         return None
 
-    if org_id is None:
-        return None
+    # Resolution chain: facility-level org_ai_settings → org-level → platform env key.
+    provider: str = "local"
+    model = ""
+    base_url: str | None = None
+    api_key: str | None = None
+    resolution_source = "none"
+    fallback_reason: str | None = None
 
-    try:
-        resolved = await resolve_facility_ai_config(db, org_id, facility_id)
-    except Exception as exc:
-        logger.debug("theme_composer: could not resolve AI config: %s", exc)
-        return None
+    if org_id is not None:
+        try:
+            resolved = await resolve_facility_ai_config(db, org_id, facility_id)
+        except Exception as exc:
+            logger.debug("theme_composer: could not resolve AI config: %s", exc)
+            resolved = None
 
-    provider = resolved.get("provider") or "local"
-    if provider == "local" or not resolved.get("has_api_key"):
-        return None
+        if resolved:
+            provider = resolved.get("provider") or "local"
+            model = resolved.get("model") or ""
+            base_url = resolved.get("base_url")
+            api_key_encrypted = resolved.get("api_key_encrypted")
+            if provider != "local" and resolved.get("has_api_key") and api_key_encrypted:
+                resolution_source = resolved.get("source", "org_default")
+                try:
+                    api_key = decrypt_api_key(api_key_encrypted)
+                except Exception:
+                    logger.debug("theme_composer: could not decrypt API key")
+                    api_key = None
+            else:
+                fallback_reason = (
+                    f"no usable facility/org LLM key (provider={provider}, "
+                    f"has_api_key={resolved.get('has_api_key')})"
+                )
+    else:
+        fallback_reason = "no org_id provided; checking platform env LLM keys"
 
-    model = resolved.get("model") or ""
-    base_url = resolved.get("base_url")
-    api_key_encrypted = resolved.get("api_key_encrypted")
-    if not api_key_encrypted:
-        return None
+    # Platform-level env key fallback (only when facility/org row yielded nothing usable).
+    if not api_key:
+        platform_key = _resolve_platform_llm_key()
+        if platform_key:
+            provider, model, base_url, api_key = platform_key
+            resolution_source = "platform_env"
+            fallback_reason = None
+        elif not fallback_reason:
+            fallback_reason = "no platform env LLM key configured"
 
-    try:
-        api_key = decrypt_api_key(api_key_encrypted)
-    except Exception:
-        logger.debug("theme_composer: could not decrypt API key")
+    if not api_key:
+        logger.debug(
+            "theme_composer: LLM unavailable, falling back to deterministic — %s",
+            fallback_reason or "no key",
+        )
         return None
 
     system_prompt = (

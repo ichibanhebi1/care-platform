@@ -408,7 +408,19 @@
   color: #FFFFFF !important;
 }
 
-/* Pale/white text on light cards/canvas -> semantic dark ink */
+/* Pale/white text on light cards/canvas -> semantic dark ink (all -50/-100/-200 shades + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-slate-50"],
+[data-theme-mode="light"] [class*="text-slate-100"],
+[data-theme-mode="light"] [class*="text-slate-200"],
+[data-theme-mode="light"] [class*="text-zinc-50"],
+[data-theme-mode="light"] [class*="text-zinc-100"],
+[data-theme-mode="light"] [class*="text-zinc-200"],
+[data-theme-mode="light"] [class*="text-gray-50"],
+[data-theme-mode="light"] [class*="text-gray-100"],
+[data-theme-mode="light"] [class*="text-gray-200"],
+[data-theme-mode="light"] [class*="text-neutral-50"],
+[data-theme-mode="light"] [class*="text-neutral-100"],
+[data-theme-mode="light"] [class*="text-neutral-200"],
 [data-theme-mode="light"] .text-white,
 [data-theme-mode="light"] .text-slate-50,
 [data-theme-mode="light"] .text-slate-100,
@@ -416,30 +428,101 @@
   color: var(--text-primary) !important;
 }
 
-/* Muted light text -> semantic muted ink */
+/* Muted light text -> semantic muted ink (all -300/-400 shades + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-slate-300"],
+[data-theme-mode="light"] [class*="text-slate-400"],
+[data-theme-mode="light"] [class*="text-zinc-300"],
+[data-theme-mode="light"] [class*="text-zinc-400"],
+[data-theme-mode="light"] [class*="text-gray-300"],
+[data-theme-mode="light"] [class*="text-gray-400"],
+[data-theme-mode="light"] [class*="text-neutral-300"],
+[data-theme-mode="light"] [class*="text-neutral-400"],
 [data-theme-mode="light"] .text-slate-300,
 [data-theme-mode="light"] .text-slate-400 {
   color: var(--text-muted) !important;
 }
 
-/* Status accent text on light tints -> semantic accent ink */
-[data-theme-mode="light"] .text-emerald-300,
-[data-theme-mode="light"] .text-emerald-400 {
-  color: var(--accent-success) !important;
-}
-
-[data-theme-mode="light"] .text-indigo-300,
-[data-theme-mode="light"] .text-indigo-400,
-[data-theme-mode="light"] .text-blue-300 {
-  color: var(--accent-primary) !important;
-}
-
+/* Warm accent text on light tints -> warm ink (amber / yellow / orange 100–400 + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-amber-100"],
+[data-theme-mode="light"] [class*="text-amber-200"],
+[data-theme-mode="light"] [class*="text-amber-300"],
+[data-theme-mode="light"] [class*="text-amber-400"],
+[data-theme-mode="light"] [class*="text-yellow-100"],
+[data-theme-mode="light"] [class*="text-yellow-200"],
+[data-theme-mode="light"] [class*="text-yellow-300"],
+[data-theme-mode="light"] [class*="text-yellow-400"],
+[data-theme-mode="light"] [class*="text-orange-100"],
+[data-theme-mode="light"] [class*="text-orange-200"],
+[data-theme-mode="light"] [class*="text-orange-300"],
+[data-theme-mode="light"] [class*="text-orange-400"],
 [data-theme-mode="light"] .text-amber-300,
 [data-theme-mode="light"] .text-amber-400,
 [data-theme-mode="light"] .text-yellow-300 {
   color: var(--accent-warm) !important;
 }
 
+/* Primary accent text on light tints -> primary ink (indigo / blue / violet / purple 100–400 + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-indigo-100"],
+[data-theme-mode="light"] [class*="text-indigo-200"],
+[data-theme-mode="light"] [class*="text-indigo-300"],
+[data-theme-mode="light"] [class*="text-indigo-400"],
+[data-theme-mode="light"] [class*="text-blue-100"],
+[data-theme-mode="light"] [class*="text-blue-200"],
+[data-theme-mode="light"] [class*="text-blue-300"],
+[data-theme-mode="light"] [class*="text-blue-400"],
+[data-theme-mode="light"] [class*="text-violet-100"],
+[data-theme-mode="light"] [class*="text-violet-200"],
+[data-theme-mode="light"] [class*="text-violet-300"],
+[data-theme-mode="light"] [class*="text-violet-400"],
+[data-theme-mode="light"] [class*="text-purple-100"],
+[data-theme-mode="light"] [class*="text-purple-200"],
+[data-theme-mode="light"] [class*="text-purple-300"],
+[data-theme-mode="light"] [class*="text-purple-400"],
+[data-theme-mode="light"] .text-indigo-300,
+[data-theme-mode="light"] .text-indigo-400,
+[data-theme-mode="light"] .text-blue-300 {
+  color: var(--accent-primary) !important;
+}
+
+/* Success accent text on light tints -> success ink (cyan / sky / teal / emerald / green 100–400 + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-cyan-100"],
+[data-theme-mode="light"] [class*="text-cyan-200"],
+[data-theme-mode="light"] [class*="text-cyan-300"],
+[data-theme-mode="light"] [class*="text-cyan-400"],
+[data-theme-mode="light"] [class*="text-sky-100"],
+[data-theme-mode="light"] [class*="text-sky-200"],
+[data-theme-mode="light"] [class*="text-sky-300"],
+[data-theme-mode="light"] [class*="text-sky-400"],
+[data-theme-mode="light"] [class*="text-teal-100"],
+[data-theme-mode="light"] [class*="text-teal-200"],
+[data-theme-mode="light"] [class*="text-teal-300"],
+[data-theme-mode="light"] [class*="text-teal-400"],
+[data-theme-mode="light"] [class*="text-emerald-100"],
+[data-theme-mode="light"] [class*="text-emerald-200"],
+[data-theme-mode="light"] [class*="text-emerald-300"],
+[data-theme-mode="light"] [class*="text-emerald-400"],
+[data-theme-mode="light"] [class*="text-green-100"],
+[data-theme-mode="light"] [class*="text-green-200"],
+[data-theme-mode="light"] [class*="text-green-300"],
+[data-theme-mode="light"] [class*="text-green-400"],
+[data-theme-mode="light"] .text-emerald-300,
+[data-theme-mode="light"] .text-emerald-400 {
+  color: var(--accent-success) !important;
+}
+
+/* Danger accent text on light tints -> danger ink (rose / pink / red 100–400 + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-rose-100"],
+[data-theme-mode="light"] [class*="text-rose-200"],
+[data-theme-mode="light"] [class*="text-rose-300"],
+[data-theme-mode="light"] [class*="text-rose-400"],
+[data-theme-mode="light"] [class*="text-pink-100"],
+[data-theme-mode="light"] [class*="text-pink-200"],
+[data-theme-mode="light"] [class*="text-pink-300"],
+[data-theme-mode="light"] [class*="text-pink-400"],
+[data-theme-mode="light"] [class*="text-red-100"],
+[data-theme-mode="light"] [class*="text-red-200"],
+[data-theme-mode="light"] [class*="text-red-300"],
+[data-theme-mode="light"] [class*="text-red-400"],
 [data-theme-mode="light"] .text-rose-300,
 [data-theme-mode="light"] .text-rose-400 {
   color: var(--accent-danger) !important;
