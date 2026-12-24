@@ -39,7 +39,7 @@ import {
   type ProspectOut,
   type ReferralSourceOut,
 } from '../../api';
-import { useSymphony } from '../../context/SymphonyContext';
+import { useSymphony, type ToastMessage } from '../../context/SymphonyContext';
 import { ProspectDetailDrawer } from './ProspectDetailDrawer';
 
 type View = 'pipeline' | 'referrals';
@@ -358,9 +358,9 @@ export const CrmWorkspace: React.FC = () => {
         {/* Center stage */}
         <div className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden p-4">
           {listView ? (
-            <ProspectList prospects={filteredProspects} onOpenDrawer={handleOpenDrawer} />
+            <ProspectList prospects={filteredProspects} onOpenDrawer={handleOpenDrawer} pushToast={pushToast} />
           ) : (
-            <PipelineBoard prospects={filteredProspects} onOpenDrawer={handleOpenDrawer} />
+            <PipelineBoard prospects={filteredProspects} onOpenDrawer={handleOpenDrawer} pushToast={pushToast} />
           )}
         </div>
       </div>
@@ -451,9 +451,13 @@ function PriorityChip({ priority }: PriorityChipProps) {
   );
 }
 
-type ProspectCardProps = { prospect: ProspectOut; onOpenDrawer: (p: ProspectOut) => void };
+type ProspectCardProps = {
+  prospect: ProspectOut;
+  onOpenDrawer: (p: ProspectOut) => void;
+  pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
+};
 
-function ProspectCard({ prospect, onOpenDrawer }: ProspectCardProps) {
+function ProspectCard({ prospect, onOpenDrawer, pushToast }: ProspectCardProps) {
   return (
     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5 text-[var(--text-primary)]">
       <div className="flex items-start justify-between gap-2 mb-2">
@@ -487,30 +491,54 @@ function ProspectCard({ prospect, onOpenDrawer }: ProspectCardProps) {
           <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
           Open
         </button>
-        <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] hover:text-[var(--accent-primary)] cursor-pointer" />
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            const contactInfo = `${prospect.first_name} ${prospect.last_name} (${prospect.id})\nPhone: ${prospect.phone ?? '—'}\nEmail: ${prospect.email ?? '—'}`;
+            void navigator.clipboard?.writeText(contactInfo).catch(() => {});
+            pushToast({
+              title: 'Prospect contact info copied',
+              detail: `${prospect.first_name} ${prospect.last_name}`,
+              tone: 'indigo',
+            });
+          }}
+          title="Copy prospect contact info"
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[var(--text-muted)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          <Copy className="h-3 w-3" />
+        </button>
       </div>
     </div>
   );
 }
 
-type ProspectListProps = { prospects: ProspectOut[]; onOpenDrawer: (p: ProspectOut) => void };
+type ProspectListProps = {
+  prospects: ProspectOut[];
+  onOpenDrawer: (p: ProspectOut) => void;
+  pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
+};
 
-function ProspectList({ prospects, onOpenDrawer }: ProspectListProps) {
+function ProspectList({ prospects, onOpenDrawer, pushToast }: ProspectListProps) {
   if (prospects.length === 0) {
     return <EmptyState message="No prospects match the current filters." icon={Users} />;
   }
   return (
     <div className="space-y-2">
       {prospects.map((p) => (
-        <ProspectCard key={p.id} prospect={p} onOpenDrawer={onOpenDrawer} />
+        <ProspectCard key={p.id} prospect={p} onOpenDrawer={onOpenDrawer} pushToast={pushToast} />
       ))}
     </div>
   );
 }
 
-type PipelineBoardProps = { prospects: ProspectOut[]; onOpenDrawer: (p: ProspectOut) => void };
+type PipelineBoardProps = {
+  prospects: ProspectOut[];
+  onOpenDrawer: (p: ProspectOut) => void;
+  pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
+};
 
-function PipelineBoard({ prospects, onOpenDrawer }: PipelineBoardProps) {
+function PipelineBoard({ prospects, onOpenDrawer, pushToast }: PipelineBoardProps) {
   const byStage = useMemo(() => {
     const map: Record<string, ProspectOut[]> = {};
     for (const p of prospects) {
@@ -546,7 +574,7 @@ function PipelineBoard({ prospects, onOpenDrawer }: PipelineBoardProps) {
                 </div>
               )}
               {cards.map((p) => (
-                <ProspectCard key={p.id} prospect={p} onOpenDrawer={onOpenDrawer} />
+                <ProspectCard key={p.id} prospect={p} onOpenDrawer={onOpenDrawer} pushToast={pushToast} />
               ))}
             </div>
           </div>

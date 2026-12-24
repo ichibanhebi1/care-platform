@@ -17,10 +17,12 @@ import {
   fetchCensusResidents,
   fetchCensusSummary,
   fetchProperties,
+  fetchReceiveMedsQueue,
   fetchWings,
   formatFriendlyApiError,
   type BedRead,
   type CensusSummary,
+  type InboundPharmacyOrderRead,
   type PropertyRead,
   type ResidentRead,
   type WingWithBeds,
@@ -106,6 +108,11 @@ export const CensusWorkspace: React.FC = () => {
   const [wings, setWings] = useState<WingWithBeds[]>([]);
   const [residents, setResidents] = useState<ResidentRead[]>([]);
   const [summary, setSummary] = useState<CensusSummary | null>(null);
+  // Resident IDs with unreviewed inbound pharmacy orders (pending_review / unmatched)
+  // used to surface a "Pending Order Review" badge on occupied unit tiles.
+  const [pendingOrderResidentIds, setPendingOrderResidentIds] = useState<Set<string>>(
+    new Set()
+  );
 
   const [viewMode, setViewMode] = useState<'board' | 'roster'>('board');
   const [unitStatusFilter, setUnitStatusFilter] = useState<UnitStatusFilter>('all');
@@ -195,10 +202,11 @@ export const CensusWorkspace: React.FC = () => {
       setError(null);
       try {
         const ctx = getApiClientContext();
-        const [wingsRes, resRes, sumRes] = await Promise.all([
+        const [wingsRes, resRes, sumRes, queueRes] = await Promise.all([
           fetchWings(facilityId, ctx),
           fetchCensusResidents({ facility_id: facilityId }, ctx),
           fetchCensusSummary(facilityId, ctx),
+          fetchReceiveMedsQueue(facilityId, ctx).catch(() => ({ data: [] as InboundPharmacyOrderRead[] })),
         ]);
         setWings(wingsRes.data);
         setResidents(resRes.data);
@@ -206,6 +214,13 @@ export const CensusWorkspace: React.FC = () => {
         setSelectedOccupant((prev) =>
           prev ? (resRes.data.find((r) => r.id === prev.id) ?? null) : null
         );
+        const unreviewed = new Set<string>();
+        for (const q of queueRes.data ?? []) {
+          if (q.resident_id && (q.status === 'pending_review' || q.status === 'unmatched')) {
+            unreviewed.add(q.resident_id);
+          }
+        }
+        setPendingOrderResidentIds(unreviewed);
       } catch (err) {
         setError(formatFriendlyApiError(err, 'Unable to load occupancy data.'));
       } finally {
@@ -723,6 +738,15 @@ export const CensusWorkspace: React.FC = () => {
                                 {t.censusHud.isolationShort}
                               </span>
                             )}
+                            {pendingOrderResidentIds.has(occupant.id) && (
+                              <span
+                                title="Unreviewed pharmacy orders await clinical review"
+                                className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm)]/20 bg-[var(--accent-warm-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-warm)]"
+                              >
+                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-warm)]" />
+                                Pending Order Review
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
@@ -776,28 +800,26 @@ export const CensusWorkspace: React.FC = () => {
                   return (
                     <div
                       key={bed.id}
-                      className={`flex flex-col justify-between rounded-2xl border p-5 min-h-[136px] ${
-                        isReserved
-                          ? 'border-indigo-400/25 bg-indigo-500/[0.04]'
-                          : 'border-dashed border-white/15 bg-white/[0.015]'
+                      className={`flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 min-h-[136px] ${
+                        isReserved ? 'border-[var(--border-subtle)] bg-[var(--bg-card)]' : ''
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-slate-300">
+                        <span className="font-mono text-xs font-semibold text-[var(--text-secondary)]">
                           {unitTitle}
                         </span>
                         <span
                           className={`text-[10.5px] font-medium ${
                             isReserved
                               ? 'rounded-full bg-indigo-500/15 px-2 py-0.5 text-indigo-300'
-                              : 'text-slate-500'
+                              : 'text-[var(--text-muted)]'
                           }`}
                         >
                           {isReserved ? t.censusHud.filterReserved : t.censusHud.availableBadge}
                         </span>
                       </div>
 
-                      <div className="mt-3 text-xs text-slate-400 tabular-nums">
+                      <div className="mt-3 text-xs text-[var(--text-secondary)] tabular-nums">
                         {bed.unit_type} · {formatUsdMonthly(bed.monthly_base_rate_cents)}/mo
                       </div>
 
@@ -809,7 +831,7 @@ export const CensusWorkspace: React.FC = () => {
                               setAdmitModalBed(bed);
                               setAdmitModalOpen(true);
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-primary-soft)] hover:text-[var(--accent-primary)] cursor-pointer"
                           >
                             <Plus className="h-3.5 w-3.5" />
                             {clinicalEnabled

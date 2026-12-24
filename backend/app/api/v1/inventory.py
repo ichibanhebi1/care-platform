@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.rbac import require_admin_role, require_clinical_role
+from backend.app.core.rbac import require_admin_role, require_any_role, require_clinical_role
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.models.clinical_emar import (
     FacilityInventory,
@@ -176,7 +176,10 @@ async def get_reorder_alerts(
 async def create_cycle_fill_batch(
     batch: CycleFillBatchCreate,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = require_clinical_role(),
+    ctx: dict = require_any_role([
+        "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "director_nursing",
+        "platform_super_admin", "super_admin", "org_admin", "facility_admin",
+    ]),
 ):
     """Create a new cycle-fill batch (pharmacy manifest staging)."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
@@ -215,7 +218,10 @@ async def create_cycle_fill_batch(
 async def list_cycle_fill_batches(
     status_filter: str | None = Query(None, description="Filter by status"),
     db: AsyncSession = Depends(get_db),
-    ctx: dict = require_clinical_role(),
+    ctx: dict = require_any_role([
+        "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "director_nursing",
+        "platform_super_admin", "super_admin", "org_admin", "facility_admin",
+    ]),
 ):
     """List cycle-fill batches for the current facility."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)

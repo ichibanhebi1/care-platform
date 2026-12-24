@@ -392,7 +392,7 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
                 Attribution:
               </span>
               {attributionEntries.map(([field, owner]) => {
-                const isAgent = owner.toLowerCase().includes('agent') || owner.toLowerCase().includes('lyric');
+                const isAgent = String(owner).toLowerCase().includes('agent') || String(owner).toLowerCase().includes('lyric');
                 return (
                   <span
                     key={field}

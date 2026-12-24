@@ -479,7 +479,7 @@ const ClinicalTodayView: React.FC = () => {
       // Order type filter (applied at order level)
       if (orderType !== 'all') {
         const ot = String(order.order_type ?? '').toLowerCase();
-        if (orderType === 'medication' && ot !== 'medication' && ot !== 'routine') return;
+        if (orderType === 'medication' && !['medication', 'routine', 'prn', 'sliding_scale'].includes(ot)) return;
         if (orderType === 'treatment' && ot !== 'treatment') return;
         if (orderType === 'adl' && ot !== 'adl') return;
       }
@@ -948,12 +948,12 @@ const ClinicalTodayView: React.FC = () => {
               aria-pressed={showPrns}
               className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                 showPrns
-                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                  : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  ? 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}>
               {showPrns ? 'On' : 'Off'}
             </button>
-            <span className="w-px h-4 bg-white/[0.1] mx-0.5"></span>
+            <span className="w-px h-4 bg-[var(--border-subtle)] mx-0.5"></span>
             <span className="mr-1 text-[11px] text-[var(--text-muted)]">
               Order Type:
             </span>
@@ -970,8 +970,8 @@ const ClinicalTodayView: React.FC = () => {
                 aria-pressed={orderType === opt.id}
                 className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                   orderType === opt.id
-                    ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}>
                 {opt.label}
               </button>

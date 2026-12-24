@@ -251,32 +251,32 @@ export const ResidentPulseAndRadar: React.FC<ResidentPulseAndRadarProps> = ({ re
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
                 <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Adherence</div>
                 <div className="mt-1 font-mono text-lg font-semibold text-[var(--text-primary)]">
-                  {pulse?.adherence.adherence_rate_pct != null
+                  {pulse?.adherence?.adherence_rate_pct != null
                     ? `${Math.round(pulse.adherence.adherence_rate_pct)}%`
                     : '—'}
                 </div>
                 <div className="text-[10px] text-[var(--text-muted)]">
-                  {pulse ? `${pulse.adherence.given_count}/${pulse.adherence.scheduled_count} doses` : 'No doses yet'}
+                  {pulse ? `${pulse.adherence?.given_count ?? 0}/${pulse.adherence?.scheduled_count ?? 0} doses` : 'No doses yet'}
                 </div>
               </div>
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
                 <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Active Meds</div>
                 <div className="mt-1 font-mono text-lg font-semibold text-[var(--text-primary)]">
-                  {pulse?.medications.active_count ?? 0}
+                  {pulse?.medications?.active_count ?? 0}
                 </div>
                 <div className="text-[10px] text-[var(--text-muted)]">
-                  {pulse?.medications.pending_review_count ?? 0} pending review
+                  {pulse?.medications?.pending_review_count ?? 0} pending review
                 </div>
               </div>
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
                 <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">PRN Effect.</div>
                 <div className="mt-1 font-mono text-lg font-semibold text-[var(--text-primary)]">
-                  {pulse?.prn.effectiveness_rate_pct != null
-                    ? `${Math.round(pulse.prn.effectiveness_rate_pct)}%`
+                  {pulse?.prn?.effectiveness_rate_pct != null
+                    ? `${Math.round(pulse.prn?.effectiveness_rate_pct ?? 0)}%`
                     : '—'}
                 </div>
                 <div className="text-[10px] text-[var(--text-muted)]">
-                  {pulse?.prn.total_given ?? 0} PRN given
+                  {pulse?.prn?.total_given ?? 0} PRN given
                 </div>
               </div>
             </div>

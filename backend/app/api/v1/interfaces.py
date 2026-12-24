@@ -33,6 +33,14 @@ router = APIRouter(prefix="/api/v1/interfaces", tags=["interfaces"])
 # Roles permitted to submit inbound pharmacy interface messages
 INTERFACE_ROLES = ["super_admin", "org_admin", "facility_admin", "pharmacy_tech", "rph", "platform_super_admin"]
 
+# Roles permitted to read the inbound pharmacy interface feed (GET /messages).
+# Clinical floor roles plus admin/platform roles so platform_super_admin (and
+# authorized admin/clinical roles) can load Interfaces (HL7 / NCPDP) without a 403.
+INTERFACE_FEED_ROLES = [
+    "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "director_nursing",
+    "platform_super_admin", "super_admin", "org_admin", "facility_admin",
+]
+
 
 def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
     """Fail closed if user_id / org_id / facility_id is missing from the auth context."""
@@ -588,7 +596,7 @@ async def receive_ncpdp(
 async def list_interface_messages(
     source_channel: str | None = Query(None, description="Filter by 'hl7_interface' | 'ncpdp_interface'"),
     db: AsyncSession = Depends(get_db),
-    ctx: dict = require_clinical_role(),
+    ctx: dict = require_any_role(INTERFACE_FEED_ROLES),
 ):
     """List inbound interface messages for the tenant's facility."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)

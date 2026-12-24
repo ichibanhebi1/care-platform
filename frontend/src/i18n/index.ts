@@ -25,8 +25,11 @@ export const LOCALE_LIST: TranslationDict[] = [enUS, enGB, es, fr, ja, de, ptBR,
 
 /**
  * Formats an ISO date string like '2026-12-12' according to clinical regional standard.
+ * Null-safe: returns '—' for missing/null/empty dates so a resident note or face-sheet
+ * with a blank timestamp never throws a render error.
  */
-export function formatClinicalDate(isoDate: string, locale: LocaleCode): string {
+export function formatClinicalDate(isoDate: string | null | undefined, locale: LocaleCode): string {
+  if (!isoDate) return '—';
   const parts = isoDate.split('-');
   if (parts.length !== 3) return isoDate;
   const [y, m, d] = parts;
@@ -48,8 +51,10 @@ export function formatClinicalDate(isoDate: string, locale: LocaleCode): string 
 
 /**
  * Formats a 24h 'HH:MM' clinical time string with optional 12h US mode.
+ * Null-safe: returns '—' for missing/null/empty times.
  */
-export function formatClinicalTime(hhmm: string, locale: LocaleCode, use24h: boolean): string {
+export function formatClinicalTime(hhmm: string | null | undefined, locale: LocaleCode, use24h: boolean): string {
+  if (!hhmm) return '—';
   const match = hhmm.match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return hhmm;
   const h = Number(match[1]);

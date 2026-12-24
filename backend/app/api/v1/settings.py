@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config import settings
@@ -1652,4 +1652,69 @@ async def copy_org_shift_defaults_to_communities(
     return {
         "copied_count": len(copied_ids),
         "target_facility_ids": [str(f) for f in copied_ids],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Facility-level clinical settings (e.g. second-person review for manual orders)
+# ---------------------------------------------------------------------------
+class FacilitySettingsRead(BaseModel):
+    require_second_person_review_manual_orders: bool
+
+
+class FacilitySettingsUpdate(BaseModel):
+    require_second_person_review_manual_orders: bool
+
+
+def _require_facility_admin(ctx: AuthContext) -> None:
+    role = str(getattr(ctx, "role", "") or "").strip().lower()
+    if role in ("facility_admin", "org_admin", "super_admin", "platform_super_admin"):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Facility admin or higher required to modify facility settings.",
+    )
+
+
+@router.get("/facility", response_model=FacilitySettingsRead)
+async def get_facility_settings(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Read facility-level clinical settings for the active facility."""
+    fid = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+    if not fid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Active facility_id required"
+        )
+    row = await db.execute(
+        select(Facility.require_second_person_review_manual_orders).where(Facility.id == fid)
+    )
+    val = row.scalar_one_or_none()
+    return {"require_second_person_review_manual_orders": bool(val or False)}
+
+
+@router.patch("/facility", response_model=FacilitySettingsRead)
+async def update_facility_settings(
+    payload: FacilitySettingsUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Update facility-level clinical settings for the active facility."""
+    _require_facility_admin(ctx)
+    fid = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+    if not fid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Active facility_id required"
+        )
+    await db.execute(
+        update(Facility)
+        .where(Facility.id == fid)
+        .values(
+            require_second_person_review_manual_orders=payload.require_second_person_review_manual_orders
+        )
+    )
+    await db.commit()
+    return {
+        "require_second_person_review_manual_orders": payload.require_second_person_review_manual_orders
     }

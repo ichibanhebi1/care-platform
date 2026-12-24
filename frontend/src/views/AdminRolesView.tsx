@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Save,
   Scale,
+  Settings,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -32,10 +33,13 @@ import {
 import {
   composeTheme,
   fetchAISettings,
+  fetchFacilitySettings,
   fetchOrgUsersWithGeo,
   formatFriendlyApiError,
   provisionOrgStaffUser,
+  updateFacilitySettings,
   updateOrgUserGeoAndFacilities,
+  type FacilitySettingsRead,
   type OrgAISettingsRead,
   type UserGeoPolicy,
   type UserWithGeo,
@@ -269,7 +273,9 @@ export const AdminRolesView: React.FC = () => {
 
   // Inner sub-section selectors for Staff & Roles and Facility Settings
   const [staffRolesSub, setStaffRolesSub] = useState<'roles' | 'staff'>('roles');
-  const [facilitySub, setFacilitySub] = useState<'corporate' | 'appearance'>('corporate');
+  const [facilitySub, setFacilitySub] = useState<'corporate' | 'appearance' | 'settings'>('corporate');
+  const [facilitySettings, setFacilitySettings] = useState<FacilitySettingsRead | null>(null);
+  const [facilitySettingsLoading, setFacilitySettingsLoading] = useState(false);
 
   // Org AI settings (progressive-disclosure flags + honest degradation signal)
   const [aiSettings, setAiSettings] = useState<OrgAISettingsRead | null>(null);
@@ -291,6 +297,52 @@ export const AdminRolesView: React.FC = () => {
       cancelled = true;
     };
   }, [getApiClientContext, resolvedAdminFacilityId]);
+
+  // Load facility-level clinical settings when the Settings sub-tab is open.
+  useEffect(() => {
+    if (facilitySub !== 'settings') return;
+    let cancelled = false;
+    const ctx = getApiClientContext();
+    setFacilitySettingsLoading(true);
+    void fetchFacilitySettings(ctx)
+      .then((res) => {
+        if (!cancelled) {
+          setFacilitySettings(res.data);
+          setFacilitySettingsLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFacilitySettingsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [getApiClientContext, facilitySub]);
+
+  const handleSaveFacilitySettings = async () => {
+    if (!facilitySettings) return;
+    setFacilitySettingsLoading(true);
+    try {
+      const res = await updateFacilitySettings(
+        { require_second_person_review_manual_orders: facilitySettings.require_second_person_review_manual_orders },
+        getApiClientContext()
+      );
+      setFacilitySettings(res.data);
+      pushToast({
+        title: 'Facility settings saved',
+        detail: 'Second-person manual order review updated.',
+        tone: 'matcha',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Unable to save facility settings',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setFacilitySettingsLoading(false);
+    }
+  };
 
   const advancedGovernanceEnabled = Boolean(
     aiSettings?.advanced_governance_enabled
@@ -2331,6 +2383,7 @@ export const AdminRolesView: React.FC = () => {
             [
               { id: 'corporate', label: 'Corporate & State Setup', icon: Building2 },
               { id: 'appearance', label: 'AI Theme Studio', icon: Palette },
+              { id: 'settings', label: 'Clinical Settings', icon: Settings },
             ] as const
           ).map((sub) => {
             const Icon = sub.icon;
@@ -2356,6 +2409,64 @@ export const AdminRolesView: React.FC = () => {
           })}
         </div>
       )}
+
+      {/* TAB 4: Facility Clinical Settings (second-person review, etc.) */}
+      {activePrimaryTab === 'facility-settings' && facilitySub === 'settings' && (
+        <div className="space-y-5">
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">Manual Order Review</h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  When enabled, manually entered medication orders must be reviewed by a clinician
+                  other than the order creator before they can be administered.
+                </p>
+              </div>
+              <span className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${facilitySettings?.require_second_person_review_manual_orders ? 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]' : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)]'}`}>
+                {facilitySettings?.require_second_person_review_manual_orders ? 'Required' : 'Immediate activation'}
+              </span>
+            </div>
+            <div className="space-y-3">
+              <label className="flex items-center gap-2 cursor-pointer p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(facilitySettings?.require_second_person_review_manual_orders)}
+                  onChange={() =>
+                    setFacilitySettings((prev) => {
+                      const next: FacilitySettingsRead = prev
+                        ? { ...prev }
+                        : { require_second_person_review_manual_orders: false };
+                      next.require_second_person_review_manual_orders =
+                        !next.require_second_person_review_manual_orders;
+                      return next;
+                    })
+                  }
+                  className="rounded border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--accent-primary)] focus:ring-[var(--accent-primary)] cursor-pointer"
+                />
+                <span className="text-sm text-[var(--text-primary)]">
+                  Require second-person clinical review for manually entered orders
+                </span>
+              </label>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Pharmacy-sent inbound orders (HL7 / NCPDP) always require clinical review before
+                administration, regardless of this setting.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={facilitySettingsLoading}
+                onClick={handleSaveFacilitySettings}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {facilitySettingsLoading ? 'Saving…' : 'Save Settings'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
 
       {/* TAB 3: Corporate & Community Setup (State Rulebooks & Watchdog) */}
       {activePrimaryTab === 'facility-settings' && facilitySub === 'corporate' && (

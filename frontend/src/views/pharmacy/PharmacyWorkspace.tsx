@@ -29,6 +29,7 @@ import {
   fetchNarcoticShiftCounts,
   fetchNarcoticWasteEvents,
   fetchReorderAlerts,
+  formatFriendlyApiError,
   isRoleAuthorizedForDiversion,
   SymphonyApiError,
   type CycleFillBatchRead,
@@ -257,27 +258,35 @@ export const PharmacyWorkspace: React.FC = () => {
 
   const handleStageDemoManifest = async () => {
     const extId = `HL7-CYC-${Math.floor(1000 + Math.random() * 8999)}`;
-    await createCycleFillBatch(
-      {
-        facility_id: activeCommunity.id,
-        external_batch_id: extId,
-        pharmacy_name: activeCommunity.pharmacyRouting.partnerName,
-        pharmacy_ncpdp_id: '1304829',
-        source_channel: 'hl7_interface',
-        cycle_start_date: '2026-12-15',
-        cycle_end_date: '2027-01-14',
-        expected_quantity: 120,
-        received_quantity: 0,
-        discrepancy_notes: null,
-      },
-      getApiClientContext()
-    );
-    pushToast({
-      title: `Staged Cycle-Fill Manifest ${extId}`,
-      detail: 'Ready for reconciliation in Cycle-Fill drawer.',
-      tone: 'indigo',
-    });
-    await loadAll();
+    try {
+      await createCycleFillBatch(
+        {
+          facility_id: activeCommunity.id,
+          external_batch_id: extId,
+          pharmacy_name: activeCommunity.pharmacyRouting.partnerName,
+          pharmacy_ncpdp_id: '1304829',
+          source_channel: 'hl7_interface',
+          cycle_start_date: '2026-12-15',
+          cycle_end_date: '2027-01-14',
+          expected_quantity: 120,
+          received_quantity: 0,
+          discrepancy_notes: null,
+        },
+        getApiClientContext()
+      );
+      pushToast({
+        title: `Staged Cycle-Fill Manifest ${extId}`,
+        detail: 'Ready for reconciliation in Cycle-Fill drawer.',
+        tone: 'indigo',
+      });
+      await loadAll();
+    } catch (err) {
+      pushToast({
+        title: 'Unable to stage cycle-fill manifest',
+        detail: formatFriendlyApiError(err, 'Staging failed.'),
+        tone: 'coral',
+      });
+    }
   };
 
   return (

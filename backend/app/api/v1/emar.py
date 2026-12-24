@@ -521,6 +521,39 @@ async def administer_medication(
                 detail="Medication order not found",
             )
 
+        # --- Second-person order review enforcement (Facility Setting) ---
+        # Pharmacy-sent (non-manual inbound) orders always require clinical
+        # review before administration — non-overridable by this setting.
+        # Manually entered orders respect the facility-level setting.
+        fac_result = await db.execute(
+            select(Facility.require_second_person_review_manual_orders).where(
+                Facility.id == facility_id
+            )
+        )
+        require_second_person = bool(fac_result.scalar_one_or_none() or False)
+        order_source = str(getattr(order, "order_source", "") or "").strip().lower()
+        is_manual_order = order_source in ("manual_entry", "manual")
+
+        if not is_manual_order:
+            # Pharmacy-sent inbound order: clinical review is mandatory
+            # regardless of the facility setting.
+            if not order.reviewed_by:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Pharmacy-sent orders require clinical review before administration.",
+                )
+        elif require_second_person:
+            # Manual order and facility requires second-person review by a
+            # clinician other than the order creator.
+            if not order.reviewed_by or order.reviewed_by == order.created_by:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        "This facility requires second-person review by a "
+                        "different clinician before manual orders can be administered."
+                    ),
+                )
+
         # Fetch the medication
         med_result = await db.execute(
             select(Medication).where(Medication.id == order.medication_id)

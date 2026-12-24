@@ -480,7 +480,7 @@ export const ProspectDetailDrawer: React.FC<{
                   <button
                     type="submit"
                     disabled={!tourScheduledAt}
-                    className="col-span-1 sm:col-span-auto inline-flex items-center gap-2 rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
+                    className="col-span-1 sm:col-span-auto inline-flex items-center gap-2 rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
                   >
                     <Calendar className="h-3.5 w-3.5" /> Schedule
                   </button>
@@ -528,7 +528,7 @@ export const ProspectDetailDrawer: React.FC<{
                   <button
                     type="submit"
                     disabled={!activityTitle}
-                    className="col-span-1 sm:col-span-auto inline-flex items-center gap-2 rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
+                    className="col-span-1 sm:col-span-auto inline-flex items-center gap-2 rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" /> Log
                   </button>

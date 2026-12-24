@@ -387,6 +387,13 @@ export const EmarWorkspace: React.FC = () => {
     [facilityShiftConfig?.shifts]
   );
   const [duePrnFollowups, setDuePrnFollowups] = useState<DuePrnFollowupRead[]>([]);
+  // Live clock that ticks every minute so overdue duration counters keep counting
+  // up on overdue medication cards and overdue PRN effectiveness follow-ups.
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 60_000);
+    return () => clearInterval(id);
+  }, []);
   const [prnFollowupNotes, setPrnFollowupNotes] = useState<Record<string, string>>({});
   const [prnFollowupOutcomes, setPrnFollowupOutcomes] = useState<Record<string, PrnFollowupOutcome>>({});
   const [prnFollowupScores, setPrnFollowupScores] = useState<Record<string, string>>({});
@@ -1417,11 +1424,10 @@ export const EmarWorkspace: React.FC = () => {
                     onClick={() => setOrderFilter(pill.id)}
                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                       orderFilter === pill.id
-                        ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                        : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                    }`}
-                  >
-                    {pill.label}
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}>
+                  {pill.label}
                   </button>
                 ))}
               </div>
@@ -1461,11 +1467,10 @@ export const EmarWorkspace: React.FC = () => {
                   className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                     shiftWindow === win.id
                       ? win.id === 'overdue'
-                        ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
-                        : 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                  }`}
-                >
+                        ? 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
+                        : 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}>
                   {win.label}
                 </button>
               ))}
@@ -1573,8 +1578,8 @@ export const EmarWorkspace: React.FC = () => {
                           )}
                           <span className="text-indigo-200 font-medium">{item.medication_name}</span>
                           {item.is_overdue ? (
-                            <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
-                              Overdue {item.overdue_minutes}m
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse ring-1 ring-[var(--accent-danger)]/50">
+                              Overdue {item.overdue_minutes + tick}m
                             </span>
                           ) : (
                             <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
@@ -1909,7 +1914,9 @@ export const EmarWorkspace: React.FC = () => {
                                 <div
                                   key={row.key}
                                   className={`rounded-xl border p-3.5 space-y-2.5 transition ${
-                                    isFuture || isCompleted
+                                    row.part?.due_bucket === 'overdue'
+                                      ? 'border-[var(--accent-danger)] bg-[var(--bg-card)]/50 ring-2 ring-[var(--accent-danger)]/60 animate-pulse'
+                                      : isFuture || isCompleted
                                       ? 'border-white/[0.06] bg-white/[0.015] opacity-75'
                                       : 'border-white/10 bg-white/[0.025] hover:border-white/20'
                                   }`}
@@ -1930,7 +1937,7 @@ export const EmarWorkspace: React.FC = () => {
                                           </span>
                                         )}
                                         {row.part?.due_bucket === 'overdue' && (
-                                          <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse ring-1 ring-[var(--accent-danger)]/50">
                                             Late / Overdue
                                           </span>
                                         )}
