@@ -4,6 +4,8 @@ import {
   ArrowRight,
   BedDouble,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   CreditCard,
   FileHeart,
@@ -46,6 +48,7 @@ import {
   ModalErrorBoundary,
   cleanPartSublabel,
   formatClinicalPartBadge,
+  OrderScheduleModal,
 } from '../features/emar/EmarModals';
 import { OrderDetailModal } from '../features/emar/OrderDetailModal';
 import type { TriageItem } from '../types';
@@ -295,7 +298,6 @@ const ClinicalTodayView: React.FC = () => {
     activeStateRulebook,
     getApiClientContext,
     openEmarTab,
-    setEmarsScheduleOrderId,
     pushToast,
     t,
   } = useSymphony();
@@ -324,6 +326,8 @@ const ClinicalTodayView: React.FC = () => {
   const [medCart, setMedCart] = useState<string>('ALL');
   const [passBoard, setPassBoard] = useState<MarBoardRead | null>(null);
   const [passLoading, setPassLoading] = useState<boolean>(true);
+  const [viewMode, setViewMode] = useState<'by-resident' | 'by-medication'>('by-resident');
+  const [expandedResidentId, setExpandedResidentId] = useState<string | null>(null);
   const [wings, setWings] = useState<WingWithBeds[]>([]);
   const [residents, setResidents] = useState<ResidentRead[]>([]);
   const [adminTarget, setAdminTarget] = useState<{
@@ -333,6 +337,11 @@ const ClinicalTodayView: React.FC = () => {
   } | null>(null);
   const [selectedCardKey, setSelectedCardKey] = useState<string | null>(null);
   const [detailModalTarget, setDetailModalTarget] = useState<{
+    order: MarBoardOrder;
+    residentName: string;
+  } | null>(null);
+  // Schedule editor target (opened from OrderDetailModal "Edit Schedule")
+  const [scheduleEditorOrder, setScheduleEditorOrder] = useState<{
     order: MarBoardOrder;
     residentName: string;
   } | null>(null);
@@ -488,6 +497,25 @@ const ClinicalTodayView: React.FC = () => {
     });
     return cards;
   }, [passBoard, shiftWindow]);
+
+  // Group due/overdue pass cards by resident for the residents-first Shift Med Pass board.
+  const passCardsByResident = useMemo(() => {
+    const grouped = new Map<string, (typeof passCards)[number][]>();
+    for (const card of passCards) {
+      const arr = grouped.get(card.order.resident_id) ?? [];
+      arr.push(card);
+      grouped.set(card.order.resident_id, arr);
+    }
+    // Sort residents: those with overdue meds first, then by resident name.
+    return Array.from(grouped.entries()).sort(([, cardsA], [, cardsB]) => {
+      const aOverdue = cardsA.some((c) => c.part?.due_bucket === 'overdue');
+      const bOverdue = cardsB.some((c) => c.part?.due_bucket === 'overdue');
+      if (aOverdue !== bOverdue) return bOverdue ? 1 : -1;
+      const infoA = residentInfo(cardsA[0].order);
+      const infoB = residentInfo(cardsB[0].order);
+      return infoA.legal.localeCompare(infoB.legal);
+    });
+  }, [passCards, residentInfo]);
 
   const windowLabel = (w: EmarShiftWindow): string => {
     const mp = t.medPass;
@@ -887,6 +915,34 @@ const ClinicalTodayView: React.FC = () => {
               </button>
             ))}
           </div>
+          {/* View toggle: By Resident (default) / By Medication */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] text-[var(--text-muted)]">View:</span>
+            <button
+              type="button"
+              onClick={() => setViewMode('by-resident')}
+              aria-pressed={viewMode === 'by-resident'}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                viewMode === 'by-resident'
+                  ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                  : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              By Resident
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('by-medication')}
+              aria-pressed={viewMode === 'by-medication'}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                viewMode === 'by-medication'
+                  ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                  : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              By Medication
+            </button>
+          </div>
         </div>
 
         {passLoading ? (
@@ -898,161 +954,340 @@ const ClinicalTodayView: React.FC = () => {
             {t.medPass.emptyQueue}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-            {passCards.map(({ key, order, part, seq, totalParts }) => {
-              const info = residentInfo(order);
-              const badge = formatClinicalPartBadge(
-                part?.part_type ?? order.order_type,
-                seq,
-                totalParts,
-                {
-                  schedulePrefix: eh.schedulePrefix,
-                  stepOfTemplate: eh.stepOfTemplate,
-                  routineShort: eh.partTypeRoutineShort,
-                  prnShort: eh.typePrn,
-                  slidingScaleShort: eh.typeSlidingScale,
-                }
-              );
-              const sub = cleanPartSublabel(part?.part_label);
-              const times = part?.scheduled_times?.length ? part.scheduled_times : order.schedules;
-              const isOverdue = part?.due_bucket === 'overdue';
-              const isCardSelected = selectedCardKey === key;
-              return (
-                <div
-                  key={key}
-                  onClick={() => setSelectedCardKey(key)}
-                  className={`rounded-xl border p-4 space-y-3 transition cursor-pointer ${
-                    isCardSelected
-                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]/25 ring-2 ring-[var(--accent-primary)]/40'
-                      : isOverdue
-                        ? 'border-amber-400/35 bg-amber-500/[0.05] hover:border-amber-400/60'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
-                  }`}
-                >
-                  <div className="flex items-start gap-3">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openResidentChart(order.resident_id);
-                      }}
-                      className="shrink-0 cursor-pointer"
-                      title={`Open Face Sheet for ${info.legal}`}
-                    >
-                      <ResidentAvatar
-                        residentId={order.resident_id}
-                        name={info.legal}
-                        hasPhoto={info.hasPhoto}
-                        size="md"
-                      />
-                    </button>
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openResidentChart(order.resident_id);
-                          }}
-                          className="text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline truncate cursor-pointer text-left"
-                          title={`Open Face Sheet for ${info.legal}`}
-                        >
-                          {info.formatted}
-                        </button>
-                        {isOverdue && (
-                          <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                            {t.medPass.overdueBadge}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                        <span className="font-mono text-[var(--accent-primary)]">{order.resident_mrn}</span>
-                        {info.room && <span>· {info.room}</span>}
-                        {(order.med_cart_name ?? order.wing_name) && (
-                          <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">
-                            {order.med_cart_name ?? order.wing_name}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="text-xs font-semibold text-[var(--text-primary)]">
-                      {order.medication_name}{' '}
-                      <span className="font-normal text-[var(--text-secondary)]">
-                        · {order.strength} · {order.route}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-200">
-                        {badge}
-                      </span>
-                      {sub && <span className="text-[11px] text-[var(--text-primary)]">{sub}</span>}
-                      {order.is_controlled && (
-                        <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200">
-                          {order.dea_schedule ?? 'DEA'}
-                        </span>
-                      )}
-                      {times.length > 0 ? (
-                        times.map((slot) => (
-                          <span
-                            key={slot}
-                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-primary)] text-[10px] tabular-nums"
+          viewMode === 'by-resident' ?
+            <div className="space-y-3">
+              {passCardsByResident.map(([residentId, cards]) => {
+                const first = cards[0];
+                const info = residentInfo(first.order);
+                const dueCount = cards.filter((c) => c.part?.due_bucket !== 'overdue').length;
+                const overdueCount = cards.filter((c) => c.part?.due_bucket === 'overdue').length;
+                const isExpanded = expandedResidentId === residentId;
+                return (
+                  <div
+                    key={residentId}
+                    onClick={() => setExpandedResidentId(isExpanded ? null : residentId)}
+                    className="rounded-xl border p-4 space-y-3 transition cursor-pointer"
+                  >
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openResidentChart(first.order.resident_id);
+                        }}
+                        className="shrink-0 cursor-pointer"
+                        title={`Open Face Sheet for ${info.legal}`}
+                      >
+                        <ResidentAvatar
+                          residentId={first.order.resident_id}
+                          name={info.legal}
+                          hasPhoto={info.hasPhoto}
+                          size="md"
+                        />
+                      </button>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openResidentChart(first.order.resident_id);
+                            }}
+                            className="text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline truncate cursor-pointer text-left"
+                            title={`Open Face Sheet for ${info.legal}`}
                           >
-                            {slot}
-                          </span>
-                        ))
-                      ) : (
-                        <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
-                          {(part?.part_type ?? order.order_type) === 'sliding_scale' ||
-                          /insulin/i.test(order.medication_name)
-                            ? 'AC Meals · BG Check'
-                            : (part?.part_type ?? order.order_type) === 'prn'
-                              ? 'PRN · As Needed'
-                              : order.frequency || 'Scheduled'}
-                        </span>
-                      )}
+                            {info.formatted}
+                          </button>
+                          {overdueCount > 0 && (
+                            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                              {t.medPass.overdueBadge}
+                            </span>
+                          )}
+                          {dueCount > 0 && (
+                            <span className="rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                              {dueCount} due
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                          {info.room && <span>· {info.room}</span>}
+                          {(first.order.med_cart_name ?? first.order.wing_name) && (
+                            <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">
+                              {first.order.med_cart_name ?? first.order.wing_name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="shrink-0 flex items-center">
+                        {isExpanded ? (
+                          <ChevronUp className="h-4 w-4 text-[var(--text-muted)]" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-[var(--text-muted)]" />
+                        )}
+                      </div>
                     </div>
-                    {part?.part_instructions && (
-                      <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
-                        {part.part_instructions}
-                      </p>
+                    {isExpanded && (
+                      <div className="mt-3 space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                        {cards.map(({ key, order, part, seq, totalParts }) => {
+                          const cardInfo = residentInfo(order);
+                          const badge = formatClinicalPartBadge(
+                            part?.part_type ?? order.order_type,
+                            seq,
+                            totalParts,
+                            {
+                              schedulePrefix: eh.schedulePrefix,
+                              stepOfTemplate: eh.stepOfTemplate,
+                              routineShort: eh.partTypeRoutineShort,
+                              prnShort: eh.typePrn,
+                              slidingScaleShort: eh.typeSlidingScale,
+                            }
+                          );
+                          const sub = cleanPartSublabel(part?.part_label);
+                          const times = part?.scheduled_times?.length ? part.scheduled_times : order.schedules;
+                          const isOverdue = part?.due_bucket === 'overdue';
+                          return (
+                            <div
+                              key={key}
+                              className={`rounded-xl border p-3 space-y-2 transition cursor-pointer ${
+                                isOverdue
+                                  ? 'border-amber-400/35 bg-amber-500/[0.05] hover:border-amber-400/60'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
+                              }`}
+                            >
+                              <div className="space-y-1">
+                                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                                  {order.medication_name}{' '}
+                                  <span className="font-normal text-[var(--text-secondary)]">
+                                    · {order.strength} · {order.route}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-200">
+                                    {badge}
+                                  </span>
+                                  {sub && <span className="text-[11px] text-[var(--text-primary)]">{sub}</span>}
+                                  {order.is_controlled && (
+                                    <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200">
+                                      {order.dea_schedule ?? 'DEA'}
+                                    </span>
+                                  )}
+                                  {times.length > 0 ? (
+                                    times.map((slot) => (
+                                      <span
+                                        key={slot}
+                                        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-primary)] text-[10px] tabular-nums"
+                                      >
+                                        {slot}
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                                      {(part?.part_type ?? order.order_type) === 'sliding_scale' ||
+                                      /insulin/i.test(order.medication_name)
+                                        ? 'AC Meals · BG Check'
+                                        : (part?.part_type ?? order.order_type) === 'prn'
+                                          ? 'PRN · As Needed'
+                                          : order.frequency || 'Scheduled'}
+                                    </span>
+                                  )}
+                                </div>
+                                {part?.part_instructions && (
+                                  <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
+                                    {part.part_instructions}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedCardKey(key);
+                                    setDetailModalTarget({ order, residentName: cardInfo.formatted });
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer"
+                                >
+                                  <ClipboardCheck className="h-3.5 w-3.5" />
+                                  View Details
+                                </button>
+                                <button
+                                  type="button"
+                                  data-solid-cta
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedCardKey(key);
+                                    setAdminTarget({ order, part, totalParts });
+                                  }}
+                                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                                  className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  {eh.administerBtn}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
-
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedCardKey(key);
-                        setDetailModalTarget({ order, residentName: info.formatted });
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer"
-                    >
-                      <ClipboardCheck className="h-3.5 w-3.5" />
-                      View Details
-                    </button>
-                    <button
-                      type="button"
-                      data-solid-cta
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedCardKey(key);
-                        setAdminTarget({ order, part, totalParts });
-                      }}
-                      style={{ backgroundColor: 'var(--accent-primary)' }}
-                      className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      {eh.administerBtn}
-                    </button>
+                );
+              })}
+            </div>
+          :
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {passCards.map(({ key, order, part, seq, totalParts }) => {
+                const info = residentInfo(order);
+                const badge = formatClinicalPartBadge(
+                  part?.part_type ?? order.order_type,
+                  seq,
+                  totalParts,
+                  {
+                    schedulePrefix: eh.schedulePrefix,
+                    stepOfTemplate: eh.stepOfTemplate,
+                    routineShort: eh.partTypeRoutineShort,
+                    prnShort: eh.typePrn,
+                    slidingScaleShort: eh.typeSlidingScale,
+                  }
+                );
+                const sub = cleanPartSublabel(part?.part_label);
+                const times = part?.scheduled_times?.length ? part.scheduled_times : order.schedules;
+                const isOverdue = part?.due_bucket === 'overdue';
+                const isCardSelected = selectedCardKey === key;
+                return (
+                  <div
+                    key={key}
+                    onClick={() => setSelectedCardKey(key)}
+                    className={`rounded-xl border p-4 space-y-3 transition cursor-pointer ${
+                      isCardSelected
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]/25 ring-2 ring-[var(--accent-primary)]/40'
+                        : isOverdue
+                          ? 'border-amber-400/35 bg-amber-500/[0.05] hover:border-amber-400/60'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openResidentChart(order.resident_id);
+                        }}
+                        className="shrink-0 cursor-pointer"
+                        title={`Open Face Sheet for ${info.legal}`}
+                      >
+                        <ResidentAvatar
+                          residentId={order.resident_id}
+                          name={info.legal}
+                          hasPhoto={info.hasPhoto}
+                          size="md"
+                        />
+                      </button>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openResidentChart(order.resident_id);
+                            }}
+                            className="text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline truncate cursor-pointer text-left"
+                            title={`Open Face Sheet for ${info.legal}`}
+                          >
+                            {info.formatted}
+                          </button>
+                          {isOverdue && (
+                            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                              {t.medPass.overdueBadge}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                          <span className="font-mono text-[var(--accent-primary)]">{order.resident_mrn}</span>
+                          {info.room && <span>· {info.room}</span>}
+                          {(order.med_cart_name ?? order.wing_name) && (
+                            <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">
+                              {order.med_cart_name ?? order.wing_name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-xs font-semibold text-[var(--text-primary)]">
+                        {order.medication_name}{' '}
+                        <span className="font-normal text-[var(--text-secondary)]">
+                          · {order.strength} · {order.route}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-200">
+                          {badge}
+                        </span>
+                        {sub && <span className="text-[11px] text-[var(--text-primary)]">{sub}</span>}
+                        {order.is_controlled && (
+                          <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200">
+                            {order.dea_schedule ?? 'DEA'}
+                          </span>
+                        )}
+                        {times.length > 0 ? (
+                          times.map((slot) => (
+                            <span
+                              key={slot}
+                              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-primary)] text-[10px] tabular-nums"
+                            >
+                              {slot}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                            {(part?.part_type ?? order.order_type) === 'sliding_scale' ||
+                            /insulin/i.test(order.medication_name)
+                              ? 'AC Meals · BG Check'
+                              : (part?.part_type ?? order.order_type) === 'prn'
+                                ? 'PRN · As Needed'
+                                : order.frequency || 'Scheduled'}
+                          </span>
+                        )}
+                      </div>
+                      {part?.part_instructions && (
+                        <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
+                          {part.part_instructions}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedCardKey(key);
+                          setDetailModalTarget({ order, residentName: info.formatted });
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer"
+                      >
+                        <ClipboardCheck className="h-3.5 w-3.5" />
+                        View Details
+                      </button>
+                      <button
+                        type="button"
+                        data-solid-cta
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedCardKey(key);
+                          setAdminTarget({ order, part, totalParts });
+                        }}
+                        style={{ backgroundColor: 'var(--accent-primary)' }}
+                        className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {eh.administerBtn}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
         )}
       </section>
 
@@ -1083,6 +1318,28 @@ const ClinicalTodayView: React.FC = () => {
         </ModalErrorBoundary>
       )}
 
+      {scheduleEditorOrder && (
+        <ModalErrorBoundary
+          onClose={() => setScheduleEditorOrder(null)}
+          title="Unable to open Schedule Editor"
+        >
+          <OrderScheduleModal
+            order={scheduleEditorOrder.order}
+            residentName={scheduleEditorOrder.residentName}
+            onClose={() => setScheduleEditorOrder(null)}
+            onSaved={(updated) => {
+              setScheduleEditorOrder(null);
+              pushToast({
+                title: 'Schedule Updated',
+                detail: `${updated.medication_name} · Schedule saved to core_audit`,
+                tone: 'matcha',
+              });
+              void loadMedPass();
+            }}
+          />
+        </ModalErrorBoundary>
+      )}
+
       {detailModalTarget && (
         <ModalErrorBoundary
           onClose={() => setDetailModalTarget(null)}
@@ -1093,10 +1350,9 @@ const ClinicalTodayView: React.FC = () => {
             residentName={detailModalTarget.residentName}
             onClose={() => setDetailModalTarget(null)}
             onEditSchedule={() => {
-              const targetOrderId = detailModalTarget.order.order_id;
+              const { order, residentName } = detailModalTarget;
               setDetailModalTarget(null);
-              setEmarsScheduleOrderId(targetOrderId);
-              openEmarTab('orders');
+              setScheduleEditorOrder({ order, residentName });
             }}
             onUpdated={() => {
               void loadMedPass();

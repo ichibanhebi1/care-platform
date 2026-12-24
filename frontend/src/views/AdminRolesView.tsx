@@ -2863,7 +2863,7 @@ export const AdminRolesView: React.FC = () => {
       {activePrimaryTab === 'ai-models' && (
         <div className="space-y-5">
           {/* AI / Lyric Settings (org-scoped BYO-model configuration) */}
-          <AISettingsTab />
+          <AISettingsTab onSettingsUpdated={(next) => setAiSettings(next)} />
 
           {advancedGovernanceEnabled && (
             <>

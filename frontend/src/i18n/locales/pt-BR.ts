@@ -202,7 +202,7 @@ export const ptBR: TranslationDict = {
     zeroPhi: 'Zero PHI / Sintético',
     clinicalCompanionTitle: 'Lyric · Assistente Clínico',
     operationsCompanionTitle: 'Lyric · Assistente Operacional',
-    tabChat: 'Copiloto',
+    tabChat: 'Companheiro',
     quickAskTitle: 'Perguntas Rápidas',
     clinicalHoldsLabel: 'Retenções Clínicas',
     chipParseSig: 'Analisar Sig complexo / escala móvel',

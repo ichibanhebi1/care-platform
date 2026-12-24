@@ -202,7 +202,7 @@ export const ko: TranslationDict = {
     zeroPhi: '제로 PHI / 합성 데이터',
     clinicalCompanionTitle: 'Lyric · 임상 컴패니언',
     operationsCompanionTitle: 'Lyric · 운영 컴패니언',
-    tabChat: '코파일럿',
+    tabChat: '동반자',
     quickAskTitle: '빠른 질문',
     clinicalHoldsLabel: '임상 보류',
     chipParseSig: '복합 용법 / 슬라이딩 스케일 Sig 분석',

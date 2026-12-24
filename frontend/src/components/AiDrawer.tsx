@@ -692,7 +692,7 @@ export const AiDrawer: React.FC = () => {
           </button>
         </div>
 
-        {/* SECTION 1: Multi-Turn Conversational Lyric Co-Pilot */}
+        {/* SECTION 1: Multi-Turn Conversational Lyric Companion */}
         {drawerSection === 'chat' && (
           <div className="flex flex-1 flex-col min-h-0">
             <div className="flex-1 overflow-y-auto p-4 space-y-3.5">

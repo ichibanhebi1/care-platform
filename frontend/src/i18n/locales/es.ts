@@ -202,7 +202,7 @@ export const es: TranslationDict = {
     zeroPhi: 'Cero PHI / Sintético',
     clinicalCompanionTitle: 'Lyric · Asistente Clínico',
     operationsCompanionTitle: 'Lyric · Asistente Operativo',
-    tabChat: 'Copiloto',
+    tabChat: 'Compañero',
     quickAskTitle: 'Consultas Rápidas',
     clinicalHoldsLabel: 'Retenciones Clínicas',
     chipParseSig: 'Analizar Sig complejo / escala móvil',

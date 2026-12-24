@@ -390,6 +390,19 @@
 }
 
 /* ============================================================================
+   Global text selection — always readable highlight color in both light and
+   dark themes (accent-primary background, crisp white text).
+   ============================================================================ */
+::selection {
+  background-color: var(--accent-primary);
+  color: #FFFFFF;
+}
+::-moz-selection {
+  background-color: var(--accent-primary);
+  color: #FFFFFF;
+}
+
+/* ============================================================================
    Global Light-Mode Contrast Safety Net
    Guarantees readable text on every light-mode screen and card across the
    entire app (Residential Operations Overview, Dashboard KPIs,

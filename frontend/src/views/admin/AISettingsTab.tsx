@@ -230,13 +230,19 @@ const FEATURE_TOGGLE_DEFS: Array<{
   },
   {
     key: 'emar_copilot',
-    label: 'eMAR Copilot & Clinical Guards',
+    label: 'eMAR Companion & Clinical Guards',
     desc: 'RxNorm/openFDA grounding, duplicate therapy checks, and hold-rule suggestions.',
     clinicalOnly: true,
   },
 ];
 
-export const AISettingsTab: React.FC = () => {
+interface AISettingsTabProps {
+  onSettingsUpdated?: (next: OrgAISettingsRead) => void;
+}
+
+export const AISettingsTab: React.FC<AISettingsTabProps> = ({
+  onSettingsUpdated,
+}) => {
   const {
     activeCommunity,
     activeProperty,
@@ -335,6 +341,7 @@ const [customModelValue, setCustomModelValue] = useState('');
       .then((res) => {
         if (!cancelled) {
           setSettings(res.data);
+      onSettingsUpdated?.(res.data);
           setFeatureToggles({
             lyric_staging: true,
             voice_scribing: true,
@@ -462,6 +469,7 @@ const [customModelValue, setCustomModelValue] = useState('');
             ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
             : await updateAISettings(payload, ctx);
       setSettings(res.data);
+      onSettingsUpdated?.(res.data);
       setForm((prev) => ({
         ...prev,
         provider: res.data.provider,
@@ -507,6 +515,7 @@ const [customModelValue, setCustomModelValue] = useState('');
         resolvedFacilityId
       );
       setSettings(res.data);
+      onSettingsUpdated?.(res.data);
       pushToast({
         title: 'Community AI feature updated',
         detail: `${key.replace(/_/g, ' ')} ${nextVal ? 'enabled' : 'disabled'} for ${activeProperty?.name ?? activeCommunity.name}`,
@@ -534,6 +543,7 @@ const [customModelValue, setCustomModelValue] = useState('');
     try {
       const res = await deleteAIFacilityOverride(getApiClientContext(), resolvedFacilityId);
       setSettings(res.data);
+      onSettingsUpdated?.(res.data);
       setForm((prev) => ({
         ...prev,
         provider: res.data.provider,
@@ -677,6 +687,7 @@ const [customModelValue, setCustomModelValue] = useState('');
             : await updateAISettings(payload, ctx)
           : await updateAIOrgDefaults(payload, ctx);
       setSettings(res.data);
+      onSettingsUpdated?.(res.data);
       pushToast({
         title: nextVal ? 'Lyric AI enabled' : 'Lyric AI disabled',
         tone: 'matcha',
@@ -701,6 +712,7 @@ const [customModelValue, setCustomModelValue] = useState('');
             : await updateAISettings(payload, ctx)
           : await updateAIOrgDefaults(payload, ctx);
       setSettings(res.data);
+      onSettingsUpdated?.(res.data);
       pushToast({
         title: 'Enterprise Governance unlocked',
         detail: 'BYO-AI models, System 1/2 routing, Agent Kill-Switches, MCP Console & Skill Certifications are now available.',
@@ -729,6 +741,7 @@ const [customModelValue, setCustomModelValue] = useState('');
             : await updateAISettings(payload, ctx)
           : await updateAIOrgDefaults(payload, ctx);
       setSettings(res.data);
+      onSettingsUpdated?.(res.data);
       pushToast({ title: 'Enterprise module updated', tone: 'matcha' });
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to update enterprise module flag.'));
@@ -750,6 +763,7 @@ const [customModelValue, setCustomModelValue] = useState('');
             : await updateAISettings(payload, ctx)
           : await updateAIOrgDefaults(payload, ctx);
       setSettings(res.data);
+      onSettingsUpdated?.(res.data);
       pushToast({
         title: 'Symphony Essentials Mode',
         detail: 'Calm, single-switch Lyric AI experience restored.',
@@ -917,7 +931,7 @@ const [customModelValue, setCustomModelValue] = useState('');
             )}
 
             <div className="flex flex-wrap items-center gap-3">
-              {settings.can_edit_corp_defaults && editScope === 'org_default' && (
+              {settings.is_corporation === true && editScope === 'org_default' && (
                 <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
                   <input
                     type="checkbox"
@@ -1160,7 +1174,8 @@ const [customModelValue, setCustomModelValue] = useState('');
               </div>
             </div>
           ) : (
-            <>
+            (settings.is_corporation === true || settings.allow_facility_ai_override === true) ? (
+              <>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -1387,8 +1402,20 @@ const [customModelValue, setCustomModelValue] = useState('');
               })}
             </div>
           </div>
-            </>
-          )}
+          </>
+        ) : (
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-[var(--text-muted)]" />
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">Managed by Corporate</div>
+                <div className="text-[11px] text-[var(--text-muted)]">AI provider, model, base URL, and API key are controlled by {activeOrgName}. Per-community overrides are disabled.</div>
+              </div>
+            </div>
+          </div>
+        )
+    )
+    }
         </div>
 
         {/* Neuro-Architected System 1 <-> System 2 Continuum (Migration 045) */}
@@ -1714,7 +1741,7 @@ const [customModelValue, setCustomModelValue] = useState('');
                 <div className="text-[10.5px] font-semibold text-[var(--text-muted)] mb-1">
                   Safe Harbor Minimized Payload
                 </div>
-                <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-2.5 font-mono text-xs text-emerald-200/90 whitespace-pre-wrap break-words">
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5 font-mono text-xs text-[var(--text-primary)] whitespace-pre-wrap break-words">
                   {shieldPreview.sanitized_instruction ?? maskFallbackPrompt(sampleText)}
                 </div>
               </div>

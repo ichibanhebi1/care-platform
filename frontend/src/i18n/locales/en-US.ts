@@ -202,7 +202,7 @@ export const enUS: TranslationDict = {
     zeroPhi: 'Zero-PHI / Synthetic',
     clinicalCompanionTitle: 'Lyric · Clinical Companion',
     operationsCompanionTitle: 'Lyric · Operations Companion',
-    tabChat: 'Co-Pilot',
+    tabChat: 'Companion',
     quickAskTitle: 'Quick Ask',
     clinicalHoldsLabel: 'Clinical Holds',
     chipParseSig: 'Parse complex / sliding-scale Sig',

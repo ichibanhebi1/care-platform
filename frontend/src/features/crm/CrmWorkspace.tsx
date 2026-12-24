@@ -89,7 +89,7 @@ const formatDate = (value: string | null) =>
   value == null ? '—' : new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 export const CrmWorkspace: React.FC = () => {
-  const { getApiClientContext, pushToast, t } = useSymphony();
+  const { getApiClientContext, activeProperty, activePropertyId, assignedProperties, pushToast, t } = useSymphony();
   const [view, setView] = useState<View>('pipeline');
   const [listView, setListView] = useState(false);
   const [prospects, setProspects] = useState<ProspectOut[]>([]);
@@ -165,8 +165,19 @@ export const CrmWorkspace: React.FC = () => {
   const handleNewInquirySubmit = useCallback(
     async (form: Record<string, string>) => {
       const ctx = getApiClientContext();
-      const facilityId = ctx.facilityId;
-      if (!facilityId || !UUID_RE.test(facilityId)) {
+      // Resolve facility_id from the active property, falling back to the first
+      // real facility UUID so inquiries can always be created even when the
+      // active property is 'all' or the user is a platform_super_admin.
+      let facilityId: string | null = null;
+      if (activePropertyId && activePropertyId !== 'all' && UUID_RE.test(activePropertyId)) {
+        facilityId = activePropertyId;
+      } else if (activeProperty?.id && UUID_RE.test(activeProperty.id)) {
+        facilityId = activeProperty.id;
+      } else {
+        const firstFacility = assignedProperties.find((p) => UUID_RE.test(p.id));
+        if (firstFacility) facilityId = firstFacility.id;
+      }
+      if (!facilityId) {
         pushToast({
           title: 'Unable to create inquiry',
           detail: 'No active facility context — cannot resolve a valid facility.',
@@ -336,7 +347,8 @@ export const CrmWorkspace: React.FC = () => {
             <button
               type="button"
               onClick={() => setNewInquiryOpen(true)}
-              className="inline-flex items-center gap-2 shrink-0 rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--accent-primary-hover)] cursor-pointer"
+              data-solid-cta
+              className="inline-flex items-center gap-2 shrink-0 rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-primary-hover)] cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" /> New Inquiry
             </button>

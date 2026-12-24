@@ -202,7 +202,7 @@ export const ja: TranslationDict = {
     zeroPhi: 'ゼロPHI / 合成データ',
     clinicalCompanionTitle: 'Lyric · 臨床コンパニオン',
     operationsCompanionTitle: 'Lyric · 運営コンパニオン',
-    tabChat: 'コパイロット',
+    tabChat: 'コンパニオン',
     quickAskTitle: 'クイック質問',
     clinicalHoldsLabel: '臨床保留',
     chipParseSig: '複雑な用法・スライディングスケールを解析',
