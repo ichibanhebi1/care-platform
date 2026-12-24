@@ -543,16 +543,16 @@ async def test_stage_drafts_land_in_staging_queue_with_dual_provenance(db, scrat
     agent_id = await seed_agent(scratch, db, org_id, facility_id, allowed_tools=["residents.read", "charts.read", "stage_chart_draft", "stage_order_draft", "stage_acuity_draft", "vitals.read", "mar.read"])
     await seed_grant(db, org_id, facility_id, agent_id, user_id, allowed_actions=["stage_order_draft", "stage_acuity_draft"])
     token, _ = await mint_mcp_token(db, org_id, facility_id, agent_id, user_id, ["symphony:draft:stage"])
+    resident = await seed_resident(scratch, db, org_id, facility_id)
 
     # stage_order_draft
     r = await rpc(None, db, token, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
         "name": "stage_order_draft",
-        "arguments": {"resident_id": str(uuid4()), "medication_name": "Lisinopril", "dose": "10 mg", "route": "PO", "frequency": "QD"},
+        "arguments": {"resident_id": str(resident), "medication_name": "Lisinopril", "dose": "10 mg", "route": "PO", "frequency": "QD"},
     }})
     sq_id = r["staging_queue_id"]
 
     # stage_reassessment_draft
-    resident = await seed_resident(scratch, db, org_id, facility_id)
     r2 = await rpc(None, db, token, {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
         "name": "stage_reassessment_draft",
         "arguments": {"resident_id": str(resident), "acuity_level": "3", "level_of_care": "AL", "evidence_refs": []},

@@ -2001,7 +2001,10 @@ Example output: {"medication":"Lisinopril","strength":"10mg","dosage":"10 mg","r
         sliding_scale_ranges=extracted.get("sliding_scale_ranges"),
         prn_repeat_hold_rules=extracted.get("prn_repeat_hold_rules"),
         parts=parts_out,
-        requires_clinician_signoff=extracted.get("requires_clinician_signoff", False),
+        # Security: an adversarial note/sig must never let the model lower the
+        # human-in-the-loop bar. Every AI-extracted medication order requires
+        # clinician sign-off regardless of what the LLM returned.
+        requires_clinician_signoff=True,
         provider_used=org_provider or settings.LYRIC_PROVIDER or "local",
         raw_response=raw,
         instructions=_strip_prompt_wrapper(extracted.get("instructions")),

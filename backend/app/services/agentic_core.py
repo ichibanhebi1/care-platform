@@ -220,6 +220,77 @@ async def _fetch_agent_identity(
     return dict(row) if row is not None else None
 
 
+async def _log_agent_policy_denial(
+    db: AsyncSession,
+    *,
+    org_id: Optional[UUID],
+    user_id: Optional[UUID],
+    facility_id: Optional[UUID],
+    agent_key: str,
+    action: str,
+    reason: str,
+    detail: str,
+    agent_id: Optional[UUID] = None,
+    trace_id: Optional[UUID] = None,
+    ctx: Optional[Any] = None,
+) -> None:
+    """Append an immutable policy-gateway denial entry to core_audit.ledger.
+
+    Hard-denied and kill-switched agent attempts must always leave a tamper-
+    evident audit trail even when no clinical write is executed. Best-effort:
+    a ledger failure must never replace the authoritative 403 response.
+    """
+    if org_id is None:
+        return
+    try:
+        actor_id = user_id or uuid4()
+        role = str(getattr(ctx, "role", None) or "agent")
+        session_raw = getattr(ctx, "session_id", None)
+        try:
+            session_id = UUID(str(session_raw)) if session_raw else uuid4()
+        except (ValueError, TypeError):
+            session_id = uuid4()
+        channel = str(getattr(ctx, "source_channel", None) or "api")
+        await db.execute(
+            text(
+                "INSERT INTO core_audit.ledger ("
+                "event_id, event_type, actor_id, actor_role, session_id, org_id, "
+                "facility_id, source_channel, table_name, record_id, operation, "
+                "new_values, acting_agent_id, delegating_user_id, agent_trace_id, "
+                "created_at"
+                ") VALUES ("
+                ":eid, 'agent_policy_denied', :actor, :role, :sid, :org, :fac, "
+                ":chan, 'agent_policy_gateway', :rid, 'INSERT', CAST(:nv AS jsonb), "
+                ":aid, :duid, :tid, now()"
+                ")"
+            ),
+            {
+                "eid": uuid4(),
+                "actor": actor_id,
+                "role": role,
+                "sid": session_id,
+                "org": org_id,
+                "fac": facility_id,
+                "chan": channel,
+                "rid": agent_id or uuid4(),
+                "nv": json.dumps(
+                    {
+                        "agent_key": agent_key,
+                        "action": action,
+                        "reason": reason,
+                        "detail": detail,
+                        "facility_id": str(facility_id) if facility_id else None,
+                    }
+                ),
+                "aid": agent_id,
+                "duid": user_id,
+                "tid": trace_id,
+            },
+        )
+    except Exception:  # noqa: BLE001 — audit logging must never mask the 403
+        logger.exception("failed to record agent policy denial in audit ledger")
+
+
 async def require_agent_action(
     ctx: AuthContext,
     db: AsyncSession,
@@ -250,23 +321,37 @@ async def require_agent_action(
     user_id = UUID(str(ctx.user_id)) if ctx.user_id else uuid4()
     target_facility_id = _require_facility(ctx, facility_id)
 
+    async def _deny(detail: str, reason: str, agent_row: Optional[dict] = None) -> None:
+        await _log_agent_policy_denial(
+            db,
+            org_id=org_id,
+            user_id=user_id,
+            facility_id=target_facility_id,
+            agent_key=agent_key,
+            action=action,
+            reason=reason,
+            detail=detail,
+            agent_id=UUID(str(agent_row["id"])) if agent_row else None,
+            trace_id=trace_id,
+            ctx=ctx,
+        )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=detail)
+
     agent = await _fetch_agent_identity(db, org_id, agent_key)
     if agent is None:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=f"Agent '{agent_key}' not found in your organization",
-        )
-    if not agent["is_active"]:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=f"Agent '{agent_key}' is inactive",
+        await _deny(
+            f"Agent '{agent_key}' not found in your organization",
+            "agent_not_found",
         )
     if agent["killed_at"] is not None:
         reason = agent["kill_switch_reason"] or "no reason recorded"
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=f"Agent '{agent_key}' is kill-switched: {reason}",
+        await _deny(
+            f"Agent '{agent_key}' is kill-switched: {reason}",
+            "kill_switch",
+            agent,
         )
+    if not agent["is_active"]:
+        await _deny(f"Agent '{agent_key}' is inactive", "agent_inactive", agent)
 
     agent_facility_id = agent["facility_id"]
     if (
@@ -274,12 +359,13 @@ async def require_agent_action(
         and agent_facility_id is not None
         and str(agent_facility_id) != str(target_facility_id)
     ):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=(
+        await _deny(
+            (
                 f"Agent '{agent_key}' is not scoped to facility {target_facility_id} "
                 f"(agent facility {agent_facility_id})"
             ),
+            "facility_scope_mismatch",
+            agent,
         )
 
     # Valid, non-expired, non-revoked grant bound to this agent + org + facility.
@@ -294,12 +380,13 @@ async def require_agent_action(
     )
     grant = res.mappings().first()
     if grant is None:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=(
+        await _deny(
+            (
                 f"No valid, non-expired, non-revoked task grant for agent "
                 f"'{agent_key}' in this facility"
             ),
+            "no_valid_grant",
+            agent,
         )
 
     allowed_tools = set(agent["allowed_tools"] or [])
@@ -308,35 +395,40 @@ async def require_agent_action(
     hard_denied = set(agent["hard_denied_actions"] or []) | HARD_DENIED_ACTIONS
 
     if action in hard_denied:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=f"Action '{action}' is hard-denied for agent '{agent_key}'",
+        await _deny(
+            f"Action '{action}' is hard-denied for agent '{agent_key}'",
+            "hard_denied",
+            agent,
         )
     if action in denied_actions:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=f"Action '{action}' is denied by task grant for agent '{agent_key}'",
+        await _deny(
+            f"Action '{action}' is denied by task grant for agent '{agent_key}'",
+            "grant_denied_action",
+            agent,
         )
     if action not in allowed_tools:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=f"Action '{action}' not in allowed_tools for agent '{agent_key}'",
+        await _deny(
+            f"Action '{action}' not in allowed_tools for agent '{agent_key}'",
+            "tool_not_allowed",
+            agent,
         )
     if action not in allowed_actions and action not in READ_ACTIONS:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=f"Action '{action}' not in allowed_actions for agent '{agent_key}'",
+        await _deny(
+            f"Action '{action}' not in allowed_actions for agent '{agent_key}'",
+            "action_not_allowed",
+            agent,
         )
 
     required_tier = ACTION_MIN_TIER.get(action, TIER_OBSERVE)
     if int(agent["certification_tier"]) < required_tier:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=(
+        await _deny(
+            (
                 f"Agent '{agent_key}' certification tier "
                 f"{int(agent['certification_tier'])} insufficient for action "
                 f"'{action}' (requires tier {required_tier})"
             ),
+            "insufficient_tier",
+            agent,
         )
 
     # Stamp dual agent/human provenance for every downstream audit write.
@@ -1544,13 +1636,25 @@ async def update_agent(
     }
     sets = []
     params: dict[str, Any] = {"aid": agent_id, "org": org_id, "uid": user_id}
+    reactivating = patch.get("is_active") is True
     for key, column in allowed.items():
         if key in patch:
+            if reactivating and key == "kill_switch_reason":
+                # Reactivation clears the halt reason; never keep stale halt state.
+                continue
             val = patch[key]
             if column in ("allowed_tools",):
                 val = json.dumps(val)
             sets.append(f"{column} = :{key}")
             params[key] = val
+    if reactivating:
+        # Clearing killed_at/killed_by is required for the Policy & Provenance
+        # Gateway to allow the agent to run again after an explicit reactivation.
+        sets.extend([
+            "killed_at = NULL",
+            "killed_by_user_id = NULL",
+            "kill_switch_reason = NULL",
+        ])
     if not sets:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="No updatable fields")
     sets.append("updated_at = now()")

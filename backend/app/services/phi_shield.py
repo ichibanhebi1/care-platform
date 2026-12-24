@@ -64,6 +64,9 @@ ROUTE_BLOCKED_MISSING_ZDR = "blocked_missing_zdr"
 TOKEN_RESIDENT = "[RESIDENT_{n}]"
 TOKEN_ROOM = "[ROOM_{n}]"
 TOKEN_DATE = "DAY_{n}"
+# SSNs are never tokenized for local rehydration — they are hard-stripped from
+# the outbound payload so no copy of the raw value can ever leave the org.
+TOKEN_SSN_REDACTED = "[SSN_REDACTED]"
 
 
 # ---------------------------------------------------------------------------
@@ -334,10 +337,21 @@ async def _log_shield_event(
 # ---------------------------------------------------------------------------
 
 # Regex patterns for Safe Harbor identifiers (deterministic, zero-LLM).
+# HL7 v2 XPN names use component delimiters (LAST^FIRST[^MIDDLE]) instead of
+# spaces; tokenize them before the plain-text name pass so inbound HL7/ORU
+# payloads cannot leak resident names.
+_RE_HL7_NAME = re.compile(
+    r"\b([A-Z][A-Za-z'\-]{1,})\^([A-Z][A-Z'\-]{1,})(?:\^[A-Za-z]{1,2})?\b"
+)
 _RE_RESIDENT_NAME = re.compile(
-    r"\b([A-Z][a-z]+ [A-Z][a-z]+)\b"  # First Last (capitalized)
+    r"\b(?:(?:Resident|Patient|Mr|Mrs|Ms|Dr|Miss)\.?\s+)?"
+    r"([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\b"  # optional title + First Last[ Last]
 )
 _RE_SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+# HL7 v2 TS/DT date-of-birth values use YYYYMMDD (e.g. 19500412).
+_RE_HL7_DOB = re.compile(
+    r"\b(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b"
+)
 _RE_PHONE = re.compile(
     r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"
 )
@@ -356,9 +370,23 @@ def _tokenize_name(match: re.Match, token_map: dict[str, str], counter: dict[str
     return token
 
 
+def _tokenize_hl7_name(match: re.Match, token_map: dict[str, str], counter: dict[str, int]) -> str:
+    counter["resident_names"] = counter.get("resident_names", 0) + 1
+    token = f"[RESIDENT_{counter['resident_names']}]"
+    token_map[token] = match.group(0)
+    return token
+
+
 def _tokenize_ssn(match: re.Match, token_map: dict[str, str], counter: dict[str, int]) -> str:
     counter["ssns"] = counter.get("ssns", 0) + 1
-    token = f"[SSN_{counter['ssns']}]"
+    # Hard-strip: never place the raw SSN in the token_map so it cannot be
+    # rehydrated or leak through any local token cache.
+    return TOKEN_SSN_REDACTED
+
+
+def _tokenize_hl7_dob(match: re.Match, token_map: dict[str, str], counter: dict[str, int]) -> str:
+    counter["dates_of_birth"] = counter.get("dates_of_birth", 0) + 1
+    token = f"[DOB_{counter['dates_of_birth']}]"
     token_map[token] = match.group(0)
     return token
 
@@ -461,6 +489,9 @@ def _redact_string(
     counts: dict[str, int],
 ) -> str:
     result = text_value
+    result = _RE_HL7_NAME.sub(
+        lambda m: _tokenize_hl7_name(m, token_map, counts), result
+    )
     result = _RE_RESIDENT_NAME.sub(
         lambda m: _tokenize_name(m, token_map, counts), result
     )
@@ -478,6 +509,9 @@ def _redact_string(
     )
     result = _RE_MRN.sub(
         lambda m: _tokenize_mrn(m, token_map, counts), result
+    )
+    result = _RE_HL7_DOB.sub(
+        lambda m: _tokenize_hl7_dob(m, token_map, counts), result
     )
     result = _RE_DOB.sub(
         lambda m: _tokenize_dob(m, token_map, counts), result

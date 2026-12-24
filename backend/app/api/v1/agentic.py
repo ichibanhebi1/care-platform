@@ -125,14 +125,24 @@ async def create_run(
     ctx: AuthContext = Depends(get_current_context),
 ) -> dict:
     """Run a single- or multi-agent swarm workflow end to end."""
-    return await run_swarm(
-        ctx,
-        db,
-        workflow_type=body.workflow_type,
-        agent_keys=body.agent_keys,
-        facility_id=body.facility_id,
-        input_summary=body.input_summary,
-    )
+    try:
+        result = await run_swarm(
+            ctx,
+            db,
+            workflow_type=body.workflow_type,
+            agent_keys=body.agent_keys,
+            facility_id=body.facility_id,
+            input_summary=body.input_summary,
+        )
+    except HTTPException:
+        # Persist the failed run/denial audit rows written by the service.
+        try:
+            await db.commit()
+        except Exception:
+            await db.rollback()
+        raise
+    await db.commit()
+    return result
 
 
 @router.get("/runs", response_model=list[RunRead])
@@ -168,7 +178,7 @@ async def compact_run(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ) -> dict:
-    return await compact_context(
+    result = await compact_context(
         ctx,
         db,
         run_id=run_id,
@@ -178,7 +188,8 @@ async def compact_run(
         original_token_estimate=body.original_token_estimate,
         compacted_token_estimate=body.compacted_token_estimate,
     )
-
+    await db.commit()
+    return result
 
 @router.post("/runs/{run_id}/resume", response_model=dict)
 async def resume_run(
@@ -200,7 +211,7 @@ async def grade_trace(
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, detail="run_id mismatch in body/path"
         )
-    return await grade_run_trace(
+    result = await grade_run_trace(
         ctx,
         db,
         run_id=body.run_id,
@@ -212,6 +223,8 @@ async def grade_trace(
         feedback_note=body.feedback_note,
         edit_diff_summary=body.edit_diff_summary,
     )
+    await db.commit()
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +245,9 @@ async def evaluate_promote_skill(
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, detail="skill_id mismatch in body/path"
         )
-    return await evaluate_and_promote_skill(ctx, db, skill_id=skill_id)
+    result = await evaluate_and_promote_skill(ctx, db, skill_id=skill_id)
+    await db.commit()
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +269,16 @@ async def run_radar_scan(
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, detail="resident_id mismatch in body/path"
         )
-    return await radar_scan(ctx, db, resident_id=resident_id)
+    try:
+        result = await radar_scan(ctx, db, resident_id=resident_id)
+    except HTTPException:
+        try:
+            await db.commit()
+        except Exception:
+            await db.rollback()
+        raise
+    await db.commit()
+    return result
 
 
 @router.get("/residents/{resident_id}/hypotheses", response_model=list[HypothesisRead])
@@ -276,10 +300,12 @@ async def verdict_hypothesis(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ) -> dict:
-    return await record_hypothesis_verdict(
+    result = await record_hypothesis_verdict(
         ctx, db, hypothesis_id=hypothesis_id, verdict=body.verdict,
         verdict_note=body.verdict_note,
     )
+    await db.commit()
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -302,7 +328,7 @@ async def create_agent_endpoint(
     ctx: AuthContext = Depends(get_current_context),
 ) -> dict:
     _require_admin(ctx)
-    return await create_agent(
+    result = await create_agent(
         ctx,
         db,
         agent_key=body.agent_key,
@@ -313,6 +339,8 @@ async def create_agent_endpoint(
         certification_tier=body.certification_tier,
         owner_user_id=body.owner_user_id,
     )
+    await db.commit()
+    return result
 
 
 @router.patch("/agents/{agent_id}", response_model=AgentRead)
@@ -336,7 +364,9 @@ async def update_agent_endpoint(
         }.items()
         if v is not None
     }
-    return await update_agent(ctx, db, agent_id=agent_id, patch=patch)
+    result = await update_agent(ctx, db, agent_id=agent_id, patch=patch)
+    await db.commit()
+    return result
 
 
 @router.post(
@@ -350,9 +380,11 @@ async def kill_switch_agent(
     ctx: AuthContext = Depends(get_current_context),
 ) -> dict:
     _require_platform_admin(ctx)
-    return await agent_kill_switch(
+    result = await agent_kill_switch(
         ctx, db, agent_id=agent_id, reason=body.reason
     )
+    await db.commit()
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +398,7 @@ async def create_grant_endpoint(
     ctx: AuthContext = Depends(get_current_context),
 ) -> dict:
     _require_admin(ctx)
-    return await create_grant(
+    result = await create_grant(
         ctx,
         db,
         agent_identity_id=body.agent_identity_id,
@@ -378,6 +410,8 @@ async def create_grant_endpoint(
         expires_at=body.expires_at,
         max_tier_allowed=body.max_tier_allowed,
     )
+    await db.commit()
+    return result
 
 
 @router.post("/grants/{grant_id}/revoke", response_model=GrantRevokeRead)
@@ -387,7 +421,9 @@ async def revoke_grant_endpoint(
     ctx: AuthContext = Depends(get_current_context),
 ) -> dict:
     _require_admin(ctx)
-    return await revoke_grant(ctx, db, grant_id=grant_id)
+    result = await revoke_grant(ctx, db, grant_id=grant_id)
+    await db.commit()
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -474,19 +510,27 @@ async def privacy_shield_preview(
     deploy_mode = body.ai_deployment_mode or shield.get("ai_deployment_mode", "managed_baa")
     strict_mode = body.hipaa_strict_mode if body.hipaa_strict_mode is not None else shield.get("hipaa_strict_mode", True)
 
-    route_result = await enforce_hipaa_route(
-        db,
-        org_id=org_id,
-        facility_id=facility_id,
-        provider=body.provider,
-        model_id=body.model_id,
-        ai_deployment_mode=deploy_mode,
-        hipaa_strict_mode=strict_mode,
-        phi_minimization_enabled=shield.get("phi_minimization_enabled", True),
-        zdr_attestation_confirmed=shield.get("zdr_attestation_confirmed", False),
-        baa_provider_attestations=shield.get("baa_provider_attestations", {}),
-        allow_synthetic_sandbox_keys=shield.get("allow_synthetic_sandbox_keys", False),
-    )
+    try:
+        route_result = await enforce_hipaa_route(
+            db,
+            org_id=org_id,
+            facility_id=facility_id,
+            provider=body.provider,
+            model_id=body.model_id,
+            ai_deployment_mode=deploy_mode,
+            hipaa_strict_mode=strict_mode,
+            phi_minimization_enabled=shield.get("phi_minimization_enabled", True),
+            zdr_attestation_confirmed=shield.get("zdr_attestation_confirmed", False),
+            baa_provider_attestations=shield.get("baa_provider_attestations", {}),
+            allow_synthetic_sandbox_keys=shield.get("allow_synthetic_sandbox_keys", False),
+        )
+    except HTTPException:
+        # Persist the blocked_non_baa / blocked_missing_zdr audit event.
+        try:
+            await db.commit()
+        except Exception:
+            await db.rollback()
+        raise
 
     sanitized = None
     redacted_counts: dict[str, int] = {}
@@ -497,6 +541,7 @@ async def privacy_shield_preview(
             enabled=shield.get("phi_minimization_enabled", True),
         )
 
+    await db.commit()
     return PrivacyShieldPreviewOut(
         route_decision=route_result["decision"],
         reason=route_result["reason"],

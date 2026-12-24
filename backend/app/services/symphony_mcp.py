@@ -750,19 +750,40 @@ async def _gateway_check(
 # ---------------------------------------------------------------------------
 
 
+async def _ensure_resident_in_tenant(
+    db: AsyncSession,
+    org_id: UUID,
+    facility_id: Optional[UUID],
+    resident_id: Any,
+) -> None:
+    """Verify a resident belongs to the caller's org/facility scope.
+
+    Enforces cross-tenant AND cross-facility isolation at the tool boundary so
+    an agent token can never read or stage drafts for another tenant's
+    resident. Raises HTTP 404 (no existence leak) when out of scope.
+    """
+    sql = "SELECT id FROM core_census.residents WHERE id = :rid AND org_id = :org"
+    params: dict[str, Any] = {"rid": resident_id, "org": org_id}
+    if facility_id is not None:
+        sql += " AND facility_id = :fac"
+        params["fac"] = facility_id
+    res = await db.execute(text(sql), params)
+    if res.mappings().first() is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail="Resident not found in your organization",
+        )
+
+
 async def _tool_read_resident_pulse(
-    db: AsyncSession, org_id: UUID, facility_id: UUID, params: dict[str, Any]
+    db: AsyncSession, org_id: UUID, facility_id: UUID, params: dict[str, Any],
+    delegating_user_id: Optional[UUID] = None,
 ) -> dict[str, Any]:
     resident_id = params.get("resident_id")
     if not resident_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="resident_id required")
-    # Confirm the resident belongs to the caller's org (enforces cross-tenant isolation).
-    res = await db.execute(
-        text("SELECT id FROM core_census.residents WHERE id = :rid AND org_id = :org"),
-        {"rid": resident_id, "org": org_id},
-    )
-    if res.mappings().first() is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Resident not found in your organization")
+    # Confirm the resident belongs to the caller's org/facility (cross-tenant isolation).
+    await _ensure_resident_in_tenant(db, org_id, facility_id, resident_id)
     since = _now() - timedelta(days=30)
 
     vitals_res = await db.execute(
@@ -828,18 +849,14 @@ async def _tool_read_resident_pulse(
 
 
 async def _tool_read_resident_radar(
-    db: AsyncSession, org_id: UUID, facility_id: UUID, params: dict[str, Any]
+    db: AsyncSession, org_id: UUID, facility_id: UUID, params: dict[str, Any],
+    delegating_user_id: Optional[UUID] = None,
 ) -> dict[str, Any]:
     resident_id = params.get("resident_id")
     if not resident_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="resident_id required")
-    # Confirm the resident belongs to the caller's org (enforces cross-tenant isolation).
-    res = await db.execute(
-        text("SELECT id FROM core_census.residents WHERE id = :rid AND org_id = :org"),
-        {"rid": resident_id, "org": org_id},
-    )
-    if res.mappings().first() is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Resident not found in your organization")
+    # Confirm the resident belongs to the caller's org/facility (cross-tenant isolation).
+    await _ensure_resident_in_tenant(db, org_id, facility_id, resident_id)
     res = await db.execute(
         text(
             "SELECT id, hypothesis_type, loop_stage, title, summary, confidence_score, "
@@ -879,20 +896,23 @@ async def _tool_query_cross_module_chart(
     db: AsyncSession,
     org_id: UUID,
     facility_id: UUID,
-    delegating_user_id: UUID,
     params: dict[str, Any],
+    delegating_user_id: Optional[UUID] = None,
 ) -> dict[str, Any]:
     resident_id = params.get("resident_id")
     if not resident_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="resident_id required")
 
-    resident_res = await db.execute(
-        text(
-            "SELECT id, mrn, first_name, last_name, date_of_birth, status, facility_id "
-            "FROM core_census.residents WHERE id = :rid AND org_id = :org"
-        ),
-        {"rid": resident_id, "org": org_id},
+    await _ensure_resident_in_tenant(db, org_id, facility_id, resident_id)
+    chart_sql = (
+        "SELECT id, mrn, first_name, last_name, date_of_birth, status, facility_id "
+        "FROM core_census.residents WHERE id = :rid AND org_id = :org"
     )
+    chart_params: dict[str, Any] = {"rid": resident_id, "org": org_id}
+    if facility_id is not None:
+        chart_sql += " AND facility_id = :fac"
+        chart_params["fac"] = facility_id
+    resident_res = await db.execute(text(chart_sql), chart_params)
     resident = resident_res.mappings().first()
     if resident is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Resident not found in your organization")
@@ -909,8 +929,8 @@ async def _tool_query_cross_module_chart(
             "WHERE user_id = :uid AND facility_id = :fac AND is_active = TRUE"
         ),
         {"uid": delegating_user_id, "fac": facility_id},
-    )
-    user_roles = {r["role"] for r in role_res.mappings().all()}
+    ) if delegating_user_id is not None else None
+    user_roles = {r["role"] for r in role_res.mappings().all()} if role_res is not None else set()
     may_see_payer = bool(user_roles & set(finance_roles))
 
     meds_res = await db.execute(
@@ -958,7 +978,8 @@ async def _tool_query_cross_module_chart(
 
 
 async def _tool_stage_order_draft(
-    db: AsyncSession, org_id: UUID, facility_id: UUID, params: dict[str, Any]
+    db: AsyncSession, org_id: UUID, facility_id: UUID, params: dict[str, Any],
+    delegating_user_id: Optional[UUID] = None,
 ) -> dict[str, Any]:
     resident_id = params.get("resident_id")
     medication_name = params.get("medication_name")
@@ -970,9 +991,12 @@ async def _tool_stage_order_draft(
             status.HTTP_400_BAD_REQUEST,
             detail="resident_id, medication_name, dose, route, frequency are required",
         )
+    # Never stage a draft against a resident outside the caller's tenant/facility.
+    await _ensure_resident_in_tenant(db, org_id, facility_id, resident_id)
     payload = {
         "entity_type": "manual_order",
         "order_type": "medication",
+        "resident_id": str(resident_id),
         "medication_name": medication_name,
         "dose": dose,
         "route": route,
@@ -1007,7 +1031,8 @@ async def _tool_stage_order_draft(
 
 
 async def _tool_stage_reassessment_draft(
-    db: AsyncSession, org_id: UUID, facility_id: UUID, params: dict[str, Any]
+    db: AsyncSession, org_id: UUID, facility_id: UUID, params: dict[str, Any],
+    delegating_user_id: Optional[UUID] = None,
 ) -> dict[str, Any]:
     resident_id = params.get("resident_id")
     acuity_level = params.get("acuity_level")
@@ -1018,6 +1043,8 @@ async def _tool_stage_reassessment_draft(
             status.HTTP_400_BAD_REQUEST,
             detail="resident_id, acuity_level, level_of_care are required",
         )
+    # Never stage a draft against a resident outside the caller's tenant/facility.
+    await _ensure_resident_in_tenant(db, org_id, facility_id, resident_id)
     payload = {
         "entity_type": "assessment",
         "assessment_type": "acuity_loc_reassessment",
@@ -1383,7 +1410,8 @@ async def process_mcp_message(
         # Execute the tool (tenant-scoped reads / staging-only writes).
         try:
             result = await TOOL_HANDLERS[tool_name](
-                db, org_id, facility_id, call_args
+                db, org_id, facility_id, call_args,
+                delegating_user_id=user_id,
             )
             response_hash = _sha256_hex(
                 json.dumps(result, sort_keys=True, default=str)

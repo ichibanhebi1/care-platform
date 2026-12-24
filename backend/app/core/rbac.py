@@ -234,6 +234,7 @@ async def get_current_context(
                     "app.actor_id": ctx.user_id,
                     "app.actor_role": ctx.role,
                     "app.session_id": ctx.session_id,
+                    "app.tenant_id": ctx.org_id or "",
                     "app.org_id": ctx.org_id,
                     "app.facility_id": ctx.facility_id or "",
                     "app.source_channel": ctx.source_channel,

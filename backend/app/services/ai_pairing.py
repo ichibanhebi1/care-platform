@@ -176,6 +176,24 @@ async def create_pairing_session(
     if entity_type not in ENTITY_TYPES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Invalid entity_type")
 
+    if resident_id is not None:
+        # Enforce tenant/facility isolation at the pairing boundary so a human
+        # or agent in one organization cannot open a canvas against another
+        # organization's resident and stage PHI drafts for it.
+        resident_sql = (
+            "SELECT id FROM core_census.residents WHERE id = :rid AND org_id = :org"
+        )
+        resident_params: dict[str, Any] = {"rid": resident_id, "org": org_id}
+        if facility_id is not None:
+            resident_sql += " AND facility_id = :fac"
+            resident_params["fac"] = facility_id
+        resident_res = await db.execute(text(resident_sql), resident_params)
+        if resident_res.mappings().first() is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail="Resident not found in your organization",
+            )
+
     session_id = uuid4()
     trace_id = uuid4()
     canvas_state = canvas_state or {}
@@ -396,7 +414,7 @@ async def handoff_to_agent(
     res = await db.execute(
         text(
             "SELECT status, pending_agent_diff, canvas_state, field_attributions, "
-            "entity_type, entity_id, human_user_id, agent_identity_id "
+            "entity_type, entity_id, resident_id, human_user_id, agent_identity_id "
             "FROM core_ai.pairing_sessions WHERE id = :sid AND org_id = :org"
         ),
         {"sid": session_id, "org": org_id},
@@ -409,6 +427,20 @@ async def handoff_to_agent(
             status.HTTP_409_CONFLICT,
             detail=f"Cannot hand off from status {row['status']}",
         )
+    if row["resident_id"] is not None:
+        handoff_sql = (
+            "SELECT id FROM core_census.residents WHERE id = :rid AND org_id = :org"
+        )
+        handoff_params: dict[str, Any] = {"rid": row["resident_id"], "org": org_id}
+        if facility_id is not None:
+            handoff_sql += " AND facility_id = :fac"
+            handoff_params["fac"] = facility_id
+        resident_res = await db.execute(text(handoff_sql), handoff_params)
+        if resident_res.mappings().first() is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail="Resident not found in your organization",
+            )
 
     human_user_id = UUID(str(row["human_user_id"]))
     agent_identity_id = UUID(str(row["agent_identity_id"]))

@@ -406,12 +406,17 @@ async def test_minimize_phi_payload_redacts_safe_harbor():
     # Ages > 89 bucketed to 90+.
     assert "[AGE_90_PLUS]" in sanitized_str
 
-    # Rehydration restores original text.
+    # SSNs are hard-stripped: replaced with a fixed marker, never tokenized
+    # for local rehydration, and absent from the token map.
+    assert "[SSN_REDACTED]" in sanitized_str
+    assert "123-45-6789" not in json.dumps(token_map)
+
+    # Rehydration restores non-SSN identifiers; SSN remains unrecoverable.
     rehydrated = rehydrate_phi_tokens(sanitized, token_map)
     rehydrated_str = json.dumps(rehydrated)
     assert "John Doe" in rehydrated_str
     assert "555-123-4567" in rehydrated_str
-    assert "123-45-6789" in rehydrated_str
+    assert "123-45-6789" not in rehydrated_str
 
 
 @pytest.mark.asyncio
@@ -427,6 +432,8 @@ async def test_rehydrate_phi_tokens_no_raw_phi_stored(db, scratch):
     sanitized, token_map, counts = minimize_phi_payload(payload)
     assert "Jane Smith" not in json.dumps(sanitized)
     assert "999-99-9999" not in json.dumps(sanitized)
+    assert "999-99-9999" not in json.dumps(token_map)
+    assert "[SSN_REDACTED]" in json.dumps(sanitized)
 
     # Log the event — only counts, never raw PHI.
     await _log_shield_event(
@@ -447,10 +454,10 @@ async def test_rehydrate_phi_tokens_no_raw_phi_stored(db, scratch):
     assert "Jane Smith" not in stored_str
     assert "999-99-9999" not in stored_str
 
-    # Local rehydration still works with the client-side token_map.
+    # Local rehydration still works for tokenized identifiers; SSN is hard-stripped.
     rehydrated = rehydrate_phi_tokens(sanitized, token_map)
     assert "Jane Smith" in json.dumps(rehydrated)
-    assert "999-99-9999" in json.dumps(rehydrated)
+    assert "999-99-9999" not in json.dumps(rehydrated)
 
 
 @pytest.mark.asyncio

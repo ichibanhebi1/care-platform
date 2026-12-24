@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Any, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -84,6 +84,21 @@ def _forbidden_scopes(scope: str) -> JSONResponse:
             ),
         },
     )
+
+
+async def _commit_mcp_audit(db: AsyncSession) -> None:
+    """Persist MCP invocation/ledger writes before returning the HTTP response.
+
+    ``get_db`` closes the session without committing, so every /mcp response
+    path (allowed or denied) must commit its immutable audit rows explicitly.
+    """
+    try:
+        await db.commit()
+    except Exception:  # noqa: BLE001 — never replace the authoritative response
+        try:
+            await db.rollback()
+        except Exception:
+            pass
 
 
 @mcp_root_router.get(
@@ -151,6 +166,7 @@ async def mcp_endpoint(
         try:
             token_data = await validate_mcp_access_token(db, authorization[7:])
         except HTTPException as exc:
+            await _commit_mcp_audit(db)
             return JSONResponse(
                 {
                     "jsonrpc": "2.0",
@@ -178,6 +194,7 @@ async def mcp_endpoint(
             db, token=token_data, protocol_version=mcp_version, message=body
         )
     except HTTPException as exc:
+        await _commit_mcp_audit(db)
         headers = dict(base_headers)
         if exc.headers:
             headers.update(exc.headers)
@@ -191,6 +208,7 @@ async def mcp_endpoint(
             headers=headers,
         )
 
+    await _commit_mcp_audit(db)
     return JSONResponse(
         {"jsonrpc": "2.0", "id": body.get("id"), "result": result},
         status_code=status.HTTP_200_OK,
