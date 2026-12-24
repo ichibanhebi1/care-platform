@@ -98,6 +98,47 @@ async def load_platform_default_ai_row(
     return None
 
 
+def _normalize_override_facility_ids(raw: Any) -> list[str]:
+    """Normalize an override allowlist into a list of FAC ID strings."""
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    out: list[str] = []
+    for item in raw:
+        if item is None:
+            continue
+        try:
+            val = str(UUID(str(item)))
+        except Exception:
+            val = str(item).strip()
+        if val and val not in out:
+            out.append(val)
+    return out
+
+
+def is_facility_override_allowed(
+    org_default: Optional[OrgAISettings],
+    facility_id: Optional[UUID],
+    *,
+    is_corporation: bool = True,
+) -> bool:
+    """Per-community override policy (Migration 055).
+
+    - Standalone communities and corporate-root scope: own controls (True).
+    - Child community under a corporation: requires the master
+      allow_facility_ai_override flag AND either an empty allowlist (all
+      communities) or this FAC ID present in ai_override_facility_ids.
+    """
+    if not is_corporation or facility_id is None:
+        return True
+    allow_override = bool(getattr(org_default, "allow_facility_ai_override", False)) if org_default else False
+    if not allow_override:
+        return False
+    allowlist = _normalize_override_facility_ids(getattr(org_default, "ai_override_facility_ids", None))
+    if not allowlist:
+        return True
+    return str(facility_id) in allowlist
+
+
 def _merge_feature_toggles(
     org_toggles: Optional[dict],
     fac_toggles: Optional[dict],
@@ -135,18 +176,21 @@ async def resolve_facility_ai_config(
     is_corporation = True
     org_type = "senior_living"
     clinical_enabled = True
+    parent_corp_name: Optional[str] = None
 
     try:
         org_res = await db.execute(
-            text("SELECT is_corporation, org_type FROM core_org.organizations WHERE id = :oid"),
+            text("SELECT is_corporation, org_type, name FROM core_org.organizations WHERE id = :oid"),
             {"oid": org_id},
         )
         org_row = org_res.first()
         if org_row is not None:
             if org_row[0] is not None:
                 is_corporation = bool(org_row[0])
-            if org_row[1]:
+            if len(org_row) > 1 and org_row[1]:
                 org_type = str(org_row[1])
+            if len(org_row) > 2 and org_row[2]:
+                parent_corp_name = str(org_row[2])
     except Exception:
         pass
 
@@ -186,6 +230,12 @@ async def resolve_facility_ai_config(
         fac_override = fac_row_res.scalar_one_or_none()
 
     allow_override = bool(getattr(org_default, "allow_facility_ai_override", False)) if org_default else False
+    override_facility_ids = _normalize_override_facility_ids(
+        getattr(org_default, "ai_override_facility_ids", None) if org_default else None
+    )
+    facility_override_allowed = is_facility_override_allowed(
+        org_default, facility_id, is_corporation=is_corporation
+    )
     resident_scoped_only = org_type.lower() in PHARMACY_ORG_TYPES
 
     # Determine whether facility credential/model override is active
@@ -200,7 +250,7 @@ async def resolve_facility_ai_config(
     )
 
     if is_corporation:
-        use_fac_override = allow_override and has_fac_creds_or_model
+        use_fac_override = facility_override_allowed and has_fac_creds_or_model
     else:
         use_fac_override = fac_override is not None and has_fac_creds_or_model
 
@@ -272,6 +322,10 @@ async def resolve_facility_ai_config(
         "clinical_enabled": clinical_enabled,
         "resident_scoped_only": resident_scoped_only,
         "allow_facility_ai_override": allow_override,
+        "override_facility_ids": override_facility_ids,
+        "facility_override_allowed": facility_override_allowed,
+        "is_child_community": bool(is_corporation and facility_id is not None),
+        "parent_corp_name": parent_corp_name,
         "provider": effective_provider,
         "model": getattr(cred_row, "model", "") if cred_row else "",
         "base_url": getattr(cred_row, "base_url", None) if cred_row else None,

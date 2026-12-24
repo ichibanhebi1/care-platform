@@ -137,10 +137,30 @@ def _build_ai_settings_read(resolved: dict, ctx: AuthContext) -> OrgAISettingsRe
     eff = resolved.get("effective_row")
     is_corp = bool(resolved.get("is_corporation", True))
     allow_ov = bool(resolved.get("allow_facility_ai_override", False))
+    facility_override_allowed = bool(
+        resolved.get("facility_override_allowed", True if not is_corp else allow_ov)
+    )
     corp_admin = _is_corp_ai_admin(ctx)
     fac_admin = _is_facility_ai_admin(ctx)
-    can_edit_corp_defaults = is_corp and corp_admin
-    can_edit_credentials = (not is_corp and fac_admin) or (is_corp and (corp_admin or (allow_ov and fac_admin)))
+    in_child_community = bool(is_corp and resolved.get("facility_id") is not None)
+    can_edit_corp_defaults = is_corp and corp_admin and not in_child_community
+    # Corporate-default scope (facility_id IS NULL): corp admins edit creds.
+    # Child community scope: credentials/model overrides require explicit
+    # per-community permission (allow_facility_ai_override + allowlist), even
+    # for platform_super_admin / corp admins.
+    if not is_corp:
+        can_edit_credentials = fac_admin
+    elif in_child_community:
+        can_edit_credentials = facility_override_allowed and fac_admin
+    else:
+        can_edit_credentials = corp_admin
+
+    override_ids: list[UUID] = []
+    for raw in resolved.get("override_facility_ids") or []:
+        try:
+            override_ids.append(UUID(str(raw)))
+        except Exception:
+            continue
 
     updated_at = getattr(eff, "updated_at", None) if eff else None
     created_at = getattr(eff, "created_at", None) if eff else None
@@ -164,6 +184,10 @@ def _build_ai_settings_read(resolved: dict, ctx: AuthContext) -> OrgAISettingsRe
         api_key_masked=resolved.get("api_key_masked"),
         is_enabled=bool(resolved.get("is_enabled", False)),
         allow_facility_ai_override=allow_ov,
+        override_facility_ids=override_ids,
+        facility_override_allowed=facility_override_allowed,
+        is_child_community=in_child_community,
+        parent_corp_name=resolved.get("parent_corp_name"),
         baa_verified=bool(resolved.get("baa_verified", False)),
         baa_confirmed=bool(resolved.get("baa_confirmed", False)),
         zdr_confirmed=bool(resolved.get("zdr_confirmed", False)),
@@ -230,6 +254,7 @@ async def _get_or_create_settings(
             base_url=None,
             is_enabled=False,
             allow_facility_ai_override=False,
+            ai_override_facility_ids=[],
             baa_verified=False,
             allowed_region=None,
             feature_toggles={},
@@ -359,6 +384,14 @@ def _apply_ai_update_to_row(row: OrgAISettings, update: OrgAISettingsUpdate, *, 
     if allow_override_flag and update.allow_facility_ai_override is not None:
         row.allow_facility_ai_override = bool(update.allow_facility_ai_override)
         changed_fields.append("allow_facility_ai_override")
+    if allow_override_flag and getattr(update, "override_facility_ids", None) is not None:
+        cleaned: list[str] = []
+        for raw in update.override_facility_ids or []:
+            val = str(UUID(str(raw)))
+            if val not in cleaned:
+                cleaned.append(val)
+        row.ai_override_facility_ids = cleaned
+        changed_fields.append("override_facility_ids")
     # Single source of truth: advanced_governance_enabled is the one Enterprise
     # Mode switch. Returning to Essentials Mode resets any BYO-AI deployment
     # mode; selecting Enterprise BYO-AI deployment implies Enterprise Mode.
@@ -457,6 +490,7 @@ async def put_ai_org_defaults(
                     "provider": row.provider,
                     "model": row.model,
                     "allow_facility_ai_override": bool(getattr(row, "allow_facility_ai_override", False)),
+                    "override_facility_ids": list(getattr(row, "ai_override_facility_ids", None) or []),
                     "baa_verified": bool(getattr(row, "baa_verified", False)),
                     "allowed_region": getattr(row, "allowed_region", None),
                 },
@@ -506,13 +540,20 @@ async def put_ai_facility_override(
     current = await resolve_facility_ai_config(db, org_id, target_fid)
     is_corp = bool(current.get("is_corporation", True))
     allow_ov = bool(current.get("allow_facility_ai_override", False))
+    fac_override_allowed = bool(
+        current.get("facility_override_allowed", True if not is_corp else allow_ov)
+    )
 
     provided_fields = set(update.model_dump(exclude_unset=True).keys())
     touches_credentials = bool(provided_fields & AI_CREDENTIAL_FIELDS)
-    if is_corp and not allow_ov and touches_credentials:
+    if is_corp and not fac_override_allowed and touches_credentials:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Corporate policy locks AI provider/model/key overrides (allow_facility_ai_override is FALSE). Only safe feature toggles may be modified per community.",
+            detail=(
+                "Corporate policy locks AI provider/model/key overrides for this community "
+                "(allow_facility_ai_override is FALSE or this FAC ID is not on the override allowlist). "
+                "Only safe feature toggles may be modified per community."
+            ),
         )
 
     row = await _get_or_create_settings(db, org_id, ctx, facility_id=target_fid)

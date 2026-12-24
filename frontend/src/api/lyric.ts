@@ -564,6 +564,10 @@ export interface OrgAISettingsRead {
   api_key_masked?: string | null;
   is_enabled: boolean;
   allow_facility_ai_override?: boolean;
+  override_facility_ids?: string[];
+  facility_override_allowed?: boolean;
+  is_child_community?: boolean;
+  parent_corp_name?: string | null;
   baa_verified?: boolean;
   baa_confirmed?: boolean;
   zdr_confirmed?: boolean;
@@ -613,6 +617,7 @@ export interface OrgAISettingsUpdate {
   api_key?: string | null;
   is_enabled?: boolean;
   allow_facility_ai_override?: boolean;
+  override_facility_ids?: string[];
   baa_verified?: boolean;
   allowed_region?: string | null;
   feature_toggles?: Record<string, boolean>;

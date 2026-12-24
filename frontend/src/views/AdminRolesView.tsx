@@ -49,7 +49,6 @@ import {
   type UserWithGeo,
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
-import { runPrivacyAirlockPreview } from '../data/byoai';
 import {
   formatRatio,
   verifyThemeContrast,
@@ -384,7 +383,13 @@ export const AdminRolesView: React.FC = () => {
     'fast-extract': 'prov-local-vllm',
     'deep-reasoning': 'prov-gemini-vertex',
   });
-  const [confidenceThreshold, setConfidenceThreshold] = useState<number>(92);
+  // Single source of truth for HITL confidence: org/community AI settings
+  // (hitl_confidence_threshold, default 0.85 = 85%). No local hardcoded drift.
+  const confidenceThreshold = Math.round(
+    (typeof aiSettings?.hitl_confidence_threshold === 'number'
+      ? aiSettings.hitl_confidence_threshold
+      : 0.85) * 100,
+  );
 
   const visibleTabs = useMemo(() => {
     const canAuditOrModules = [
@@ -805,13 +810,6 @@ export const AdminRolesView: React.FC = () => {
       // ignore
     }
   }, []);
-
-  // BYOAI Privacy Airlock interactive sample input
-  const [airlockInput, setAirlockInput] = useState(
-    'Review SYNTH-0001 (A. Mercer) in room AL-204 for Dr. R. Patel, MD regarding Metoprolol SBP hold on 2026-12-12 and compare against SYNTH-0004 (K. Osei) in AL-211 acuity rate shift from $6,450.00 to $8,200.00.'
-  );
-
-  const airlockPreview = useMemo(() => runPrivacyAirlockPreview(airlockInput), [airlockInput]);
 
   const canEditRoles = activeRole.permissions.canManageRoles;
   const canEditUsers = activeRole.permissions.canManageUsers;
@@ -3220,14 +3218,10 @@ export const AdminRolesView: React.FC = () => {
                     ≥ {confidenceThreshold}% auto-stage · &lt; {confidenceThreshold}% manual flag
                   </span>
                 </div>
-                <input
-                  type="range"
-                  min={75}
-                  max={99}
-                  value={confidenceThreshold}
-                  onChange={(e) => setConfidenceThreshold(Number(e.target.value))}
-                  className="mt-2 w-full accent-[var(--accent-primary)] cursor-pointer"
-                />
+                <p className="mt-1.5 text-[10.5px] text-[var(--text-muted)]">
+                  Single source of truth: adjust HITL Confidence Threshold in AI / Lyric Model
+                  Settings above.
+                </p>
               </div>
               <div className="text-[11px] text-[var(--text-secondary)] max-w-xs">
                 All extracted clinical payloads still land in{' '}
@@ -3237,75 +3231,6 @@ export const AdminRolesView: React.FC = () => {
             </div>
           </section>
 
-          
-
-          {/* Live PHI / SOX Pre-Flight Tokenization Airlock Preview */}
-          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Live HIPAA / SOX Pre-Flight Tokenization Airlock Preview
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Verify how Tier C providers receive strictly scrubbed tokens (`[RESIDENT_A]`,
-                  `[UNIT_1]`, `[AMOUNT_1]`) while mapping keys never leave facility memory.
-                </p>
-              </div>
-              <span
-                style={{
-                  backgroundColor: 'var(--accent-warm-soft)',
-                  color: 'var(--accent-warm)',
-                }}
-                className="rounded-full border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10.5px] font-semibold tabular-nums"
-              >
-                {airlockPreview.replacements.length} Sensitive Tokens Scrubbed
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  1. Internal Synthetic Facility Prompt (Pre-Airlock)
-                </label>
-                <textarea
-                  rows={4}
-                  value={airlockInput}
-                  onChange={(e) => setAirlockInput(e.target.value)}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-success)]">
-                  2. Outbound De-Identified Payload (Tier C Egress Safe)
-                </div>
-                <div
-                  style={{ backgroundColor: 'var(--accent-success-soft)' }}
-                  className="min-h-[104px] rounded-xl border border-[var(--border-subtle)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]"
-                >
-                  {airlockPreview.scrubbedText}
-                </div>
-              </div>
-            </div>
-
-            {airlockPreview.replacements.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {airlockPreview.replacements.map((rep, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[10.5px]"
-                  >
-                    <span className="font-bold text-[var(--accent-warm)]">{rep.token}</span>
-                    <span className="text-[var(--text-muted)]">←</span>
-                    <span className="text-[var(--text-secondary)]">{rep.original}</span>
-                    <span className="rounded bg-[var(--bg-card)] px-1 text-[9px] text-[var(--accent-primary)]">
-                      {rep.category}
-                    </span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </section>
             </>
           )}
         </div>

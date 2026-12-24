@@ -2146,7 +2146,13 @@ class LyricAskResponse(BaseModel):
 # Endpoint: AI Adaptive Theme Compose (real AI via LyricLLMClient)            #
 # --------------------------------------------------------------------------- #
 
-@router.post("/theme-compose", response_model=ThemeComposeResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/theme-compose",
+    response_model=ThemeComposeResponse,
+    status_code=status.HTTP_200_OK,
+    deprecated=True,
+    description="Deprecated: use /api/v1/agentic/themes/compose (unified AI Theme Composer).",
+)
 async def theme_compose(
     req: ThemeComposeRequest,
     db: AsyncSession = Depends(get_db),

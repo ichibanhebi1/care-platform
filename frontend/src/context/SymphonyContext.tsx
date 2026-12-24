@@ -1781,7 +1781,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         org_id: portfolio.id,
         facility_id: activeCommunity.id,
         source_channel: 'web',
-        table_name: 'clinical_emar.controlled_overrides',
+        table_name: 'core_emar.controlled_overrides',
         record_id: medId,
         operation: 'UPDATE',
         before_data: { schedule: res.data.default_schedule, is_controlled: Boolean(targetMed.isControlled) },

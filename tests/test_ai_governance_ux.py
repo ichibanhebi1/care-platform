@@ -328,6 +328,83 @@ async def test_corp_facility_override_precedence_and_locked_default(db, scratch)
     assert org_row.scalar_one() == "google"
 
 
+@pytest.mark.asyncio
+async def test_per_community_override_allowlist_and_child_scope_lock(db, scratch):
+    """Corporate admins can select which communities (FAC IDs) may override
+    Corporate AI defaults; unselected communities stay read-only even for a
+    platform_super_admin inside the child community view."""
+    org_id = await seed_org(scratch, db, is_corporation=True)
+    fac_allowed = await seed_facility(scratch, db, org_id)
+    fac_locked = await seed_facility(scratch, db, org_id)
+    user_id = await seed_user(scratch, db, org_id)
+    corp_ctx = make_ctx(org_id, None, user_id, "org_admin")
+
+    # Master switch ON with explicit allowlist containing only fac_allowed.
+    read = await put_ai_org_defaults(
+        OrgAISettingsUpdate(
+            provider="google",
+            model="gemini-flash-lite-latest",
+            api_key="test-corp-key",
+            is_enabled=True,
+            baa_verified=True,
+            allow_facility_ai_override=True,
+            override_facility_ids=[fac_allowed],
+        ),
+        db,
+        corp_ctx,
+    )
+    assert read.allow_facility_ai_override is True
+    assert [str(x) for x in read.override_facility_ids] == [str(fac_allowed)]
+
+    # Allowed community: override permitted, can edit credentials.
+    allowed_res = await resolve_facility_ai_config(db, org_id, fac_allowed)
+    assert allowed_res["facility_override_allowed"] is True
+    assert allowed_res["is_child_community"] is True
+    allowed_read = await get_ai_settings(facility_id=fac_allowed, db=db, ctx=corp_ctx)
+    assert allowed_read.facility_override_allowed is True
+    assert allowed_read.can_edit_credentials is True
+
+    # Unselected community: locked read-only even for platform_super_admin.
+    locked_res = await resolve_facility_ai_config(db, org_id, fac_locked)
+    assert locked_res["facility_override_allowed"] is False
+    platform_ctx = make_ctx(
+        org_id, fac_locked, user_id, "platform_super_admin", is_platform_staff=True
+    )
+    locked_read = await get_ai_settings(facility_id=fac_locked, db=db, ctx=platform_ctx)
+    assert locked_read.facility_override_allowed is False
+    assert locked_read.can_edit_credentials is False
+    assert locked_read.can_edit_corp_defaults is False
+    assert locked_read.parent_corp_name
+
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc:
+        await put_ai_facility_override(
+            OrgAISettingsUpdate(provider="anthropic", model="claude-3-5-haiku-latest"),
+            facility_id=fac_locked,
+            db=db,
+            ctx=platform_ctx,
+        )
+    assert exc.value.status_code == 403
+
+    # Feature toggles remain editable for locked communities.
+    toggles_read = await put_ai_facility_override(
+        OrgAISettingsUpdate(feature_toggles={"ai_reports": False}),
+        facility_id=fac_locked,
+        db=db,
+        ctx=platform_ctx,
+    )
+    assert toggles_read.feature_toggles["ai_reports"] is False
+
+    # Master lock OFF overrides any allowlist entries.
+    read = await put_ai_org_defaults(
+        OrgAISettingsUpdate(allow_facility_ai_override=False), db, corp_ctx
+    )
+    assert read.allow_facility_ai_override is False
+    allowed_res = await resolve_facility_ai_config(db, org_id, fac_allowed)
+    assert allowed_res["facility_override_allowed"] is False
+
+
 # ---------------------------------------------------------------------------
 # Lyric endpoint enforcement of the org AI disabled switch
 # ---------------------------------------------------------------------------

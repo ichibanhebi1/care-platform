@@ -114,6 +114,7 @@ class OrgAISettingsUpdate(BaseModel):
     hitl_confidence_threshold: Optional[float] = None
     intent_routing: Optional[dict[str, Any]] = None
     allow_facility_ai_override: Optional[bool] = None
+    override_facility_ids: Optional[list[UUID]] = None
     baa_verified: Optional[bool] = None
     allowed_region: Optional[str] = None
     feature_toggles: Optional[dict[str, bool]] = None
@@ -158,6 +159,16 @@ class OrgAISettingsRead(BaseModel):
     )
     is_enabled: bool
     allow_facility_ai_override: bool = False
+    override_facility_ids: list[UUID] = Field(default_factory=list)
+    facility_override_allowed: bool = Field(
+        False,
+        description="True when the viewed child community is permitted to override Corporate AI defaults",
+    )
+    is_child_community: bool = Field(
+        False,
+        description="True when the resolved scope is a community (FAC ID) inside a corporation",
+    )
+    parent_corp_name: Optional[str] = None
     baa_verified: bool = False
     baa_confirmed: bool = Field(
         False,

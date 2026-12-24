@@ -38,6 +38,9 @@ class OrgAISettings(Base):
     api_key_masked: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     allow_facility_ai_override: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Per-community override allowlist (Migration 055). Empty = all communities
+    # allowed when allow_facility_ai_override is TRUE.
+    ai_override_facility_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     baa_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     allowed_region: Mapped[str | None] = mapped_column(Text, nullable=True)
     feature_toggles: Mapped[dict] = mapped_column(JSONB, nullable=False, default={})

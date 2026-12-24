@@ -20,6 +20,7 @@ import {
   deleteAIFacilityOverride,
   fetchAISettings,
   fetchAIUsageAttribution,
+  fetchOrgFacilities,
   listPrivacyShieldEvents,
   previewPrivacyShield,
   testAISettingsConnection,
@@ -31,6 +32,7 @@ import {
   type AIUsageSummaryRead,
   type OrgAISettingsRead,
   type OrgAISettingsUpdate,
+  type OrgFacilityRead,
   type PrivacyShieldEventRead,
   type PrivacyShieldPreviewResponse,
 } from '../../api';
@@ -247,6 +249,8 @@ export const AISettingsTab: React.FC<AISettingsTabProps> = ({
     activeCommunity,
     activeProperty,
     activePropertyId,
+    setActivePropertyId,
+    activeRole,
     isActiveOrgCorporation,
     isActivePropertyClinical,
     platformOrganizations,
@@ -257,9 +261,17 @@ export const AISettingsTab: React.FC<AISettingsTabProps> = ({
   const {
     orgId: liveOrgId,
     enteredOrgName,
+    platformRole: livePlatformRole,
     isPlatformSuperAdmin,
     isInPlatformRootOrg,
   } = useLiveAuth();
+  const isCorpAdminRole = Boolean(
+    activeRole.permissions.canManageCorporatePortfolio ||
+      isPlatformSuperAdmin ||
+      ['platform_super_admin', 'platform_impl'].includes(
+        String(livePlatformRole || '').trim().toLowerCase(),
+      ),
+  );
   const isPlatformDefaultScope = Boolean(isPlatformSuperAdmin && isInPlatformRootOrg);
 
   const activeOrgName =
@@ -280,6 +292,8 @@ export const AISettingsTab: React.FC<AISettingsTabProps> = ({
     emar_copilot: true,
   });
   const [savingToggles, setSavingToggles] = useState(false);
+  const [savingOverridePolicy, setSavingOverridePolicy] = useState(false);
+  const [corpFacilities, setCorpFacilities] = useState<OrgFacilityRead[]>([]);
   const [reverting, setReverting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -421,6 +435,90 @@ const [customModelValue, setCustomModelValue] = useState('');
       cancelled = true;
     };
   }, [getApiClientContext, resolvedFacilityId]);
+
+  // Corporate facilities (for the per-community override allowlist checklist).
+  useEffect(() => {
+    const isCorpScopeNow = Boolean(settings?.is_corporation ?? isActiveOrgCorporation);
+    const orgForList = liveOrgId || settings?.org_id;
+    if (!settings || !isCorpScopeNow || !orgForList) return;
+    let cancelled = false;
+    void fetchOrgFacilities(orgForList, getApiClientContext())
+      .then((res) => {
+        if (!cancelled) setCorpFacilities(Array.isArray(res.data) ? res.data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setCorpFacilities([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isActiveOrgCorporation,
+    liveOrgId,
+    settings?.org_id,
+    settings?.is_corporation,
+    getApiClientContext,
+  ]);
+
+  const persistOrgOverridePolicy = async (
+    payload: OrgAISettingsUpdate,
+    successTitle: string,
+    successDetail: string,
+  ) => {
+    setError(null);
+    setSavingOverridePolicy(true);
+    try {
+      const res = await updateAIOrgDefaults(payload, getApiClientContext());
+      setSettings(res.data);
+      onSettingsUpdated?.(res.data);
+      setForm((prev) => ({
+        ...prev,
+        allow_facility_ai_override: Boolean(res.data.allow_facility_ai_override),
+      }));
+      pushToast({ title: successTitle, detail: successDetail, tone: 'matcha' });
+    } catch (err) {
+      setError(
+        formatFriendlyApiError(err, 'Unable to update Corporate AI override policy.'),
+      );
+      setForm((prev) => ({
+        ...prev,
+        allow_facility_ai_override: Boolean(settings?.allow_facility_ai_override),
+      }));
+    } finally {
+      setSavingOverridePolicy(false);
+    }
+  };
+
+  const handleToggleAllowOverride = async (nextVal: boolean) => {
+    setForm((prev) => ({ ...prev, allow_facility_ai_override: nextVal }));
+    await persistOrgOverridePolicy(
+      { allow_facility_ai_override: nextVal },
+      nextVal ? 'Per-community overrides allowed' : 'Per-community overrides locked',
+      nextVal
+        ? 'Communities may now override Corporate AI defaults.'
+        : 'All communities are locked to Corporate AI defaults.',
+    );
+  };
+
+  const handleToggleOverrideFacility = async (facilityId: string, checked: boolean) => {
+    const allIds = corpFacilities.map((f) => f.id);
+    const currentList = settings?.override_facility_ids ?? [];
+    // Empty list means "all communities allowed" — expand it before toggling.
+    const effective = currentList.length > 0 ? currentList : allIds;
+    const nextSet = new Set(effective);
+    if (checked) nextSet.add(facilityId);
+    else nextSet.delete(facilityId);
+    const nextList =
+      allIds.length > 0 && allIds.every((id) => nextSet.has(id))
+        ? []
+        : Array.from(nextSet).filter((id) => allIds.length === 0 || allIds.includes(id));
+    const facilityName = corpFacilities.find((f) => f.id === facilityId)?.name ?? 'Community';
+    await persistOrgOverridePolicy(
+      { override_facility_ids: nextList },
+      checked ? 'Community override allowed' : 'Community override locked',
+      `${facilityName} ${checked ? 'may now override' : 'is locked to'} Corporate AI defaults.`,
+    );
+  };
 
   const persistScopedAiUpdate = async (payload: OrgAISettingsUpdate) => {
     const ctx = getApiClientContext();
@@ -683,14 +781,22 @@ const [customModelValue, setCustomModelValue] = useState('');
   const canEditCredentials = Boolean(
     settings.can_edit_credentials || settings.can_edit_corp_defaults || isPlatformDefaultScope
   );
-  // A facility under a corporation whose parent locks overrides (and who is not
-  // a corporate/org admin) is the only read-only "managed by corporate" case.
-  // Standalone communities are never restricted by a parent corporation.
-  const isRestrictedChildCommunity =
-    Boolean(settings?.is_corporation) &&
-    Boolean(resolvedFacilityId) &&
-    !settings?.allow_facility_ai_override &&
-    !settings?.can_edit_corp_defaults;
+  // A child community (FAC ID inside a corporation) whose parent corporation
+  // does NOT permit overrides for this community is strictly read-only managed
+  // by corporate — even for platform_super_admin / corp admins inside the
+  // child community view. Standalone communities are never restricted.
+  const isChildCommunityView = Boolean(isCorpScope && resolvedFacilityId);
+  const facilityOverrideAllowed = Boolean(
+    settings.facility_override_allowed ?? settings.allow_facility_ai_override ?? false,
+  );
+  const isRestrictedChildCommunity = isChildCommunityView && !facilityOverrideAllowed;
+  const corpDisplayName = settings.parent_corp_name || activeOrgName;
+  const canEditCorporateSettings = Boolean(
+    isPlatformSuperAdmin ||
+      settings.can_edit_corp_defaults ||
+      isPlatformDefaultScope ||
+      isCorpAdminRole,
+  );
 
   // Effective AI route summary (single authoritative precedence view)
   const effectiveScope = settings.effective_scope || settings.source || 'org_default';
@@ -989,12 +1095,88 @@ const [customModelValue, setCustomModelValue] = useState('');
       </div>
 
       {isRestrictedChildCommunity && (
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-[var(--text-muted)]" />
-            <div>
-              <div className="text-xs font-semibold text-[var(--text-primary)]">Managed by {activeOrgName}</div>
-              <div className="text-[11px] text-[var(--text-muted)]">AI provider, model, base URL, and API key are controlled by {activeOrgName}. Per-community overrides are disabled by the parent corporation.</div>
+        <div
+          data-testid="managed-by-corporate-card"
+          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2">
+              <Lock className="h-4 w-4 text-[var(--text-muted)] mt-0.5" />
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  Managed by {corpDisplayName}
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  AI provider, model, base URL, and API key are controlled by {corpDisplayName}.
+                  Per-community overrides are not enabled for{' '}
+                  {activeProperty?.name ?? activeCommunity.name}.
+                </div>
+              </div>
+            </div>
+            {canEditCorporateSettings && (
+              <button
+                type="button"
+                onClick={() => setActivePropertyId('all')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                Edit in Corporate Settings
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Effective AI Route
+              </div>
+              <div className="mt-0.5 font-semibold text-[var(--text-primary)]">
+                {aiRouteScopeLabel}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Provider / Model
+              </div>
+              <div className="mt-0.5 font-mono text-[var(--text-primary)]">
+                {settings.provider || 'local'}
+                <span className="text-[var(--text-muted)]">
+                  {' '}
+                  · {settings.model || (settings.provider === 'local' ? 'deterministic fallback' : '—')}
+                </span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                BAA
+              </div>
+              <div
+                className={`mt-0.5 font-mono font-semibold ${
+                  baaConfirmed ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                {settings.provider === 'local'
+                  ? 'Local · no egress'
+                  : baaConfirmed
+                    ? 'Confirmed'
+                    : 'Not Verified'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                ZDR
+              </div>
+              <div
+                className={`mt-0.5 font-mono font-semibold ${
+                  zdrConfirmed ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                {settings.provider === 'local'
+                  ? 'Local'
+                  : zdrConfirmed
+                    ? 'Confirmed'
+                    : 'Not Confirmed'}
+              </div>
             </div>
           </div>
         </div>
@@ -1063,7 +1245,7 @@ const [customModelValue, setCustomModelValue] = useState('');
         {/* Corporate Scope Switcher + allow_facility_ai_override policy toggle */}
         {(settings.is_corporation ?? isActiveOrgCorporation) && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
-            {activeProperty !== null && settings.allow_facility_ai_override ? (
+            {activeProperty !== null && facilityOverrideAllowed ? (
               <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 text-xs">
                 <button
                   type="button"
@@ -1100,8 +1282,8 @@ const [customModelValue, setCustomModelValue] = useState('');
                 <Lock className="h-3.5 w-3.5 text-indigo-400" />
                 <span>
                   {activeProperty !== null
-                    ? `Using Corporate AI Settings · Enforced by ${activeOrgName}`
-                    : `Corporate AI Defaults · ${activeOrgName}`}
+                    ? `Using Corporate AI Settings · Enforced by ${corpDisplayName}`
+                    : `Corporate AI Defaults · ${corpDisplayName}`}
                 </span>
               </div>
             )}
@@ -1111,16 +1293,16 @@ const [customModelValue, setCustomModelValue] = useState('');
                 <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
                   <input
                     type="checkbox"
+                    data-testid="allow-facility-ai-override-toggle"
                     checked={form.allow_facility_ai_override}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        allow_facility_ai_override: e.target.checked,
-                      }))
-                    }
+                    disabled={savingOverridePolicy}
+                    onChange={(e) => void handleToggleAllowOverride(e.target.checked)}
                     className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
                   />
                   Allow per-community AI model/key overrides
+                  {savingOverridePolicy && (
+                    <span className="font-mono text-[10.5px] text-[var(--text-muted)]">Saving…</span>
+                  )}
                 </label>
               )}
               {settings.source === 'facility_override' && activeProperty !== null && (
@@ -1131,10 +1313,82 @@ const [customModelValue, setCustomModelValue] = useState('');
                   className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Use Corporate AI Settings
+                  Reset to Corporate Default
                 </button>
               )}
             </div>
+
+            {/* Per-community override allowlist checklist */}
+            {settings.is_corporation === true &&
+              editScope === 'org_default' &&
+              canEditCorporateSettings && (
+                <div
+                  data-testid="community-override-allowlist"
+                  className="w-full space-y-2 border-t border-[var(--border-subtle)] pt-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Communities allowed to override Corporate AI defaults
+                    </div>
+                    {savingOverridePolicy && (
+                      <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                        Saving policy…
+                      </span>
+                    )}
+                  </div>
+                  {!form.allow_facility_ai_override ? (
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Enable{' '}
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        Allow per-community AI model/key overrides
+                      </span>{' '}
+                      to choose which communities may override Corporate AI defaults.
+                    </div>
+                  ) : corpFacilities.length === 0 ? (
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      All communities are allowed (no community-level restriction list configured).
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {corpFacilities.map((fac) => {
+                          const allowlist = settings.override_facility_ids ?? [];
+                          const isAllowed =
+                            allowlist.length === 0 || allowlist.includes(fac.id);
+                          return (
+                            <label
+                              key={fac.id}
+                              className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5 cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                                  {fac.name}
+                                </div>
+                                <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                                  {fac.fac_code ?? fac.id}
+                                </div>
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={isAllowed}
+                                disabled={savingOverridePolicy}
+                                onChange={(e) =>
+                                  void handleToggleOverrideFacility(fac.id, e.target.checked)
+                                }
+                                className="h-4 w-4 accent-[var(--accent-primary)]"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[10.5px] text-[var(--text-muted)]">
+                        Unchecked communities stay locked to Corporate AI settings (read-only Managed
+                        by Corporate view). Feature toggles remain editable per community.
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
           </div>
         )}
       </div>
@@ -1320,9 +1574,19 @@ const [customModelValue, setCustomModelValue] = useState('');
               </h3>
             </div>
             {form.ai_deployment_mode === 'managed_baa' && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  baaConfirmed && zdrConfirmed
+                    ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-400/35 bg-amber-500/10 text-amber-300'
+                }`}
+              >
                 <ShieldCheck className="h-3 w-3" />
-                Zero API Key Setup · BAA + ZDR Verified
+                {form.provider === 'local'
+                  ? 'Local · No Egress · BAA/ZDR N/A'
+                  : baaConfirmed && zdrConfirmed
+                    ? 'Zero API Key Setup · BAA + ZDR Verified'
+                    : `BAA ${baaConfirmed ? 'Confirmed' : 'Not Verified'} · ZDR ${zdrConfirmed ? 'Confirmed' : 'Not Confirmed'}`}
               </span>
             )}
           </div>
@@ -2024,6 +2288,9 @@ const [customModelValue, setCustomModelValue] = useState('');
         </div>
       </div>
 
+      </>
+      )}
+
       {/* Safe Per-Community AI Feature Toggles (always editable per FAC ID without altering BAA credentials) */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2226,9 +2493,8 @@ const [customModelValue, setCustomModelValue] = useState('');
           )}
         </section>
       )}
-        </>
-      )}
-      {advancedGovernanceEnabled ? (
+
+      {!isRestrictedChildCommunity && (advancedGovernanceEnabled ? (
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -2516,7 +2782,7 @@ const [customModelValue, setCustomModelValue] = useState('');
             this page, then select Enterprise BYO-AI Mode.
           </p>
         </div>
-      )}
+      ))}
     </div>
   );
 };
