@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class AdministerMedication(BaseModel):
     """Administer medication payload with med-pass guardrails."""
     medication_order_id: UUID = Field(..., description="Medication order UUID to administer")
+    order_part_id: Optional[UUID] = Field(None, description="Optional medication order part UUID")
     dose_given: str = Field(..., min_length=1, description="Dose administered (e.g., '10mg', '1 tablet')")
     site: Optional[str] = Field(None, max_length=64, description="Injection/ administration site")
     systolic_bp: Optional[int] = Field(None, ge=0, le=300, description="Systolic BP at administration")
@@ -41,6 +42,8 @@ class AdministerMedication(BaseModel):
     )
     inventory_id: Optional[UUID] = Field(None, description="Facility inventory item to decrement on administered dose")
     override_id: Optional[UUID] = Field(None, description="Active controlled override reference for this administration")
+    hold_override_reason: Optional[str] = Field(None, description="Clinical override reason when a vitals hold rule is triggered")
+    administered_by_name: Optional[str] = Field(None, description="Display name of administering clinician")
 
 
 class AdministerC2(BaseModel):
@@ -85,7 +88,7 @@ class AdministerMedicationRead(BaseModel):
     """Medication administration read response."""
     administration_id: UUID
     resident_id: UUID
-    medication_id: UUID
+    medication_id: Optional[UUID] = None
     dose_given: str
     route: str
     administered_at: str

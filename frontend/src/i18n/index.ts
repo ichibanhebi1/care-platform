@@ -30,7 +30,9 @@ export const LOCALE_LIST: TranslationDict[] = [enUS, enGB, es, fr, ja, de, ptBR,
  */
 export function formatClinicalDate(isoDate: string | null | undefined, locale: LocaleCode): string {
   if (!isoDate) return '—';
-  const parts = isoDate.split('-');
+  // Strip any ISO timestamp / space-delimited time portion before splitting YYYY-MM-DD.
+  const dateOnly = String(isoDate).trim().split(/[T ]/)[0];
+  const parts = dateOnly.split('-');
   if (parts.length !== 3) return isoDate;
   const [y, m, d] = parts;
   switch (locale) {

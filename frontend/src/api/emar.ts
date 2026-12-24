@@ -2435,12 +2435,69 @@ export async function fetchEmarOrderDetail(
   orderId: string,
   ctx?: ApiClientContext
 ): Promise<ApiResult<OrderDetailRead>> {
-  const data = await requestEmarJson<OrderDetailRead>(
-    `/api/v1/emar/orders/${encodeURIComponent(orderId)}/detail`,
-    { method: 'GET' },
-    ctx
-  );
-  return { data, source: 'live' };
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const data = await requestEmarJson<OrderDetailRead>(
+      `/api/v1/emar/orders/${encodeURIComponent(orderId)}/detail`,
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      const order = FALLBACK_BOARD_ORDERS.find((o) => o.order_id === orderId);
+      if (!order) {
+        throw new SymphonyApiError(404, 'Medication order not found.');
+      }
+      const adminHistory = FALLBACK_ADMINS.filter((a) => a.order_id === orderId);
+      const orderRead: MedicationOrderRead = {
+        id: order.order_id,
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        resident_id: order.resident_id,
+        inbound_order_id: null,
+        order_source: order.order_source ?? 'manual_entry',
+        medication_name: order.medication_name,
+        ndc: order.ndc ?? null,
+        strength: order.strength,
+        dosage: order.dosage,
+        route: order.route,
+        frequency: order.frequency,
+        order_type: order.order_type,
+        schedules: order.schedules ?? [],
+        sliding_scale: order.sliding_scale ?? null,
+        vitals_hold_rule: order.vitals_hold_rule ?? null,
+        is_controlled: Boolean(order.is_controlled),
+        dea_schedule: order.dea_schedule ?? null,
+        instructions: null,
+        prescriber_name: null,
+        start_date: order.start_date ?? new Date().toISOString().slice(0, 10),
+        end_date: order.end_date ?? null,
+        status: order.status,
+        rx_number: order.rx_number ?? null,
+        weekly_weekdays: order.weekly_weekdays ?? null,
+        parts: order.parts ?? [],
+        signed_off_by: null,
+        signed_off_at: null,
+        lyric_assisted: false,
+        created_by: 'a1111111-2222-3333-4444-555555555555',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      return {
+        data: {
+          order: orderRead,
+          is_related_med: false,
+          administration_count: adminHistory.length,
+          is_clinically_locked: adminHistory.length > 0,
+          change_log: [],
+          admin_history: adminHistory,
+        },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
 }
 
 export async function updateEmarOrder(

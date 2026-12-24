@@ -86,6 +86,9 @@ class Facility(Base):
     require_second_person_review_manual_orders: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    require_witness_controlled_admin: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())

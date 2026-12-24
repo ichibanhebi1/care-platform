@@ -96,10 +96,6 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
   const hasLiveKey = Boolean(aiSettings?.has_live_llm_key);
   const aiEnabled = Boolean(aiSettings?.is_enabled);
 
-  // True Zero-AI Opt-Out: when the org disables AI entirely, render a pure
-  // clinical/operations surface with zero AI footprint (no cards, no nagging pills).
-  if (!aiEnabled) return null;
-
   const labelFor = (field: string) =>
     fieldLabels[field] ??
     field
@@ -293,6 +289,11 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
 
   const pendingEntries = Object.entries(session?.pending_agent_diff ?? {});
   const attributionEntries = Object.entries(session?.field_attributions ?? {});
+
+  // True Zero-AI Opt-Out: when the org disables AI entirely, render a pure
+  // clinical/operations surface with zero AI footprint (no cards, no nagging pills).
+  // NOTE: keep this return AFTER every hook so hook order stays stable across renders.
+  if (!aiEnabled) return null;
 
   return (
     <div className="rounded-2xl border border-indigo-400/30 bg-indigo-500/[0.06] p-3.5 space-y-3">

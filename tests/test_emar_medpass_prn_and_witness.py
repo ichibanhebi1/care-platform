@@ -253,7 +253,7 @@ async def test_list_due_prn_followups_emits_overdue_domain_event_once_deduped():
 @pytest.mark.asyncio
 async def test_controlled_blocks_self_witness_sod():
     order = _controlled_order()
-    db = FakeSession(execute_rows=[[True], [order]])
+    db = FakeSession(execute_rows=[[(True, True)], [order]])
     payload = CreateMedAdministration(
         order_id=C2_ORDER_ID,
         status="given",
@@ -278,7 +278,7 @@ async def test_controlled_blocks_unauthorized_witness_role_and_invalid_pin():
 
     # Case A: unauthorized role (e.g., med_aide not returned by licensed witness query) -> 403
     # Queue: [clinical_enabled, order, recent_given_admins (cooldown check), witness_user]
-    db_role = FakeSession(execute_rows=[[True], [order], [], [None]])
+    db_role = FakeSession(execute_rows=[[(True, True)], [order], [], [None]])
     payload_role = CreateMedAdministration(
         order_id=C2_ORDER_ID,
         status="given",
@@ -301,7 +301,7 @@ async def test_controlled_blocks_unauthorized_witness_role_and_invalid_pin():
         pin_hash=hash_password("998877"),
         password_hash=None,
     )
-    db_pin = FakeSession(execute_rows=[[True], [order], [], [witness_user]])
+    db_pin = FakeSession(execute_rows=[[(True, True)], [order], [], [witness_user]])
     payload_pin = CreateMedAdministration(
         order_id=C2_ORDER_ID,
         status="given",
@@ -328,7 +328,7 @@ async def test_controlled_allows_valid_distinct_licensed_witness_and_stamps_audi
         pin_hash=hash_password("291844"),
         password_hash=None,
     )
-    db = FakeSession(execute_rows=[[True], [order], [], [witness_user]])
+    db = FakeSession(execute_rows=[[(True, True)], [order], [], [witness_user]])
     payload = CreateMedAdministration(
         order_id=C2_ORDER_ID,
         status="given",

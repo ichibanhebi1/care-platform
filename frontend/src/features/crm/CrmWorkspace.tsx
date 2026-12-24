@@ -44,6 +44,34 @@ import { ProspectDetailDrawer } from './ProspectDetailDrawer';
 
 type View = 'pipeline' | 'referrals';
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall through to legacy execCommand copy for non-HTTPS dev origins
+    }
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const copied = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
 const CARE_LEVELS: Array<{ value: string; label: string }> = [
   { value: 'IL', label: 'Independent Living' },
   { value: 'AL', label: 'Assisted Living' },
@@ -495,12 +523,21 @@ function ProspectCard({ prospect, onOpenDrawer, pushToast }: ProspectCardProps) 
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            const contactInfo = `${prospect.first_name} ${prospect.last_name} (${prospect.id})\nPhone: ${prospect.phone ?? '—'}\nEmail: ${prospect.email ?? '—'}`;
-            void navigator.clipboard?.writeText(contactInfo).catch(() => {});
-            pushToast({
-              title: 'Prospect contact info copied',
-              detail: `${prospect.first_name} ${prospect.last_name}`,
-              tone: 'indigo',
+            const contactInfo = `${prospect.first_name} ${prospect.last_name} · ${prospect.phone ?? '—'} · ${prospect.email ?? '—'}`;
+            void copyTextToClipboard(contactInfo).then((copied) => {
+              if (copied) {
+                pushToast({
+                  title: 'Prospect contact info copied',
+                  detail: `${prospect.first_name} ${prospect.last_name}`,
+                  tone: 'indigo',
+                });
+              } else {
+                pushToast({
+                  title: 'Copy unavailable',
+                  detail: 'Clipboard access was blocked by this browser.',
+                  tone: 'amber',
+                });
+              }
             });
           }}
           title="Copy prospect contact info"

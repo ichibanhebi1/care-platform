@@ -129,10 +129,6 @@ export const ResidentPulseAndRadar: React.FC<ResidentPulseAndRadarProps> = ({ re
   const hasLiveKey = Boolean(aiSettings?.has_live_llm_key);
   const aiEnabled = Boolean(aiSettings?.is_enabled);
 
-  // True Zero-AI Opt-Out: when the org disables AI entirely, render a pure
-  // clinical/operations surface with zero AI footprint (no Radar, no pills).
-  if (!aiEnabled) return null;
-
   const loadPulseAndHypotheses = useCallback(async () => {
     if (!residentId || !/^[0-9a-f-]{36}$/i.test(residentId)) {
       setPulse(null);
@@ -166,6 +162,11 @@ export const ResidentPulseAndRadar: React.FC<ResidentPulseAndRadarProps> = ({ re
   useEffect(() => {
     void loadPulseAndHypotheses();
   }, [loadPulseAndHypotheses]);
+
+  // True Zero-AI Opt-Out: when the org disables AI entirely, render a pure
+  // clinical/operations surface with zero AI footprint (no Radar, no pills).
+  // NOTE: keep this return AFTER all hooks so hook order stays stable across renders.
+  if (!aiEnabled) return null;
 
   const handleRunRadarScan = async () => {
     if (!residentId || !/^[0-9a-f-]{36}$/i.test(residentId)) return;

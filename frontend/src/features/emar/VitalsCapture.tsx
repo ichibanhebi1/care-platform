@@ -19,6 +19,7 @@ interface VitalsCaptureProps {
     readings: AdminVitalReadingInput[],
     snapshotPatch: Partial<VitalsSnapshot>
   ) => void;
+  onRequiredDefsChange?: (defs: Array<{ code: string; name: string }>) => void;
 }
 
 /**
@@ -36,6 +37,7 @@ export function VitalsCapture({
   residentId,
   onRecorded,
   onReadingsChange,
+  onRequiredDefsChange,
 }: VitalsCaptureProps) {
   const { getApiClientContext, pushToast } = useSymphony();
   const [definitions, setDefinitions] = useState<VitalDefinitionRead[]>([]);
@@ -80,6 +82,12 @@ export function VitalsCapture({
   const hasCompositeBP =
     requiredDefs.some((d) => d.code.toLowerCase() === 'sbp') &&
     requiredDefs.some((d) => d.code.toLowerCase() === 'dbp');
+
+  useEffect(() => {
+    onRequiredDefsChange?.(
+      requiredDefs.map((def) => ({ code: def.code, name: def.name }))
+    );
+  }, [requiredDefs, onRequiredDefsChange]);
 
   useEffect(() => {
     let cancelled = false;

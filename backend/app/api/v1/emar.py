@@ -450,6 +450,185 @@ def _is_c2(schedule: Optional[str]) -> bool:
     return str(schedule or "").strip().upper() == "C-II"
 
 
+_METRIC_LABELS: dict[str, str] = {
+    "sbp": "SBP",
+    "systolic": "SBP",
+    "bp_systolic": "SBP",
+    "dbp": "DBP",
+    "diastolic": "DBP",
+    "bp_diastolic": "DBP",
+    "hr": "HR",
+    "pulse": "HR",
+    "heart_rate": "HR",
+    "bg": "BG",
+    "glucose": "BG",
+    "blood_glucose": "BG",
+    "spo2": "SpO2",
+    "o2_sat": "SpO2",
+    "oxygen_saturation": "SpO2",
+    "temp": "Temperature",
+    "temperature": "Temperature",
+    "rr": "Respiratory Rate",
+    "resp_rate": "Respiratory Rate",
+    "respiratory_rate": "Respiratory Rate",
+}
+
+
+def _snapshot_has_metric(metric: str, snapshot: Optional[dict]) -> bool:
+    """True when a numeric textual vital value is present under any known alias."""
+    if not snapshot:
+        return False
+    key = str(metric).strip().lower()
+    candidates = {key}
+    for canonical, aliases in _VITAL_METRIC_ALIASES.items():
+        if key == canonical or key in aliases:
+            candidates.add(canonical)
+            candidates.update(aliases)
+            break
+    lower_map = {str(k).strip().lower(): v for k, v in snapshot.items()}
+    for candidate in candidates:
+        if candidate not in lower_map:
+            continue
+        val = lower_map[candidate]
+        if val is None:
+            continue
+        if isinstance(val, str):
+            if not val.strip():
+                continue
+            try:
+                float(val)
+            except ValueError:
+                return True
+            return True
+        try:
+            float(val)
+        except (TypeError, ValueError):
+            continue
+        return True
+    return False
+
+
+def _hold_rule_metrics(rule: Optional[dict]) -> list[str]:
+    if not isinstance(rule, dict):
+        return []
+    raw_rules = rule.get("rules")
+    criteria: list[Any] = (
+        list(raw_rules) if isinstance(raw_rules, list) and raw_rules else [rule]
+    )
+    metrics: list[str] = []
+    for criterion in criteria:
+        if not isinstance(criterion, dict):
+            continue
+        metric = str(criterion.get("metric") or "").strip().lower()
+        if metric and metric not in metrics:
+            metrics.append(metric)
+    return metrics
+
+
+def _missing_required_vital_labels(
+    order: Any,
+    vital_defs_by_id: dict[UUID, Any],
+    vital_defs_by_code: dict[str, Any],
+    snapshot: Optional[dict],
+    provided_def_ids: Optional[set[UUID]] = None,
+) -> list[str]:
+    """Return human-readable labels of required pre-pass vitals that are missing.
+
+    Considers both order.required_vital_ids (expanding composite BP into SBP+DBP)
+    and metrics referenced by order.vitals_hold_rule.
+    """
+    labels: list[str] = []
+    provided = provided_def_ids or set()
+
+    def add_label(label: str) -> None:
+        if label and label not in labels:
+            labels.append(label)
+
+    for raw_id in (getattr(order, "required_vital_ids", None) or []):
+        try:
+            vid = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
+        except (TypeError, ValueError):
+            continue
+        definition = vital_defs_by_id.get(vid)
+        if definition is None:
+            if vid not in provided:
+                add_label("Required vital")
+            continue
+        code = str(getattr(definition, "code", "") or "").strip().lower()
+        is_composite = bool(getattr(definition, "is_composite", False)) or code == "bp"
+        if is_composite:
+            sbp_def = vital_defs_by_code.get("sbp")
+            dbp_def = vital_defs_by_code.get("dbp")
+            sbp_ok = (
+                _snapshot_has_metric("sbp", snapshot)
+                or (sbp_def is not None and sbp_def.id in provided)
+                or vid in provided
+            )
+            dbp_ok = (
+                _snapshot_has_metric("dbp", snapshot)
+                or (dbp_def is not None and dbp_def.id in provided)
+                or vid in provided
+            )
+            if not sbp_ok:
+                add_label("SBP")
+            if not dbp_ok:
+                add_label("DBP")
+        else:
+            if vid not in provided and not _snapshot_has_metric(code, snapshot):
+                add_label(
+                    str(getattr(definition, "name", None) or getattr(definition, "code", None) or code)
+                )
+
+    for metric in _hold_rule_metrics(getattr(order, "vitals_hold_rule", None)):
+        if metric == "bp":
+            if not _snapshot_has_metric("sbp", snapshot):
+                add_label("SBP")
+            if not _snapshot_has_metric("dbp", snapshot):
+                add_label("DBP")
+        elif not _snapshot_has_metric(metric, snapshot):
+            add_label(_METRIC_LABELS.get(metric, metric.upper()))
+    return labels
+
+
+def _parse_clinical_witness_row(row: Any) -> tuple[bool, bool]:
+    """Parse a (clinical_enabled, require_witness_controlled_admin) row or mock value."""
+    if row is None:
+        return False, False
+    try:
+        clinical_enabled = bool(row[0])
+        try:
+            requires_witness = bool(row[1])
+        except (IndexError, KeyError, TypeError):
+            requires_witness = False
+        return clinical_enabled, requires_witness
+    except (IndexError, KeyError, TypeError):
+        return bool(row), False
+
+
+async def _load_active_vital_def_maps(
+    db: AsyncSession, org_id: UUID
+) -> tuple[dict[UUID, VitalDefinition], dict[str, VitalDefinition]]:
+    vd_result = await db.execute(
+        select(VitalDefinition).where(
+            VitalDefinition.is_active == True,  # noqa: E712
+            or_(
+                VitalDefinition.org_id == org_id,
+                VitalDefinition.org_id.is_(None),
+            ),
+        )
+    )
+    vital_defs = list(vd_result.scalars().all())
+    defs_by_id: dict[UUID, VitalDefinition] = {vd.id: vd for vd in vital_defs}
+    defs_by_code: dict[str, VitalDefinition] = {}
+    for vd in vital_defs:
+        code_l = str(getattr(vd, "code", "") or "").lower()
+        if not code_l:
+            continue
+        if code_l not in defs_by_code or getattr(vd, "org_id", None) is not None:
+            defs_by_code[code_l] = vd
+    return defs_by_id, defs_by_code
+
+
 async def _resolve_controlled_witness_policy(
     db: AsyncSession, org_id: UUID, facility_id: UUID
 ) -> str:
@@ -491,6 +670,11 @@ async def administer_medication(
 ):
     """
     Administer a medication with full med-pass guardrails and audit trail.
+
+    Uses the live core_emar schema (core_emar.medication_orders +
+    core_emar.med_administrations) and enforces required pre-pass vitals,
+    vitals hold rules, controlled-substance witness policy, and Segregation
+    of Duties.
     """
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
     clinician_id = UUID(user_id_raw)
@@ -521,23 +705,23 @@ async def administer_medication(
                 detail="Medication order not found",
             )
 
-        # --- Second-person order review enforcement (Facility Setting) ---
-        # Pharmacy-sent (non-manual inbound) orders always require clinical
-        # review before administration — non-overridable by this setting.
-        # Manually entered orders respect the facility-level setting.
+        # --- Facility clinical policy + second-person review enforcement ---
         fac_result = await db.execute(
-            select(Facility.require_second_person_review_manual_orders).where(
-                Facility.id == facility_id
-            )
+            select(
+                Facility.require_second_person_review_manual_orders,
+                Facility.require_witness_controlled_admin,
+            ).where(Facility.id == facility_id)
         )
-        require_second_person = bool(fac_result.scalar_one_or_none() or False)
+        fac_row = fac_result.first() if hasattr(fac_result, "first") else fac_result.scalar_one_or_none()
+        require_second_person, facility_requires_witness = _parse_clinical_witness_row(fac_row)
+
         order_source = str(getattr(order, "order_source", "") or "").strip().lower()
         is_manual_order = order_source in ("manual_entry", "manual")
 
         if not is_manual_order:
             # Pharmacy-sent inbound order: clinical review is mandatory
             # regardless of the facility setting.
-            if not order.reviewed_by:
+            if not getattr(order, "reviewed_by", None):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Pharmacy-sent orders require clinical review before administration.",
@@ -545,7 +729,7 @@ async def administer_medication(
         elif require_second_person:
             # Manual order and facility requires second-person review by a
             # clinician other than the order creator.
-            if not order.reviewed_by or order.reviewed_by == order.created_by:
+            if not getattr(order, "reviewed_by", None) or order.reviewed_by == getattr(order, "created_by", None):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=(
@@ -554,43 +738,20 @@ async def administer_medication(
                     ),
                 )
 
-        # Fetch the medication
-        med_result = await db.execute(
-            select(Medication).where(Medication.id == order.medication_id)
+        # Effective controlled schedule comes directly from the live order.
+        effective_schedule = str(getattr(order, "dea_schedule", None) or "Legend")
+        override_applied = bool(admin_data.override_id)
+        is_controlled_med = bool(
+            getattr(order, "is_controlled", False)
+            or _is_dea_controlled(effective_schedule)
         )
-        medication = med_result.scalar_one_or_none()
-        if not medication:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Medication not found in formulary",
-            )
 
-        # Resolve effective controlled schedule (medication + active facility override)
-        effective_schedule, active_override = await _resolve_effective_schedule(
-            db, medication, facility_id
-        )
-        effective_override_id = (
-            admin_data.override_id or (active_override.id if active_override else None)
-        )
-        override_applied = bool(effective_override_id)
-
-        # Administration status (default 'given'). Hold/refused never require controlled
-        # witness or disposal fields.
+        # Administration status (default 'given'). Hold/refused never require routine witness.
         admin_status = str(getattr(admin_data, "status", None) or "given").strip().lower()
         if admin_status not in ("given", "held", "refused", "missed", "late"):
             admin_status = "given"
         was_held = admin_status == "held"
         was_refused = bool(admin_data.was_refused) or admin_status == "refused"
-
-        # Controlled-substance determination: order/med flag, DEA schedule C-II..C-V,
-        # or an active controlled override at this facility.
-        is_controlled_med = bool(
-            getattr(order, "is_controlled", False)
-            or getattr(medication, "is_controlled", False)
-            or active_override is not None
-            or _is_dea_controlled(effective_schedule)
-        )
-        effective_is_c2 = _is_dea_controlled(effective_schedule)
 
         # Parse any controlled waste quantity (e.g. '2.5 mg (0.5 tab)').
         waste_qty_text = (getattr(admin_data, "waste_qty", None) or "").strip() or None
@@ -600,49 +761,36 @@ async def administer_medication(
             waste_qty = Decimal(_waste_match.group(0)) if _waste_match else None
         waste_reason = (getattr(admin_data, "waste_reason", None) or "").strip() or None
         witness_name_in = (getattr(admin_data, "witness_name", None) or "").strip() or None
+        waste_disposal = bool(waste_qty_text) and (waste_qty is None or waste_qty > 0)
 
-        # Controlled witness / disposal enforcement.
-        witnessed_by = None
-        witness_name = None
-        waste_disposal = False
-        if admin_status in ("held", "refused"):
-            # Hold / refusal: no controlled witness or disposal fields required.
-            witness_required = False
-        elif is_controlled_med and admin_status in ("given", "missed"):
-            # Any controlled waste/disposal ALWAYS requires witness name + PIN + reason,
-            # regardless of the routine admin witness policy.
-            waste_disposal = bool(waste_qty is not None and waste_qty > 0)
+        # Controlled witness policy:
+        #   - waste/disposal ALWAYS requires a distinct witness
+        #   - routine controlled administration requires a witness only when
+        #     require_witness_controlled_admin is enabled for the facility
+        witness_required = False
+        if is_controlled_med:
             if waste_disposal:
                 witness_required = True
-            else:
-                # Routine controlled administration without waste: witness only when the
-                # facility's controlled_admin_witness_policy demands it.
-                policy = await _resolve_controlled_witness_policy(db, org_id, facility_id)
-                if policy == "none":
-                    witness_required = False
-                elif policy == "all_controlled":
-                    witness_required = True
-                else:  # "c2_only"
-                    witness_required = _is_c2(effective_schedule) or active_override is not None
-        else:
-            witness_required = False
+            elif facility_requires_witness and admin_status in ("given", "late"):
+                witness_required = True
 
+        witnessed_by = None
+        witness_name = None
+        witnessed_at = None
         if witness_required:
-            if waste_disposal:
-                if not witness_name_in:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Witness name is required for controlled-substance waste disposal",
-                    )
-                if not waste_reason:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Waste reason is required for controlled-substance waste disposal",
-                    )
-            if not admin_data.witness_id:
+            if waste_disposal and not waste_reason:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"{effective_schedule} medication requires witness co-sign",
+                    detail="Waste reason is required for controlled-substance waste disposal",
+                )
+            if not admin_data.witness_id:
+                if waste_disposal:
+                    detail = "Controlled-substance waste disposal requires witness co-sign"
+                else:
+                    detail = f"{effective_schedule} medication requires witness co-sign"
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=detail,
                 )
             if admin_data.witness_id == clinician_id:
                 raise HTTPException(
@@ -658,121 +806,112 @@ async def administer_medication(
                 db, admin_data.witness_id, facility_id, admin_data.witness_pin.strip()
             )
             witnessed_by = admin_data.witness_id
-            witness_name = witness_name_in or getattr(witness, "full_name", None)
+            witness_name = witness_name_in or getattr(witness, "full_name", None) or getattr(witness, "email", None)
+            witnessed_at = datetime.now(timezone.utc)
 
-        # Vital-sign hold guardrail
-        hold_reason = None
-        hold_params = medication.hold_parameters or {}
-
+        # Build vitals snapshot from payload fields.
+        vitals_snapshot: dict[str, Any] = {}
         if admin_data.systolic_bp is not None:
-            systolic_min = hold_params.get("systolic_bp_min", 0)
-            if admin_data.systolic_bp < systolic_min:
-                was_held = True
-                hold_reason = (
-                    f"Systolic BP {admin_data.systolic_bp}mmHg below minimum "
-                    f"{systolic_min}mmHg"
-                )
+            vitals_snapshot["sbp"] = admin_data.systolic_bp
+        if admin_data.diastolic_bp is not None:
+            vitals_snapshot["dbp"] = admin_data.diastolic_bp
+        if admin_data.heart_rate is not None:
+            vitals_snapshot["hr"] = admin_data.heart_rate
+        if admin_data.temperature is not None:
+            vitals_snapshot["temp"] = admin_data.temperature
+        if admin_data.oxygen_saturation is not None:
+            vitals_snapshot["spo2"] = admin_data.oxygen_saturation
+        if admin_data.respiratory_rate is not None:
+            vitals_snapshot["rr"] = admin_data.respiratory_rate
+        if admin_data.pain_scale is not None:
+            vitals_snapshot["pain"] = admin_data.pain_scale
 
-        if admin_data.heart_rate is not None and not was_held:
-            hr_max = hold_params.get("heart_rate_max", 999)
-            if admin_data.heart_rate > hr_max:
-                was_held = True
-                hold_reason = (
-                    f"Heart rate {admin_data.heart_rate}bpm above maximum "
-                    f"{hr_max}bpm"
-                )
+        # Enforce required pre-pass vitals (order.required_vital_ids + hold-rule metrics).
+        vital_defs_by_id: dict[UUID, VitalDefinition] = {}
+        vital_defs_by_code: dict[str, VitalDefinition] = {}
+        if getattr(order, "required_vital_ids", None):
+            vital_defs_by_id, vital_defs_by_code = await _load_active_vital_def_maps(db, org_id)
 
-        if was_held and not hold_reason:
-            # Explicit hold documentation without a specific threshold breach
-            hold_reason = "Vital-sign hold per medication hold parameters"
+        missing_vitals = _missing_required_vital_labels(
+            order,
+            vital_defs_by_id,
+            vital_defs_by_code,
+            vitals_snapshot,
+        )
+        if admin_status == "given" and missing_vitals:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"Required pre-pass vitals missing before administering "
+                    f"{order.medication_name}: {', '.join(missing_vitals)}. "
+                    "Enter the required vitals or select Hold, Refused, or Missed."
+                ),
+            )
 
-        # Refusal handling
+        # Live vitals hold rule guardrail.
+        hold_required, hold_rule_reason = _evaluate_vitals_hold_rule(
+            getattr(order, "vitals_hold_rule", None), vitals_snapshot
+        )
+        override_reason_clean = (getattr(admin_data, "hold_override_reason", None) or "").strip() or None
+        hold_reason = None
+        if was_held:
+            hold_reason = override_reason_clean or hold_rule_reason or admin_data.notes or "Held"
+        if hold_required and admin_status == "given" and not override_reason_clean:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"Vitals hold rule triggered ({hold_rule_reason}). "
+                    "Select Hold, Refused, or Missed, or provide an explicit clinical override reason."
+                ),
+            )
+        hold_rule_overridden = bool(
+            hold_required and admin_status == "given" and override_reason_clean
+        )
+
         refusal_reason = admin_data.refusal_reason if admin_data.refusal_reason else None
 
-        # Inventory decrement on administered (not held/refused) dose
-        inventory_decremented = False
-        if admin_data.inventory_id and not was_held and not was_refused:
-            inv_result = await db.execute(
-                select(FacilityInventory).where(
-                    FacilityInventory.id == admin_data.inventory_id,
-                    FacilityInventory.facility_id == facility_id,
-                )
-            )
-            inventory = inv_result.scalar_one_or_none()
-            if not inventory:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Inventory item not found in this facility",
-                )
-            dose_units = Decimal("1") if admin_status == "given" else Decimal("0")
-            new_qty = inventory.quantity_on_hand - dose_units - (waste_qty or Decimal("0"))
-            if new_qty < 0:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Insufficient stock: administration/waste would drop quantity below zero",
-                )
-            inventory.quantity_on_hand = new_qty
-            inventory_decremented = True
-
-        # Create administration record
-        administration = Administration(
-            id=uuid4(),
+        # Create administration record in live core_emar.med_administrations
+        administered_at = datetime.now(timezone.utc)
+        administration_id = uuid4()
+        admin_name = (
+            getattr(admin_data, "administered_by_name", None)
+            or ctx.get("full_name")
+            or ctx.get("actor_name")
+            or ctx.get("email")
+            or "Clinician"
+        )
+        administration = MedAdministration(
+            id=administration_id,
             org_id=org_id,
             facility_id=facility_id,
             resident_id=order.resident_id,
-            medication_order_id=order.id,
-            medication_id=order.medication_id,
-            administered_by=clinician_id,
-            witnessed_by=witnessed_by,
+            order_id=order.id,
+            order_part_id=getattr(admin_data, "order_part_id", None),
+            administered_at=administered_at,
+            idempotency_key=uuid4(),
+            status=admin_status,
             dose_given=admin_data.dose_given,
-            route=order.route,
-            site=admin_data.site,
-            administered_at=datetime.now(timezone.utc),
-            systolic_bp=admin_data.systolic_bp,
-            diastolic_bp=admin_data.diastolic_bp,
-            heart_rate=admin_data.heart_rate,
-            temperature=admin_data.temperature,
-            oxygen_saturation=admin_data.oxygen_saturation,
-            was_held=was_held,
-            hold_reason=hold_reason,
-            was_refused=was_refused,
-            refusal_reason=refusal_reason,
-            notes=admin_data.notes,
-            inventory_id=admin_data.inventory_id,
-            override_id=effective_override_id,
+            vitals_snapshot=vitals_snapshot or None,
+            hold_override_reason=override_reason_clean or (hold_reason if was_held else None),
+            witness_user_id=witnessed_by,
+            witness_name=witness_name,
+            witnessed_at=witnessed_at,
+            waste_quantity=waste_qty_text,
+            waste_reason=waste_reason,
+            notes=admin_data.notes or (refusal_reason if was_refused else None),
+            administered_by=clinician_id,
+            administered_by_name=str(admin_name),
         )
         db.add(administration)
         await db.flush()
-
-        # Record vital signs if provided
-        if (
-            admin_data.systolic_bp is not None
-            or admin_data.heart_rate is not None
-            or admin_data.temperature is not None
-            or admin_data.oxygen_saturation is not None
-        ):
-            vital_signs = VitalSigns(
-                id=uuid4(),
-                org_id=org_id,
-                facility_id=facility_id,
-                resident_id=order.resident_id,
-                recorded_by=clinician_id,
-                systolic_bp=admin_data.systolic_bp,
-                diastolic_bp=admin_data.diastolic_bp,
-                heart_rate=admin_data.heart_rate,
-                temperature=admin_data.temperature,
-                oxygen_saturation=admin_data.oxygen_saturation,
-                respiratory_rate=admin_data.respiratory_rate,
-                pain_scale=admin_data.pain_scale,
-                recorded_at=datetime.now(timezone.utc),
-            )
-            db.add(vital_signs)
 
         # Record audit ledger entry
         if was_held:
             event_type = "medication_hold"
         elif was_refused:
             event_type = "medication_refused"
+        elif admin_status == "missed":
+            event_type = "medication_missed"
         elif witnessed_by:
             event_type = "medication_administered_c2"
         else:
@@ -787,27 +926,32 @@ async def administer_medication(
             org_id=org_id,
             facility_id=facility_id,
             source_channel=ctx.get("source_channel", "api"),
-            table_name="clinical_emar.administrations",
-            record_id=administration.id,
+            table_name="core_emar.med_administrations",
+            record_id=administration_id,
             operation="INSERT",
+            approver_id=witnessed_by if witness_required else None,
             new_values={
-                "administration_id": str(administration.id),
+                "administration_id": str(administration_id),
                 "resident_id": str(order.resident_id),
-                "medication_order_id": str(order.id),
-                "medication_id": str(order.medication_id),
+                "order_id": str(order.id),
+                "medication_name": order.medication_name,
                 "dose_given": admin_data.dose_given,
                 "effective_schedule": effective_schedule,
-                "status": status,
+                "status": admin_status,
                 "was_held": was_held,
                 "hold_reason": hold_reason,
                 "was_refused": was_refused,
-                "systolic_bp": admin_data.systolic_bp,
+                "refusal_reason": refusal_reason,
+                "vitals_snapshot": vitals_snapshot or None,
                 "witnessed_by": str(witnessed_by) if witnessed_by else None,
                 "witness_name": witness_name,
-                "waste_qty": str(waste_qty) if waste_qty is not None else None,
+                "witnessed_at": witnessed_at.isoformat() if witnessed_at else None,
+                "waste_qty": str(waste_qty) if waste_qty is not None else waste_qty_text,
                 "waste_reason": waste_reason,
-                "inventory_id": str(admin_data.inventory_id) if admin_data.inventory_id else None,
                 "override_id": str(admin_data.override_id) if admin_data.override_id else None,
+                "hold_rule_overridden": hold_rule_overridden,
+                "hold_override_reason": override_reason_clean,
+                "is_controlled": is_controlled_med,
             },
         )
         db.add(ledger_entry)
@@ -818,24 +962,24 @@ async def administer_medication(
         return AdministerMedicationRead(
             administration_id=administration.id,
             resident_id=order.resident_id,
-            medication_id=order.medication_id,
+            medication_id=None,
             dose_given=administration.dose_given,
-            route=administration.route,
+            route=order.route,
             administered_at=administration.administered_at.isoformat(),
             was_held=was_held,
-            hold_reason=hold_reason,
+            hold_reason=hold_reason if was_held else None,
             was_refused=was_refused,
             refusal_reason=refusal_reason,
             witnessed_by=witnessed_by,
             witness_name=witness_name,
-            waste_qty=admin_data.waste_qty,
+            waste_qty=waste_qty_text,
             waste_reason=waste_reason,
-            systolic_bp=administration.systolic_bp,
-            diastolic_bp=administration.diastolic_bp,
-            heart_rate=administration.heart_rate,
-            temperature=str(administration.temperature) if administration.temperature else None,
-            oxygen_saturation=administration.oxygen_saturation,
-            inventory_decremented=inventory_decremented,
+            systolic_bp=admin_data.systolic_bp,
+            diastolic_bp=admin_data.diastolic_bp,
+            heart_rate=admin_data.heart_rate,
+            temperature=str(admin_data.temperature) if admin_data.temperature is not None else None,
+            oxygen_saturation=admin_data.oxygen_saturation,
+            inventory_decremented=False,
             override_applied=override_applied,
             audit_logged=True,
         )
@@ -3369,17 +3513,22 @@ async def record_administration(
 ):
     """
     Records a 5-Rights med pass (given, held, refused, missed) with idempotency_key
-    deduplication, enforces vitals_hold_rule, requires witness_name for controlled
-    substances when status='given', and schedules prn_followup_due_at for PRN administrations.
+    deduplication, enforces required pre-pass vitals and vitals_hold_rule, requires a
+    distinct witness for controlled waste/disposal (and for controlled administration
+    when the facility's require_witness_controlled_admin setting is enabled), and
+    schedules prn_followup_due_at for PRN administrations.
     """
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
     facility_id = UUID(facility_id_raw)
 
-    # Verify facility is clinical
+    # Verify facility is clinical and read controlled-admin witness policy.
     fac_result = await db.execute(
-        select(Facility.clinical_enabled).where(Facility.id == facility_id)
+        select(Facility.clinical_enabled, Facility.require_witness_controlled_admin).where(
+            Facility.id == facility_id
+        )
     )
-    clinical_enabled = fac_result.scalar_one_or_none()
+    fac_row = fac_result.first() if hasattr(fac_result, "first") else fac_result.scalar_one_or_none()
+    clinical_enabled, facility_requires_witness_controlled_admin = _parse_clinical_witness_row(fac_row)
     if not clinical_enabled:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -3450,8 +3599,15 @@ async def record_administration(
         effective_vitals_snapshot: dict = dict(admin_data.vitals_snapshot or {})
         persisted_vital_definition_ids: list[str] = []
         persisted_def_id_set: set[UUID] = set()
+        provided_def_id_set: set[UUID] = set()
+        vital_defs_by_id: dict[UUID, VitalDefinition] = {}
+        vital_defs_by_code: dict[str, VitalDefinition] = {}
 
-        if admin_data.vital_readings or effective_vitals_snapshot:
+        if (
+            admin_data.vital_readings
+            or effective_vitals_snapshot
+            or getattr(order, "required_vital_ids", None)
+        ):
             vd_result = await db.execute(
                 select(VitalDefinition).where(
                     VitalDefinition.is_active == True,  # noqa: E712
@@ -3462,18 +3618,20 @@ async def record_administration(
                 )
             )
             vital_defs = list(vd_result.scalars().all())
-            defs_by_id: dict[UUID, VitalDefinition] = {vd.id: vd for vd in vital_defs}
-            defs_by_code: dict[str, VitalDefinition] = {}
+            vital_defs_by_id = {vd.id: vd for vd in vital_defs}
             for vd in vital_defs:
-                code_l = vd.code.lower()
+                code_l = str(getattr(vd, "code", "") or "").lower()
+                if not code_l:
+                    continue
                 # Prefer org-specific definition over global fallback if both exist
-                if code_l not in defs_by_code or vd.org_id is not None:
-                    defs_by_code[code_l] = vd
+                if code_l not in vital_defs_by_code or getattr(vd, "org_id", None) is not None:
+                    vital_defs_by_code[code_l] = vd
 
             for vr in admin_data.vital_readings or []:
                 if vr.value_numeric is None and not (vr.value_text and vr.value_text.strip()):
                     continue
-                matched_def = defs_by_id.get(vr.vital_definition_id)
+                provided_def_id_set.add(vr.vital_definition_id)
+                matched_def = vital_defs_by_id.get(vr.vital_definition_id)
                 db.add(
                     VitalReading(
                         org_id=UUID(org_id_raw),
@@ -3503,7 +3661,7 @@ async def record_administration(
                     num_val = float(snap_val)
                 except (TypeError, ValueError):
                     continue
-                matched_def = _match_vital_definition_for_key(snap_key, defs_by_code)
+                matched_def = _match_vital_definition_for_key(snap_key, vital_defs_by_code)
                 if matched_def and matched_def.id not in persisted_def_id_set:
                     db.add(
                         VitalReading(
@@ -3522,6 +3680,26 @@ async def record_administration(
                     )
                     persisted_def_id_set.add(matched_def.id)
                     persisted_vital_definition_ids.append(str(matched_def.id))
+
+        # Enforce required pre-pass vitals (order.required_vital_ids + hold-rule metrics)
+        # before allowing a Given administration. Hold/Refused/Missed remain allowed.
+        effective_status_early = str(admin_data.status or "").strip().lower()
+        missing_required_vitals = _missing_required_vital_labels(
+            order,
+            vital_defs_by_id,
+            vital_defs_by_code,
+            effective_vitals_snapshot,
+            provided_def_id_set,
+        )
+        if effective_status_early == "given" and missing_required_vitals:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"Required pre-pass vitals missing before administering "
+                    f"{order.medication_name}: {', '.join(missing_required_vitals)}. "
+                    "Enter the required vitals or select Hold, Refused, or Missed."
+                ),
+            )
 
         # Enforce medication cooldown (min_interval_minutes & rolling max_doses_per_24h)
         # when status == 'given' and not a retrospective late entry.
@@ -3664,14 +3842,23 @@ async def record_administration(
                         detail="notes is required when late_entry_reason is 'other'.",
                     )
 
-        # Controlled-substance witness / co-sign & PIN verification (SoD: distinct licensed witness)
-        requires_witness = bool(
-            order.is_controlled
-            and (effective_status == "given" or (admin_data.waste_quantity and admin_data.waste_quantity.strip()))
+        # Controlled-substance witness / co-sign & PIN verification (SoD: distinct licensed witness).
+        # Waste/disposal ALWAYS requires a witness; routine controlled administration requires
+        # a witness only when require_witness_controlled_admin is enabled for the facility.
+        waste_quantity_clean = (admin_data.waste_quantity or "").strip()
+        is_controlled_order = bool(
+            getattr(order, "is_controlled", False)
+            or _is_dea_controlled(getattr(order, "dea_schedule", None))
         )
+        requires_witness = False
+        if is_controlled_order:
+            if waste_quantity_clean:
+                requires_witness = True
+            elif effective_status in ("given", "late") and facility_requires_witness_controlled_admin:
+                requires_witness = True
         witnessed_at: Optional[datetime] = None
-        resolved_witness_user_id: Optional[UUID] = admin_data.witness_user_id
-        resolved_witness_name: Optional[str] = admin_data.witness_name
+        resolved_witness_user_id: Optional[UUID] = None
+        resolved_witness_name: Optional[str] = None
         if requires_witness:
             if not admin_data.witness_user_id:
                 raise HTTPException(

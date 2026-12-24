@@ -33,10 +33,12 @@ async function requestJson<T>(
 
 export interface FacilitySettingsRead {
   require_second_person_review_manual_orders: boolean;
+  require_witness_controlled_admin: boolean;
 }
 
 export interface FacilitySettingsUpdate {
-  require_second_person_review_manual_orders: boolean;
+  require_second_person_review_manual_orders?: boolean;
+  require_witness_controlled_admin?: boolean;
 }
 
 /** GET /api/v1/settings/facility */

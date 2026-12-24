@@ -324,13 +324,17 @@ export const AdminRolesView: React.FC = () => {
     setFacilitySettingsLoading(true);
     try {
       const res = await updateFacilitySettings(
-        { require_second_person_review_manual_orders: facilitySettings.require_second_person_review_manual_orders },
+        {
+          require_second_person_review_manual_orders:
+            facilitySettings.require_second_person_review_manual_orders,
+          require_witness_controlled_admin: facilitySettings.require_witness_controlled_admin,
+        },
         getApiClientContext()
       );
       setFacilitySettings(res.data);
       pushToast({
         title: 'Facility settings saved',
-        detail: 'Second-person manual order review updated.',
+        detail: 'Clinical review and controlled-witness policies updated.',
         tone: 'matcha',
       });
     } catch (err) {
@@ -2435,7 +2439,10 @@ export const AdminRolesView: React.FC = () => {
                     setFacilitySettings((prev) => {
                       const next: FacilitySettingsRead = prev
                         ? { ...prev }
-                        : { require_second_person_review_manual_orders: false };
+                        : {
+                            require_second_person_review_manual_orders: false,
+                            require_witness_controlled_admin: false,
+                          };
                       next.require_second_person_review_manual_orders =
                         !next.require_second_person_review_manual_orders;
                       return next;
@@ -2450,6 +2457,33 @@ export const AdminRolesView: React.FC = () => {
               <p className="text-[11px] text-[var(--text-muted)]">
                 Pharmacy-sent inbound orders (HL7 / NCPDP) always require clinical review before
                 administration, regardless of this setting.
+              </p>
+              <label className="flex items-center gap-2 cursor-pointer p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(facilitySettings?.require_witness_controlled_admin)}
+                  onChange={() =>
+                    setFacilitySettings((prev) => {
+                      const next: FacilitySettingsRead = prev
+                        ? { ...prev }
+                        : {
+                            require_second_person_review_manual_orders: false,
+                            require_witness_controlled_admin: false,
+                          };
+                      next.require_witness_controlled_admin =
+                        !next.require_witness_controlled_admin;
+                      return next;
+                    })
+                  }
+                  className="rounded border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--accent-primary)] focus:ring-[var(--accent-primary)] cursor-pointer"
+                />
+                <span className="text-sm text-[var(--text-primary)]">
+                  Require witness for routine controlled-substance administration
+                </span>
+              </label>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Controlled-substance waste/disposal always requires a distinct witness regardless
+                of this setting.
               </p>
             </div>
             <div className="flex items-center gap-2">

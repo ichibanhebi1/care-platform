@@ -1542,126 +1542,18 @@ async def delete_facility_override_shifts(
     )
 
 
-class CopyShiftDefaultsRequest(BaseModel):
-    target_facility_ids: list[UUID] = Field(..., min_length=1)
-    overwrite_custom_overrides: bool = True
-
-
-@router.post("/shifts/copy-defaults", status_code=status.HTTP_200_OK)
-async def copy_org_shift_defaults_to_communities(
-    payload: CopyShiftDefaultsRequest,
-    db: AsyncSession = Depends(get_db),
-    ctx: AuthContext = Depends(get_current_context),
-):
-    """Copy / reset Corporate default shifts & pass windows to selected clinical communities.
-    Strictly gated to Corporate Admins and Symphony Platform Staff (corp_billing receives HTTP 403)."""
-    role = str(ctx.role or "").strip().lower()
-    if role == "corp_billing":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Billing roles have read-only access and cannot copy shift defaults.",
-        )
-    _require_corp_shift_admin(ctx)
-
-    org_id = UUID(str(ctx.org_id)) if ctx.org_id else None
-    if not org_id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No org in context")
-
-    org_res = await db.execute(
-        text("SELECT is_corporation FROM core_org.organizations WHERE id = :oid"),
-        {"oid": org_id},
-    )
-    org_row = org_res.first()
-    if org_row is not None and org_row[0] is False:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only Corporations may copy shift defaults to communities.",
-        )
-
-    target_ids = list(dict.fromkeys(payload.target_facility_ids))
-    fac_res = await db.execute(
-        select(Facility.id, Facility.clinical_enabled).where(
-            Facility.id.in_(target_ids),
-            Facility.org_id == org_id,
-            Facility.is_active == True,  # noqa: E712
-        )
-    )
-    valid_rows = fac_res.all()
-    valid_clinical_ids = [fid for fid, clin in valid_rows if clin]
-    if len(valid_rows) != len(target_ids):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="One or more target_facility_ids do not belong to the active Corporation.",
-        )
-    if len(valid_clinical_ids) != len(target_ids):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Shift defaults can only be copied to clinical-enabled communities.",
-        )
-
-    copied_ids: list[UUID] = []
-    async with apply_audit_context(
-        db,
-        actor_id=str(ctx.user_id),
-        actor_role=ctx.role,
-        session_id=str(ctx.session_id),
-        org_id=str(org_id),
-        facility_id=None,
-        source_channel=ctx.source_channel,
-    ):
-        for fid in valid_clinical_ids:
-            if not payload.overwrite_custom_overrides:
-                has_ov = await db.execute(
-                    text("SELECT 1 FROM core_org.shift_templates WHERE facility_id = :fid LIMIT 1"),
-                    {"fid": fid},
-                )
-                if has_ov.first() is not None:
-                    continue
-            await db.execute(
-                text("DELETE FROM core_org.shift_templates WHERE facility_id = :fid"),
-                {"fid": fid},
-            )
-            await db.execute(
-                text("DELETE FROM core_org.pass_window_settings WHERE facility_id = :fid"),
-                {"fid": fid},
-            )
-            copied_ids.append(fid)
-
-        db.add(
-            LedgerEntry(
-                event_type="corp_shift_defaults_copied",
-                actor_id=ctx.user_id,
-                actor_role=ctx.role,
-                session_id=ctx.session_id,
-                org_id=org_id,
-                facility_id=None,
-                source_channel=ctx.source_channel,
-                table_name="core_org.shift_templates",
-                record_id=org_id,
-                operation="UPDATE",
-                new_values={
-                    "target_facility_ids": [str(f) for f in copied_ids],
-                    "overwrite_custom_overrides": payload.overwrite_custom_overrides,
-                },
-            )
-        )
-        await db.commit()
-
-    return {
-        "copied_count": len(copied_ids),
-        "target_facility_ids": [str(f) for f in copied_ids],
-    }
-
 
 # ---------------------------------------------------------------------------
 # Facility-level clinical settings (e.g. second-person review for manual orders)
 # ---------------------------------------------------------------------------
 class FacilitySettingsRead(BaseModel):
     require_second_person_review_manual_orders: bool
+    require_witness_controlled_admin: bool
 
 
 class FacilitySettingsUpdate(BaseModel):
-    require_second_person_review_manual_orders: bool
+    require_second_person_review_manual_orders: Optional[bool] = None
+    require_witness_controlled_admin: Optional[bool] = None
 
 
 def _require_facility_admin(ctx: AuthContext) -> None:
@@ -1686,10 +1578,18 @@ async def get_facility_settings(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Active facility_id required"
         )
     row = await db.execute(
-        select(Facility.require_second_person_review_manual_orders).where(Facility.id == fid)
+        select(
+            Facility.require_second_person_review_manual_orders,
+            Facility.require_witness_controlled_admin,
+        ).where(Facility.id == fid)
     )
-    val = row.scalar_one_or_none()
-    return {"require_second_person_review_manual_orders": bool(val or False)}
+    vals = row.first()
+    second_person = bool(vals[0]) if vals is not None else False
+    witness_controlled = bool(vals[1]) if vals is not None and len(vals) > 1 else False
+    return {
+        "require_second_person_review_manual_orders": second_person,
+        "require_witness_controlled_admin": witness_controlled,
+    }
 
 
 @router.patch("/facility", response_model=FacilitySettingsRead)
@@ -1705,14 +1605,33 @@ async def update_facility_settings(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Active facility_id required"
         )
+    row = await db.execute(
+        select(
+            Facility.require_second_person_review_manual_orders,
+            Facility.require_witness_controlled_admin,
+        ).where(Facility.id == fid)
+    )
+    current = row.first()
+    second_person = (
+        bool(payload.require_second_person_review_manual_orders)
+        if payload.require_second_person_review_manual_orders is not None
+        else (bool(current[0]) if current is not None else False)
+    )
+    witness_controlled = (
+        bool(payload.require_witness_controlled_admin)
+        if payload.require_witness_controlled_admin is not None
+        else (bool(current[1]) if current is not None and len(current) > 1 else False)
+    )
     await db.execute(
         update(Facility)
         .where(Facility.id == fid)
         .values(
-            require_second_person_review_manual_orders=payload.require_second_person_review_manual_orders
+            require_second_person_review_manual_orders=second_person,
+            require_witness_controlled_admin=witness_controlled,
         )
     )
     await db.commit()
     return {
-        "require_second_person_review_manual_orders": payload.require_second_person_review_manual_orders
+        "require_second_person_review_manual_orders": second_person,
+        "require_witness_controlled_admin": witness_controlled,
     }

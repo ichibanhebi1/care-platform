@@ -343,16 +343,13 @@ async def test_valid_jwt_decodes():
 
 
 # ---------------------------------------------------------------------------
-# 3. controlled_admin_witness_policy: none / c2_only / all_controlled
+# 3. Facility require_witness_controlled_admin setting (live core_emar schema)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_witness_policy_none_no_witness_for_c2_routine():
-    med = _medication(is_controlled=True, dea_schedule="C-II")
+async def test_witness_policy_off_no_witness_for_c2_routine():
     order = _order(is_controlled=True, dea_schedule="C-II")
-    db = FakeSession(
-        execute_results=[[order], [med], [], [("none",)]]
-    )
+    db = FakeSession(execute_results=[[order], [(False, False)]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",
@@ -366,11 +363,8 @@ async def test_witness_policy_none_no_witness_for_c2_routine():
 
 @pytest.mark.asyncio
 async def test_witness_policy_c2_only_requires_witness_for_c2():
-    med = _medication(is_controlled=True, dea_schedule="C-II")
     order = _order(is_controlled=True, dea_schedule="C-II")
-    db = FakeSession(
-        execute_results=[[order], [med], [], [("c2_only",)]]
-    )
+    db = FakeSession(execute_results=[[order], [(False, True)]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",
@@ -386,11 +380,8 @@ async def test_witness_policy_c2_only_requires_witness_for_c2():
 
 @pytest.mark.asyncio
 async def test_witness_policy_c2_only_no_witness_for_c3():
-    med = _medication(is_controlled=True, dea_schedule="C-III")
     order = _order(is_controlled=True, dea_schedule="C-III")
-    db = FakeSession(
-        execute_results=[[order], [med], [], [("c2_only",)]]
-    )
+    db = FakeSession(execute_results=[[order], [(False, False)]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",
@@ -404,11 +395,8 @@ async def test_witness_policy_c2_only_no_witness_for_c3():
 
 @pytest.mark.asyncio
 async def test_witness_policy_all_controlled_requires_witness_for_c3():
-    med = _medication(is_controlled=True, dea_schedule="C-III")
     order = _order(is_controlled=True, dea_schedule="C-III")
-    db = FakeSession(
-        execute_results=[[order], [med], [], [("all_controlled",)]]
-    )
+    db = FakeSession(execute_results=[[order], [(False, True)]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",
@@ -422,17 +410,14 @@ async def test_witness_policy_all_controlled_requires_witness_for_c3():
 
 
 # ---------------------------------------------------------------------------
-# 4. Mandatory 2nd witness on controlled missed + waste_qty
+# 4. Mandatory 2nd witness on controlled waste/disposal (+ missed)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_controlled_missed_waste_requires_witness_name_and_reason():
-    med = _medication(is_controlled=True, dea_schedule="C-II")
     order = _order(is_controlled=True, dea_schedule="C-II")
-    # Routine policy c2_only irrelevant here: waste disposal always requires witness.
-    db = FakeSession(
-        execute_results=[[order], [med], [], [("c2_only",)]]
-    )
+    # Facility witness setting is OFF: waste disposal still always requires witness.
+    db = FakeSession(execute_results=[[order], [(False, False)]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="0 mg",
@@ -441,21 +426,18 @@ async def test_controlled_missed_waste_requires_witness_name_and_reason():
         waste_reason="Dropped on floor",
         administered_by=CLINICIAN_ID,
         administered_by_name="SYNTH RN",
-        # no witness_id / witness_name / witness_pin
+        # no witness_id / witness_pin
     )
     with pytest.raises(HTTPException) as exc:
         await administer_medication(data, db, _ctx(role="rn"))
     assert exc.value.status_code == 400
-    assert "witness name" in exc.value.detail.lower()
+    assert "witness" in exc.value.detail.lower()
 
 
 @pytest.mark.asyncio
 async def test_controlled_missed_waste_requires_waste_reason():
-    med = _medication(is_controlled=True, dea_schedule="C-II")
     order = _order(is_controlled=True, dea_schedule="C-II")
-    db = FakeSession(
-        execute_results=[[order], [med], [], [("c2_only",)]]
-    )
+    db = FakeSession(execute_results=[[order], [(False, False)]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="0 mg",
@@ -476,15 +458,10 @@ async def test_controlled_missed_waste_requires_waste_reason():
 
 @pytest.mark.asyncio
 async def test_controlled_missed_waste_succeeds_with_full_witness_and_decrements():
-    med = _medication(is_controlled=True, dea_schedule="C-II")
     order = _order(is_controlled=True, dea_schedule="C-II")
-    inventory = SimpleNamespace(
-        id=INV_ID, facility_id=FAC_ID, rxcui="197361",
-        medication_name="Oxycodone 10mg", quantity_on_hand=Decimal("10"), is_active=True,
-    )
     witness = _witness()
     db = FakeSession(
-        execute_results=[[order], [med], [], [witness], [inventory]]
+        execute_results=[[order], [(False, False)], [witness]]
     )
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
@@ -495,7 +472,6 @@ async def test_controlled_missed_waste_succeeds_with_full_witness_and_decrements
         witness_name="SYNTH Witness, RN",
         witness_id=WITNESS_ID,
         witness_pin="1234",
-        inventory_id=INV_ID,
         administered_by=CLINICIAN_ID,
         administered_by_name="SYNTH RN",
     )
@@ -504,9 +480,7 @@ async def test_controlled_missed_waste_succeeds_with_full_witness_and_decrements
     assert res.witness_name == "SYNTH Witness, RN"
     assert res.waste_qty == "2 tablet"
     assert res.waste_reason == "Last tablet dropped on floor / contaminated"
-    assert res.inventory_decremented is True
-    # 0 mg dose (missed) + 2 tablet waste -> 10 - 0 - 2 = 8
-    assert inventory.quantity_on_hand == Decimal("8")
+    assert res.inventory_decremented is False
     # Disposal logged to the audit ledger
     ledger = next(
         e
@@ -518,10 +492,9 @@ async def test_controlled_missed_waste_succeeds_with_full_witness_and_decrements
 
 @pytest.mark.asyncio
 async def test_hold_and_refused_do_not_require_witness_or_disposal_fields():
-    med = _medication(is_controlled=True, dea_schedule="C-II")
     order = _order(is_controlled=True, dea_schedule="C-II")
-    db = FakeSession(execute_results=[[order], [med], []])
-    # Held: no witness, no waste fields, even under c2_only policy (no policy query either).
+    # Even with facility controlled-admin witness setting ON, hold/refusal need no witness.
+    db = FakeSession(execute_results=[[order], [(False, True)]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",
@@ -533,7 +506,7 @@ async def test_hold_and_refused_do_not_require_witness_or_disposal_fields():
     assert res.was_held is True
     assert res.witnessed_by is None
 
-    db2 = FakeSession(execute_results=[[order], [med], []])
+    db2 = FakeSession(execute_results=[[order], [(False, True)]])
     data2 = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",

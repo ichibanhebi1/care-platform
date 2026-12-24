@@ -280,6 +280,13 @@ export const EmarWorkspace: React.FC = () => {
   const userScopeId = liveProfile?.id || activeStaff.id || 'default';
 
   const [board, setBoard] = useState<MarBoardRead | null>(null);
+  const hasOverdue = useMemo(
+    () =>
+      (board?.orders ?? []).some((order) =>
+        (order.parts ?? []).some((part) => part.due_bucket === 'overdue')
+      ),
+    [board?.orders]
+  );
   const [inboundQueue, setInboundQueue] = useState<InboundPharmacyOrderRead[]>([]);
   const [recvTab, setRecvTab] = useState<'pending' | 'rejected'>('pending');
   const [rejectedQueue, setRejectedQueue] = useState<InboundPharmacyOrderRead[]>([]);
@@ -1459,7 +1466,9 @@ export const EmarWorkspace: React.FC = () => {
                   id: s.code.toLowerCase(),
                   label: `${s.name} (${s.start_time}–${s.end_time})`,
                 })),
-              ].map((win) => (
+              ].map((win) => {
+                const overdueUrgent = win.id === 'overdue' && hasOverdue;
+                return (
                 <button
                   key={win.id}
                   type="button"
@@ -1467,13 +1476,16 @@ export const EmarWorkspace: React.FC = () => {
                   className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                     shiftWindow === win.id
                       ? win.id === 'overdue'
-                        ? 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
+                        ? `border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]${overdueUrgent ? ' animate-pulse' : ''}`
                         : 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      : overdueUrgent
+                        ? 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] animate-pulse'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}>
                   {win.label}
                 </button>
-              ))}
+                );
+              })}
 
               {/* Active Med Cart Selector & Shift Claim Pill (Priority 3) */}
               {allFacilityCarts.length > 0 && (

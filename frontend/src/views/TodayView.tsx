@@ -466,6 +466,17 @@ const ClinicalTodayView: React.FC = () => {
     [residents, wings]
   );
 
+  const overdueCount = useMemo(
+    () =>
+      (passBoard?.orders ?? []).reduce(
+        (count, order) =>
+          count +
+          (order.parts ?? []).filter((part) => part.due_bucket === 'overdue').length,
+        0
+      ),
+    [passBoard]
+  );
+
   const passCards = useMemo(() => {
     const cards: {
       key: string;
@@ -873,6 +884,7 @@ const ClinicalTodayView: React.FC = () => {
               const bucketMatch = passBuckets.find((b) => b.id.toLowerCase() === w);
               const label = bucketMatch ? bucketMatch.label : windowLabel(w);
               const isActive = selectedShiftCode === 'ALL' && shiftWindow === w;
+              const isOverdueUrgent = w === 'overdue' && overdueCount > 0;
               return (
                 <button
                   key={w}
@@ -883,9 +895,11 @@ const ClinicalTodayView: React.FC = () => {
                   }}
                   aria-pressed={isActive}
                   className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                    isActive
-                      ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    isOverdueUrgent
+                      ? 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] animate-pulse'
+                      : isActive
+                        ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                        : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {label}
@@ -1065,7 +1079,7 @@ const ClinicalTodayView: React.FC = () => {
                             {info.formatted}
                           </button>
                           {overdueCount > 0 && (
-                            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                            <span className="rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse">
                               {t.medPass.overdueBadge}
                             </span>
                           )}
@@ -1263,7 +1277,7 @@ const ClinicalTodayView: React.FC = () => {
                             {info.formatted}
                           </button>
                           {isOverdue && (
-                            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                            <span className="rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse">
                               {t.medPass.overdueBadge}
                             </span>
                           )}

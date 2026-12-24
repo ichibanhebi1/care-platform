@@ -28,6 +28,7 @@ import {
   fetchClinicalPassPolicy,
   fetchCustomDropdowns,
   fetchEmarBoard,
+  fetchFacilitySettings,
   fetchVitalDefinitions,
   createVitalDefinition,
   updateVitalDefinition,
@@ -87,6 +88,61 @@ function parseOptionalNumber(raw: string): number | undefined {
   if (!trimmed) return undefined;
   const num = Number(trimmed);
   return Number.isFinite(num) ? num : undefined;
+}
+
+const VITAL_PARAM_ALIASES: Record<string, string[]> = {
+  sbp: ['sbp', 'systolic', 'bp_systolic'],
+  dbp: ['dbp', 'diastolic', 'bp_diastolic'],
+  hr: ['hr', 'pulse', 'heart_rate'],
+  bg: ['bg', 'glucose', 'blood_glucose'],
+  spo2: ['spo2', 'o2_sat', 'oxygen_saturation'],
+  temp: ['temp', 'temperature'],
+  rr: ['rr', 'resp_rate', 'respiratory_rate'],
+};
+
+const VITAL_PARAM_LABELS: Record<string, string> = {
+  sbp: 'SBP',
+  dbp: 'DBP',
+  hr: 'HR',
+  bg: 'BG',
+  spo2: 'SpO2',
+  temp: 'Temperature',
+  rr: 'Respiratory Rate',
+};
+
+function canonicalVitalParam(code: string): string {
+  const lower = code.trim().toLowerCase();
+  for (const [canonical, aliases] of Object.entries(VITAL_PARAM_ALIASES)) {
+    if (lower === canonical || aliases.includes(lower)) return canonical;
+  }
+  return lower;
+}
+
+function vitalParamLabel(code: string): string {
+  const canonical = canonicalVitalParam(code);
+  return VITAL_PARAM_LABELS[canonical] ?? code.toUpperCase();
+}
+
+function hasVitalParamValue(
+  snapshot: VitalsSnapshot | null | undefined,
+  code: string
+): boolean {
+  if (!snapshot) return false;
+  const canonical = canonicalVitalParam(code);
+  const candidates = VITAL_PARAM_ALIASES[canonical] ?? [code.trim().toLowerCase()];
+  const lowerEntries = Object.entries(snapshot as Record<string, unknown>).map(
+    ([k, v]) => [k.trim().toLowerCase(), v] as const
+  );
+  for (const candidate of candidates) {
+    const entry = lowerEntries.find(([k]) => k === candidate);
+    if (!entry) continue;
+    const val = entry[1];
+    if (val === null || val === undefined) continue;
+    if (typeof val === 'string' && !val.trim()) continue;
+    if (typeof val === 'number' && !Number.isFinite(val)) continue;
+    return true;
+  }
+  return false;
 }
 
 function parseScheduleList(raw: string): string[] {
@@ -1514,7 +1570,10 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   const [prnFollowupMinutes, setPrnFollowupMinutes] = useState<number>(60);
   const [notes, setNotes] = useState<string>('');
   const [customDropdowns, setCustomDropdowns] = useState<CustomDropdownOptionRead[]>([]);
-  const [witnessPolicy, setWitnessPolicy] = useState<'none' | 'c2_only' | 'all_controlled'>('c2_only');
+  const [requireWitnessControlledAdmin, setRequireWitnessControlledAdmin] = useState<boolean>(false);
+  const [requiredVitalDefs, setRequiredVitalDefs] = useState<
+    Array<{ code: string; name: string }>
+  >([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1523,10 +1582,10 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
         if (!cancelled) setCustomDropdowns(res.data ?? []);
       })
       .catch(() => {});
-    fetchClinicalPassPolicy(undefined, getApiClientContext())
+    fetchFacilitySettings(getApiClientContext())
       .then((res) => {
-        if (!cancelled && res.data?.controlled_admin_witness_policy) {
-          setWitnessPolicy(res.data.controlled_admin_witness_policy);
+        if (!cancelled) {
+          setRequireWitnessControlledAdmin(Boolean(res.data?.require_witness_controlled_admin));
         }
       })
       .catch(() => {});
@@ -1535,18 +1594,12 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
     };
   }, [getApiClientContext]);
 
-  const isC2Order = useMemo(() => {
-    if (!order.is_controlled) return false;
-    const norm = String(order.dea_schedule ?? '').toUpperCase().replace(/[^IV]/g, '');
-    return !norm || norm === 'II';
-  }, [order.dea_schedule, order.is_controlled]);
-
-  const policyRequiresWitnessForGiven = useMemo(() => {
-    if (!order.is_controlled) return false;
-    if (witnessPolicy === 'none') return false;
-    if (witnessPolicy === 'all_controlled') return true;
-    return isC2Order;
-  }, [isC2Order, order.is_controlled, witnessPolicy]);
+  const handleRequiredVitalDefsChange = useCallback(
+    (defs: Array<{ code: string; name: string }>) => {
+      setRequiredVitalDefs(defs);
+    },
+    []
+  );
 
   const eligibleWitnesses = useMemo(() => {
     const roleMap = new Map((roles ?? []).map((r) => [r.id, r]));
@@ -1628,6 +1681,51 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
     [order.vitals_hold_rule, vitalsSnapshot]
   );
 
+  const requiredVitalParameters = useMemo(() => {
+    const params: Array<{ code: string; label: string }> = [];
+    const addParam = (code: string, label?: string) => {
+      const raw = String(code || '').trim();
+      if (!raw) return;
+      const canonical = canonicalVitalParam(raw);
+      if (params.some((p) => p.code === canonical)) return;
+      params.push({ code: canonical, label: label || vitalParamLabel(raw) });
+    };
+    for (const def of requiredVitalDefs) {
+      addParam(def.code, def.name);
+    }
+    const rule = order.vitals_hold_rule as
+      | (VitalsHoldRule & { metric?: string })
+      | null
+      | undefined;
+    if (rule) {
+      const rawRules = Array.isArray(rule.rules) && rule.rules.length > 0
+        ? rule.rules
+        : [rule as unknown as VitalsHoldRuleCriterion];
+      for (const criterion of rawRules) {
+        const metric = criterion && 'metric' in criterion ? criterion.metric : '';
+        if (metric) addParam(String(metric), vitalParamLabel(String(metric)));
+      }
+    }
+    return params;
+  }, [requiredVitalDefs, order.vitals_hold_rule]);
+
+  const missingRequiredParameters = useMemo(
+    () =>
+      status === 'given'
+        ? requiredVitalParameters.filter((param) => !hasVitalParamValue(vitalsSnapshot, param.code))
+        : [],
+    [requiredVitalParameters, status, vitalsSnapshot]
+  );
+
+  const wasteDisposalActive =
+    Boolean(wasteQuantity.trim()) || (status === 'missed' && missedDisposalOpen);
+  const witnessRequired =
+    order.is_controlled &&
+    ((status === 'given' && requireWitnessControlledAdmin) || wasteDisposalActive);
+  const givenBlockedByMissingVitals = status === 'given' && missingRequiredParameters.length > 0;
+  const givenBlockedByHold =
+    status === 'given' && vitalsHoldViolated && !holdOverrideReason.trim();
+
   // When a entered vital trips the order's hold rule, automatically recommend/default
   // to Hold and pre-fill the triggered hold reason (without clobbering manual nurse notes).
   useEffect(() => {
@@ -1677,17 +1775,21 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
     e.preventDefault();
     setErrorMsg(null);
 
+    if (status === 'given' && missingRequiredParameters.length > 0) {
+      setErrorMsg(
+        `Required pre-pass vitals missing: ${missingRequiredParameters
+          .map((p) => p.label)
+          .join(', ')}. Enter the required vitals or select Hold, Refused, or Missed.`
+      );
+      return;
+    }
+
     if (vitalsHoldViolated && status === 'given' && !holdOverrideReason.trim()) {
       setErrorMsg(eh.vitalsHoldRequiredError);
       return;
     }
 
-    const requiresControlledWitness =
-      order.is_controlled &&
-      ((status === 'given' && policyRequiresWitnessForGiven) ||
-        (status === 'missed' && missedDisposalOpen) ||
-        Boolean(wasteQuantity.trim()));
-    if (requiresControlledWitness) {
+    if (witnessRequired) {
       if (!witnessName.trim() && !witnessUserId) {
         setErrorMsg(eh.witnessRequiredError);
         return;
@@ -1709,9 +1811,10 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
 
     const parsedBaselineScore = parseOptionalNumber(prnBaselineScore);
     const selectedWitness = eligibleWitnesses.find((w) => w.id === witnessUserId);
-    const resolvedWitnessId = witnessUserId && /^[0-9a-f-]{36}$/i.test(witnessUserId)
-      ? witnessUserId
-      : null;
+    const resolvedWitnessId =
+      witnessRequired && witnessUserId && /^[0-9a-f-]{36}$/i.test(witnessUserId)
+        ? witnessUserId
+        : null;
 
     setSubmitting(true);
     try {
@@ -1867,6 +1970,21 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {status === 'given' && missingRequiredParameters.length > 0 && (
+            <div className="rounded-xl border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-3.5 py-2.5 text-xs text-[var(--accent-danger)] flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-semibold">
+                  Required pre-pass vitals missing:{' '}
+                  {missingRequiredParameters.map((p) => p.label).join(', ')}
+                </div>
+                <div className="text-[11px] opacity-90">
+                  Enter the required pre-pass vitals above, or select Hold, Refused, or Missed to
+                  record this pass without administering.
+                </div>
+              </div>
+            </div>
+          )}
           {/* Action Status Selector (Hotkeys 1-4) */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
@@ -2040,6 +2158,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                           order={order}
                           residentId={order.resident_id}
                           onReadingsChange={handleCapturedVitalsChange}
+                          onRequiredDefsChange={handleRequiredVitalDefsChange}
                       />
               )}
 
@@ -2132,11 +2251,14 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
             </label>
           )}
 
-          {/* Controlled Substance Witness & Partial-Dose Waste (SoD + PIN) — policy-gated for Given, hidden for Hold & Refused */}
+          {/* Controlled Substance Witness & Partial-Dose Waste (SoD + PIN).
+              Waste fields are available for controlled Given/Missed; the Witness selector
+              renders whenever a witness is required (waste or facility requires witness). */}
           {order.is_controlled &&
-            ((status === 'given' && (policyRequiresWitnessForGiven || Boolean(wasteQuantity.trim()))) ||
-              (status === 'missed' && missedDisposalOpen)) && (
+            (status === 'given' || (status === 'missed' && missedDisposalOpen)) && (
             <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3.5 space-y-2.5">
+              {witnessRequired && (
+                <>
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-[11px] font-semibold text-rose-200">
                   {eh.witnessNameLabel} * (Distinct Licensed Co-Sign)
@@ -2184,6 +2306,8 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               </div>
+                </>
+              )}
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
                 <input
                   type="text"
@@ -2354,9 +2478,16 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || givenBlockedByMissingVitals || givenBlockedByHold}
+              title={
+                givenBlockedByMissingVitals
+                  ? 'Enter required pre-pass vitals or select Hold / Refused / Missed'
+                  : givenBlockedByHold
+                    ? 'Vitals hold rule triggered — select Hold or enter an override reason'
+                    : undefined
+              }
               style={{ backgroundColor: 'var(--accent-primary)' }}
-              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               {submitting ? eh.recordingBtn : eh.confirmSignPassBtn}

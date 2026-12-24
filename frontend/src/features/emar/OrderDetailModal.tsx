@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity,
+  ArrowRight,
   Clock,
   FileText,
   History,
@@ -34,7 +35,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   onEditSchedule,
   onUpdated,
 }) => {
-  const { getApiClientContext, pushToast } = useSymphony();
+  const { getApiClientContext, pushToast, openResidentChart } = useSymphony();
   const [tab, setTab] = useState<DetailTab>('details');
   const [detail, setDetail] = useState<OrderDetailRead | null>(null);
   const [loading, setLoading] = useState(true);
@@ -168,6 +169,24 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             </h2>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={!detail?.order.resident_id}
+              onClick={() => {
+                const residentId = detail?.order.resident_id;
+                if (!residentId) return;
+                onClose();
+                openResidentChart(residentId, 'emar');
+              }}
+              style={{
+                backgroundColor: 'var(--accent-success-soft)',
+                color: 'var(--accent-success)',
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-success)]/40 px-3 py-1.5 text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Open in eMAR
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => {
