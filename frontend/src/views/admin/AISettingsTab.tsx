@@ -795,7 +795,7 @@ const [customModelValue, setCustomModelValue] = useState('');
     isPlatformSuperAdmin ||
       settings.can_edit_corp_defaults ||
       isPlatformDefaultScope ||
-      isCorpAdminRole,
+      (isCorpScope && isCorpAdminRole),
   );
 
   // Effective AI route summary (single authoritative precedence view)
@@ -1113,15 +1113,30 @@ const [customModelValue, setCustomModelValue] = useState('');
                 </div>
               </div>
             </div>
-            {canEditCorporateSettings && (
+            {canEditCorporateSettings ? (
               <button
                 type="button"
+                data-testid="edit-in-corporate-settings-btn"
                 onClick={() => setActivePropertyId('all')}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
               >
                 <Building2 className="h-3.5 w-3.5" />
                 Edit in Corporate Settings
               </button>
+            ) : (
+              <div
+                data-testid="corporate-access-required"
+                className="inline-flex flex-col items-start gap-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3 py-1.5 text-xs"
+                title="Corporate or platform administrator permissions are required to edit corporate AI defaults."
+              >
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-secondary)]">
+                  <Lock className="h-3.5 w-3.5" />
+                  Corporate access required
+                </span>
+                <span className="text-[10.5px] text-[var(--text-muted)]">
+                  Ask a corporate or platform administrator to change these defaults.
+                </span>
+              </div>
             )}
           </div>
 
