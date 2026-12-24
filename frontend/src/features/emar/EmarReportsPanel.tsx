@@ -473,10 +473,10 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setReportTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)] ${
                   active
-                    ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-100'
-                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] focus-visible:text-[var(--text-primary)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -563,14 +563,14 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
           <>
             <div>
               <label className="block text-[10.5px] text-[var(--text-muted)] mb-1">Range Presets</label>
-              <div className="inline-flex rounded-lg border border-white/10 bg-[#121826] p-0.5 text-[11px] gap-0.5">
+              <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-0.5 text-[11px] gap-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     setStartDate(isoDateOffset(-30));
                     setEndDate(isoDateOffset(0));
                   }}
-                  className="rounded px-2 py-1 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                  className="rounded px-2 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
                 >
                   Last 30d
                 </button>
@@ -580,11 +580,11 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                     setStartDate(isoDateOffset(-90));
                     setEndDate(isoDateOffset(0));
                   }}
-                  className="rounded px-2 py-1 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                  className="rounded px-2 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
                 >
                   Last 90d
                 </button>
-                <span className="rounded px-2 py-1 text-indigo-200/80">Custom</span>
+                <span className="rounded px-2 py-1 text-[var(--accent-primary)]">Custom</span>
               </div>
             </div>
             <div>
