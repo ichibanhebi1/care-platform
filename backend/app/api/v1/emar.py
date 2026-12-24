@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_, and_, text
+from sqlalchemy import select, func, or_, and_, text, cast, String
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta, timezone, date
@@ -343,7 +343,7 @@ async def _verify_controlled_witness_credential(
             User.id == witness_id,
             User.is_active == True,  # noqa: E712
             or_(
-                UserFacilityRole.role.in_(CONTROLLED_WITNESS_ROLES),
+                cast(UserFacilityRole.role, String).in_(CONTROLLED_WITNESS_ROLES),
                 and_(
                     User.is_platform_staff == True,  # noqa: E712
                     User.platform_role == "platform_super_admin",
@@ -389,7 +389,7 @@ async def _verify_witness_pin(
             User.is_active == True,  # noqa: E712
             UserFacilityRole.facility_id == facility_id,
             UserFacilityRole.is_active == True,  # noqa: E712
-            UserFacilityRole.role.in_(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing"]),
+            cast(UserFacilityRole.role, String).in_(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing"]),
         )
     )
     witness = result.scalar_one_or_none()
@@ -1041,7 +1041,7 @@ async def create_controlled_override(
                 User.is_active == True,  # noqa: E712
                 UserFacilityRole.facility_id == facility_id,
                 UserFacilityRole.is_active == True,  # noqa: E712
-                UserFacilityRole.role.in_(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing"]),
+                cast(UserFacilityRole.role, String).in_(["rn", "lpn", "np", "pa", "md", "do", "rph", "director_nursing"]),
             )
         )
         witness = witness_result.scalar_one_or_none()
