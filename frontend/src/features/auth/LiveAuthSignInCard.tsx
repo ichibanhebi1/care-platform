@@ -22,7 +22,7 @@ export const SEEDED_DEV_PERSONAS = [
     password:
       import.meta.env.VITE_DEV_PLATFORM_ADMIN_PASSWORD ??
       import.meta.env.VITE_DEV_DON_PASSWORD ??
-      (import.meta.env.VITE_DEV_LOGIN_PREFILL === 'true' ? 'SymphonyDev2026!' : ''),
+      '',
   },
   {
     key: 'don' as const,
@@ -61,7 +61,9 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
 
   const isDevPrefill = import.meta.env.VITE_DEV_LOGIN_PREFILL === 'true';
   const [email, setEmail] = useState<string>(() => (isDevPrefill ? 'peter@symphony.io' : ''));
-  const [password, setPassword] = useState<string>(() => (isDevPrefill ? 'SymphonyDev2026!' : ''));
+  const [password, setPassword] = useState<string>(() =>
+    isDevPrefill ? (import.meta.env.VITE_DEV_PLATFORM_ADMIN_PASSWORD ?? import.meta.env.VITE_DEV_DON_PASSWORD ?? '') : ''
+  );
   const [facilityId, setFacilityId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<{ status: number; detail: string } | null>(null);

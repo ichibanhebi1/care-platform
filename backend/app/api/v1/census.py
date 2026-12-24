@@ -53,7 +53,11 @@ router = APIRouter(prefix="/api/v1/census", tags=["census"])
 # Roles permitted to manage census (properties, wings, beds, residents)
 CENSUS_ADMIN_ROLES = ["super_admin", "org_admin", "facility_admin", "director_nursing", "platform_super_admin"]
 # Roles permitted to read census (all clinical + maintenance + admin)
-CENSUS_READ_ROLES = CENSUS_ADMIN_ROLES + ["rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]
+CENSUS_READ_ROLES = CENSUS_ADMIN_ROLES + [
+    "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide",
+    "caregiver", "pharmacy_tech", "maintenance",
+    "corp_admin", "executive_director", "platform_impl",
+]
 
 # Roles that can manage/archive properties
 PROPERTY_CREATE_ROLES = ["super_admin", "org_admin", "platform_super_admin"]
@@ -905,7 +909,10 @@ async def archive_property(
 # Address autocomplete
 # ---------------------------------------------------------------------------
 @router.get("/address-autocomplete", status_code=status.HTTP_200_OK)
-async def address_autocomplete(q: str = Query(..., min_length=3)):
+async def address_autocomplete(
+    q: str = Query(..., min_length=3),
+    ctx: dict = require_any_role(CENSUS_READ_ROLES),
+):
     """Query OpenStreetMap Nominatim for address suggestions."""
     try:
         async with httpx.AsyncClient(timeout=4.0) as client:

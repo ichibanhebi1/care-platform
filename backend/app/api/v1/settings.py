@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -50,6 +51,8 @@ from backend.app.schemas.ai_settings import (
     AITestRequest,
     AITestResponse,
 )
+
+logger = logging.getLogger("settings")
 
 router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 
@@ -904,14 +907,9 @@ async def test_ai_connection(
             provider=provider,
         )
 
-    # Temporary debug logging — redacted, never the full key.
+    # Debug logging — redacted, never the full key or key fragments.
     key_len = len(api_key)
-    key_prefix = api_key[:4]
-    key_suffix = api_key[-4:]
-    print(
-        f"[LYRIC TEST] provider={provider} key_len={key_len} "
-        f"key_prefix={key_prefix} key_suffix={key_suffix}"
-    )
+    logger.debug("[LYRIC TEST] provider=%s key_len=%s", provider, key_len)
 
     # Determine base URL and auth header for the provider
     if provider == "nvidia-nim":
@@ -932,7 +930,7 @@ async def test_ai_connection(
                     "Content-Type": "application/json",
                 }
                 # Redact the full URL for logging (host only)
-                print(f"[LYRIC TEST] url={url} (redacted)")
+                logger.debug("[LYRIC TEST] url=%s (redacted)", url)
                 resp = await client.get(url, headers=headers)
             elif provider == "anthropic":
                 url = "https://api.anthropic.com/v1/models"
@@ -940,12 +938,12 @@ async def test_ai_connection(
                     "x-api-key": api_key,
                     "anthropic-version": "2023-06-01",
                 }
-                print(f"[LYRIC TEST] url=https://api.anthropic.com/v1/models (redacted)")
+                logger.debug("[LYRIC TEST] url=https://api.anthropic.com/v1/models (redacted)")
                 resp = await client.get(url, headers=headers)
             elif provider == "google":
                 # Google uses ?key= query param. Redact the key value in logs.
-                print(
-                    f"[LYRIC TEST] url=https://generativelanguage.googleapis.com/v1beta/models?key=REDACTED"
+                logger.debug(
+                    "[LYRIC TEST] url=https://generativelanguage.googleapis.com/v1beta/models?key=REDACTED"
                 )
                 resp = await client.get(
                     f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"

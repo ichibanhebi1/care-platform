@@ -24,6 +24,7 @@ from backend.app.schemas.crm import (
     ActivityIn,
     ActivityOut,
     ChecklistItemOut,
+    ChecklistItemUpdate,
     ConvertIn,
     ConvertOut,
     HoldOut,

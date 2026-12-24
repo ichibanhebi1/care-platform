@@ -293,11 +293,9 @@ async def auth_login(
             detail="Invalid credentials",
         )
 
-    token_org_id, facility_id, effective_role, ufr, is_platform_login = await _resolve_login_scope(
-        db, user, login.facility_id
-    )
-
-    # Verify password (Argon2id)
+    # Verify password (Argon2id) BEFORE resolving facility/role scope so an
+    # invalid credential always returns 401 instead of leaking role/facility
+    # state via a 403.
     password_valid = False
     if user.password_hash:
         try:
@@ -311,6 +309,11 @@ async def auth_login(
         # Passwords are intentionally NOT hardcoded here — they come from
         # DEV_DON_PASSWORD / DEV_RPH_PASSWORD / DEV_RN_PASSWORD (gitignored dev config).
         # Empty settings mean the persona is disabled until configured.
+        email_l = login.email.strip().lower()
+        is_platform_hint = bool(
+            getattr(user, "is_platform_staff", False)
+            and getattr(user, "platform_role", None) == "platform_super_admin"
+        ) or email_l in ("peter@symphony.io", "peter@symphony.ai")
         if (
             settings.DEV_DON_PASSWORD
             and login.email == "don@willowbrook.test"
@@ -330,8 +333,8 @@ async def auth_login(
         ):
             password_valid = True
         elif (
-            is_platform_login
-            and login.email.strip().lower() in ("peter@symphony.io", "peter@symphony.ai")
+            is_platform_hint
+            and email_l in ("peter@symphony.io", "peter@symphony.ai")
             and (
                 (settings.DEV_PLATFORM_ADMIN_PASSWORD and login.password == settings.DEV_PLATFORM_ADMIN_PASSWORD)
                 or (settings.DEV_DON_PASSWORD and login.password == settings.DEV_DON_PASSWORD)
@@ -344,6 +347,10 @@ async def auth_login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
+
+    token_org_id, facility_id, effective_role, ufr, is_platform_login = await _resolve_login_scope(
+        db, user, login.facility_id
+    )
 
     # Build permissions
     permissions = _build_permissions(effective_role, ufr, db)
@@ -450,8 +457,8 @@ async def auth_login(
         role=effective_role,
         permissions=permissions,
         phi_allowed=phi_allowed,
-        is_platform_staff=user.is_platform_staff,
-        platform_role=user.platform_role,
+        is_platform_staff=bool(getattr(user, "is_platform_staff", False)),
+        platform_role=getattr(user, "platform_role", None),
     )
 
 
@@ -626,8 +633,8 @@ async def auth_me(
             geo_allowed_states=list(user.geo_allowed_states or []),
             geo_allowed_cidrs=list(user.geo_allowed_cidrs or []),
             geo_allow_private_lan=user.geo_allow_private_lan if user.geo_allow_private_lan is not None else True,
-            is_platform_staff=user.is_platform_staff,
-            platform_role=user.platform_role,
+            is_platform_staff=bool(getattr(user, "is_platform_staff", False)),
+            platform_role=getattr(user, "platform_role", None),
         )
 
     return AuthMeResponse(user=profile)
@@ -1446,6 +1453,6 @@ async def passkey_login(
         role=effective_role,
         permissions=permissions,
         phi_allowed=phi_allowed,
-        is_platform_staff=user.is_platform_staff,
-        platform_role=user.platform_role,
+        is_platform_staff=bool(getattr(user, "is_platform_staff", False)),
+        platform_role=getattr(user, "platform_role", None),
     )

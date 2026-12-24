@@ -1122,8 +1122,10 @@ class LyricLLMClient:
 
         for api_version in api_versions:
             url = f"https://generativelanguage.googleapis.com/{api_version}/models/{model}:generateContent"
-            print(
-                f"[LYRIC GOOGLE] url=https://generativelanguage.googleapis.com/{api_version}/models/{model_log}:generateContent (redacted)"
+            logger.debug(
+                "[LYRIC GOOGLE] url=https://generativelanguage.googleapis.com/%s/models/%s:generateContent (redacted)",
+                api_version,
+                model_log,
             )
             contents = []
             for m in messages:
@@ -2546,9 +2548,10 @@ Use the screen context above to reference what the user is currently viewing, in
         )
         # If provider is local/no-op and returns empty, fall through to fallback
         if not answer or not answer.strip():
-            print(
-                f"[LYRIC ASK] provider={client.provider} model={client.model} "
-                f"returned empty answer — using local fallback"
+            logger.debug(
+                "[LYRIC ASK] provider=%s model=%s returned empty answer — using local fallback",
+                client.provider,
+                client.model,
             )
             return LyricAskResponse(
                 answer="I'm unable to reach the AI provider right now. No LLM provider is configured in org AI settings. Please contact your administrator to configure a provider (e.g., Google Gemini) in Settings > AI Models.",
@@ -2565,9 +2568,11 @@ Use the screen context above to reference what the user is currently viewing, in
         provider = client.provider or settings.LYRIC_PROVIDER or "local"
         model = client.model or settings.LYRIC_MODEL or "default"
         error_detail = str(e)
-        print(
-            f"[LYRIC ASK] ERROR provider={provider} model={model} "
-            f"error={error_detail}"
+        logger.warning(
+            "[LYRIC ASK] provider=%s model=%s error=%s",
+            provider,
+            model,
+            error_detail,
         )
         return LyricAskResponse(
             answer=f"I'm unable to reach the AI provider right now. "

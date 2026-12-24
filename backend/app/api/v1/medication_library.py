@@ -6,12 +6,21 @@
 from __future__ import annotations
 
 import time
+import logging
 from typing import Any, Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-router = APIRouter(prefix="/api/v1/medication-library", tags=["medication-library"])
+from backend.app.core.rbac import get_current_context
+
+logger = logging.getLogger("medication_library")
+
+router = APIRouter(
+    prefix="/api/v1/medication-library",
+    tags=["medication-library"],
+    dependencies=[Depends(get_current_context)],
+)
 
 # ---------------------------------------------------------------------------
 # Configuration
