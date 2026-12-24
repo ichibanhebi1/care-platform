@@ -303,5 +303,8 @@ class ThemeComposeResponse(BaseModel):
     tokens: dict[str, str]
     contrast_report: dict[str, Any]
     source: str  # 'llm' | 'deterministic'
+    provider_used: str = "local"
+    model_used: Optional[str] = None
+    fallback_reason: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)

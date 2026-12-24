@@ -79,7 +79,7 @@ from backend.app.services.agentic_core import (
     update_agent,
     radar_scan,
 )
-from backend.app.services.theme_composer import compose_theme
+from backend.app.services.theme_composer import compose_theme_detailed
 
 from backend.app.services.phi_shield import (
     enforce_hipaa_route,
@@ -571,15 +571,17 @@ async def compose_theme_endpoint(
     """Compose a WCAG 2.2 compliant UI theme from a natural-language prompt.
 
     Zero PHI leaves the app: the prompt is a pure styling description and the
-    response contains only color tokens + a contrast report. Falls back to a
-    deterministic mood/palette synthesizer when no external LLM key is
-    configured, then runs a mandatory server-side WCAG clamper so every
-    returned token pair strictly satisfies the requested accessibility floor.
+    response contains only color tokens + a contrast report. Uses the org's
+    existing AI settings + shared LyricLLMClient (respecting is_enabled,
+    has_live_llm_key, HIPAA/BAA route locks, bounded timeout and strict JSON
+    schema), then automatically falls back to the deterministic mood/palette
+    synthesizer with accurate source attribution.
     """
+    _require_admin(ctx)
     org_id = UUID(str(ctx.org_id)) if ctx.org_id else None
     facility_id = UUID(str(ctx.facility_id)) if ctx.facility_id else None
 
-    composed = await compose_theme(
+    composed = await compose_theme_detailed(
         prompt=body.prompt,
         base_mode=body.base_mode,
         accessibility_target=body.accessibility_target,
@@ -596,4 +598,7 @@ async def compose_theme_endpoint(
         tokens=composed["tokens"],
         contrast_report=composed["contrast_report"],
         source=composed["source"],
+        provider_used=composed.get("provider_used") or "local",
+        model_used=composed.get("model_used"),
+        fallback_reason=composed.get("fallback_reason"),
     )

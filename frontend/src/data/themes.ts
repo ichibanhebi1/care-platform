@@ -46,6 +46,9 @@ export interface SymphonyTheme {
   description: string;
   promptOrigin?: string;
   source?: 'llm' | 'deterministic';
+  providerUsed?: string;
+  modelUsed?: string | null;
+  fallbackReason?: string | null;
   contrastBadge: string;
   tokens: SymphonyThemeTokens;
 }

@@ -11,18 +11,111 @@
 
 from __future__ import annotations
 
+import asyncio
 import colorsys
 import json
 import logging
 import math
 import random
-from typing import Any, Optional, Tuple
+import re
+from typing import Any, Literal, Optional, Tuple
+from uuid import UUID
 
 import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from backend.app.config import settings
 
 logger = logging.getLogger("theme_composer")
+
+# Bounded timeout for theme synthesis LLM calls (kept shorter than clinical
+# order parsing so the composer falls back quickly to the deterministic engine).
+THEME_LLM_TIMEOUT_SECONDS = 25.0
+# Tokens supported by the client/theme schema. LLM output must validate the
+# strict schema below before it can be attributed as source="llm".
+_THEME_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_THEME_RGBA_RE = re.compile(
+    r"^rgba?\(\s*(?:\d{1,3}%?|0?\.\d+)\s*,\s*(?:\d{1,3}%?|0?\.\d+)\s*,\s*"
+    r"(?:\d{1,3}%?|0?\.\d+)(?:\s*,\s*(?:0?\.\d+|1(?:\.0+)?))?\s*\)$"
+)
+_THEME_REQUIRED_HEX_TOKENS = (
+    "bgCanvas", "bgElevated", "bgCard", "bgSubtle", "bgInput",
+    "borderSubtle", "borderStrong",
+    "textPrimary", "textSecondary", "textMuted",
+    "accentPrimary", "accentPrimaryHover", "accentWarm",
+    "accentSuccess", "accentDanger",
+)
+_THEME_SUPPORTED_PROVIDERS = frozenset({"anthropic", "google", "openai", "nvidia-nim"})
+
+
+def _validate_theme_hex(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("must be a #RRGGBB hex string")
+    v = value.strip()
+    if not _THEME_HEX_RE.match(v):
+        raise ValueError("must be a #RRGGBB hex string")
+    return v
+
+
+def _validate_theme_tint(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("must be a hex or rgba() color string")
+    v = value.strip()
+    if not (_THEME_HEX_RE.match(v) or _THEME_RGBA_RE.match(v)):
+        raise ValueError("must be a hex or rgba() color string")
+    return v
+
+
+class ThemeLLMTokens(BaseModel):
+    """Strict schema for LLM-produced theme tokens (no extra keys accepted)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    bgCanvas: str
+    bgElevated: str
+    bgCard: str
+    bgSubtle: str
+    bgInput: str
+    borderSubtle: str
+    borderStrong: str
+    textPrimary: str
+    textSecondary: str
+    textMuted: str
+    accentPrimary: str
+    accentPrimaryHover: str
+    accentWarm: str
+    accentSuccess: str
+    accentDanger: str
+    accentPrimarySoft: Optional[str] = None
+    accentWarmSoft: Optional[str] = None
+    accentSuccessSoft: Optional[str] = None
+    accentDangerSoft: Optional[str] = None
+
+    @field_validator(*_THEME_REQUIRED_HEX_TOKENS, mode="before")
+    @classmethod
+    def _check_hex_tokens(cls, value: Any) -> str:
+        return _validate_theme_hex(value)
+
+    @field_validator(
+        "accentPrimarySoft", "accentWarmSoft", "accentSuccessSoft", "accentDangerSoft",
+        mode="before",
+    )
+    @classmethod
+    def _check_tint_tokens(cls, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        return _validate_theme_tint(value)
+
+
+class ThemeLLMPayload(BaseModel):
+    """Strict JSON schema required from the org LLM for theme synthesis."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    mood_name: str = Field(min_length=1, max_length=80)
+    mode: Literal["light", "dark"]
+    description: str = Field(min_length=1, max_length=400)
+    tokens: ThemeLLMTokens
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -655,7 +748,38 @@ def _resolve_platform_llm_key() -> Optional[tuple[str, str, str | None, str | No
             return provider, model, base_url, api_key
     return None
 
-async def _llm_compose_palette(
+def _parse_theme_llm_json(raw: str) -> Optional[dict[str, Any]]:
+    """Strictly parse LLM output as a single JSON object.
+
+    Accepts raw JSON or a single ```json fenced block; rejects prose, trailing
+    data, or non-object payloads so malformed output never becomes source="llm".
+    """
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    fenced = re.fullmatch(
+        r"```(?:json)?\s*\n?(.*?)\n?```", cleaned, flags=re.DOTALL | re.IGNORECASE
+    )
+    if fenced:
+        cleaned = fenced.group(1).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _validate_theme_llm_payload(obj: dict[str, Any]) -> Optional[ThemeLLMPayload]:
+    try:
+        return ThemeLLMPayload.model_validate(obj)
+    except ValidationError as exc:
+        logger.debug("theme_composer: LLM payload failed strict schema: %s", exc)
+        return None
+
+
+async def _llm_compose_palette_result(
     prompt: str,
     base_mode: str,
     accessibility_target: str,
@@ -663,114 +787,144 @@ async def _llm_compose_palette(
     db=None,
     org_id=None,
     facility_id=None,
-) -> Optional[dict[str, Any]]:
-    """
-    Ask the org's configured LLM (System 1) for a structured palette, if a
-    non-local provider is configured. Returns None when no LLM is available
-    or the call fails — caller falls back to deterministic synthesis.
+) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """Resolve the org's governed LLM route and return (palette_result, reason).
 
-    The prompt sent to the LLM contains zero PHI.
+    Governance chain (all via existing org AI settings):
+      1. ``resolve_facility_ai_config`` (facility override -> org/corp default ->
+         platform default credentials) provides is_enabled, provider/model,
+         encrypted key, has_live_llm_key, HIPAA/BAA policy + attestations.
+      2. The org AI enable switch (is_enabled) and has_live_llm_key are hard gates:
+         disabled / key-less orgs never call an LLM provider (no env-key bypass).
+      3. ``enforce_hipaa_route`` must permit the provider/BAA/ZDR route; blocked
+         routes fall back deterministically with an explicit reason.
+      4. The shared ``LyricLLMClient`` performs provider dispatch under a bounded
+         ``THEME_LLM_TIMEOUT_SECONDS`` timeout and strict JSON-schema validation.
+
+    Returns (None, fallback_reason) whenever deterministic synthesis should run.
+    The prompt is a pure styling description and contains zero PHI.
     """
+    if db is None or org_id is None:
+        return None, "no organization AI settings context — deterministic theme synthesis"
+
     try:
-        from backend.app.core.ai_governance import (
-            load_platform_default_ai_row,
-            resolve_facility_ai_config,
-        )
+        from backend.app.core.ai_governance import resolve_facility_ai_config
         from backend.app.core.ai_crypto import decrypt_api_key
     except Exception:
         logger.debug("theme_composer: ai_governance not importable; skipping LLM")
-        return None
+        return None, "AI governance module unavailable — deterministic theme synthesis"
 
-    # Resolution chain:
-    # 1. Facility-level override (org_ai_settings)
-    # 2. Org-level default (org_ai_settings)
-    # 3. Platform Default (Symphony Orchestrator row with non-local provider + key)
-    # 4. Platform env key fallback (NVIDIA_NIM_API_KEY, etc.)
-    provider: str = "local"
-    model = ""
-    base_url: str | None = None
-    api_key: str | None = None
-    resolution_source = "none"
-    fallback_reason: str | None = None
-
-    if org_id is not None and db is not None:
-        try:
-            resolved = await resolve_facility_ai_config(db, org_id, facility_id)
-        except Exception as exc:
-            logger.debug("theme_composer: could not resolve AI config: %s", exc)
-            resolved = None
-
-        if resolved:
-            provider = resolved.get("provider") or "local"
-            model = resolved.get("model") or ""
-            base_url = resolved.get("base_url")
-            api_key_encrypted = resolved.get("api_key_encrypted")
-            if provider != "local" and resolved.get("has_api_key") and api_key_encrypted:
-                resolution_source = resolved.get("source", "org_default")
-                try:
-                    api_key = decrypt_api_key(api_key_encrypted)
-                except Exception:
-                    logger.debug("theme_composer: could not decrypt API key")
-                    api_key = None
-            else:
-                fallback_reason = (
-                    f"no usable facility/org/platform LLM key (provider={provider}, "
-                    f"has_api_key={resolved.get('has_api_key')})"
-                )
-    elif db is not None:
-        # No org_id provided: still check Symphony Orchestrator Platform Default row before env vars.
-        try:
-            plat_row = await load_platform_default_ai_row(db)
-            if plat_row is not None and getattr(plat_row, "api_key_encrypted", None):
-                provider = str(getattr(plat_row, "provider", "local") or "local")
-                model = str(getattr(plat_row, "model", "") or "")
-                base_url = getattr(plat_row, "base_url", None)
-                api_key = decrypt_api_key(plat_row.api_key_encrypted)
-                resolution_source = "platform_default"
-        except Exception as exc:
-            logger.debug("theme_composer: could not resolve platform default AI row: %s", exc)
-            fallback_reason = "no org_id provided; checking platform env LLM keys"
-    else:
-        fallback_reason = "no org_id provided; checking platform env LLM keys"
-
-    # Platform-level env key fallback (only when facility/org row yielded nothing usable).
-    if not api_key:
-        platform_key = _resolve_platform_llm_key()
-        if platform_key:
-            provider, model, base_url, api_key = platform_key
-            resolution_source = "platform_env"
-            fallback_reason = None
-        elif not fallback_reason:
-            fallback_reason = "no platform env LLM key configured"
-
-    if not api_key:
-        logger.debug(
-            "theme_composer: LLM unavailable, falling back to deterministic — %s",
-            fallback_reason or "no key",
+    try:
+        org_uuid = org_id if isinstance(org_id, UUID) else UUID(str(org_id))
+        fac_uuid = (
+            facility_id
+            if isinstance(facility_id, UUID)
+            else UUID(str(facility_id))
+            if facility_id is not None
+            else None
         )
-        return None
+    except Exception:
+        return None, "invalid organization/facility scope — deterministic theme synthesis"
+
+    try:
+        cfg = await resolve_facility_ai_config(db, org_uuid, fac_uuid)
+    except Exception as exc:
+        logger.debug("theme_composer: could not resolve org AI config: %s", exc)
+        return None, "organization AI settings could not be resolved — deterministic theme synthesis"
+    if not isinstance(cfg, dict) or not cfg:
+        return None, "organization AI settings unavailable — deterministic theme synthesis"
+
+    if not bool(cfg.get("is_enabled")):
+        return None, "AI disabled for this organization — deterministic theme synthesis"
+    if not bool(cfg.get("has_live_llm_key")):
+        return (
+            None,
+            "no live LLM key configured (has_live_llm_key=false) — deterministic theme synthesis",
+        )
+
+    provider = str(cfg.get("provider") or "local")
+    if provider not in _THEME_SUPPORTED_PROVIDERS:
+        return (
+            None,
+            f"provider '{provider}' is not supported for theme synthesis — deterministic fallback",
+        )
+    model = str(cfg.get("model") or "")
+    base_url = cfg.get("base_url")
+    encrypted_key = cfg.get("api_key_encrypted")
+    if not encrypted_key:
+        return (
+            None,
+            "no encrypted org AI key available for the live provider — deterministic theme synthesis",
+        )
+    try:
+        api_key = decrypt_api_key(encrypted_key)
+    except Exception:
+        logger.debug("theme_composer: could not decrypt API key")
+        return None, "could not decrypt organization AI key — deterministic theme synthesis"
+    if not api_key:
+        return None, "organization AI key unavailable — deterministic theme synthesis"
+
+    # HIPAA / BAA route lock: respect org Privacy Shield policy + attestations
+    # before any outbound provider call (falls back deterministically if blocked).
+    try:
+        from backend.app.services.phi_shield import enforce_hipaa_route
+
+        await enforce_hipaa_route(
+            db,
+            org_id=org_uuid,
+            facility_id=fac_uuid,
+            provider=provider,
+            model_id=model or None,
+            ai_deployment_mode=str(cfg.get("ai_deployment_mode") or "managed_baa"),
+            hipaa_strict_mode=bool(cfg.get("hipaa_strict_mode", True)),
+            phi_minimization_enabled=bool(cfg.get("phi_minimization_enabled", True)),
+            zdr_attestation_confirmed=bool(cfg.get("zdr_attestation_confirmed", False)),
+            baa_provider_attestations=cfg.get("baa_provider_attestations") or {},
+            allow_synthetic_sandbox_keys=bool(cfg.get("allow_synthetic_sandbox_keys", False)),
+            redacted_entity_counts={},
+        )
+    except Exception as exc:
+        status_code = getattr(exc, "status_code", None)
+        if status_code == 403:
+            logger.info(
+                "theme_composer: HIPAA/BAA route blocked for provider=%s; deterministic fallback",
+                provider,
+            )
+            return (
+                None,
+                f"HIPAA/BAA route not permitted for provider '{provider}' — deterministic theme synthesis",
+            )
+        logger.debug("theme_composer: HIPAA/BAA route enforcement failed: %s", exc)
+        return None, "HIPAA/BAA route enforcement unavailable — deterministic theme synthesis"
 
     system_prompt = (
-        "You are a UI theme composer for a clinical care platform. "
-        "Given a short styling prompt, return ONLY a JSON object with these keys:\n"
-        "  mood_name (string), mode ('light'|'dark'), description (string),\n"
-        "  bgCanvas, bgElevated, bgCard, bgSubtle, bgInput (hex),\n"
-        "  borderSubtle, borderStrong (hex),\n"
-        "  textPrimary, textSecondary, textMuted (hex),\n"
-        "  accentPrimary, accentPrimaryHover, accentWarm, accentSuccess, accentDanger (hex)\n"
-        "Design the FULL palette yourself — every token is an independent color "
-        "decision, not a shade derived from a single hue. Pick a distinct, "
-        "deliberate hex for each token so the theme feels tailored to the prompt:\n"
+        "You are a UI/UX theme designer for a clinical care platform. "
+        "Given a short styling prompt, return ONLY a single JSON object (no prose, "
+        "no markdown fences) that exactly matches this schema:\n"
+        "{\n"
+        "  \"mood_name\": string (1-80 chars),\n"
+        "  \"mode\": \"light\" | \"dark\",\n"
+        "  \"description\": string (1-400 chars),\n"
+        "  \"tokens\": {\n"
+        "    \"bgCanvas\", \"bgElevated\", \"bgCard\", \"bgSubtle\", \"bgInput\",\n"
+        "    \"borderSubtle\", \"borderStrong\",\n"
+        "    \"textPrimary\", \"textSecondary\", \"textMuted\",\n"
+        "    \"accentPrimary\", \"accentPrimaryHover\", \"accentWarm\",\n"
+        "    \"accentSuccess\", \"accentDanger\": all required #RRGGBB hex strings,\n"
+        "    \"accentPrimarySoft\", \"accentWarmSoft\", \"accentSuccessSoft\",\n"
+        "    \"accentDangerSoft\": optional rgba(...) or #RRGGBB strings\n"
+        "  }\n"
+        "}\n"
+        "No extra keys are allowed. Design the FULL palette yourself — every token "
+        "is an independent color decision, not a shade derived from a single hue:\n"
         "  * bgCanvas / bgElevated / bgCard / bgSubtle / bgInput form a layered "
-        "    surface hierarchy (canvas base, elevated sheet, card surface, subtle "
-        "    hover regions, input fields).\n"
+        "surface hierarchy.\n"
         "  * borderSubtle and borderStrong must sit visibly between surfaces.\n"
         "  * textPrimary / textSecondary / textMuted must each be legible on "
-        "    bgCanvas at the target WCAG level.\n"
+        "bgCanvas at the target WCAG level.\n"
         "  * accentPrimary, accentWarm, accentSuccess, accentDanger are saturated, "
-        "    clearly different from each other and from the surface tokens.\n"
-        "All colors must be hex strings (#RRGGBB). Choose high-contrast clinical "
-        "colors suitable for a light or dark medical UI. No prose, no markdown fences."
+        "clearly different from each other and from the surface tokens.\n"
+        "Choose high-contrast clinical colors suitable for a light or dark medical UI."
     )
     user_prompt = (
         f"Prompt: {prompt}\n"
@@ -780,109 +934,101 @@ async def _llm_compose_palette(
         "Return only the JSON object."
     )
 
-    # Build provider-specific request
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
-            if provider == "openai" or provider == "nvidia-nim":
-                clean_base = (base_url or "https://api.openai.com/v1").strip().rstrip("/")
-                url = f"{clean_base}/chat/completions"
-                payload = {
-                    "model": model or "gpt-4o-mini",
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "temperature": 0.2,
-                    "max_tokens": 600,
-                }
-                headers = {
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                }
-                resp = await client.post(url, json=payload, headers=headers)
-                if resp.status_code != 200:
-                    logger.debug("theme_composer LLM HTTP %s", resp.status_code)
-                    return None
-                data = resp.json()
-                content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-            elif provider == "anthropic":
-                url = "https://api.anthropic.com/v1/messages"
-                payload = {
-                    "model": model or "claude-3-haiku-20240307",
-                    "max_tokens": 600,
-                    "temperature": 0.2,
-                    "system": system_prompt,
-                    "messages": [{"role": "user", "content": user_prompt}],
-                }
-                headers = {
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                }
-                resp = await client.post(url, json=payload, headers=headers)
-                if resp.status_code != 200:
-                    logger.debug("theme_composer LLM HTTP %s", resp.status_code)
-                    return None
-                data = resp.json()
-                content = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
-            elif provider == "google":
-                model_name = model or "gemini-flash-latest"
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
-                payload = {
-                    "contents": [{"role": "user", "parts": [{"text": system_prompt + "\n\n" + user_prompt}]}],
-                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 600},
-                }
-                resp = await client.post(url, json=payload)
-                if resp.status_code != 200:
-                    logger.debug("theme_composer LLM HTTP %s", resp.status_code)
-                    return None
-                data = resp.json()
-                content = data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
-            else:
-                return None
-    except httpx.TimeoutException:
-        logger.debug("theme_composer: LLM request timed out")
-        return None
-    except Exception as exc:
-        logger.debug("theme_composer: LLM request failed: %s", exc)
-        return None
+        from backend.app.services.llm_client import LyricLLMClient
 
-    # Parse JSON from content
-    extracted = _extract_json(content)
-    if not extracted:
-        return None
+        client = LyricLLMClient(
+            org_provider=provider,
+            org_model=model,
+            org_base_url=base_url,
+            org_api_key=api_key,
+            org_reasoning_effort=cfg.get("reasoning_effort"),
+        )
+    except Exception:
+        return None, "LLM client unavailable — deterministic theme synthesis"
 
-    # Normalize into our token schema
     try:
-        tokens: dict[str, str] = {}
-        for key in (
-            "bgCanvas", "bgElevated", "bgCard", "bgSubtle", "bgInput",
-            "borderSubtle", "borderStrong", "textPrimary", "textSecondary",
-            "textMuted", "accentPrimary", "accentPrimaryHover", "accentWarm",
-            "accentSuccess", "accentDanger",
-        ):
-            val = extracted.get(key)
-            if isinstance(val, str) and val.startswith("#"):
-                tokens[key] = val
-        if len(tokens) < 12:
-            # Not enough valid tokens -> fall back
-            return None
-
-        # Fill remaining tokens with deterministic defaults
-        mode = extracted.get("mode", base_mode if base_mode != "auto" else "light")
-        defaults = _base_tokens_for_mode(mode, _pick_hue(prompt.lower()), _rng(_prompt_seed(prompt)))
-        for k, v in defaults.items():
-            tokens.setdefault(k, v)
-
-        return {
-            "tokens": tokens,
-            "mood_name": extracted.get("mood_name", "AI Composed"),
-            "description": extracted.get("description", "LLM-composed theme."),
-            "source": "llm",
-        }
+        raw = await asyncio.wait_for(
+            client.complete(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.2,
+                max_tokens=1400,
+            ),
+            timeout=THEME_LLM_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        logger.info(
+            "theme_composer: LLM request timed out after %.0fs; deterministic fallback",
+            THEME_LLM_TIMEOUT_SECONDS,
+        )
+        return (
+            None,
+            f"LLM request timed out after {int(THEME_LLM_TIMEOUT_SECONDS)}s — deterministic theme synthesis",
+        )
     except Exception as exc:
-        logger.debug("theme_composer: could not normalize LLM tokens: %s", exc)
-        return None
+        logger.info(
+            "theme_composer: LLM request failed (%s); deterministic fallback",
+            type(exc).__name__,
+        )
+        return None, "LLM provider request failed — deterministic theme synthesis"
+
+    parsed = _parse_theme_llm_json(raw)
+    if parsed is None:
+        return None, "LLM returned invalid/non-JSON theme output — deterministic theme synthesis"
+    payload = _validate_theme_llm_payload(parsed)
+    if payload is None:
+        return None, "LLM theme JSON failed strict schema validation — deterministic theme synthesis"
+
+    defaults = _base_tokens_for_mode(
+        payload.mode, _pick_hue(prompt.lower()), _rng(_prompt_seed(prompt))
+    )
+    tokens: dict[str, str] = dict(defaults)
+    tokens.update(payload.tokens.model_dump(exclude_none=True))
+
+    return {
+        "tokens": tokens,
+        "mood_name": payload.mood_name,
+        "mode": payload.mode,
+        "description": payload.description,
+        "source": "llm",
+        "provider_used": provider,
+        "model_used": model or _default_model_for_provider(provider),
+        "fallback_reason": None,
+    }, None
+
+
+def _default_model_for_provider(provider: str) -> str:
+    return {
+        "anthropic": "claude-3-haiku-20240307",
+        "openai": "gpt-4o-mini",
+        "google": "gemini-flash-latest",
+        "nvidia-nim": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    }.get(provider, "unknown")
+
+
+async def _llm_compose_palette(
+    prompt: str,
+    base_mode: str,
+    accessibility_target: str,
+    circadian_hint: Optional[str],
+    db=None,
+    org_id=None,
+    facility_id=None,
+) -> Optional[dict[str, Any]]:
+    """Backwards-compatible wrapper returning only the palette result."""
+    result, _reason = await _llm_compose_palette_result(
+        prompt=prompt,
+        base_mode=base_mode,
+        accessibility_target=accessibility_target,
+        circadian_hint=circadian_hint,
+        db=db,
+        org_id=org_id,
+        facility_id=facility_id,
+    )
+    return result
 
 
 def _extract_json(text: str) -> Optional[dict[str, Any]]:
@@ -904,7 +1050,7 @@ def _extract_json(text: str) -> Optional[dict[str, Any]]:
 # Public entry point
 # ---------------------------------------------------------------------------
 
-async def compose_theme(
+async def compose_theme_detailed(
     *,
     prompt: str,
     base_mode: str = "auto",
@@ -915,19 +1061,22 @@ async def compose_theme(
     facility_id=None,
 ) -> dict[str, Any]:
     """
-    Compose a WCAG 2.2 compliant theme from a natural-language prompt.
+    Compose a WCAG 2.2 compliant theme from a natural-language prompt, returning
+    full attribution metadata (provider_used, model_used, fallback_reason).
 
     Flow:
-      1. Optionally ask the org's configured LLM for a structured palette (zero PHI).
-      2. Fall back to the deterministic mood/palette synthesizer.
+      1. Resolve org AI settings + HIPAA/BAA route, then ask the org's configured
+         LLM (via the shared LyricLLMClient) for a strictly-validated JSON palette.
+      2. Fall back automatically to the deterministic mood/palette synthesizer
+         (with an explicit fallback_reason) when governance blocks or the LLM
+         is unavailable / times out / returns invalid schema.
       3. Run the mandatory server-side WCAG clamper on every token pair.
-      4. Return { theme_name, mode, description, tokens, contrast_report, source }.
+      4. Return theme tokens, contrast report, and accurate source attribution.
     """
     accessibility_target = (accessibility_target or "aa").lower()
     wcag_level = "aaa" if accessibility_target == "aaa" else "aa"
 
-    # Try LLM first (only if a non-local provider is configured).
-    llm_result = await _llm_compose_palette(
+    llm_result, llm_reason = await _llm_compose_palette_result(
         prompt=prompt,
         base_mode=base_mode,
         accessibility_target=accessibility_target,
@@ -943,6 +1092,9 @@ async def compose_theme(
         mode = llm_result.get("mode", base_mode if base_mode != "auto" else "light")
         theme_name = llm_result.get("mood_name", "AI Composed Theme")
         description = llm_result.get("description", "AI-composed adaptive theme.")
+        provider_used = str(llm_result.get("provider_used") or "local")
+        model_used = llm_result.get("model_used")
+        fallback_reason = None
     else:
         source = "deterministic"
         det = deterministic_synthesize(prompt, base_mode, circadian_hint)
@@ -950,8 +1102,9 @@ async def compose_theme(
         mode = det["mode"]
         theme_name = det["mood_name"]
         description = det["description"]
-
-    # Ensure mode field on tokens isn't needed; mode is separate.
+        provider_used = "local"
+        model_used = None
+        fallback_reason = llm_reason or "deterministic WCAG synthesis fallback"
 
     # ------------------------------------------------------------------
     # Mandatory server-side WCAG clamper: fix any failing token pair.
@@ -998,9 +1151,6 @@ async def compose_theme(
         report = build_contrast_report(tokens, mode, wcag_level)
 
     theme_name = theme_name or "AI Composed Theme"
-    if base_mode != "auto":
-        # Respect explicit base_mode in the displayed name when not overridden
-        pass
 
     return {
         "theme_name": theme_name,
@@ -1009,4 +1159,37 @@ async def compose_theme(
         "tokens": tokens,
         "contrast_report": report,
         "source": source,
+        "provider_used": provider_used,
+        "model_used": model_used,
+        "fallback_reason": fallback_reason,
+    }
+
+
+async def compose_theme(
+    *,
+    prompt: str,
+    base_mode: str = "auto",
+    accessibility_target: str = "aa",
+    circadian_hint: Optional[str] = None,
+    db=None,
+    org_id=None,
+    facility_id=None,
+) -> dict[str, Any]:
+    """Public composer entry point (stable 6-key response contract)."""
+    detailed = await compose_theme_detailed(
+        prompt=prompt,
+        base_mode=base_mode,
+        accessibility_target=accessibility_target,
+        circadian_hint=circadian_hint,
+        db=db,
+        org_id=org_id,
+        facility_id=facility_id,
+    )
+    return {
+        "theme_name": detailed["theme_name"],
+        "mode": detailed["mode"],
+        "description": detailed["description"],
+        "tokens": detailed["tokens"],
+        "contrast_report": detailed["contrast_report"],
+        "source": detailed["source"],
     }

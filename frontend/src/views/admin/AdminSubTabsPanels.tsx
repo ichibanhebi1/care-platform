@@ -455,6 +455,9 @@ export const UserSettingsTab: React.FC = () => {
                       description: composed.description,
                       promptOrigin: aiPrompt.trim(),
                       source: composed.source,
+                      providerUsed: composed.provider_used,
+                      modelUsed: composed.model_used ?? null,
+                      fallbackReason: composed.fallback_reason ?? null,
                       contrastBadge: `WCAG ${(composed.contrast_report as any).wcag_level?.toUpperCase() ?? 'AA'} · ${(composed.contrast_report as any).body_ratio}:1`,
                       tokens: (tokens as unknown) as SymphonyThemeTokens,
                     };
@@ -495,14 +498,20 @@ export const UserSettingsTab: React.FC = () => {
               )}
               {composedTheme && (
                 <div className="flex items-center gap-2 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[10px]">
-                  <span className={`font-mono font-semibold ${
+                  <span
+                    title={
+                      composedTheme.source === 'llm'
+                        ? `Live AI via ${composedTheme.providerUsed ?? 'provider'} (${composedTheme.modelUsed ?? activeByoaiProvider?.model ?? 'LLM'})`
+                        : composedTheme.fallbackReason ?? 'Deterministic WCAG engine fallback'
+                    }
+                    className={`font-mono font-semibold ${
                     composedTheme.source === 'llm'
                       ? 'text-[var(--accent-success)]'
                       : 'text-[var(--text-muted)]'
                   }`}>
                     {composedTheme.source === 'llm'
-                      ? `Source: Live AI (${activeByoaiProvider?.model ?? 'LLM'})`
-                      : 'Source: Deterministic Engine (no LLM key configured)'}
+                      ? `Source: Live AI (${composedTheme.providerUsed ?? activeByoaiProvider?.model ?? 'LLM'})`
+                      : `Source: Deterministic WCAG Engine — ${composedTheme.fallbackReason ?? 'automatic fallback'}`}
                   </span>
                 </div>
               )}

@@ -1195,10 +1195,13 @@ async def get_order_history(
                 detail="Medication order not found",
             )
 
-        # Query audit ledger for this order
+        # Query audit ledger for this order. Accept the legacy clinical_emar
+        # table name for historical entries while preferring core_emar for new ones.
         result = await db.execute(
             select(LedgerEntry).where(
-                LedgerEntry.table_name == "clinical_emar.medication_orders",
+                LedgerEntry.table_name.in_(
+                    ("core_emar.medication_orders", "clinical_emar.medication_orders")
+                ),
                 LedgerEntry.record_id == order_id,
             ).order_by(LedgerEntry.created_at.asc(), LedgerEntry.id.asc())
         )

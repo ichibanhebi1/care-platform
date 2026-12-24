@@ -40,6 +40,12 @@ BAA_ELIGIBLE_PROVIDERS = frozenset({
     "anthropic_enterprise_zdr",
     "openai_enterprise_zdr",
     "symphony_managed_baa",
+    # Provider IDs used by org_ai_settings / AI Settings presets & attestation
+    # maps (see resolve_facility_ai_config alias keys). Each still requires a
+    # signed BAA + ZDR attestation in strict mode.
+    "anthropic",
+    "openai",
+    "nvidia-nim",
 })
 
 # On-premise / local models never send PHI off-premise — always allowed.

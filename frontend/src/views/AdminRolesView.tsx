@@ -1059,6 +1059,9 @@ export const AdminRolesView: React.FC = () => {
         description: composed.description,
         promptOrigin: themePrompt.trim(),
         source: composed.source,
+        providerUsed: composed.provider_used,
+        modelUsed: composed.model_used ?? null,
+        fallbackReason: composed.fallback_reason ?? null,
         contrastBadge: `WCAG ${(composed.contrast_report as Record<string, unknown>).wcag_level?.toString()?.toUpperCase() ?? 'AA'} · ${(composed.contrast_report as Record<string, unknown>).body_ratio}:1`,
         tokens: (tokens as unknown) as SymphonyThemeTokens,
       };
@@ -2901,12 +2904,18 @@ export const AdminRolesView: React.FC = () => {
                       <span className="text-sm font-semibold text-[var(--text-primary)]">
                         {composedTheme.name}
                         {composedTheme.source === 'llm' ? (
-                          <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--bg-card)] px-1.5 py-0.5 border border-[var(--border-subtle)]">
-                            <span className="font-mono text-[9px] text-[var(--text-muted)] uppercase">Source: Live AI ({activeByoaiProvider?.model ?? 'LLM'})</span>
+                          <span
+                            title={`Live AI via ${composedTheme.providerUsed ?? 'provider'} (${composedTheme.modelUsed ?? activeByoaiProvider?.model ?? 'LLM'})`}
+                            className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--bg-card)] px-1.5 py-0.5 border border-[var(--border-subtle)]"
+                          >
+                            <span className="font-mono text-[9px] text-[var(--text-muted)] uppercase">Source: Live AI ({composedTheme.providerUsed ?? activeByoaiProvider?.model ?? 'LLM'})</span>
                           </span>
                         ) : (
-                          <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--bg-card)] px-1.5 py-0.5 border border-[var(--border-subtle)]">
-                            <span className="font-mono text-[9px] text-[var(--text-muted)] uppercase">Source: Deterministic Engine (no LLM key configured)</span>
+                          <span
+                            title={composedTheme.fallbackReason ?? 'Deterministic WCAG engine fallback'}
+                            className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--bg-card)] px-1.5 py-0.5 border border-[var(--border-subtle)]"
+                          >
+                            <span className="font-mono text-[9px] text-[var(--text-muted)] uppercase">Source: Deterministic WCAG Engine — {composedTheme.fallbackReason ?? 'automatic fallback'}</span>
                           </span>
                         )}
                       </span>

@@ -416,6 +416,9 @@ export interface ThemeComposeResponse {
   tokens: Record<string, string>;
   contrast_report: Record<string, unknown>;
   source: 'llm' | 'deterministic';
+  provider_used?: string;
+  model_used?: string | null;
+  fallback_reason?: string | null;
 }
 
 export async function composeTheme(

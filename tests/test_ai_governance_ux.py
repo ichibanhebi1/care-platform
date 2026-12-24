@@ -384,10 +384,26 @@ async def test_lyric_endpoints_enforce_org_ai_disabled_state_with_zero_llm_calls
         if "theme designer" in system:
             return json.dumps(
                 {
-                    "name": "Test Live Theme",
+                    "mood_name": "Test Live Theme",
                     "mode": "dark",
                     "description": "theme",
-                    "tokens": {"bgCanvas": "#0B1120"},
+                    "tokens": {
+                        "bgCanvas": "#0B1120",
+                        "bgElevated": "#0F172A",
+                        "bgCard": "#131C31",
+                        "bgSubtle": "#1A2642",
+                        "bgInput": "#0F172A",
+                        "borderSubtle": "#27354F",
+                        "borderStrong": "#384B6E",
+                        "textPrimary": "#F8FAFC",
+                        "textSecondary": "#94A3B8",
+                        "textMuted": "#64748B",
+                        "accentPrimary": "#6366F1",
+                        "accentPrimaryHover": "#818CF8",
+                        "accentWarm": "#F59E0B",
+                        "accentSuccess": "#10B981",
+                        "accentDanger": "#F43F5E",
+                    },
                 }
             )
         return "Live AI answer"
@@ -448,7 +464,14 @@ async def test_lyric_endpoints_enforce_org_ai_disabled_state_with_zero_llm_calls
 
             # --- AI ENABLED --------------------------------------------------
             await put_ai_settings(
-                OrgAISettingsUpdate(is_enabled=True),
+                OrgAISettingsUpdate(
+                    is_enabled=True,
+                    ai_deployment_mode="enterprise_byo_ai",
+                    baa_provider_attestations={
+                        "nvidia-nim": {"baa_signed": True, "zdr_enabled": True}
+                    },
+                    zdr_attestation_confirmed=True,
+                ),
                 db,
                 make_ctx(org_id, fac_id, user_id, "org_admin"),
             )
