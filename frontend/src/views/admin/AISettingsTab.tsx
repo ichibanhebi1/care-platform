@@ -1289,7 +1289,9 @@ const [customModelValue, setCustomModelValue] = useState('');
             )}
 
             <div className="flex flex-wrap items-center gap-3">
-              {settings.is_corporation === true && editScope === 'org_default' && (
+              {settings.is_corporation === true &&
+                !isChildCommunityView &&
+                editScope === 'org_default' && (
                 <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
                   <input
                     type="checkbox"
@@ -1318,8 +1320,9 @@ const [customModelValue, setCustomModelValue] = useState('');
               )}
             </div>
 
-            {/* Per-community override allowlist checklist */}
+            {/* Per-community override allowlist checklist (corporate org view only) */}
             {settings.is_corporation === true &&
+              !isChildCommunityView &&
               editScope === 'org_default' &&
               canEditCorporateSettings && (
                 <div
