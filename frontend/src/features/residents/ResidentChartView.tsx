@@ -44,7 +44,9 @@ import { formatClinicalDate, formatClinicalTime } from '../../i18n';
 import { OrderCardFooterTabs } from '../emar/OrderCardFooterTabs';
 import { medicationStatusBadge } from '../emar/EmarWorkspace';
 import { ResidentPulseAndRadar } from './ResidentPulseAndRadar';
-import { AdministerMedModal, ModalErrorBoundary } from '../emar/EmarModals';
+import { AdministerMedModal, ModalErrorBoundary, OrderScheduleModal } from '../emar/EmarModals';
+import { OrderDetailModal } from '../emar/OrderDetailModal';
+import { LyricErrorBoundary } from '../emar/LyricErrorBoundary';
 
 type ChartTabId = 'overview' | 'stay' | 'medications' | 'vitals' | 'assessments' | 'notes';
 
@@ -139,6 +141,8 @@ export const ResidentChartView: React.FC = () => {
   const [pendingOrders, setPendingOrders] = useState<InboundPharmacyOrderRead[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [adminTarget, setAdminTarget] = useState<MarBoardOrder | null>(null);
+  const [detailModalTarget, setDetailModalTarget] = useState<{ order: MarBoardOrder; residentName: string } | null>(null);
+  const [scheduleEditorOrder, setScheduleEditorOrder] = useState<{ order: MarBoardOrder; residentName: string } | null>(null);
 
   // Medications sub-tab (Active vs Discontinued) within the Resident Chart
   const [medSubTab, setMedSubTab] = useState<'active' | 'discontinued'>('active');
@@ -965,6 +969,20 @@ export const ResidentChartView: React.FC = () => {
                     >
                       Administer / Pass Med
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModalTarget({ order: ord, residentName: displayName })}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-card)] cursor-pointer"
+                    >
+                      View Order
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScheduleEditorOrder({ order: ord, residentName: displayName })}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-card)] cursor-pointer"
+                    >
+                      Edit Schedule
+                    </button>
                   </div>
                   <OrderCardFooterTabs orderId={ord.order_id} />
                 </div>
@@ -976,7 +994,8 @@ export const ResidentChartView: React.FC = () => {
 
         {/* TAB 4: Vitals & PRN Follow-Ups */}
         {tab === 'vitals' && (
-          <div className="space-y-4">
+          <LyricErrorBoundary fallback={<div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-[var(--text-muted)]">Unable to render Vitals &amp; PRN Follow-Ups for this resident.</div>}>
+            <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
                 <Activity className="h-4 w-4 text-[var(--accent-primary)]" />
@@ -1007,12 +1026,14 @@ export const ResidentChartView: React.FC = () => {
               </form>
             )}
             <ResidentPulseAndRadar residentId={targetId} />
-          </div>
+            </div>
+          </LyricErrorBoundary>
         )}
 
         {/* TAB 5: Assessments & Care Plan */}
         {tab === 'assessments' && (
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center space-y-2">
+          <LyricErrorBoundary fallback={<div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-[var(--text-muted)]">Unable to render Assessments &amp; Care Plan for this resident.</div>}>
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center space-y-2">
             <ClipboardCheck className="mx-auto h-7 w-7 text-[var(--text-muted)]" />
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
               Assessments &amp; Care Plan · {displayName}
@@ -1021,15 +1042,17 @@ export const ResidentChartView: React.FC = () => {
               No completed Morse Fall, Katz ADL, or Care Plan goals recorded for this resident yet.
             </p>
           </div>
+          </LyricErrorBoundary>
         )}
 
         {/* TAB 6: Notes & Documents */}
         {tab === 'notes' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Notes &amp; Documents ({fallbackResident?.notes.length ?? 0})
-              </h2>
+          <LyricErrorBoundary fallback={<div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-[var(--text-muted)]">Unable to render Notes &amp; Documents for this resident.</div>}>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Notes &amp; Documents ({fallbackResident?.notes?.length ?? 0})
+                </h2>
               <button
                 type="button"
                 onClick={() => setShowNoteForm((v) => !v)}
@@ -1057,12 +1080,12 @@ export const ResidentChartView: React.FC = () => {
                 </div>
               </form>
             )}
-            {!fallbackResident || fallbackResident.notes.length === 0 ? (
+            {!fallbackResident || fallbackResident?.notes?.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
                 No clinical notes recorded for {displayName} yet.
               </div>
             ) : (
-              fallbackResident.notes.map((n) => (
+              fallbackResident?.notes?.map((n) => (
                 <article key={n.id} className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-[var(--text-primary)]">{n.title}</div>
@@ -1075,6 +1098,7 @@ export const ResidentChartView: React.FC = () => {
               ))
             )}
           </div>
+          </LyricErrorBoundary>
         )}
       </div>
 
@@ -1096,6 +1120,41 @@ export const ResidentChartView: React.FC = () => {
                 title: 'Med Recorded',
                 detail: `${medName} (${admin.status.toUpperCase()})`,
                 tone: admin.status === 'held' ? 'amber' : 'matcha',
+              });
+              void loadLiveOrders();
+            }}
+          />
+        </ModalErrorBoundary>
+      )}
+      {detailModalTarget && (
+        <ModalErrorBoundary onClose={() => setDetailModalTarget(null)} title="Unable to open Order Details modal">
+          <OrderDetailModal
+            orderId={detailModalTarget.order.order_id}
+            residentName={detailModalTarget.residentName}
+            onClose={() => setDetailModalTarget(null)}
+            onEditSchedule={() => {
+              const { order, residentName } = detailModalTarget;
+              setDetailModalTarget(null);
+              setScheduleEditorOrder({ order, residentName });
+            }}
+            onUpdated={() => {
+              void loadLiveOrders();
+            }}
+          />
+        </ModalErrorBoundary>
+      )}
+      {scheduleEditorOrder && (
+        <ModalErrorBoundary onClose={() => setScheduleEditorOrder(null)} title="Unable to open Schedule Editor">
+          <OrderScheduleModal
+            order={scheduleEditorOrder.order}
+            residentName={scheduleEditorOrder.residentName}
+            onClose={() => setScheduleEditorOrder(null)}
+            onSaved={(updated) => {
+              setScheduleEditorOrder(null);
+              pushToast({
+                title: 'Schedule Updated',
+                detail: `${updated.medication_name} · Schedule saved to core_audit`,
+                tone: 'matcha',
               });
               void loadLiveOrders();
             }}

@@ -1485,7 +1485,7 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
   onClose,
   onRecorded,
 }) => {
-  const { getApiClientContext, staffAccounts, roles, t } = useSymphony();
+  const { getApiClientContext, staffAccounts, roles, t, pushToast } = useSymphony();
   const eh = t.emarHub;
 
   const effectiveType = part?.part_type ?? order.order_type;
@@ -1744,7 +1744,9 @@ export const AdministerMedModal: React.FC<AdministerMedModalProps> = ({
       );
       onRecorded(res.data);
     } catch (err) {
-      setErrorMsg(formatFriendlyApiError(err));
+      const friendly = formatFriendlyApiError(err);
+      setErrorMsg(friendly);
+      pushToast({ title: 'Administration Not Recorded', detail: friendly, tone: 'coral' });
     } finally {
       setSubmitting(false);
     }

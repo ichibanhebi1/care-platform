@@ -667,6 +667,12 @@ const [customModelValue, setCustomModelValue] = useState('');
   const hasLiveKey = Boolean(settings.has_live_llm_key);
   const aiEnabled = Boolean(settings.is_enabled);
 
+  // When scoped to a child community whose parent corporation disallows
+  // per-community AI overrides, render only a read-only "Managed by [Parent]"
+  // card — never the Enterprise Governance toggle, AI cards, or override checkbox.
+  const isRestrictedChildCommunity =
+    Boolean(settings?.is_corporation === false) && Boolean(settings?.allow_facility_ai_override === false);
+
   const offlinePill =
     !aiEnabled
       ? 'AI Disabled'
@@ -779,6 +785,7 @@ const [customModelValue, setCustomModelValue] = useState('');
   return (
     <div className="space-y-5">
       {/* Prominent Enterprise Mode ON / Return to Essentials Mode toggle (top header bar) */}
+      {!isRestrictedChildCommunity && (
       <div
         className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
           advancedGovernanceEnabled
@@ -823,8 +830,21 @@ const [customModelValue, setCustomModelValue] = useState('');
           )}
         </button>
       </div>
+      )}
 
-      {advancedGovernanceEnabled && (
+      {isRestrictedChildCommunity && (
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <Lock className="h-4 w-4 text-[var(--text-muted)]" />
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-primary)]">Managed by {activeOrgName}</div>
+              <div className="text-[11px] text-[var(--text-muted)]">AI provider, model, base URL, and API key are controlled by {activeOrgName}. Per-community overrides are disabled by the parent corporation.</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!isRestrictedChildCommunity && advancedGovernanceEnabled && (
         <>
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
