@@ -30,6 +30,41 @@
   --grain-dot: rgba(248, 250, 252, 0.035);
 }
 
+/* Twilight Sanctuary override — forces login screen to dark theme tokens
+   regardless of any saved user theme (e.g. Washi Light) in localStorage. */
+[data-theme="twilight"] {
+  --bg-canvas: #0B1120;
+  --bg-elevated: #0F172A;
+  --bg-card: #131C31;
+  --bg-subtle: #1A2642;
+  --bg-input: #0F172A;
+  --border-subtle: #27354F;
+  --border-strong: #384B6E;
+  --border-emerald: #10B981;
+  --border-amber: #F59E0B;
+  --border-rose: #F43F5E;
+  --text-primary: #F8FAFC;
+  --text-secondary: #94A3B8;
+  --text-muted: #64748B;
+  --accent-primary: #6366F1;
+  --accent-primary-hover: #818CF8;
+  --accent-primary-soft: rgba(99, 102, 241, 0.16);
+  --accent-warm: #F59E0B;
+  --accent-warm-soft: rgba(245, 158, 11, 0.15);
+  --accent-success: #10B981;
+  --accent-success-soft: rgba(16, 185, 129, 0.15);
+  --accent-danger: #F43F5E;
+  --accent-danger-soft: rgba(244, 63, 94, 0.16);
+  --bg-indigo-tint: rgba(99, 102, 241, 0.16);
+  --bg-emerald-tint: rgba(16, 185, 129, 0.15);
+  --bg-amber-tint: rgba(245, 158, 11, 0.15);
+  --bg-rose-tint: rgba(244, 63, 94, 0.16);
+  --bg-avatar-circle: #1E293B;
+  --border-avatar-circle: #334155;
+  --text-avatar-badge: #F8FAFC;
+  --grain-dot: rgba(248, 250, 252, 0.035);
+}
+
 @layer base {
   html,
   body,
