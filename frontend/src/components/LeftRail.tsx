@@ -4,11 +4,13 @@ import {
   BedDouble,
   ClipboardCheck,
   Globe2,
+  Heart,
   Pill,
   Shield,
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Users,
   Wrench,
 } from 'lucide-react';
 import { useSymphony } from '../context/SymphonyContext';
@@ -32,6 +34,8 @@ export const LeftRail: React.FC = () => {
     activeWorkspace,
     setActiveWorkspace,
     activeRole,
+    activeProperty,
+    isActiveOrgCorporation,
     featureFlags,
     toggleFeatureFlag,
     triageItems,
@@ -40,7 +44,22 @@ export const LeftRail: React.FC = () => {
     isActivePropertyClinical,
     t,
   } = useSymphony();
-  const { isPlatformStaff } = useLiveAuth();
+  const { isPlatformStaff, enteredOrgName, orgId, permissions: livePermissions } = useLiveAuth();
+  const isInPlatformRootOrg = Boolean(
+    isPlatformStaff &&
+      !enteredOrgName &&
+      (!orgId || orgId === '00000000-0000-0000-0000-000000000001')
+  );
+  const hasClinicalEffectivePerm =
+    !isPlatformStaff ||
+    livePermissions.includes('*') ||
+    livePermissions.some(
+      (p) =>
+        p.startsWith('medications.') ||
+        p.startsWith('administrations.') ||
+        p.startsWith('vitals.') ||
+        p.startsWith('care_plans.')
+    );
 
   const [flagsOpen, setFlagsOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -66,8 +85,16 @@ export const LeftRail: React.FC = () => {
   }> = [
     {
       id: 'today',
-      label: isActivePropertyClinical ? t.nav.today : t.platformHud.residentialHomeNav,
-      subtitle: isActivePropertyClinical ? t.emarHub.todayNavSub : t.platformHud.residentialHomeSub,
+      label: isInPlatformRootOrg
+        ? t.nav.today
+        : isActivePropertyClinical
+          ? t.nav.today
+          : t.platformHud.residentialHomeNav,
+      subtitle: isInPlatformRootOrg
+        ? 'Platform Command Center'
+        : isActivePropertyClinical
+          ? t.emarHub.todayNavSub
+          : t.platformHud.residentialHomeSub,
       icon: Sun,
     },
     {
@@ -82,6 +109,13 @@ export const LeftRail: React.FC = () => {
       subtitle: t.emarHub.ehrAssessmentsNavSub,
       icon: Activity,
       flag: 'ENABLE_EHR',
+      clinicalOnly: true,
+    },
+    {
+      id: 'vitals-reports',
+      label: 'Vitals Reports',
+      subtitle: 'Resident vital-sign history',
+      icon: Heart,
       clinicalOnly: true,
     },
     {
@@ -113,6 +147,12 @@ export const LeftRail: React.FC = () => {
     },
     { id: 'admin', label: t.nav.admin, subtitle: t.nav.adminSub, icon: Shield },
     {
+      id: 'crm',
+      label: t.nav.crm,
+      subtitle: t.nav.crmSub,
+      icon: Users,
+    },
+    {
       id: 'platform',
       label: t.platformHud.navLabel,
       subtitle: t.platformHud.navSub,
@@ -135,6 +175,7 @@ export const LeftRail: React.FC = () => {
     : 0;
 
   const badgeFor = (id: WorkspaceId): number => {
+    if (isInPlatformRootOrg) return 0;
     if (id === 'today') return openTriageCount;
     if (id === 'property') return openPropertyCount;
     if (id === 'pharmacy') return openPharmacyCount;
@@ -143,8 +184,17 @@ export const LeftRail: React.FC = () => {
   };
 
   const visibleNavItems = navItems.filter((item) => {
+    // Inside Symphony Root Org with no customer org selected: show ONLY Today, Symphony Platform, and Admin & Security
+    if (isInPlatformRootOrg) {
+      return item.id === 'today' || item.id === 'platform' || item.id === 'admin';
+    }
+    // Corporate HQ Mode (Corporation with no specific facility selected):
+    // Show ONLY Corporate workspaces (Today, Corporate Reports, Admin & Security) — hide building-level workspaces.
+    if (isActiveOrgCorporation && activeProperty === null) {
+      return item.id === 'today' || item.id === 'vitals-reports' || item.id === 'admin';
+    }
     if (item.platformOnly) return isPlatformStaff;
-    if (item.clinicalOnly && !isActivePropertyClinical) return false;
+    if (item.clinicalOnly && (!isActivePropertyClinical || !hasClinicalEffectivePerm)) return false;
     if (item.flag && !featureFlags[item.flag]) return false;
     if (item.id === 'admin') {
       // Admin & Security stays visible for ALL authenticated roles (internal sub-tabs are role-filtered)
@@ -157,6 +207,10 @@ export const LeftRail: React.FC = () => {
       return Boolean(
         activeRole.permissions.workspaces.emar ?? activeRole.permissions.workspaces.ehr
       );
+    }
+    if (item.id === 'crm') {
+      // CRM & Move-In: admin / admissions (RN) / corporate roles, plus platform staff.
+      return Boolean(activeRole.permissions.workspaces.crm || isPlatformStaff);
     }
     return Boolean(
       activeRole.permissions.workspaces[
@@ -177,7 +231,9 @@ export const LeftRail: React.FC = () => {
             <div className="font-serif text-lg leading-none text-[var(--text-primary)]">
               Symphony
             </div>
-            <div className="text-[10px] text-[var(--text-muted)] font-mono">SANCTUARY HUD</div>
+            <div className="text-[10px] text-[var(--text-muted)] font-mono">
+              {isInPlatformRootOrg ? 'ORCHESTRATOR HUD' : 'SANCTUARY HUD'}
+            </div>
           </div>
         </div>
 

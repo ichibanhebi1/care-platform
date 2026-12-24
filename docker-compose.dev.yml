@@ -41,6 +41,10 @@ services:
       ENABLE_FHIR_API: "true"
       ENABLE_WEBHOOKS: "true"
       RESIDENT_PHOTO_DIR: /app/data/uploads/residents
+      # Dev seeded persona passwords — interpolated from gitignored .env.dev / .env
+      DEV_DON_PASSWORD: ${DEV_DON_PASSWORD}
+      DEV_RPH_PASSWORD: ${DEV_RPH_PASSWORD}
+      DEV_RN_PASSWORD: ${DEV_RN_PASSWORD}
     ports:
       - "8400:8000"
     volumes:
@@ -60,6 +64,12 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      args:
+        VITE_DEV_LOGIN_PREFILL: "true"
+        # Dev seeded persona passwords — interpolated from gitignored .env.dev / .env
+        VITE_DEV_DON_PASSWORD: ${VITE_DEV_DON_PASSWORD}
+        VITE_DEV_RPH_PASSWORD: ${VITE_DEV_RPH_PASSWORD}
+        VITE_DEV_RN_PASSWORD: ${VITE_DEV_RN_PASSWORD}
     container_name: symphony-dev-web
     ports:
       - "8401:80"

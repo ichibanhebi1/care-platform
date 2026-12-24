@@ -3,11 +3,11 @@ import {
   Building2,
   Check,
   ChevronDown,
+  ChevronRight,
   Clock,
   Coffee,
   Command,
   Globe2,
-  Layers,
   Loader2,
   Lock,
   Pause,
@@ -19,9 +19,16 @@ import {
 } from 'lucide-react';
 import {
   enterPlatformOrganization,
+  fetchFacilityStationsCarts,
+  fetchOrgFacilities,
   formatFriendlyApiError,
+  SYMPHONY_ROOT_ORG_ID,
+  SYMPHONY_ROOT_ORG_NAME,
   SymphonyApiError,
+  type FacilityStationsCartsResponse,
+  type OrgFacilityRead,
   type PlatformOrganizationRead,
+  type StandaloneCommunityRead,
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
 import { useLiveAuth } from '../features/auth/LiveAuthContext';
@@ -29,6 +36,7 @@ import { ShiftStatusPill } from '../features/auth/ShiftStatusPill';
 import { RequestSoxAccessModal } from '../features/platform/RequestSoxAccessModal';
 import { LanguageRegionSwitcher } from './LanguageRegionSwitcher';
 import { LyricWisp } from './LyricWisp';
+import { RadialCooldownRing, formatGrantCountdown } from './RadialCooldownRing';
 
 function formatRemainingWindow(expiresIso: string | null | undefined): string {
   if (!expiresIso) return '';
@@ -58,7 +66,6 @@ const SHIFT_TASKS = [
 export const TopWhisperBar: React.FC = () => {
   const {
     careLevel,
-    setCareLevel,
     featureFlags,
     setCommandPaletteOpen,
     isClockedIn,
@@ -83,8 +90,6 @@ export const TopWhisperBar: React.FC = () => {
     lyricAmbientState,
     activeCommunity,
     activeFloorStationId,
-    setActiveFloorStationId,
-    activeStateRulebook,
     assignedProperties,
     activePropertyId,
     activeProperty,
@@ -94,6 +99,11 @@ export const TopWhisperBar: React.FC = () => {
     refreshAssignedProperties,
     platformOrganizations,
     refreshPlatformOrganizations,
+    standaloneCommunities,
+    isActiveOrgCorporation,
+    setSelectedMedCartId,
+    setSelectedStationId,
+    beginAtomicOrgSwitch,
     getApiClientContext,
     pushToast,
     t,
@@ -102,6 +112,7 @@ export const TopWhisperBar: React.FC = () => {
     isLiveAuthenticated,
     isPlatformStaff,
     isPlatformSuperAdmin,
+    isInPlatformRootOrg,
     orgId: liveOrgId,
     profile: liveProfile,
     enteredOrgName,
@@ -115,8 +126,65 @@ export const TopWhisperBar: React.FC = () => {
   const [switcherQuery, setSwitcherQuery] = useState<string>('');
   const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
   const [soxPromptOrg, setSoxPromptOrg] = useState<PlatformOrganizationRead | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [expandedCorpIds, setExpandedCorpIds] = useState<Record<string, boolean>>({});
+  const [expandedFacIds, setExpandedFacIds] = useState<Record<string, boolean>>({});
+  const [corpFacilitiesCache, setCorpFacilitiesCache] = useState<Record<string, OrgFacilityRead[]>>({});
+  const [facStationsCache, setFacStationsCache] = useState<Record<string, FacilityStationsCartsResponse>>({});
+  const [loadingExpandId, setLoadingExpandId] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const switcherSearchRef = useRef<HTMLInputElement>(null);
+
+  const toggleExpandCorp = async (org: PlatformOrganizationRead, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const nextOpen = !expandedCorpIds[org.id];
+    setExpandedCorpIds((prev) => ({ ...prev, [org.id]: nextOpen }));
+    if (nextOpen && !corpFacilitiesCache[org.id]) {
+      setLoadingExpandId(`corp:${org.id}`);
+      try {
+        const res = await fetchOrgFacilities(org.id, getApiClientContext());
+        setCorpFacilitiesCache((prev) => ({ ...prev, [org.id]: res.data }));
+      } catch {
+        setCorpFacilitiesCache((prev) => ({ ...prev, [org.id]: [] }));
+      } finally {
+        setLoadingExpandId(null);
+      }
+    }
+  };
+
+  const toggleExpandFac = async (facId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const nextOpen = !expandedFacIds[facId];
+    setExpandedFacIds((prev) => ({ ...prev, [facId]: nextOpen }));
+    if (nextOpen && !facStationsCache[facId]) {
+      setLoadingExpandId(`fac:${facId}`);
+      try {
+        const res = await fetchFacilityStationsCarts(facId, getApiClientContext());
+        setFacStationsCache((prev) => ({ ...prev, [facId]: res.data }));
+      } catch {
+        // leave empty on error
+      } finally {
+        setLoadingExpandId(null);
+      }
+    }
+  };
+
+  const activeEnteredSoxOrg =
+    isPlatformStaff && !isInPlatformRootOrg && liveOrgId
+      ? platformOrganizations.find(
+          (o) =>
+            o.id === liveOrgId &&
+            o.sox_access_gate_enabled &&
+            o.has_active_support_access &&
+            o.active_grant_expires_at
+        ) ?? null
+      : null;
+
+  useEffect(() => {
+    if (!activeEnteredSoxOrg?.active_grant_expires_at) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [activeEnteredSoxOrg?.active_grant_expires_at]);
 
   useEffect(() => {
     if (openMenu === 'facility') {
@@ -131,26 +199,61 @@ export const TopWhisperBar: React.FC = () => {
     return t.platformHud.orgTypeSeniorLivingShort;
   };
 
-  const handleSelectCustomerOrg = async (org: PlatformOrganizationRead) => {
+  const handleSelectCustomerOrg = async (
+    org: PlatformOrganizationRead,
+    opts?: { facilityId?: string; facilityName?: string; stationId?: string; medCartId?: string }
+  ) => {
     if (org.sox_access_gate_enabled && !org.has_active_support_access) {
       setOpenMenu(null);
       setSoxPromptOrg(org);
       return;
     }
 
-    setSwitchingOrgId(org.id);
+    setSwitchingOrgId(opts?.facilityId ? `${org.id}:${opts.facilityId}` : org.id);
     try {
-      const res = await enterPlatformOrganization(org.id, getApiClientContext());
+      const enteringCorpHq = !opts?.facilityId && org.is_corporation !== false;
+      beginAtomicOrgSwitch(enteringCorpHq ? 'all' : opts?.facilityId ?? null);
+      const res = await enterPlatformOrganization(
+        org.id,
+        getApiClientContext(),
+        opts?.facilityId ?? null
+      );
       await applyEnteredOrgSession(res.data, org.name);
       await refreshAssignedProperties();
-      if (activeWorkspace === 'platform') {
+      if (enteringCorpHq) {
+        // Stay cleanly in Corporate HQ (activeProperty = null) instead of auto-selecting facilities[0]
+        setActivePropertyId('all');
+        setSelectedStationId(null);
+        setSelectedMedCartId(null);
+      } else if (opts?.facilityId) {
+        setActivePropertyId(opts.facilityId);
+      }
+      if (opts?.stationId) setSelectedStationId(opts.stationId);
+      if (opts?.medCartId) setSelectedMedCartId(opts.medCartId);
+      const noFacility = res.data.has_active_facility === false || !res.data.facility_id;
+      if (noFacility) {
+        setActivePropertyId('');
+        setActiveWorkspace('admin');
+      } else if (enteringCorpHq) {
+        setActiveWorkspace('today');
+      } else if (opts?.stationId || opts?.medCartId) {
+        setActiveWorkspace('emar');
+      } else if (activeWorkspace === 'platform') {
         setActiveWorkspace('today');
       }
       setOpenMenu(null);
       pushToast({
-        title: `${t.platformHud.enteredOrgToast}: ${org.name}`,
-        detail: `${res.data.role} · Audited SOX session`,
-        tone: 'matcha',
+        title: opts?.facilityName
+          ? `Entered ${opts.facilityName}`
+          : enteringCorpHq
+            ? `Entered ${org.name} · Corporate HQ`
+            : `${t.platformHud.enteredOrgToast}: ${org.name}`,
+        detail: noFacility
+          ? `${res.data.role} · No facilities yet — add this organization's first property in Admin & Security.`
+          : enteringCorpHq
+            ? `${org.corp_code ?? 'CORP HQ'} · Expand the corp in the switcher to enter a specific community`
+            : `${res.data.role} · Audited SOX session`,
+        tone: noFacility ? 'amber' : 'matcha',
       });
     } catch (err) {
       if (err instanceof SymphonyApiError && err.status === 403) {
@@ -168,6 +271,45 @@ export const TopWhisperBar: React.FC = () => {
     }
   };
 
+  const handleSelectStandaloneCommunity = async (
+    comm: StandaloneCommunityRead,
+    opts?: { stationId?: string; medCartId?: string }
+  ) => {
+    setSwitchingOrgId(comm.org_id);
+    try {
+      beginAtomicOrgSwitch(comm.facility_id);
+      const res = await enterPlatformOrganization(
+        comm.org_id,
+        getApiClientContext(),
+        comm.facility_id
+      );
+      await applyEnteredOrgSession(res.data, comm.name);
+      await refreshAssignedProperties();
+      setActivePropertyId(comm.facility_id);
+      if (opts?.stationId) setSelectedStationId(opts.stationId);
+      if (opts?.medCartId) setSelectedMedCartId(opts.medCartId);
+      if (opts?.stationId || opts?.medCartId) {
+        setActiveWorkspace('emar');
+      } else if (activeWorkspace === 'platform') {
+        setActiveWorkspace('today');
+      }
+      setOpenMenu(null);
+      pushToast({
+        title: `Entered Community: ${comm.name}`,
+        detail: `${comm.fac_code ?? 'FAC ID'} · Standalone Community`,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Unable to enter community',
+        detail: formatFriendlyApiError(err, 'Switch failed.'),
+        tone: 'coral',
+      });
+    } finally {
+      setSwitchingOrgId(null);
+    }
+  };
+
   const canonicalRole = (liveProfile?.active_role ?? activeRole.shortCode ?? '').toLowerCase();
   const canViewAllProperties =
     ['org_admin', 'super_admin', 'platform_super_admin', 'corp', 'admin'].includes(canonicalRole) ||
@@ -175,25 +317,43 @@ export const TopWhisperBar: React.FC = () => {
     Boolean(activeStaff.isCorporateAdmin || activeRole.permissions.canManageCorporatePortfolio);
   const activeStation = activeCommunity.floorStations.find((fs) => fs.id === activeFloorStationId);
 
+  const activeCorpRecord = liveOrgId
+    ? platformOrganizations.find((o) => o.id === liveOrgId) ?? null
+    : null;
+  const isZeroFacilityOrg =
+    !isInPlatformRootOrg &&
+    activeWorkspace !== 'platform' &&
+    isLiveAuthenticated &&
+    assignedProperties.length === 0;
+  const zeroFacilityCorpLabel = activeCorpRecord
+    ? `${activeCorpRecord.name}${activeCorpRecord.corp_code ? ` · ${activeCorpRecord.corp_code}` : ''}`
+    : enteredOrgName || 'Organization (0 Properties)';
+
+  const activeCorpDisplayName = activeCorpRecord?.name ?? enteredOrgName ?? activeCommunity.name;
+
   const topPropertyLabel =
-    activeWorkspace === 'platform'
-      ? t.platformHud.platformConsoleShort
-      : isAllPropertiesPortfolioMode
-        ? t.platformHud.allAssignedProperties
-        : activeProperty
-          ? `${activeProperty.name}${activeProperty.state ? ` (${activeProperty.state})` : ''}`
-          : `${activeCommunity.name} (${activeCommunity.stateCode})`;
+    isInPlatformRootOrg || activeWorkspace === 'platform'
+      ? SYMPHONY_ROOT_ORG_NAME
+      : isZeroFacilityOrg
+        ? zeroFacilityCorpLabel
+        : isAllPropertiesPortfolioMode
+          ? `${activeCorpDisplayName} · Corporate HQ`
+          : activeProperty
+            ? `${activeProperty.name}${activeProperty.state ? ` (${activeProperty.state})` : ''}`
+            : `${activeCorpDisplayName} · Corporate HQ`;
 
   const topModeBadge =
-    activeWorkspace === 'platform'
+    isInPlatformRootOrg || activeWorkspace === 'platform'
       ? 'PLATFORM'
-      : isAllPropertiesPortfolioMode
-        ? `${assignedProperties.length}`
-        : isActivePropertyClinical
-          ? activeStation
-            ? activeStation.careLevelTag
-            : careLevel
-          : t.platformHud.residentialTag;
+      : isZeroFacilityOrg
+        ? activeCorpRecord?.corp_code || 'CORP'
+        : isAllPropertiesPortfolioMode
+          ? activeCorpRecord?.corp_code || 'CORP HQ'
+          : isActivePropertyClinical
+            ? activeStation
+              ? activeStation.careLevelTag
+              : careLevel
+            : t.platformHud.residentialTag;
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
@@ -232,7 +392,7 @@ export const TopWhisperBar: React.FC = () => {
       className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-3.5 backdrop-blur-md transition-colors"
     >
       {/* Left Cluster: Facility/Care-Level Switcher + Cmd+K Search */}
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         {/* Global Live Property & Organization Switcher */}
         <div className="relative min-w-0 shrink-0">
           <button
@@ -257,16 +417,34 @@ export const TopWhisperBar: React.FC = () => {
 
           {openMenu === 'facility' && (() => {
             const q = switcherQuery.trim().toLowerCase();
+            const customerPlatformOrgs = platformOrganizations.filter(
+              (org) =>
+                org.org_type !== 'platform' &&
+                org.id !== SYMPHONY_ROOT_ORG_ID &&
+                org.is_corporation !== false
+            );
             const filteredOrgs = q
-              ? platformOrganizations.filter((org) => {
-                  const hay = `${org.name} ${org.account_number ?? ''} ${org.org_type} ${orgTypeShortLabel(org.org_type)}`.toLowerCase();
+              ? customerPlatformOrgs.filter((org) => {
+                  const hay = `${org.name} ${org.corp_code ?? ''} ${org.account_number ?? ''} ${org.org_type} ${orgTypeShortLabel(org.org_type)}`.toLowerCase();
                   return hay.includes(q);
                 })
-              : platformOrganizations;
+              : customerPlatformOrgs;
             const MAX_ORGS = 6;
             const visibleOrgs = filteredOrgs.slice(0, MAX_ORGS);
             const hiddenOrgsCount = Math.max(0, filteredOrgs.length - visibleOrgs.length);
 
+            const filteredStandalone = q
+              ? standaloneCommunities.filter((comm) => {
+                  const hay = `${comm.name} ${comm.fac_code ?? ''} ${comm.property_type} ${comm.city ?? ''} ${comm.state ?? ''}`.toLowerCase();
+                  return hay.includes(q);
+                })
+              : standaloneCommunities;
+            const MAX_STANDALONE = 6;
+            const visibleStandalone = filteredStandalone.slice(0, MAX_STANDALONE);
+            const hiddenStandaloneCount = Math.max(0, filteredStandalone.length - visibleStandalone.length);
+
+            const showAssignedPropertiesSection =
+              !isInPlatformRootOrg && isActiveOrgCorporation && assignedProperties.length >= 2;
             const filteredProps = q
               ? assignedProperties.filter((prop) => {
                   const hay = `${prop.name} ${prop.city ?? ''} ${prop.state ?? ''} ${prop.property_type}`.toLowerCase();
@@ -300,7 +478,7 @@ export const TopWhisperBar: React.FC = () => {
                       {t.platformHud.navLabel}
                     </span>
                     {enteredOrgName && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-300">
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]">
                         {enteredOrgName}
                       </span>
                     )}
@@ -309,14 +487,24 @@ export const TopWhisperBar: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        if (enteredOrgName) {
-                          void exitEnteredOrgSession();
-                        }
-                        setActiveWorkspace('platform');
-                        setOpenMenu(null);
+                        void (async () => {
+                          if (!isInPlatformRootOrg) {
+                            beginAtomicOrgSwitch(null);
+                            await exitEnteredOrgSession();
+                            await refreshAssignedProperties();
+                          }
+                          if (
+                            activeWorkspace !== 'today' &&
+                            activeWorkspace !== 'platform' &&
+                            activeWorkspace !== 'admin'
+                          ) {
+                            setActiveWorkspace('today');
+                          }
+                          setOpenMenu(null);
+                        })();
                       }}
                       className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
-                        activeWorkspace === 'platform'
+                        isInPlatformRootOrg
                           ? 'border-[var(--accent-warm)] bg-[var(--accent-warm-soft)] text-[var(--text-primary)]'
                           : 'border-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                       }`}
@@ -325,16 +513,21 @@ export const TopWhisperBar: React.FC = () => {
                         <Globe2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-warm)]" />
                         <div className="min-w-0">
                           <div className="font-semibold truncate">
-                            {t.platformHud.platformConsoleShort}
+                            {SYMPHONY_ROOT_ORG_NAME}
                           </div>
                           <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
-                            {t.platformHud.platformConsoleHint}
+                            Master Platform Workspace · SYM-00000
                           </div>
                         </div>
                       </div>
-                      <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]">
-                        SOX
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]">
+                          PLATFORM
+                        </span>
+                        {isInPlatformRootOrg && (
+                          <Check className="h-3.5 w-3.5 text-[var(--accent-warm)]" />
+                        )}
+                      </div>
                     </button>
                   )}
 
@@ -362,56 +555,198 @@ export const TopWhisperBar: React.FC = () => {
                           ? formatRemainingWindow(org.active_grant_expires_at)
                           : '';
 
+                        const isCorpExpanded = Boolean(expandedCorpIds[org.id]);
+                        const corpFacs = corpFacilitiesCache[org.id];
+                        const isCorpLoadingExpand = loadingExpandId === `corp:${org.id}`;
+
                         return (
-                          <button
-                            key={org.id}
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleSelectCustomerOrg(org)}
-                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
-                              isCurrentOrg
-                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
-                                : 'border-transparent hover:bg-[var(--bg-subtle)]'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-semibold text-[var(--text-primary)] truncate">
-                                {org.name}
-                              </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
-                                {org.account_number && (
-                                  <span className="font-mono text-slate-300">
-                                    {org.account_number}
-                                  </span>
-                                )}
-                                <span className="rounded bg-white/[0.04] px-1 py-px text-[9.5px] text-slate-400">
-                                  {orgTypeShortLabel(org.org_type)}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {isBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
-                              ) : isLockedSox ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-amber-300">
-                                  <Lock className="h-2.5 w-2.5" />
-                                  {t.platformHud.soxLockedBadge}
-                                </span>
-                              ) : isUnlockedSox ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-300">
-                                  <Unlock className="h-2.5 w-2.5" />
-                                  {t.platformHud.soxUnlockedBadge}
-                                  {remainingStr ? ` · ${remainingStr}` : ''}
-                                </span>
-                              ) : isCurrentOrg ? (
-                                <Check className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                          <div key={org.id} className="space-y-0.5">
+                            <div
+                              className={`flex w-full items-center gap-1 rounded-lg border px-1.5 py-1.5 transition ${
+                                isCurrentOrg
+                                  ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                                  : 'border-transparent hover:bg-[var(--bg-subtle)]'
+                              }`}
+                            >
+                              {!isLockedSox ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => void toggleExpandCorp(org, e)}
+                                  className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-white/10 hover:text-[var(--text-primary)] cursor-pointer"
+                                  title="Expand facilities"
+                                  aria-label={`Expand facilities for ${org.name}`}
+                                >
+                                  {isCorpLoadingExpand ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : isCorpExpanded ? (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
                               ) : (
-                                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
-                                  {t.platformHud.enterOrgBtn}
-                                </span>
+                                <span className="w-5 shrink-0" />
                               )}
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleSelectCustomerOrg(org)}
+                                className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left text-xs cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-[var(--text-primary)] truncate">
+                                    {org.name}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                                    {(org.corp_code || org.account_number) && (
+                                      <span className="font-mono text-slate-300">
+                                        {org.corp_code || org.account_number}
+                                      </span>
+                                    )}
+                                    <span className="rounded bg-white/[0.04] px-1 py-px text-[9.5px] text-slate-400">
+                                      {orgTypeShortLabel(org.org_type)}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {isBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
+                                  ) : isLockedSox ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm)]/30 bg-[var(--accent-warm)]/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[var(--accent-warm)]">
+                                      <Lock className="h-2.5 w-2.5" />
+                                      {t.platformHud.soxLockedBadge}
+                                    </span>
+                                  ) : isUnlockedSox ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-success)]/30 bg-[var(--accent-success)]/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[var(--accent-success)]">
+                                      <Unlock className="h-2.5 w-2.5" />
+                                      {t.platformHud.soxUnlockedBadge}
+                                      {remainingStr ? ` · ${remainingStr}` : ''}
+                                    </span>
+                                  ) : isCurrentOrg ? (
+                                    <Check className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                                  ) : (
+                                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
+                                      {t.platformHud.enterOrgBtn}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
                             </div>
-                          </button>
+                            {isCorpExpanded && (
+                              <div className="ml-5 border-l border-[var(--border-subtle)]/70 pl-2 space-y-0.5 py-0.5">
+                                {isCorpLoadingExpand && !corpFacs && (
+                                  <div className="px-2 py-1 text-[10px] text-[var(--text-muted)]">Loading communities…</div>
+                                )}
+                                {corpFacs && corpFacs.length === 0 && (
+                                  <div className="px-2 py-1 text-[10px] text-[var(--text-muted)]">No facilities yet (Corporate HQ)</div>
+                                )}
+                                {(corpFacs ?? []).map((fac) => {
+                                  const isFacExpanded = Boolean(expandedFacIds[fac.id]);
+                                  const facStations = facStationsCache[fac.id];
+                                  const isFacLoading = loadingExpandId === `fac:${fac.id}`;
+                                  return (
+                                    <div key={fac.id} className="space-y-0.5">
+                                      <div className="flex items-center gap-1 rounded-md px-1 py-1 hover:bg-[var(--bg-subtle)]">
+                                        {fac.clinical_enabled ? (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => void toggleExpandFac(fac.id, e)}
+                                            className="flex h-5 w-4 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                                            title="Expand floors / carts"
+                                          >
+                                            {isFacLoading ? (
+                                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                            ) : isFacExpanded ? (
+                                              <ChevronDown className="h-3 w-3" />
+                                            ) : (
+                                              <ChevronRight className="h-3 w-3" />
+                                            )}
+                                          </button>
+                                        ) : (
+                                          <span className="w-4 shrink-0" />
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleSelectCustomerOrg(org, {
+                                              facilityId: fac.id,
+                                              facilityName: fac.name,
+                                            })
+                                          }
+                                          className="flex min-w-0 flex-1 items-center justify-between gap-1.5 text-left text-[11px] cursor-pointer"
+                                        >
+                                          <span className="truncate font-medium text-[var(--text-primary)]">
+                                            {fac.name}
+                                          </span>
+                                          {fac.fac_code && (
+                                            <span className="shrink-0 font-mono text-[9.5px] text-[var(--accent-success)]">
+                                              {fac.fac_code}
+                                            </span>
+                                          )}
+                                        </button>
+                                      </div>
+                                      {isFacExpanded && facStations && (
+                                        <div className="ml-4 border-l border-[var(--border-subtle)]/50 pl-2 space-y-0.5 py-0.5">
+                                          {facStations.stations.length === 0 && (
+                                            <div className="px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                                              No stations configured
+                                            </div>
+                                          )}
+                                          {facStations.stations.map((st) => (
+                                            <div key={st.id} className="space-y-0.5">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  void handleSelectCustomerOrg(org, {
+                                                    facilityId: fac.id,
+                                                    facilityName: fac.name,
+                                                    stationId: st.id,
+                                                  })
+                                                }
+                                                className="flex w-full items-center justify-between rounded px-1.5 py-0.5 text-left text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                                              >
+                                                <span className="truncate">
+  {st.name}
+  {st.room_range ? (
+    <span className="ml-1 font-mono text-[9px] text-[var(--text-muted)]">
+      · {st.room_range}
+    </span>
+  ) : null}
+</span>
+                                                <span className="shrink-0 font-mono text-[9px] text-[var(--text-muted)]">
+                                                  Station
+                                                </span>
+                                              </button>
+                                              {(st.carts ?? []).map((cart) => (
+                                                <button
+                                                  key={cart.id}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    void handleSelectCustomerOrg(org, {
+                                                      facilityId: fac.id,
+                                                      facilityName: fac.name,
+                                                      stationId: st.id,
+                                                      medCartId: cart.id,
+                                                    })
+                                                  }
+                                                  className="ml-2 flex w-[calc(100%-0.5rem)] items-center justify-between rounded px-1.5 py-0.5 text-left text-[10px] text-[var(--accent-success)]/90 hover:bg-emerald-500/10 cursor-pointer"
+                                                >
+                                                  <span className="truncate">• {cart.name}</span>
+                                                  <span className="shrink-0 font-mono text-[9px] text-[var(--accent-success)]/70">
+                                                    Cart
+                                                  </span>
+                                                </button>
+                                              ))}
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
                         );
                       })}
                       {hiddenOrgsCount > 0 && (
@@ -421,9 +756,153 @@ export const TopWhisperBar: React.FC = () => {
                             setActiveWorkspace('platform');
                             setOpenMenu(null);
                           }}
-                          className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-indigo-300 hover:bg-white/[0.04] cursor-pointer"
+                          className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-[var(--accent-primary)] hover:bg-white/[0.04] cursor-pointer"
                         >
                           {t.emarHub.switcherMoreOrgsHint.replace('{n}', String(hiddenOrgsCount))}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Independent Communities (Standalone FAC IDs without CORP ID) */}
+                  {filteredStandalone.length > 0 && (
+                    <div className="pt-2 space-y-1 border-t border-[var(--border-subtle)]/60">
+                      <div className="flex items-center justify-between px-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          Independent Communities
+                        </span>
+                        <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                          {filteredStandalone.length}
+                        </span>
+                      </div>
+                      {visibleStandalone.map((comm) => {
+                        const isCurrentComm =
+                          activeWorkspace !== 'platform' &&
+                          (liveOrgId === comm.org_id || enteredOrgName === comm.name);
+                        const isBusy = switchingOrgId === comm.org_id;
+                        const isFacExpanded = Boolean(expandedFacIds[comm.facility_id]);
+                        const facStations = facStationsCache[comm.facility_id];
+                        const isFacLoading = loadingExpandId === `fac:${comm.facility_id}`;
+                        return (
+                          <div key={comm.facility_id} className="space-y-0.5">
+                            <div
+                              className={`flex w-full items-center gap-1 rounded-lg border px-1.5 py-1.5 transition ${
+                                isCurrentComm
+                                  ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
+                                  : 'border-transparent hover:bg-[var(--bg-subtle)]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => void toggleExpandFac(comm.facility_id, e)}
+                                className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-white/10 hover:text-[var(--text-primary)] cursor-pointer"
+                                title="Expand floors / carts"
+                              >
+                                {isFacLoading ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : isFacExpanded ? (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleSelectStandaloneCommunity(comm)}
+                                className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left text-xs cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-[var(--text-primary)] truncate">
+                                    {comm.name}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                                    {comm.fac_code && (
+                                      <span className="font-mono text-[var(--accent-success)]">
+                                        {comm.fac_code}
+                                      </span>
+                                    )}
+                                    <span className="rounded bg-white/[0.04] px-1 py-px text-[9.5px] text-slate-400">
+                                      {comm.property_type.replace(/_/g, ' ')}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {isBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
+                                  ) : isCurrentComm ? (
+                                    <Check className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                                  ) : (
+                                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
+                                      Enter Community
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            </div>
+                            {isFacExpanded && facStations && (
+                              <div className="ml-5 border-l border-[var(--border-subtle)]/60 pl-2 space-y-0.5 py-0.5">
+                                {facStations.stations.length === 0 && (
+                                  <div className="px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                                    No stations configured
+                                  </div>
+                                )}
+                                {facStations.stations.map((st) => (
+                                  <div key={st.id} className="space-y-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleSelectStandaloneCommunity(comm, { stationId: st.id })
+                                      }
+                                      className="flex w-full items-center justify-between rounded px-1.5 py-0.5 text-left text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                                    >
+                                      <span className="truncate">
+  {st.name}
+  {st.room_range ? (
+    <span className="ml-1 font-mono text-[9px] text-[var(--text-muted)]">
+      · {st.room_range}
+    </span>
+  ) : null}
+</span>
+                                      <span className="shrink-0 font-mono text-[9px] text-[var(--text-muted)]">
+                                        Station
+                                      </span>
+                                    </button>
+                                    {(st.carts ?? []).map((cart) => (
+                                      <button
+                                        key={cart.id}
+                                        type="button"
+                                        onClick={() =>
+                                          void handleSelectStandaloneCommunity(comm, {
+                                            stationId: st.id,
+                                            medCartId: cart.id,
+                                          })
+                                        }
+                                        className="ml-2 flex w-[calc(100%-0.5rem)] items-center justify-between rounded px-1.5 py-0.5 text-left text-[10px] text-[var(--accent-success)]/90 hover:bg-emerald-500/10 cursor-pointer"
+                                      >
+                                        <span className="truncate">• {cart.name}</span>
+                                        <span className="shrink-0 font-mono text-[9px] text-[var(--accent-success)]/70">
+                                          Cart
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {hiddenStandaloneCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveWorkspace('platform');
+                            setOpenMenu(null);
+                          }}
+                          className="w-full rounded-lg px-2.5 py-1.5 text-center text-[11px] font-medium text-[var(--accent-success)] hover:bg-white/[0.04] cursor-pointer"
+                        >
+                          +{hiddenStandaloneCount} more independent communities in Platform Console
                         </button>
                       )}
                     </div>
@@ -431,7 +910,8 @@ export const TopWhisperBar: React.FC = () => {
                 </div>
               )}
 
-              {/* Assigned Properties List (Capped Preview + Search) */}
+              {/* Assigned Properties List (Hidden in Symphony Sanctuary & zero-facility orgs) */}
+              {showAssignedPropertiesSection && (
               <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2.5">
                 <div className="flex items-center justify-between px-1.5">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -493,8 +973,13 @@ export const TopWhisperBar: React.FC = () => {
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="font-semibold text-[var(--text-primary)] truncate">
-                            {prop.name}
+                          <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)] truncate">
+                            <span className="truncate">{prop.name}</span>
+                            {prop.fac_code && (
+                              <span className="shrink-0 rounded bg-white/[0.06] px-1 py-px font-mono text-[9.5px] text-[var(--accent-success)]">
+                                {prop.fac_code}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
                             {locationLabel || prop.property_type}
@@ -503,8 +988,8 @@ export const TopWhisperBar: React.FC = () => {
                         <span
                           className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
                             prop.clinical_enabled
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-indigo-500/15 text-indigo-300'
+                              ? 'bg-emerald-500/15 text-[var(--accent-success)]'
+                              : 'bg-indigo-500/15 text-[var(--accent-primary)]'
                           }`}
                         >
                           {prop.clinical_enabled
@@ -522,64 +1007,8 @@ export const TopWhisperBar: React.FC = () => {
                   )}
                 </div>
               </div>
-
-              {/* Unified Single-Row Floor · Care-Level · Med Cart Scope (No Duplicate Care-Level Preset Block) */}
-              {isActivePropertyClinical && activeWorkspace !== 'platform' && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between px-1.5">
-                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      <Layers className="h-3 w-3" />
-                      {t.emarHub.unifiedFloorCartScopeTitle}
-                    </span>
-                    <span className="font-mono text-[10px] text-[var(--accent-success)]">
-                      {activeStateRulebook.ruleVersion}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveFloorStationId('all');
-                        setOpenMenu(null);
-                      }}
-                      className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs cursor-pointer ${
-                        activeFloorStationId === 'all'
-                          ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
-                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                      }`}
-                    >
-                      <span>{t.emarHub.allFloorsAndCartsLabel}</span>
-                      <span className="font-mono text-[10px] opacity-75">
-                        {activeStaff.floorStationIds.length > 0 ? 'Staff-Scoped' : 'Campus'}
-                      </span>
-                    </button>
-                    {activeCommunity.floorStations.map((fs) => (
-                      <button
-                        key={fs.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveFloorStationId(fs.id);
-                          setCareLevel(fs.careLevelTag);
-                          setOpenMenu(null);
-                        }}
-                        className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs cursor-pointer ${
-                          activeFloorStationId === fs.id
-                            ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
-                            : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                        }`}
-                      >
-                        <span className="truncate">
-                          {fs.floor} · {fs.building.replace(/\s+Wing$/i, '')} ({fs.careLevelTag}) ·{' '}
-                          <span className="text-[var(--text-secondary)]">{fs.nursingStation}</span>
-                        </span>
-                        <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px]">
-                          {fs.careLevelTag}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
               )}
+
             </div>
             );
           })()}
@@ -602,8 +1031,30 @@ export const TopWhisperBar: React.FC = () => {
         </button>
       </div>
 
-      {/* Right Cluster: Time Clock, + Ticket, Lyric Companion, Security, i18n, Lock, Unified User/Shift Pill */}
-      <div className="flex shrink-0 items-center gap-2">
+      {/* Right Cluster: SOX Grant Cooldown Pill, Time Clock, + Ticket, Lyric Companion, Security, i18n, Lock, Unified User/Shift Pill */}
+      <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+        {activeEnteredSoxOrg?.active_grant_expires_at && (() => {
+          const remSec = Math.max(
+            0,
+            Math.floor((new Date(activeEnteredSoxOrg.active_grant_expires_at!).getTime() - nowMs) / 1000)
+          );
+          const totalSec = Math.max(remSec, (activeEnteredSoxOrg.sox_max_grant_days || 1) * 86400);
+          return (
+            <div
+              className="hidden lg:inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent-success)]/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-mono text-emerald-200"
+              title={`Active SOX support grant for ${activeEnteredSoxOrg.name}`}
+            >
+              <RadialCooldownRing
+                expiresAt={activeEnteredSoxOrg.active_grant_expires_at}
+                totalSeconds={totalSec}
+                size={18}
+                strokeWidth={2.5}
+                nowMs={nowMs}
+              />
+              <span className="tabular-nums">{formatGrantCountdown(remSec)}</span>
+            </div>
+          );
+        })()}
         {/* Ambient Shift Time Clock Pill */}
         {featureFlags.ENABLE_TIME_TRACKING && (
           <div className="relative">

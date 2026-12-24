@@ -27,11 +27,12 @@ router = APIRouter(prefix="/api/v1/audit", tags=["audit"])
 AUDIT_CONSOLE_ROLES = ["director_nursing", "rph", "facility_admin", "org_admin", "super_admin", "platform_super_admin"]
 
 
-def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
-    """Fail closed if user_id / org_id / facility_id is missing from the auth context."""
+def _require_ctx_fields(ctx: dict) -> tuple[str, str, Optional[str]]:
+    """Fail closed if user_id / org_id is missing; facility_id is optional for org/platform admins."""
     user_id = ctx.get("user_id")
     org_id = ctx.get("org_id")
     facility_id = ctx.get("facility_id")
+    role = ctx.get("role")
     if not user_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -42,7 +43,7 @@ def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="org_id missing from request context",
         )
-    if not facility_id:
+    if not facility_id and role not in ("org_admin", "super_admin", "platform_super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="facility_id missing from request context",
@@ -217,7 +218,7 @@ async def get_audit_ledger(
 ):
     """Paginated, facility/tenant-scoped core_audit.ledger viewer."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
-    facility_id = UUID(facility_id_raw)
+    facility_id = UUID(facility_id_raw) if facility_id_raw else None
     role = ctx.get("role")
 
     async with apply_audit_context(
@@ -226,16 +227,16 @@ async def get_audit_ledger(
         actor_role=role,
         session_id=ctx.get("session_id"),
         org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        facility_id=facility_id_raw or "",
         source_channel=ctx.get("source_channel", "api"),
     ):
         # For non-org_admin/super_admin/platform_super_admin, verify same-facility active role
-        if role not in ("org_admin", "super_admin", "platform_super_admin"):
+        if role not in ("org_admin", "super_admin", "platform_super_admin") and facility_id is not None:
             await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
 
         # Build query - facility-scoped via org_id tenant filter
         query = select(LedgerEntry).where(LedgerEntry.org_id == UUID(org_id_raw))
-        if role not in ("org_admin", "super_admin", "platform_super_admin"):
+        if role not in ("org_admin", "super_admin", "platform_super_admin") and facility_id is not None:
             query = query.where(LedgerEntry.facility_id == facility_id)
 
         if event_type:
@@ -307,7 +308,7 @@ async def verify_audit_chain(
     any break (broken_event_id, failure_reason).
     """
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
-    facility_id = UUID(facility_id_raw)
+    facility_id = UUID(facility_id_raw) if facility_id_raw else None
     role = ctx.get("role")
 
     async with apply_audit_context(
@@ -316,16 +317,16 @@ async def verify_audit_chain(
         actor_role=role,
         session_id=ctx.get("session_id"),
         org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        facility_id=facility_id_raw or "",
         source_channel=ctx.get("source_channel", "api"),
     ):
         # For non-org_admin/super_admin/platform_super_admin, verify same-facility active role
-        if role not in ("org_admin", "super_admin", "platform_super_admin"):
+        if role not in ("org_admin", "super_admin", "platform_super_admin") and facility_id is not None:
             await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
 
         # Fetch ledger entries chronologically (oldest first for chain walk)
         query = select(LedgerEntry).where(LedgerEntry.org_id == UUID(org_id_raw))
-        if role not in ("org_admin", "super_admin", "platform_super_admin"):
+        if role not in ("org_admin", "super_admin", "platform_super_admin") and facility_id is not None:
             query = query.where(LedgerEntry.facility_id == facility_id)
 
         result = await db.execute(
@@ -402,7 +403,7 @@ async def get_audit_stats(
 ):
     """Return audit ledger statistics: total entries, 24h counts, unique actors, source channel breakdown."""
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
-    facility_id = UUID(facility_id_raw)
+    facility_id = UUID(facility_id_raw) if facility_id_raw else None
     role = ctx.get("role")
 
     async with apply_audit_context(
@@ -411,15 +412,15 @@ async def get_audit_stats(
         actor_role=role,
         session_id=ctx.get("session_id"),
         org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        facility_id=facility_id_raw or "",
         source_channel=ctx.get("source_channel", "api"),
     ):
         # For non-org_admin/super_admin/platform_super_admin, verify same-facility active role
-        if role not in ("org_admin", "super_admin", "platform_super_admin"):
+        if role not in ("org_admin", "super_admin", "platform_super_admin") and facility_id is not None:
             await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
 
         base_filter = [LedgerEntry.org_id == UUID(org_id_raw)]
-        if role not in ("org_admin", "super_admin", "platform_super_admin"):
+        if role not in ("org_admin", "super_admin", "platform_super_admin") and facility_id is not None:
             base_filter.append(LedgerEntry.facility_id == facility_id)
 
         # Total entries

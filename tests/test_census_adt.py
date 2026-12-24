@@ -597,7 +597,19 @@ def test_address_autocomplete_mocked(monkeypatch):
     monkeypatch.setattr(census_mod.httpx, "AsyncClient", FakeAsyncClient)
 
     import asyncio
-    result = asyncio.run(address_autocomplete(q="Main St Boise"))
+    result = asyncio.run(
+        address_autocomplete(
+            q="Main St Boise",
+            ctx={
+                "user_id": str(uuid4()),
+                "org_id": str(uuid4()),
+                "facility_id": str(uuid4()),
+                "role": "org_admin",
+                "session_id": str(uuid4()),
+                "source_channel": "api",
+            },
+        )
+    )
     assert len(result) == 1
     assert result[0]["label"] == "123 Main St, Boise, ID 83702, USA"
     assert result[0]["city"] == "Boise"

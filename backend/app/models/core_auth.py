@@ -38,6 +38,7 @@ class User(Base):
     # Platform staff + SOX support access
     is_platform_staff: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     platform_role: Mapped[str | None] = mapped_column(Text, nullable=True)
+    platform_scope_profile: Mapped[str] = mapped_column(Text, nullable=False, default="full")
     # Password policy tracking
     password_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now())
     password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

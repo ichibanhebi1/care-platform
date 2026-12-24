@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+from fastapi import HTTPException, status
 from pydantic import BaseModel
 
 from backend.app.config import settings
@@ -32,11 +33,13 @@ class TokenPayload(BaseModel):
     sub: str                    # User ID
     session_id: str             # Session ID
     org_id: str                 # Organization ID
-    facility_id: str            # Facility ID
+    facility_id: Optional[str] = None  # Facility ID (None for zero-facility org-scoped sessions)
     role: str                   # Primary role for this facility
     permissions: list[str]      # Flattened permissions
     source_channel: str         # web, api, telegram, etc.
     phi_allowed: bool           # Whether PHI access is allowed
+    sox_grant_id: Optional[str] = None          # Active SOX break-glass grant ID
+    platform_scope_profile: Optional[str] = None  # full | clinical_only | property_only
     iat: int                    # Issued at
     exp: int                    # Expires at
     type: str                   # "access" or "refresh"
@@ -75,11 +78,13 @@ def create_access_token(
     user_id: UUID,
     session_id: UUID,
     org_id: UUID,
-    facility_id: UUID,
+    facility_id: Optional[UUID] = None,
     role: str,
     permissions: list[str],
     source_channel: str,
     phi_allowed: bool,
+    sox_grant_id: Optional[UUID] = None,
+    platform_scope_profile: Optional[str] = None,
     expires_delta: Optional[timedelta] = None,
 ) -> str:
     """Create a short-lived access token."""
@@ -90,11 +95,13 @@ def create_access_token(
         "sub": str(user_id),
         "session_id": str(session_id),
         "org_id": str(org_id),
-        "facility_id": str(facility_id),
+        "facility_id": str(facility_id) if facility_id else None,
         "role": role,
         "permissions": permissions,
         "source_channel": source_channel,
         "phi_allowed": phi_allowed,
+        "sox_grant_id": str(sox_grant_id) if sox_grant_id else None,
+        "platform_scope_profile": platform_scope_profile,
         "iat": int(now.timestamp()),
         "exp": int(expire.timestamp()),
         "type": "access",
@@ -123,14 +130,27 @@ def create_refresh_token(
 
 
 def decode_token(token: str) -> TokenPayload:
-    """Decode and validate a JWT token."""
+    """Decode and validate a JWT token.
+
+    Expired or invalid tokens are surfaced as HTTP 401 (never as a 500) so
+    expired client sessions fail closed with a clean unauthenticated response
+    instead of an Internal Server Error.
+    """
     try:
         payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
         return TokenPayload(**payload)
     except jwt.ExpiredSignatureError:
-        raise ValueError("Token has expired")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     except jwt.InvalidTokenError as e:
-        raise ValueError(f"Invalid token: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Invalid token: {e}",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 def decode_refresh_token(token: str) -> tuple[UUID, UUID]:

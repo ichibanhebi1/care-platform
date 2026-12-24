@@ -168,6 +168,11 @@ class CensusResident(Base):
         ForeignKey("core_census.beds.id", ondelete="SET NULL"),
         nullable=True,
     )
+    med_cart_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("core_org.med_carts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     external_pharmacy_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     account_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     photo_storage_key: Mapped[str | None] = mapped_column(Text, nullable=True)

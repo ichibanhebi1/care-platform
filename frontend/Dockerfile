@@ -5,6 +5,10 @@
 FROM node:22-alpine AS builder
 WORKDIR /app/frontend
 
+# Dev-only login prefill flag (inlined by Vite at build time)
+ARG VITE_DEV_LOGIN_PREFILL="false"
+ENV VITE_DEV_LOGIN_PREFILL=${VITE_DEV_LOGIN_PREFILL}
+
 # Copy dependency manifests and install
 COPY frontend/package*.json ./
 RUN npm ci

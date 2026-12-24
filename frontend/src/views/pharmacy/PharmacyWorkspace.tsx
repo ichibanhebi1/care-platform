@@ -21,6 +21,7 @@ import {
   createCycleFillBatch,
   createInventoryItem,
   fetchCycleFillBatches,
+  fetchControlledCards,
   fetchDiscrepancySummary,
   fetchDiversionSummary,
   fetchInterfaceMessages,
@@ -28,9 +29,11 @@ import {
   fetchNarcoticShiftCounts,
   fetchNarcoticWasteEvents,
   fetchReorderAlerts,
+  formatFriendlyApiError,
   isRoleAuthorizedForDiversion,
   SymphonyApiError,
   type CycleFillBatchRead,
+  type ControlledCardRead,
   type DiscrepancySummary,
   type FacilityInventoryRead,
   type InventoryReorderAlert,
@@ -50,9 +53,11 @@ import {
   ResolveDiscrepancyModal,
   ShiftNarcoticCountModal,
 } from './NarcoticsModals';
+import { ControlledVaultView } from './ControlledVaultView';
 
 type PharmacySubTab =
   | 'inventory'
+  | 'controlled-vault'
   | 'cycle-fill'
   | 'narcotics'
   | 'diversion'
@@ -69,6 +74,8 @@ export const PharmacyWorkspace: React.FC = () => {
   const {
     activeCommunity,
     activeRole,
+    isControlledVaultEnabled,
+    pendingShiftCountCartId,
     getApiClientContext,
     tickets,
     advanceTicketStatus,
@@ -82,6 +89,18 @@ export const PharmacyWorkspace: React.FC = () => {
   } = useSymphony();
 
   const [subTab, setSubTab] = useState<PharmacySubTab>('inventory');
+
+  useEffect(() => {
+    if (pendingShiftCountCartId && isControlledVaultEnabled) {
+      setSubTab('controlled-vault');
+    }
+  }, [pendingShiftCountCartId, isControlledVaultEnabled]);
+
+  useEffect(() => {
+    if (!isControlledVaultEnabled && subTab === 'controlled-vault') {
+      setSubTab('inventory');
+    }
+  }, [isControlledVaultEnabled, subTab]);
   const [storageFilter, setStorageFilter] = useState<string>('all');
   const [apiSource, setApiSource] = useState<'live' | 'fallback'>('fallback');
   const [loading, setLoading] = useState(false);
@@ -89,6 +108,7 @@ export const PharmacyWorkspace: React.FC = () => {
   const [inventory, setInventory] = useState<FacilityInventoryRead[]>([]);
   const [reorderAlerts, setReorderAlerts] = useState<InventoryReorderAlert[]>([]);
   const [batches, setBatches] = useState<CycleFillBatchRead[]>([]);
+  const [cards, setCards] = useState<ControlledCardRead[]>([]);
   const [shiftCounts, setShiftCounts] = useState<NarcoticShiftCountRead[]>([]);
   const [wasteEvents, setWasteEvents] = useState<NarcoticWasteEventRead[]>([]);
   const [discrepancySummary, setDiscrepancySummary] = useState<DiscrepancySummary | null>(null);
@@ -125,7 +145,7 @@ export const PharmacyWorkspace: React.FC = () => {
     setLoading(true);
     try {
       const ctx = getApiClientContext();
-      const [invRes, alertRes, batchRes, countRes, wasteRes, discRes, ifmRes] = await Promise.all([
+      const [invRes, alertRes, batchRes, countRes, wasteRes, discRes, ifmRes, cardsRes] = await Promise.all([
         fetchInventory(undefined, ctx),
         fetchReorderAlerts(ctx),
         fetchCycleFillBatches(ctx),
@@ -133,6 +153,7 @@ export const PharmacyWorkspace: React.FC = () => {
         fetchNarcoticWasteEvents(ctx),
         fetchDiscrepancySummary(ctx),
         fetchInterfaceMessages(undefined, ctx),
+        fetchControlledCards({ facility_id: activeCommunity.id }, ctx),
       ]);
       setInventory(invRes.data);
       setReorderAlerts(alertRes.data);
@@ -141,6 +162,7 @@ export const PharmacyWorkspace: React.FC = () => {
       setWasteEvents(wasteRes.data);
       setDiscrepancySummary(discRes.data);
       setInterfaceCount(ifmRes.data.length);
+      setCards(cardsRes.data);
       setApiSource(invRes.source);
 
       if (canViewDiversion) {
@@ -158,7 +180,7 @@ export const PharmacyWorkspace: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [getApiClientContext, canViewDiversion]);
+  }, [getApiClientContext, canViewDiversion, activeCommunity, fetchControlledCards]);
 
   useEffect(() => {
     void loadAll();
@@ -236,27 +258,35 @@ export const PharmacyWorkspace: React.FC = () => {
 
   const handleStageDemoManifest = async () => {
     const extId = `HL7-CYC-${Math.floor(1000 + Math.random() * 8999)}`;
-    await createCycleFillBatch(
-      {
-        facility_id: activeCommunity.id,
-        external_batch_id: extId,
-        pharmacy_name: activeCommunity.pharmacyRouting.partnerName,
-        pharmacy_ncpdp_id: '1304829',
-        source_channel: 'hl7_interface',
-        cycle_start_date: '2026-12-15',
-        cycle_end_date: '2027-01-14',
-        expected_quantity: 120,
-        received_quantity: 0,
-        discrepancy_notes: null,
-      },
-      getApiClientContext()
-    );
-    pushToast({
-      title: `Staged Cycle-Fill Manifest ${extId}`,
-      detail: 'Ready for reconciliation in Cycle-Fill drawer.',
-      tone: 'indigo',
-    });
-    await loadAll();
+    try {
+      await createCycleFillBatch(
+        {
+          facility_id: activeCommunity.id,
+          external_batch_id: extId,
+          pharmacy_name: activeCommunity.pharmacyRouting.partnerName,
+          pharmacy_ncpdp_id: '1304829',
+          source_channel: 'hl7_interface',
+          cycle_start_date: '2026-12-15',
+          cycle_end_date: '2027-01-14',
+          expected_quantity: 120,
+          received_quantity: 0,
+          discrepancy_notes: null,
+        },
+        getApiClientContext()
+      );
+      pushToast({
+        title: `Staged Cycle-Fill Manifest ${extId}`,
+        detail: 'Ready for reconciliation in Cycle-Fill drawer.',
+        tone: 'indigo',
+      });
+      await loadAll();
+    } catch (err) {
+      pushToast({
+        title: 'Unable to stage cycle-fill manifest',
+        detail: formatFriendlyApiError(err, 'Staging failed.'),
+        tone: 'coral',
+      });
+    }
   };
 
   return (
@@ -294,19 +324,23 @@ export const PharmacyWorkspace: React.FC = () => {
                 label: `Cycle-Fill (${batches.filter((b) => b.status !== 'reconciled').length})`,
                 icon: Package,
               },
-              {
-                id: 'narcotics',
-                label: `Narcotics & Waste (${discrepancySummary?.unresolved_count ?? 0})`,
-                icon: Lock,
-              },
-              {
-                id: 'diversion',
-                label:
-                  diversionAlertCount !== null
-                    ? `Diversion Analytics (${diversionAlertCount})`
-                    : 'Diversion Analytics',
-                icon: Radar,
-              },
+              ...(isControlledVaultEnabled
+                ? [
+                    {
+                      id: 'controlled-vault' as const,
+                      label: `C-II Narcotics Vault (${cards.length})`,
+                      icon: ShieldAlert,
+                    },
+                    {
+                      id: 'diversion',
+                      label:
+                        diversionAlertCount !== null
+                          ? `Diversion Analytics (${diversionAlertCount})`
+                          : 'Diversion Analytics',
+                      icon: Radar,
+                    },
+                  ]
+                : []),
               {
                 id: 'interfaces',
                 label: `Interfaces (HL7 / NCPDP) (${interfaceCount})`,
@@ -321,7 +355,7 @@ export const PharmacyWorkspace: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setSubTab(tab.id)}
+                onClick={() => setSubTab(tab.id as PharmacySubTab)}
                 style={
                   active
                     ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
@@ -340,6 +374,9 @@ export const PharmacyWorkspace: React.FC = () => {
           })}
         </div>
       </div>
+
+      {/* TAB: Controlled Substances & C-II Narcotics Vault (Migration 039) */}
+      {subTab === 'controlled-vault' && <ControlledVaultView />}
 
       {/* TAB 1: Inventory & Reorder Alerts */}
       {subTab === 'inventory' && (
@@ -391,9 +428,6 @@ export const PharmacyWorkspace: React.FC = () => {
             <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs gap-1">
               {[
                 { id: 'all', label: 'All Storage' },
-                { id: 'med_cart_a', label: 'Med Cart A' },
-                { id: 'narcotic_safe', label: 'Narcotic Safe' },
-                { id: 'emergency_kit', label: 'Emergency Kit' },
               ].map((loc) => (
                 <button
                   key={loc.id}
@@ -458,7 +492,6 @@ export const PharmacyWorkspace: React.FC = () => {
                 className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-[var(--text-primary)]"
               >
                 <option value="med_cart_a">Med Cart A</option>
-                <option value="narcotic_safe">Narcotic Safe</option>
                 <option value="emergency_kit">Emergency Kit</option>
               </select>
               <input

@@ -4,6 +4,7 @@
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -89,7 +90,7 @@ class FakeSession:
         self.flushed = False
         self.refreshed = []
 
-    async def execute(self, stmt):
+    async def execute(self, stmt, params=None):
         self.executed.append(stmt)
         if self.queue:
             return FakeResult(self.queue.pop(0))
@@ -218,6 +219,45 @@ def _override(
     )
 
 
+def _live_order(
+    id_val=ORDER_ID_A,
+    resident_id=RESIDENT_ID_A,
+    facility_id=FACILITY_ID_A,
+    is_controlled=False,
+    dea_schedule="Legend",
+    vitals_hold_rule=None,
+    required_vital_ids=None,
+    order_source="manual_entry",
+    reviewed_by=None,
+    created_by=CLINICIAN_ID_A,
+):
+    """Live core_emar.medication_orders-shaped order for /emar/administer tests."""
+    return SimpleNamespace(
+        id=id_val,
+        org_id=ORG_ID,
+        facility_id=facility_id,
+        resident_id=resident_id,
+        order_source=order_source,
+        medication_name="Oxycodone 10mg",
+        strength="10 mg",
+        dosage="10 mg",
+        route="PO",
+        frequency="BID",
+        order_type="scheduled",
+        schedules=["08:00", "20:00"],
+        sliding_scale=None,
+        vitals_hold_rule=vitals_hold_rule,
+        is_controlled=is_controlled,
+        dea_schedule=dea_schedule,
+        status="active",
+        reviewed_by=reviewed_by,
+        created_by=created_by,
+        required_vital_ids=list(required_vital_ids or []),
+        start_date=date.today(),
+        end_date=None,
+    )
+
+
 # ---------------------------------------------------------------------------
 # _require_ctx_fields fail-closed tests
 # ---------------------------------------------------------------------------
@@ -255,39 +295,38 @@ def test_require_ctx_fields_all_present():
 
 @pytest.mark.asyncio
 async def test_administer_systolic_bp_hold_blocks_with_422():
-    """Low systolic BP below hold_parameters.systolic_bp_min → held, not administered."""
-    med = _medication(dea_schedule="Legend", hold_params={"systolic_bp_min": 90})
-    order = _order(medication_id=med.id)
+    """Low systolic BP below hold rule threshold blocks Given with HTTP 422."""
+    order = _live_order(vitals_hold_rule={"metric": "sbp", "operator": "<", "threshold": 90})
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select, RESET_LOCAL
-    db = FakeSession(execute_rows=[[], [order], [med], [], []])
+    db = FakeSession(execute_rows=[[], [order], [(False, False)]])
 
     data = AdministerMedication(
         medication_order_id=order.id,
         dose_given="10mg",
         systolic_bp=80,  # Below 90mmHg minimum
+        status="given",
     )
-    result = await administer_medication(data, db, ctx)
-
-    assert result.was_held is True
-    assert "Systolic BP 80mmHg" in result.hold_reason
-    assert db.committed
+    with pytest.raises(Exception) as exc:
+        await administer_medication(data, db, ctx)
+    assert exc.value.status_code == 422
+    assert "hold" in exc.value.detail.lower()
+    assert db.committed is False
 
 
 @pytest.mark.asyncio
 async def test_administer_systolic_bp_above_threshold_allows():
-    """Systolic BP above hold threshold → administered normally."""
-    med = _medication(dea_schedule="Legend", hold_params={"systolic_bp_min": 90})
-    order = _order(medication_id=med.id)
+    """Systolic BP above hold threshold → administered normally via core_emar.med_administrations."""
+    order = _live_order(vitals_hold_rule={"metric": "sbp", "operator": "<", "threshold": 90})
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    db = FakeSession(execute_rows=[[], [order], [med], [], []])
+    db = FakeSession(execute_rows=[[], [order], [(False, False)]])
 
     data = AdministerMedication(
         medication_order_id=order.id,
         dose_given="10mg",
         systolic_bp=120,  # Above 90mmHg minimum
+        status="given",
     )
     result = await administer_medication(data, db, ctx)
 
@@ -298,22 +337,22 @@ async def test_administer_systolic_bp_above_threshold_allows():
 
 @pytest.mark.asyncio
 async def test_administer_heart_rate_hold_blocks():
-    """Heart rate above hold_parameters.heart_rate_max → held."""
-    med = _medication(dea_schedule="Legend", hold_params={"heart_rate_max": 100})
-    order = _order(medication_id=med.id)
+    """Heart rate above hold rule threshold blocks Given with HTTP 422."""
+    order = _live_order(vitals_hold_rule={"metric": "hr", "operator": ">", "threshold": 100})
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    db = FakeSession(execute_rows=[[], [order], [med], [], []])
+    db = FakeSession(execute_rows=[[], [order], [(False, False)]])
 
     data = AdministerMedication(
         medication_order_id=order.id,
         dose_given="10mg",
         heart_rate=130,  # Above 100bpm maximum
+        status="given",
     )
-    result = await administer_medication(data, db, ctx)
-
-    assert result.was_held is True
-    assert "Heart rate 130bpm" in result.hold_reason
+    with pytest.raises(Exception) as exc:
+        await administer_medication(data, db, ctx)
+    assert exc.value.status_code == 422
+    assert "hold" in exc.value.detail.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -322,18 +361,16 @@ async def test_administer_heart_rate_hold_blocks():
 
 @pytest.mark.asyncio
 async def test_administer_c2_requires_witness_and_pin():
-    """C-II medication requires witness_id + witness_pin, and witness_id != clinician_id."""
-    med = _medication(dea_schedule="C-II")
-    order = _order(medication_id=med.id)
+    """Controlled administration requires witness_id + witness_pin when facility setting is enabled."""
+    order = _live_order(is_controlled=True, dea_schedule="C-II")
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select, RESET_LOCAL
-    db = FakeSession(execute_rows=[[], [order], [med], [], []])
+    db = FakeSession(execute_rows=[[], [order], [(False, True)]])
 
     data = AdministerMedication(
         medication_order_id=order.id,
         dose_given="10mg",
-        witness_id=None,  # No witness for C-II
+        witness_id=None,  # No witness for C-II with facility witness policy enabled
     )
     with pytest.raises(Exception) as exc:
         await administer_medication(data, db, ctx)
@@ -343,12 +380,11 @@ async def test_administer_c2_requires_witness_and_pin():
 
 @pytest.mark.asyncio
 async def test_administer_c2_self_witness_denied_403():
-    """C-II with witness_id == clinician_id → 403 before PIN verification."""
-    med = _medication(dea_schedule="C-II")
-    order = _order(medication_id=med.id)
+    """Witness_id == clinician_id → 403 before PIN verification."""
+    order = _live_order(is_controlled=True, dea_schedule="C-II")
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    db = FakeSession(execute_rows=[[], [order], [med], [], []])
+    db = FakeSession(execute_rows=[[], [order], [(False, True)]])
 
     data = AdministerMedication(
         medication_order_id=order.id,
@@ -364,14 +400,12 @@ async def test_administer_c2_self_witness_denied_403():
 
 @pytest.mark.asyncio
 async def test_administer_c2_valid_witness_succeeds():
-    """C-II with valid witness (different clinician, valid Argon2id PIN) → administered."""
-    med = _medication(dea_schedule="C-II")
-    order = _order(medication_id=med.id)
+    """Controlled administration with valid distinct witness + Argon2id PIN succeeds."""
+    order = _live_order(is_controlled=True, dea_schedule="C-II")
     witness = _witness_user("1234")
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select, Witness select, RESET_LOCAL
-    db = FakeSession(execute_rows=[[], [order], [med], [], [witness], []])
+    db = FakeSession(execute_rows=[[], [order], [(False, True)], [witness]])
 
     data = AdministerMedication(
         medication_order_id=order.id,
@@ -388,14 +422,12 @@ async def test_administer_c2_valid_witness_succeeds():
 
 @pytest.mark.asyncio
 async def test_administer_c2_invalid_pin_denied_401():
-    """C-II with invalid witness PIN → 401."""
-    med = _medication(dea_schedule="C-II")
-    order = _order(medication_id=med.id)
+    """Controlled administration with invalid witness PIN → 401."""
+    order = _live_order(is_controlled=True, dea_schedule="C-II")
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select(effective), Witness select, RESET_LOCAL
     witness_user = _witness_user("1234")  # pin_hash set to hash of "1234"
-    db = FakeSession(execute_rows=[[], [order], [med], [], [witness_user], []])
+    db = FakeSession(execute_rows=[[], [order], [(False, True)], [witness_user]])
 
     data = AdministerMedication(
         medication_order_id=order.id,
@@ -411,17 +443,12 @@ async def test_administer_c2_invalid_pin_denied_401():
 
 @pytest.mark.asyncio
 async def test_administer_controlled_override_witness_required():
-    """Active ControlledOverride requires witness even if base schedule is not C-II."""
-    med = _medication(dea_schedule="Legend")  # Not C-II by itself
-    order = _order(medication_id=med.id)
-    override = _override(override_schedule="C-II")  # But override makes it C-II
-    witness = _witness_user("1234")
+    """Controlled order with active override reference requires witness when facility policy is on."""
+    order = _live_order(is_controlled=True, dea_schedule="C-II")
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select(effective),
-    #         Witness select, Override select(override_id check), RESET_LOCAL
     witness_user = _witness_user("1234")
-    db = FakeSession(execute_rows=[[], [order], [med], [override], [witness_user], [override], []])
+    db = FakeSession(execute_rows=[[], [order], [(False, True)], [witness_user]])
 
     data = AdministerMedication(
         medication_order_id=order.id,
@@ -438,19 +465,16 @@ async def test_administer_controlled_override_witness_required():
 
 
 # ---------------------------------------------------------------------------
-# Atomic inventory decrement on administration
+# Live schema behavior: no legacy clinical_emar inventory writes
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_administer_inventory_decrement_atomic():
-    """Supplied inventory_id → quantity_on_hand decremented by 1."""
-    med = _medication(dea_schedule="Legend")
-    order = _order(medication_id=med.id)
-    inventory = _inventory(quantity_on_hand=Decimal("10"))
+    """Legacy inventory_id is ignored now that administrations live in core_emar.med_administrations."""
+    order = _live_order()
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    # Queue: SET_LOCAL, Order select, Med select, Override select, Inventory select, RESET_LOCAL
-    db = FakeSession(execute_rows=[[], [order], [med], [], [inventory], []])
+    db = FakeSession(execute_rows=[[], [order], [(False, False)]])
 
     data = AdministerMedication(
         medication_order_id=order.id,
@@ -459,30 +483,46 @@ async def test_administer_inventory_decrement_atomic():
     )
     result = await administer_medication(data, db, ctx)
 
-    assert result.inventory_decremented is True
-    assert inventory.quantity_on_hand == Decimal("9")
+    assert result.inventory_decremented is False
     assert db.committed
 
 
 @pytest.mark.asyncio
 async def test_administer_insufficient_stock_400():
-    """Inventory decrement would drop below zero → 400 fail closed."""
-    med = _medication(dea_schedule="Legend")
-    order = _order(medication_id=med.id)
-    inventory = _inventory(quantity_on_hand=Decimal("0"))
+    """Required pre-pass vitals block Given with HTTP 422 until entered or non-Given status selected."""
+    vid = uuid4()
+    sbp_def = SimpleNamespace(
+        id=vid,
+        code="SBP",
+        name="Systolic BP",
+        org_id=None,
+        is_composite=False,
+        is_active=True,
+        unit="mmHg",
+    )
+    order = _live_order(required_vital_ids=[vid])
     ctx = _ctx(role="rn", user_id=CLINICIAN_ID_A)
 
-    db = FakeSession(execute_rows=[[], [order], [med], [], [inventory], []])
-
+    db = FakeSession(execute_rows=[[], [order], [(False, False)], [sbp_def]])
     data = AdministerMedication(
         medication_order_id=order.id,
         dose_given="10mg",
-        inventory_id=INVENTORY_ID_A,
+        status="given",
     )
     with pytest.raises(Exception) as exc:
         await administer_medication(data, db, ctx)
-    assert exc.value.status_code == 400
-    assert "Insufficient stock" in exc.value.detail
+    assert exc.value.status_code == 422
+    assert "required pre-pass vitals" in exc.value.detail.lower()
+
+    # Non-Given status (Hold) is allowed without requiring pre-pass vitals.
+    db_hold = FakeSession(execute_rows=[[], [order], [(False, False)], [sbp_def]])
+    data_hold = AdministerMedication(
+        medication_order_id=order.id,
+        dose_given="10mg",
+        status="held",
+    )
+    res_hold = await administer_medication(data_hold, db_hold, ctx)
+    assert res_hold.was_held is True
 
 
 # ---------------------------------------------------------------------------

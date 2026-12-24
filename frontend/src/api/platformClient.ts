@@ -5,6 +5,9 @@ import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regul
 // & Per-User Geo-Security Types (mirrors backend/app/schemas/platform.py)
 // ============================================================================
 
+export const SYMPHONY_ROOT_ORG_ID = '00000000-0000-0000-0000-000000000001';
+export const SYMPHONY_ROOT_ORG_NAME = 'Symphony Orchestrator';
+
 export type OrgType = 'senior_living' | 'property_management' | 'ltc_pharmacy';
 
 export interface PlatformOrganizationRead {
@@ -12,7 +15,10 @@ export interface PlatformOrganizationRead {
   name: string;
   legal_name?: string | null;
   org_type: OrgType | string;
+  is_corporation?: boolean;
   account_number?: string | null;
+  corp_code?: string | null;
+  facility_count?: number;
   sox_access_gate_enabled: boolean;
   sox_max_grant_days: number;
   is_active: boolean;
@@ -33,16 +39,74 @@ export interface PlatformOrganizationCreate {
   phone?: string | null;
   email?: string | null;
   timezone?: string;
-  // Initial property
-  property_name: string;
-  property_type: string;
-  clinical_enabled: boolean;
-  // Initial corporate admin
-  admin_email: string;
-  admin_password: string;
-  admin_full_name: string;
+  // Initial property (optional — omit to create a bare CORP ID with 0 communities)
+  property_name?: string | null;
+  property_type?: string;
+  clinical_enabled?: boolean | null;
+  // Initial corporate admin (optional)
+  admin_email?: string | null;
+  admin_password?: string | null;
+  admin_full_name?: string | null;
   admin_phone?: string | null;
   admin_pin?: string;
+}
+
+export interface StandaloneCommunityCreate {
+  name: string;
+  property_type?: string;
+  org_type?: OrgType | string | null;
+  address_line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  timezone?: string;
+  admin_email?: string | null;
+  admin_password?: string | null;
+  admin_full_name?: string | null;
+  admin_phone?: string | null;
+  admin_pin?: string;
+}
+
+export interface StandaloneCommunityRead {
+  facility_id: string;
+  fac_code?: string | null;
+  name: string;
+  property_type: string;
+  clinical_enabled: boolean;
+  org_id: string;
+  org_name?: string | null;
+  org_type: string;
+  corp_code?: string | null;
+  is_corporation: boolean;
+  address_line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  timezone?: string;
+  sox_access_gate_enabled: boolean;
+  has_active_support_access: boolean;
+  is_active: boolean;
+  created_at?: string | null;
+}
+
+export interface AssignFacilityCorpRequest {
+  corp_id?: string | null;
+  corp_code?: string | null;
+  reason_note?: string | null;
+}
+
+export interface AssignFacilityCorpResponse {
+  facility_id: string;
+  fac_code?: string | null;
+  name: string;
+  from_org_id: string;
+  org_id: string;
+  corp_code?: string | null;
+  target_corp_name: string;
+  old_org_deactivated: boolean;
+  reparented_tables: Record<string, number>;
 }
 
 export interface SoxGateUpdate {
@@ -104,7 +168,7 @@ export interface SupportAccessRequestCreate {
 }
 
 export interface SupportAccessRequestReview {
-  status: 'approved' | 'denied';
+  status: 'approved' | 'denied' | 'revoked';
   expires_at?: string | null;
 }
 
@@ -114,8 +178,26 @@ export interface EnterOrgResponse {
   token_type: string;
   expires_in: number;
   org_id: string;
-  facility_id: string;
+  facility_id: string | null;
+  has_active_facility?: boolean;
+  sox_grant_id?: string | null;
+  effective_permissions?: string[];
   role: string;
+}
+
+export interface PlatformTodayZeroFacilityOrg {
+  id: string;
+  name: string;
+  account_number?: string | null;
+  org_type: string;
+}
+
+export interface PlatformTodaySummaryRead {
+  root_org_id: string;
+  pending_sox_requests_count: number;
+  zero_facility_orgs: PlatformTodayZeroFacilityOrg[];
+  unmatched_pharmacy_feeds_count: number;
+  recent_audit_alerts_count: number;
 }
 
 export interface SecurityPolicyRead {
@@ -163,10 +245,17 @@ export interface UserWithGeo {
   is_platform_staff: boolean;
   platform_role?: string | null;
   org_id: string;
+  facility_id?: string | null;
   facility_ids: string[];
+  assigned_facilities?: string[];
+  role?: string | null;
   geo_policy: UserGeoPolicy;
   password_expires_at?: string | null;
   force_password_change: boolean;
+  must_change_password?: boolean;
+  has_password?: boolean;
+  has_shift_pin?: boolean;
+  webauthn_enrolled?: boolean;
 }
 
 // ============================================================================
@@ -439,16 +528,18 @@ let fallbackOrgUsers: UserWithGeo[] = [
 export async function fetchPlatformOrganizations(
   ctx?: ApiClientContext
 ): Promise<ApiResult<PlatformOrganizationRead[]>> {
+  const onlyCustomerOrgs = (list: PlatformOrganizationRead[]) =>
+    list.filter((o) => o.org_type !== 'platform' && o.id !== SYMPHONY_ROOT_ORG_ID);
   try {
     const data = await requestPlatformJson<PlatformOrganizationRead[]>(
       '/api/v1/platform/organizations',
       { method: 'GET' },
       ctx
     );
-    return { data, source: 'live' };
+    return { data: onlyCustomerOrgs(data), source: 'live' };
   } catch (err) {
     if (isNetworkUnavailable(err) || !ctx?.authToken) {
-      return { data: [...fallbackOrgs], source: 'fallback' };
+      return { data: onlyCustomerOrgs([...fallbackOrgs]), source: 'fallback' };
     }
     throw err;
   }
@@ -530,6 +621,79 @@ export async function createPlatformStaff(
       };
       fallbackPlatformStaff = [...fallbackPlatformStaff, created];
       return { data: created, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export interface PlatformStaffUpdate {
+  full_name?: string;
+  platform_role?: PlatformRoleType | string;
+  platform_scope_profile?: 'full' | 'clinical_only' | 'property_only';
+  is_active?: boolean;
+}
+
+export async function updatePlatformStaff(
+  userId: string,
+  payload: PlatformStaffUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<PlatformStaffRead>> {
+  try {
+    const data = await requestPlatformJson<PlatformStaffRead>(
+      `/api/v1/platform/staff/${encodeURIComponent(userId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      let updated: PlatformStaffRead | null = null;
+      fallbackPlatformStaff = fallbackPlatformStaff.map((s) => {
+        if (s.id === userId) {
+          updated = {
+            ...s,
+            full_name: payload.full_name ?? s.full_name,
+            platform_role: payload.platform_role ?? s.platform_role,
+            is_active: payload.is_active ?? s.is_active,
+          };
+          return updated;
+        }
+        return s;
+      });
+      if (!updated) throw new SymphonyApiError(404, 'Platform staff user not found.');
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function exitPlatformOrganization(
+  ctx?: ApiClientContext
+): Promise<ApiResult<EnterOrgResponse>> {
+  try {
+    const data = await requestPlatformJson<EnterOrgResponse>(
+      '/api/v1/platform/exit-org',
+      { method: 'POST' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return {
+        data: {
+          access_token: ctx?.authToken ?? 'fallback-root-token',
+          refresh_token: 'fallback-root-refresh',
+          token_type: 'bearer',
+          expires_in: 900,
+          org_id: SYMPHONY_ROOT_ORG_ID,
+          facility_id: null,
+          has_active_facility: false,
+          sox_grant_id: null,
+          effective_permissions: ['*'],
+          role: 'platform_super_admin',
+        },
+        source: 'fallback',
+      };
     }
     throw err;
   }
@@ -658,6 +822,18 @@ export async function reviewSupportAccessRequest(
   }
 }
 
+export async function endSoxGrantEarly(
+  grantId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<SupportAccessRequestRead>> {
+  const data = await requestPlatformJson<SupportAccessRequestRead>(
+    `/api/v1/platform/sox-grants/${encodeURIComponent(grantId)}/end-early`,
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
 export async function patchOrganizationSoxGate(
   orgId: string,
   payload: SoxGateUpdate,
@@ -697,13 +873,42 @@ export async function patchOrganizationSoxGate(
   }
 }
 
+export async function fetchPlatformTodaySummary(
+  ctx?: ApiClientContext
+): Promise<ApiResult<PlatformTodaySummaryRead>> {
+  try {
+    const data = await requestPlatformJson<PlatformTodaySummaryRead>(
+      '/api/v1/platform/today-summary',
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return {
+        data: {
+          root_org_id: '00000000-0000-0000-0000-000000000001',
+          pending_sox_requests_count: 0,
+          zero_facility_orgs: [],
+          unmatched_pharmacy_feeds_count: 0,
+          recent_audit_alerts_count: 0,
+        },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
 export async function enterPlatformOrganization(
   orgId: string,
-  ctx?: ApiClientContext
+  ctx?: ApiClientContext,
+  facilityId?: string | null
 ): Promise<ApiResult<EnterOrgResponse>> {
   try {
+    const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
     const data = await requestPlatformJson<EnterOrgResponse>(
-      `/api/v1/platform/enter-org/${encodeURIComponent(orgId)}`,
+      `/api/v1/platform/enter-org/${encodeURIComponent(orgId)}${qs}`,
       { method: 'POST' },
       ctx
     );
@@ -717,7 +922,8 @@ export async function enterPlatformOrganization(
           token_type: 'bearer',
           expires_in: 900,
           org_id: orgId,
-          facility_id: orgId === RIVERSTONE_ORG_ID ? RIVERSTONE_FAC_ID : WILLOW_FAC_ID,
+          facility_id:
+            facilityId ?? (orgId === RIVERSTONE_ORG_ID ? RIVERSTONE_FAC_ID : WILLOW_FAC_ID),
           role: 'platform_super_admin',
         },
         source: 'fallback',
@@ -828,26 +1034,248 @@ export async function updateSecurityPolicy(
 
 export async function fetchOrgUsersWithGeo(
   orgId: string | null | undefined,
-  ctx?: ApiClientContext
+  ctx?: ApiClientContext,
+  opts?: { facilityId?: string | null; includeOrgWide?: boolean }
 ): Promise<ApiResult<UserWithGeo[]>> {
   const effectiveOrgId = orgId || WILLOW_ORG_ID;
+  const params = new URLSearchParams();
+  if (opts?.facilityId) params.set('facility_id', opts.facilityId);
+  if (opts?.includeOrgWide) params.set('include_org_wide', 'true');
+  const qs = params.toString() ? `?${params.toString()}` : '';
   try {
     const data = await requestPlatformJson<UserWithGeo[]>(
-      `/api/v1/platform/users/${encodeURIComponent(effectiveOrgId)}`,
+      `/api/v1/platform/users/${encodeURIComponent(effectiveOrgId)}${qs}`,
       { method: 'GET' },
       ctx
     );
     return { data, source: 'live' };
   } catch (err) {
     if (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404)) {
-      const matched = fallbackOrgUsers.filter((u) => u.org_id === effectiveOrgId);
+      let matched = fallbackOrgUsers.filter((u) => u.org_id === effectiveOrgId && !u.is_platform_staff);
+      if (opts?.facilityId && !opts?.includeOrgWide) {
+        matched = matched.filter((u) => u.facility_ids.includes(opts.facilityId!));
+      }
       return {
-        data: matched.length > 0 ? matched : [...fallbackOrgUsers],
+        data: matched,
         source: 'fallback',
       };
     }
     throw err;
   }
+}
+
+// ============================================================================
+// Enterprise Multi-Tenant Hierarchy (CORP ID -> FAC ID) & Pharmacy Scoping APIs
+// ============================================================================
+
+export interface OrgFacilityRead {
+  id: string;
+  org_id: string;
+  name: string;
+  fac_code?: string | null;
+  property_type: string;
+  clinical_enabled: boolean;
+  address_line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  timezone: string;
+  is_active: boolean;
+  created_at?: string | null;
+}
+
+export interface OrgFacilityCreate {
+  name: string;
+  property_type: string;
+  clinical_enabled: boolean;
+  address_line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  timezone?: string;
+}
+
+export interface FacilityPharmacyLinkRead {
+  id: string;
+  pharmacy_org_id: string;
+  pharmacy_name: string;
+  corp_code?: string | null;
+  facility_id: string;
+  fac_code?: string | null;
+  pharmacy_source_code?: string | null;
+  is_active: boolean;
+  created_at?: string | null;
+}
+
+export interface ResidentPharmacyLinkRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  resident_id: string;
+  pharmacy_org_id: string;
+  pharmacy_name: string;
+  corp_code?: string | null;
+  is_primary: boolean;
+  assignment_source: 'manual' | 'auto_order_match' | string;
+  is_active: boolean;
+  created_at?: string | null;
+}
+
+export async function fetchOrgFacilities(
+  orgId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<OrgFacilityRead[]>> {
+  const data = await requestPlatformJson<OrgFacilityRead[]>(
+    `/api/v1/orgs/${encodeURIComponent(orgId)}/facilities`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createOrgFacility(
+  orgId: string,
+  payload: OrgFacilityCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<OrgFacilityRead>> {
+  const data = await requestPlatformJson<OrgFacilityRead>(
+    `/api/v1/orgs/${encodeURIComponent(orgId)}/facilities`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchFacilityPharmacies(
+  facilityId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityPharmacyLinkRead[]>> {
+  const data = await requestPlatformJson<FacilityPharmacyLinkRead[]>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/pharmacies`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function linkPharmacyToFacility(
+  facilityId: string,
+  payload: { pharmacy_org_id: string; pharmacy_source_code?: string | null },
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityPharmacyLinkRead>> {
+  const data = await requestPlatformJson<FacilityPharmacyLinkRead>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/pharmacies`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function unlinkPharmacyFromFacility(
+  facilityId: string,
+  pharmacyOrgId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ facility_id: string; pharmacy_org_id: string; is_active: boolean }>> {
+  const data = await requestPlatformJson<{ facility_id: string; pharmacy_org_id: string; is_active: boolean }>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/pharmacies/${encodeURIComponent(pharmacyOrgId)}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchResidentPharmacies(
+  residentId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<ResidentPharmacyLinkRead[]>> {
+  const data = await requestPlatformJson<ResidentPharmacyLinkRead[]>(
+    `/api/v1/residents/${encodeURIComponent(residentId)}/pharmacies`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function assignPharmacyToResident(
+  residentId: string,
+  payload: { pharmacy_org_id: string; is_primary?: boolean },
+  ctx?: ApiClientContext
+): Promise<ApiResult<ResidentPharmacyLinkRead>> {
+  const data = await requestPlatformJson<ResidentPharmacyLinkRead>(
+    `/api/v1/residents/${encodeURIComponent(residentId)}/pharmacies`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function removePharmacyFromResident(
+  residentId: string,
+  pharmacyOrgId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ resident_id: string; pharmacy_org_id: string; is_active: boolean }>> {
+  const data = await requestPlatformJson<{ resident_id: string; pharmacy_org_id: string; is_active: boolean }>(
+    `/api/v1/residents/${encodeURIComponent(residentId)}/pharmacies/${encodeURIComponent(pharmacyOrgId)}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function provisionOrgStaffUser(
+  payload: {
+    email: string;
+    full_name: string;
+    password?: string | null;
+    initial_password?: string | null;
+    must_change_password?: boolean;
+    phone?: string | null;
+    default_role?: string | null;
+    org_id?: string | null;
+    facility_id?: string | null;
+    facility_ids?: string[];
+    mfa_enabled?: boolean;
+  },
+  ctx?: ApiClientContext
+): Promise<
+  ApiResult<{
+    id: string;
+    email: string;
+    full_name: string;
+    org_id: string;
+    facility_id: string | null;
+    facility_ids: string[];
+    role: string;
+    is_active: boolean;
+    mfa_enabled: boolean;
+    must_change_password?: boolean;
+    temporary_password_issued?: boolean;
+    generated_temporary_password?: string | null;
+  }>
+> {
+  const data = await requestPlatformJson<{
+    id: string;
+    email: string;
+    full_name: string;
+    org_id: string;
+    facility_id: string | null;
+    facility_ids: string[];
+    role: string;
+    is_active: boolean;
+    mfa_enabled: boolean;
+    must_change_password?: boolean;
+    temporary_password_issued?: boolean;
+    generated_temporary_password?: string | null;
+  }>(
+    '/api/v1/admin/users',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
 }
 
 export async function updateOrgUserGeoAndFacilities(
@@ -902,4 +1330,551 @@ export async function updateOrgUserGeoAndFacilities(
     }
     throw err;
   }
+}
+
+
+// ============================================================================
+// Priority 1C: Standalone ("Mom & Pop") Communities & Dynamic CORP Assignment
+// ============================================================================
+
+export async function fetchPlatformCommunities(
+  ctx?: ApiClientContext,
+  scope: 'standalone' | 'all' = 'standalone'
+): Promise<ApiResult<StandaloneCommunityRead[]>> {
+  const data = await requestPlatformJson<StandaloneCommunityRead[]>(
+    `/api/v1/platform/communities?scope=${encodeURIComponent(scope)}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createStandaloneCommunity(
+  payload: StandaloneCommunityCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<StandaloneCommunityRead>> {
+  const data = await requestPlatformJson<StandaloneCommunityRead>(
+    '/api/v1/platform/communities',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function assignFacilityToCorp(
+  facilityId: string,
+  payload: AssignFacilityCorpRequest,
+  ctx?: ApiClientContext
+): Promise<ApiResult<AssignFacilityCorpResponse>> {
+  const data = await requestPlatformJson<AssignFacilityCorpResponse>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/assign-corp`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export interface DetachFacilityResponse {
+  facility_id: string;
+  fac_code?: string | null;
+  name: string;
+  from_org_id: string;
+  new_org_id: string;
+  is_corporation: boolean;
+  reparented_tables: Record<string, number>;
+}
+
+export async function detachFacilityToStandalone(
+  facilityId: string,
+  reasonNote?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<DetachFacilityResponse>> {
+  const data = await requestPlatformJson<DetachFacilityResponse>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/detach-to-standalone`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason_note: reasonNote ?? null }),
+    },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+
+// ============================================================================
+// Priority 2: Custom Facility Shifts & Pass Windows (/api/v1/settings/shifts)
+// ============================================================================
+
+export interface ShiftTemplateInput {
+  name: string;
+  code?: string | null;
+  start_time: string;
+  end_time: string;
+  display_order?: number;
+}
+
+export interface ShiftTemplateRead {
+  id?: string | null;
+  name: string;
+  code: string;
+  start_time: string;
+  end_time: string;
+  crosses_midnight: boolean;
+  display_order: number;
+}
+
+export interface FacilityShiftConfigRead {
+  org_id: string;
+  facility_id?: string | null;
+  source: 'facility_override' | 'org_default' | string;
+  is_corporation: boolean;
+  shifts: ShiftTemplateRead[];
+  early_grace_minutes: number;
+  late_grace_minutes: number;
+  default_frequency_times: Record<string, string[]>;
+}
+
+export interface ShiftConfigUpdateRequest {
+  shifts: ShiftTemplateInput[];
+  early_grace_minutes: number;
+  late_grace_minutes: number;
+  default_frequency_times?: Record<string, string[]>;
+}
+
+export async function fetchFacilityShifts(
+  ctx?: ApiClientContext,
+  facilityId?: string | null
+): Promise<ApiResult<FacilityShiftConfigRead>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestPlatformJson<FacilityShiftConfigRead>(
+    `/api/v1/settings/shifts${qs}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function putOrgDefaultShifts(
+  payload: ShiftConfigUpdateRequest,
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityShiftConfigRead>> {
+  const data = await requestPlatformJson<FacilityShiftConfigRead>(
+    '/api/v1/settings/shifts/org-defaults',
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function putFacilityOverrideShifts(
+  payload: ShiftConfigUpdateRequest,
+  ctx?: ApiClientContext,
+  facilityId?: string | null
+): Promise<ApiResult<FacilityShiftConfigRead>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestPlatformJson<FacilityShiftConfigRead>(
+    `/api/v1/settings/shifts/facility-override${qs}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function deleteFacilityOverrideShifts(
+  ctx?: ApiClientContext,
+  facilityId?: string | null
+): Promise<ApiResult<FacilityShiftConfigRead>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const data = await requestPlatformJson<FacilityShiftConfigRead>(
+    `/api/v1/settings/shifts/facility-override${qs}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+
+// ============================================================================
+// Migration 037: Two-Sided Corporate Affiliation Handshake
+// ============================================================================
+
+export interface AffiliationRequestRead {
+  id: string;
+  facility_id: string;
+  fac_code?: string | null;
+  facility_name: string;
+  source_org_id: string;
+  target_corp_id: string;
+  target_corp_code?: string | null;
+  target_corp_name: string;
+  direction: 'community_request' | 'corp_invite' | string;
+  status: 'pending' | 'approved' | 'declined' | 'cancelled' | 'expired' | string;
+  requested_by_user_id: string;
+  requested_by_name?: string | null;
+  reviewed_by_user_id?: string | null;
+  request_note?: string | null;
+  review_note?: string | null;
+  expires_at: string;
+  reviewed_at?: string | null;
+  created_at: string;
+  resident_count: number;
+  active_order_count: number;
+  facility_staff_count: number;
+  policy_handoff_summary: string;
+}
+
+export interface AffiliationRequestListRead {
+  incoming_approvals: AffiliationRequestRead[];
+  outgoing_requests: AffiliationRequestRead[];
+  history: AffiliationRequestRead[];
+}
+
+export async function fetchAffiliationRequests(
+  ctx?: ApiClientContext
+): Promise<ApiResult<AffiliationRequestListRead>> {
+  const data = await requestPlatformJson<AffiliationRequestListRead>(
+    '/api/v1/affiliation-requests',
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createCommunityAffiliationRequest(
+  payload: { corp_code: string; request_note?: string | null; shift_pin: string; facility_id?: string | null },
+  ctx?: ApiClientContext
+): Promise<ApiResult<AffiliationRequestRead>> {
+  const data = await requestPlatformJson<AffiliationRequestRead>(
+    '/api/v1/affiliation-requests/community-request',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createCorpAffiliationInvite(
+  payload: { fac_code: string; request_note?: string | null; shift_pin: string },
+  ctx?: ApiClientContext
+): Promise<ApiResult<AffiliationRequestRead>> {
+  const data = await requestPlatformJson<AffiliationRequestRead>(
+    '/api/v1/affiliation-requests/corp-invite',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function approveAffiliationRequest(
+  requestId: string,
+  payload: { shift_pin: string; review_note?: string | null },
+  ctx?: ApiClientContext
+): Promise<ApiResult<AssignFacilityCorpResponse>> {
+  const data = await requestPlatformJson<AssignFacilityCorpResponse>(
+    `/api/v1/affiliation-requests/${encodeURIComponent(requestId)}/approve`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function declineAffiliationRequest(
+  requestId: string,
+  payload: { review_note?: string | null },
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; status: string }>> {
+  const data = await requestPlatformJson<{ id: string; status: string }>(
+    `/api/v1/affiliation-requests/${encodeURIComponent(requestId)}/decline`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function cancelAffiliationRequest(
+  requestId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; status: string }>> {
+  const data = await requestPlatformJson<{ id: string; status: string }>(
+    `/api/v1/affiliation-requests/${encodeURIComponent(requestId)}/cancel`,
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+// ============================================================================
+// Priority 3 — Nursing Stations & Med Carts APIs
+// ============================================================================
+
+export type MedCartType = 'standard' | 'narcotics_box' | 'emergency_kit' | 'mobile_rover';
+export type StationCareLevel = 'IL' | 'AL' | 'MC' | 'SNF' | 'GENERAL';
+
+export interface MedCartRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  station_id?: string | null;
+  station_name?: string | null;
+  name: string;
+  code: string;
+  cart_type: MedCartType | string;
+  lock_serial?: string | null;
+  is_controlled_equipped: boolean;
+  assigned_nurse_user_id?: string | null;
+  assigned_nurse_name?: string | null;
+  assigned_shift_at?: string | null;
+  resident_count: number;
+  is_active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface NursingStationRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  name: string;
+  code: string;
+  floor_label?: string | null;
+  wing_label?: string | null;
+  care_level: StationCareLevel | string;
+  room_range?: string | null;
+  location_notes?: string | null;
+  is_active: boolean;
+  resident_count: number;
+  carts: MedCartRead[];
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface FacilityStationsCartsResponse {
+  facility_id: string;
+  stations: NursingStationRead[];
+  unassigned_carts: MedCartRead[];
+  unassigned_resident_count: number;
+}
+
+export async function fetchFacilityStationsCarts(
+  facilityId?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<FacilityStationsCartsResponse>> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  try {
+    const data = await requestPlatformJson<FacilityStationsCartsResponse>(
+      `/api/v1/facilities/stations-carts${qs}`,
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+      return {
+        data: {
+          facility_id: facilityId ?? WILLOW_FAC_ID,
+          stations: [],
+          unassigned_carts: [],
+          unassigned_resident_count: 0,
+        },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
+export async function createNursingStation(
+  payload: {
+    facility_id?: string | null;
+    name: string;
+    code?: string | null;
+    floor_label?: string | null;
+    wing_label?: string | null;
+    care_level?: StationCareLevel | string;
+    room_range?: string | null;
+    location_notes?: string | null;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<NursingStationRead>> {
+  const data = await requestPlatformJson<NursingStationRead>(
+    '/api/v1/facilities/stations',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateNursingStation(
+  stationId: string,
+  payload: {
+    name?: string;
+    code?: string;
+    floor_label?: string | null;
+    wing_label?: string | null;
+    care_level?: StationCareLevel | string;
+    room_range?: string | null;
+    location_notes?: string | null;
+    is_active?: boolean;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<NursingStationRead>> {
+  const data = await requestPlatformJson<NursingStationRead>(
+    `/api/v1/facilities/stations/${encodeURIComponent(stationId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function deactivateNursingStation(
+  stationId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; is_active: boolean }>> {
+  const data = await requestPlatformJson<{ id: string; is_active: boolean }>(
+    `/api/v1/facilities/stations/${encodeURIComponent(stationId)}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createMedCart(
+  payload: {
+    facility_id?: string | null;
+    station_id?: string | null;
+    name: string;
+    code?: string | null;
+    cart_type?: MedCartType | string;
+    lock_serial?: string | null;
+    is_controlled_equipped?: boolean;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedCartRead>> {
+  const data = await requestPlatformJson<MedCartRead>(
+    '/api/v1/facilities/med-carts',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateMedCart(
+  cartId: string,
+  payload: {
+    station_id?: string | null;
+    name?: string;
+    code?: string;
+    cart_type?: MedCartType | string;
+    lock_serial?: string | null;
+    is_controlled_equipped?: boolean;
+    is_active?: boolean;
+  },
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedCartRead>> {
+  const data = await requestPlatformJson<MedCartRead>(
+    `/api/v1/facilities/med-carts/${encodeURIComponent(cartId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function deactivateMedCart(
+  cartId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; is_active: boolean }>> {
+  const data = await requestPlatformJson<{ id: string; is_active: boolean }>(
+    `/api/v1/facilities/med-carts/${encodeURIComponent(cartId)}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function checkoutMedCart(
+  cartId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedCartRead>> {
+  const data = await requestPlatformJson<MedCartRead>(
+    `/api/v1/facilities/med-carts/${encodeURIComponent(cartId)}/checkout`,
+    { method: 'POST' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function releaseMedCart(
+  cartId: string,
+  ctx?: ApiClientContext,
+  bypassReason?: string | null
+): Promise<ApiResult<MedCartRead>> {
+  const data = await requestPlatformJson<MedCartRead>(
+    `/api/v1/facilities/med-carts/${encodeURIComponent(cartId)}/release`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ bypass_reason: bypassReason ?? null }),
+    },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function assignResidentMedCart(
+  residentId: string,
+  medCartId: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ resident_id: string; med_cart_id: string | null; med_cart_name: string | null }>> {
+  const data = await requestPlatformJson<{
+    resident_id: string;
+    med_cart_id: string | null;
+    med_cart_name: string | null;
+  }>(
+    `/api/v1/residents/${encodeURIComponent(residentId)}/med-cart`,
+    { method: 'PATCH', body: JSON.stringify({ med_cart_id: medCartId }) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateFacilityModules(
+  facilityId: string,
+  payload: {
+    clinical_enabled?: boolean;
+    enable_controlled_inventory_count?: boolean;
+    enable_ekits?: boolean;
+    modules?: Record<string, boolean>;
+  },
+  ctx?: ApiClientContext
+): Promise<
+  ApiResult<{
+    facility_id: string;
+    clinical_enabled: boolean;
+    enable_controlled_inventory_count?: boolean;
+    enable_ekits?: boolean;
+    modules: Record<string, boolean>;
+  }>
+> {
+  const data = await requestPlatformJson<{
+    facility_id: string;
+    clinical_enabled: boolean;
+    enable_controlled_inventory_count?: boolean;
+    enable_ekits?: boolean;
+    modules: Record<string, boolean>;
+  }>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/modules`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function copyCorpShiftDefaultsToCommunities(
+  payload: { target_facility_ids: string[]; overwrite_custom_overrides?: boolean },
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ copied_count: number; target_facility_ids: string[] }>> {
+  const data = await requestPlatformJson<{ copied_count: number; target_facility_ids: string[] }>(
+    '/api/v1/settings/shifts/copy-defaults',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
 }

@@ -69,9 +69,10 @@ export const AuditLedgerConsole: React.FC<{ embedded?: boolean }> = ({ embedded 
   const isAuthorized = useMemo(
     () =>
       isRoleAuthorizedForAuditConsole(effectiveRoleCode) ||
+      isRoleAuthorizedForAuditConsole(profile?.platform_role) ||
       isRoleAuthorizedForAuditConsole(activeRole.id) ||
       isRoleAuthorizedForAuditConsole(activeRole.name),
-    [effectiveRoleCode, activeRole.id, activeRole.name]
+    [effectiveRoleCode, profile?.platform_role, activeRole.id, activeRole.name]
   );
 
   // KPI stats & ledger pagination state

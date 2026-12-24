@@ -5,10 +5,12 @@ import {
   authLogout,
   authMe,
   authUnlockPin,
+  exitPlatformOrganization,
   fetchCurrentShiftForUser,
   requestPasskeyOptions,
   shiftCheckin,
   shiftCheckout,
+  SYMPHONY_ROOT_ORG_ID,
   SymphonyApiError,
   type AuthLoginRequest,
   type AuthLoginResponse,
@@ -23,7 +25,7 @@ const STORAGE_KEY = 'symphony_live_auth_v1';
 interface PersistedLiveAuth {
   accessToken: string;
   refreshToken: string;
-  facilityId: string;
+  facilityId: string | null;
   orgId: string;
   userId: string;
   role: string;
@@ -61,6 +63,8 @@ function writePersistedAuth(data: PersistedLiveAuth | null): void {
   }
 }
 
+export { writePersistedAuth };
+
 export function getLiveAccessToken(): string | null {
   if (inMemoryAccessToken) return inMemoryAccessToken;
   return readPersistedAuth()?.accessToken ?? null;
@@ -75,10 +79,15 @@ export interface LiveAuthContextValue {
   activeShift: ShiftCheckinResponse | null;
   isLiveAuthenticated: boolean;
   isLocked: boolean;
+  hasShiftPin: boolean;
+  pinSetupModalOpen: boolean;
+  setPinSetupModalOpen: (open: boolean, lockAfterSave?: boolean) => void;
+  saveMyShiftPin: (newPin: string, confirmPin?: string) => Promise<void>;
   hydrating: boolean;
   isPlatformStaff: boolean;
   platformRole: string | null;
   isPlatformSuperAdmin: boolean;
+  isInPlatformRootOrg: boolean;
   enteredOrgName: string | null;
   signInModalOpen: boolean;
   setSignInModalOpen: (open: boolean) => void;
@@ -95,6 +104,13 @@ export interface LiveAuthContextValue {
   lockTerminal: () => Promise<void>;
   unlockWithPin: (pin: string) => Promise<void>;
   requestPasskey: () => Promise<PasskeyOptionsResponse>;
+  // Session setters — used by signInAsStaff to store a JWT after passkey/PIN/SSO sign-in
+  setAccessToken: (token: string | null) => void;
+  setRefreshToken: (token: string | null) => void;
+  setFacilityId: (id: string | null) => void;
+  setOrgId: (id: string | null) => void;
+  setPermissions: (perms: string[]) => void;
+  setProfile: (prof: UserProfileRead | null) => void;
 }
 
 const LiveAuthContext = createContext<LiveAuthContextValue | null>(null);
@@ -106,6 +122,14 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [refreshToken, setRefreshToken] = useState<string | null>(initial?.refreshToken ?? null);
   const [facilityId, setFacilityId] = useState<string | null>(initial?.facilityId ?? null);
   const [orgId, setOrgId] = useState<string | null>(initial?.orgId ?? null);
+  const [localLocked, setLocalLocked] = useState<boolean>(false);
+  const [pinSetupModalOpen, setPinSetupModalOpenState] = useState<boolean>(false);
+  const [lockAfterPinSave, setLockAfterPinSave] = useState<boolean>(false);
+
+  const setPinSetupModalOpen = useCallback((open: boolean, lockAfterSave = false) => {
+    setPinSetupModalOpenState(open);
+    setLockAfterPinSave(open ? lockAfterSave : false);
+  }, []);
   const [permissions, setPermissions] = useState<string[]>(initial?.permissions ?? []);
   const [activeShift, setActiveShift] = useState<ShiftCheckinResponse | null>(
     initial?.activeShift ?? null
@@ -127,7 +151,21 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setProfile(null);
     setPlatformReturnAuth(null);
     setEnteredOrgName(null);
+    setLocalLocked(false);
+    setPinSetupModalOpenState(false);
+    setLockAfterPinSave(false);
   }, []);
+
+  // Automatically clear expired live JWT sessions when any API client reports 401 Token has expired
+  useEffect(() => {
+    const onSessionExpired = () => {
+      if (getLiveAccessToken()) {
+        clearSessionState();
+      }
+    };
+    window.addEventListener('symphony:session-expired', onSessionExpired);
+    return () => window.removeEventListener('symphony:session-expired', onSessionExpired);
+  }, [clearSessionState]);
 
   const hydrateCurrentShift = useCallback(
     async (
@@ -213,16 +251,16 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const login = useCallback(async (payload: AuthLoginRequest) => {
     const loginRes = await authLogin(payload);
     const meRes = await authMe({ authToken: loginRes.access_token });
-    const hydratedShift = await fetchCurrentShiftForUser(
-      meRes.user.id,
-      loginRes.facility_id,
-      { authToken: loginRes.access_token }
-    );
+    const hydratedShift = loginRes.facility_id
+      ? await fetchCurrentShiftForUser(meRes.user.id, loginRes.facility_id, {
+          authToken: loginRes.access_token,
+        })
+      : null;
 
     const persisted: PersistedLiveAuth = {
       accessToken: loginRes.access_token,
       refreshToken: loginRes.refresh_token,
-      facilityId: loginRes.facility_id,
+      facilityId: loginRes.facility_id ?? null,
       orgId: loginRes.org_id,
       userId: loginRes.user_id,
       role: loginRes.role,
@@ -232,7 +270,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     writePersistedAuth(persisted);
     setAccessToken(loginRes.access_token);
     setRefreshToken(loginRes.refresh_token);
-    setFacilityId(loginRes.facility_id);
+    setFacilityId(loginRes.facility_id ?? null);
     setOrgId(loginRes.org_id);
     setPermissions(loginRes.permissions);
     setActiveShift(hydratedShift);
@@ -250,22 +288,27 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (prev && !platformReturnAuth) {
         setPlatformReturnAuth(prev);
       }
+      const effectivePerms =
+        res.effective_permissions && res.effective_permissions.length > 0
+          ? res.effective_permissions
+          : ['*'];
       const nextPersisted: PersistedLiveAuth = {
         accessToken: res.access_token,
         refreshToken: res.refresh_token,
-        facilityId: res.facility_id,
+        facilityId: res.facility_id ?? null,
         orgId: res.org_id,
         userId: profile?.id ?? prev?.userId ?? '',
         role: res.role,
-        permissions: ['*'],
+        permissions: effectivePerms,
         activeShift: null,
       };
       writePersistedAuth(nextPersisted);
       setAccessToken(res.access_token);
       setRefreshToken(res.refresh_token);
-      setFacilityId(res.facility_id);
+      setFacilityId(res.facility_id ?? null);
       setOrgId(res.org_id);
-      setPermissions(['*']);
+      setPermissions(effectivePerms);
+      setActiveShift(null);
       setEnteredOrgName(orgName);
 
       try {
@@ -275,11 +318,13 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           is_platform_staff: true,
           platform_role: meRes.user.platform_role ?? profile?.platform_role ?? res.role,
         });
-        const shift = await fetchCurrentShiftForUser(meRes.user.id, res.facility_id, {
-          authToken: res.access_token,
-        });
-        setActiveShift(shift);
-        writePersistedAuth({ ...nextPersisted, activeShift: shift });
+        if (res.facility_id) {
+          const shift = await fetchCurrentShiftForUser(meRes.user.id, res.facility_id, {
+            authToken: res.access_token,
+          });
+          setActiveShift(shift);
+          writePersistedAuth({ ...nextPersisted, activeShift: shift });
+        }
       } catch {
         // Standalone preview fallback keeps current profile with updated orgId/facilityId
       }
@@ -288,7 +333,53 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const exitEnteredOrgSession = useCallback(async () => {
+    // Prefer server-side return-to-root so returning to Symphony Sanctuary works cleanly
+    // even across page reloads where in-memory platformReturnAuth is not present.
+    if (accessToken) {
+      try {
+        const res = await exitPlatformOrganization({ authToken: accessToken });
+        const rootPerms =
+          res.data.effective_permissions && res.data.effective_permissions.length > 0
+            ? res.data.effective_permissions
+            : ['*'];
+        const nextPersisted: PersistedLiveAuth = {
+          accessToken: res.data.access_token,
+          refreshToken: res.data.refresh_token,
+          facilityId: null,
+          orgId: res.data.org_id || SYMPHONY_ROOT_ORG_ID,
+          userId: profile?.id ?? platformReturnAuth?.userId ?? '',
+          role: res.data.role,
+          permissions: rootPerms,
+          activeShift: null,
+        };
+        writePersistedAuth(nextPersisted);
+        setAccessToken(res.data.access_token);
+        setRefreshToken(res.data.refresh_token);
+        setFacilityId(null);
+        setOrgId(nextPersisted.orgId);
+        setPermissions(rootPerms);
+        setActiveShift(null);
+        setEnteredOrgName(null);
+        setPlatformReturnAuth(null);
+        try {
+          const meRes = await authMe({ authToken: res.data.access_token });
+          setProfile({
+            ...meRes.user,
+            is_platform_staff: true,
+            platform_role: meRes.user.platform_role ?? profile?.platform_role ?? res.data.role,
+          });
+        } catch {
+          // keep existing profile
+        }
+        return;
+      } catch {
+        // fall through to cached return auth if network unavailable
+      }
+    }
+
     if (!platformReturnAuth) {
+      setFacilityId(null);
+      setOrgId(SYMPHONY_ROOT_ORG_ID);
       setEnteredOrgName(null);
       return;
     }
@@ -307,7 +398,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       // keep existing profile
     }
-  }, [platformReturnAuth]);
+  }, [accessToken, platformReturnAuth, profile]);
 
   const logout = useCallback(async () => {
     const token = accessToken;
@@ -377,14 +468,60 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     await refreshMe(accessToken);
   }, [accessToken, facilityId, orgId, permissions, profile, refreshMe, refreshToken]);
 
+  const hasShiftPin = useMemo(
+    () =>
+      Boolean(
+        (profile as (UserProfileRead & { has_shift_pin?: boolean }) | null)?.has_shift_pin ??
+          profile?.pin_registered
+      ),
+    [profile]
+  );
+
   const lockTerminal = useCallback(async () => {
     if (!accessToken) {
       throw new SymphonyApiError(401, 'Live authentication required to lock terminal.');
     }
+    if (!hasShiftPin) {
+      setPinSetupModalOpen(true, true);
+      return;
+    }
     await authLock({ source_channel: 'api' }, { authToken: accessToken });
+    setLocalLocked(true);
     setProfile((prev) => (prev ? { ...prev, is_locked: true } : prev));
     await refreshMe(accessToken);
-  }, [accessToken, refreshMe]);
+  }, [accessToken, hasShiftPin, refreshMe, setPinSetupModalOpen]);
+
+  const saveMyShiftPin = useCallback(
+    async (newPin: string, confirmPin?: string) => {
+      if (!accessToken) {
+        throw new SymphonyApiError(401, 'Live authentication required to set Shift PIN.');
+      }
+      const { updateMyShiftPin } = await import('../../api');
+      await updateMyShiftPin(
+        { new_pin: newPin, confirm_pin: confirmPin ?? newPin },
+        { authToken: accessToken }
+      );
+      setProfile((prev) =>
+        prev
+          ? ({
+              ...prev,
+              pin_registered: true,
+              has_shift_pin: true,
+            } as UserProfileRead)
+          : prev
+      );
+      const shouldLock = lockAfterPinSave;
+      setPinSetupModalOpenState(false);
+      setLockAfterPinSave(false);
+      await refreshMe(accessToken);
+      if (shouldLock) {
+        await authLock({ source_channel: 'api' }, { authToken: accessToken });
+        setLocalLocked(true);
+        setProfile((prev) => (prev ? { ...prev, is_locked: true } : prev));
+      }
+    },
+    [accessToken, lockAfterPinSave, refreshMe]
+  );
 
   const unlockWithPin = useCallback(
     async (pin: string) => {
@@ -392,6 +529,7 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         throw new SymphonyApiError(401, 'Live authentication required to unlock terminal.');
       }
       await authUnlockPin({ pin }, { authToken: accessToken });
+      setLocalLocked(false);
       setProfile((prev) => (prev ? { ...prev, is_locked: false } : prev));
       await refreshMe(accessToken);
     },
@@ -426,11 +564,26 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (roleNorm === 'platform_super_admin' || roleNorm === 'platform_impl' || roleNorm === 'platform_support') {
       return roleNorm;
     }
-    if (profile.email.toLowerCase() === 'peter@symphony.io') return 'platform_super_admin';
+    if (
+      profile.email.toLowerCase() === 'peter@symphony.io' ||
+      profile.email.toLowerCase() === 'peter@symphony.ai'
+    ) {
+      return 'platform_super_admin';
+    }
     return isPlatformStaff ? 'platform_support' : null;
   }, [isPlatformStaff, profile]);
 
   const isPlatformSuperAdmin = platformRole === 'platform_super_admin';
+
+  const isInPlatformRootOrg = useMemo(
+    () =>
+      Boolean(
+        isPlatformStaff &&
+          !enteredOrgName &&
+          (!orgId || orgId === SYMPHONY_ROOT_ORG_ID)
+      ),
+    [isPlatformStaff, enteredOrgName, orgId]
+  );
 
   const value = useMemo<LiveAuthContextValue>(
     () => ({
@@ -441,11 +594,16 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       permissions,
       activeShift,
       isLiveAuthenticated: Boolean(accessToken && profile),
-      isLocked: Boolean(profile?.is_locked),
+      isLocked: Boolean(profile?.is_locked || localLocked),
+      hasShiftPin,
+      pinSetupModalOpen,
+      setPinSetupModalOpen,
+      saveMyShiftPin,
       hydrating,
       isPlatformStaff,
       platformRole,
       isPlatformSuperAdmin,
+      isInPlatformRootOrg,
       enteredOrgName,
       signInModalOpen,
       setSignInModalOpen,
@@ -459,6 +617,12 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       lockTerminal,
       unlockWithPin,
       requestPasskey,
+      setAccessToken,
+      setRefreshToken,
+      setFacilityId,
+      setOrgId,
+      setPermissions,
+      setProfile,
     }),
     [
       accessToken,
@@ -467,10 +631,16 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       orgId,
       permissions,
       activeShift,
+      localLocked,
+      hasShiftPin,
+      pinSetupModalOpen,
+      setPinSetupModalOpen,
+      saveMyShiftPin,
       hydrating,
       isPlatformStaff,
       platformRole,
       isPlatformSuperAdmin,
+      isInPlatformRootOrg,
       enteredOrgName,
       signInModalOpen,
       login,
@@ -483,6 +653,12 @@ export const LiveAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       lockTerminal,
       unlockWithPin,
       requestPasskey,
+      setAccessToken,
+      setRefreshToken,
+      setFacilityId,
+      setOrgId,
+      setPermissions,
+      setProfile,
     ]
   );
 

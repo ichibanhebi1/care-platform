@@ -75,7 +75,7 @@ export const ResidentAvatar: React.FC<ResidentAvatarProps> = ({
       <img
         src={photoSrc}
         alt={name}
-        className={`${sizeCls} shrink-0 rounded-full object-cover border border-white/15 bg-[#0B0F17] ${className}`}
+        className={`${sizeCls} shrink-0 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-elevated)] ${className}`}
       />
     );
   }
@@ -83,7 +83,7 @@ export const ResidentAvatar: React.FC<ResidentAvatarProps> = ({
   return (
     <span
       aria-label={name}
-      className={`${sizeCls} shrink-0 inline-flex items-center justify-center rounded-full border border-indigo-400/30 bg-indigo-500/15 font-semibold tracking-wide text-indigo-100 select-none ${className}`}
+      className={`${sizeCls} shrink-0 inline-flex items-center justify-center rounded-full border border-[var(--border-avatar-circle)] bg-[var(--bg-avatar-circle)] font-semibold tracking-wide text-[var(--text-avatar-badge)] select-none ${className}`}
     >
       {extractInitials(name)}
     </span>

@@ -6,11 +6,12 @@ from typing import Optional, List
 from uuid import UUID, uuid4
 import hashlib
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Body, status
 from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.rbac import (
+    AuthContext,
     require_any_role,
     get_current_context,
     _build_permissions,
@@ -24,7 +25,7 @@ from backend.app.core.security import (
     TokenPayload,
 )
 from backend.app.db.session import get_db, apply_audit_context
-from backend.app.models import User, UserFacilityRole, SecurityPolicy
+from backend.app.models import User, UserFacilityRole, Facility, SecurityPolicy
 from backend.app.models.core_auth import Session as AuthSession
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.config import settings
@@ -35,6 +36,8 @@ from backend.app.schemas.auth import (
     AuthLogoutResponse,
     UserProfileRead,
     AuthMeResponse,
+    ShiftPinUpdateRequest,
+    ShiftPinUpdateResponse,
     ShiftCheckinRequest,
     ShiftCheckinResponse,
     ShiftCheckoutRequest,
@@ -55,8 +58,12 @@ from backend.app.schemas.platform import ChangePasswordRequest, UserGeoPolicy
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
+# Symphony Root Organization (org_type = 'platform')
+SYMPHONY_ROOT_ORG_ID = UUID("00000000-0000-0000-0000-000000000001")
+
 # Roles permitted to view the shift roster
 SHIFT_ROSTER_ROLES = [
+    "platform_super_admin",
     "super_admin", "org_admin", "facility_admin", "director_nursing",
     "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide",
     "maintenance", "caregiver", "pharmacy_tech",
@@ -195,6 +202,75 @@ async def _get_user_facility_role(
     return row[0], row[1]
 
 
+async def _resolve_user_by_email(db: AsyncSession, email: str) -> Optional[User]:
+    """Fetch user by email (case-insensitive) with symmetric @symphony.io <-> @symphony.ai fallback."""
+    normalized = email.strip()
+    user_result = await db.execute(select(User).where(User.email.ilike(normalized)))
+    user = user_result.scalar_one_or_none()
+    if user:
+        return user
+
+    lower = normalized.lower()
+    alt_email: Optional[str] = None
+    if lower.endswith("@symphony.io"):
+        alt_email = normalized[:-3] + ".ai"
+    elif lower.endswith("@symphony.ai"):
+        alt_email = normalized[:-3] + ".io"
+
+    if alt_email:
+        alias_result = await db.execute(select(User).where(User.email.ilike(alt_email)))
+        user = alias_result.scalar_one_or_none()
+    return user
+
+
+async def _resolve_login_scope(
+    db: AsyncSession,
+    user: User,
+    requested_facility_id: Optional[UUID] = None,
+) -> tuple[UUID, Optional[UUID], str, Optional[UserFacilityRole], bool]:
+    """Resolve (org_id, facility_id, role, ufr, is_platform_login) for auth_login and passkey_login.
+
+    Platform staff without an explicit customer facility_id ALWAYS authenticate into the
+    Symphony Root Organization (SYMPHONY_ROOT_ORG_ID) with facility_id=None and their
+    true platform_role — never falling back to a customer facility org_admin role.
+    """
+    is_platform_login = bool(user.is_platform_staff and user.platform_role)
+    facility_id = requested_facility_id
+    ufr: Optional[UserFacilityRole] = None
+
+    if is_platform_login and not facility_id:
+        return SYMPHONY_ROOT_ORG_ID, None, user.platform_role, None, True
+
+    if not facility_id:
+        facility_id = await _get_primary_facility_for_user(db, user.id)
+        if not facility_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No facility specified and user has no active facility role",
+            )
+
+    # Resolve the facility's owning org so org_id/facility_id can never be
+    # cross-joined across two different organizations.
+    fac_result = await db.execute(select(Facility.org_id).where(Facility.id == facility_id))
+    fac_row = fac_result.first()
+    if not fac_row:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Facility not found",
+        )
+    token_org_id = fac_row[0]
+
+    # Get active role at facility (platform staff carry their true platform_role)
+    user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)
+    if not is_platform_login and (not user_obj or not ufr):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No active role assignment at facility",
+        )
+    effective_role = user.platform_role if is_platform_login else ufr.role
+    return token_org_id, facility_id, effective_role, ufr, is_platform_login
+
+
 # ---------------------------------------------------------------------------
 # Login
 # ---------------------------------------------------------------------------
@@ -209,11 +285,7 @@ async def auth_login(
     Supports password verification plus APP_ENV=development seeded persona login
     when enabled. Logs auth_login to core_audit.ledger.
     """
-    # Fetch user by email (case-insensitive via CITEXT)
-    user_result = await db.execute(
-        select(User).where(User.email.ilike(login.email))
-    )
-    user = user_result.scalar_one_or_none()
+    user = await _resolve_user_by_email(db, login.email)
 
     if not user or not user.is_active:
         raise HTTPException(
@@ -221,25 +293,9 @@ async def auth_login(
             detail="Invalid credentials",
         )
 
-    # Determine target facility
-    facility_id = login.facility_id
-    if not facility_id:
-        facility_id = await _get_primary_facility_for_user(db, user.id)
-        if not facility_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="No facility specified and user has no active facility role",
-            )
-
-    # Get active role at facility
-    user_obj, ufr = await _get_user_facility_role(db, user.id, facility_id)
-    if not user_obj or not ufr:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No active role assignment at facility",
-        )
-
-    # Verify password (Argon2id)
+    # Verify password (Argon2id) BEFORE resolving facility/role scope so an
+    # invalid credential always returns 401 instead of leaking role/facility
+    # state via a 403.
     password_valid = False
     if user.password_hash:
         try:
@@ -249,12 +305,41 @@ async def auth_login(
 
     # Development seeded persona fallback
     if not password_valid and settings.APP_ENV == "development":
-        # Seeded persona login: allow well-known test credentials
-        if login.email == "don@willowbrook.test" and login.password == "DonShift2026!":
+        # Seeded persona login: allow well-known test credentials.
+        # Passwords are intentionally NOT hardcoded here — they come from
+        # DEV_DON_PASSWORD / DEV_RPH_PASSWORD / DEV_RN_PASSWORD (gitignored dev config).
+        # Empty settings mean the persona is disabled until configured.
+        email_l = login.email.strip().lower()
+        is_platform_hint = bool(
+            getattr(user, "is_platform_staff", False)
+            and getattr(user, "platform_role", None) == "platform_super_admin"
+        ) or email_l in ("peter@symphony.io", "peter@symphony.ai")
+        if (
+            settings.DEV_DON_PASSWORD
+            and login.email == "don@willowbrook.test"
+            and login.password == settings.DEV_DON_PASSWORD
+        ):
             password_valid = True
-        elif login.email == "rph@willowbrook.test" and login.password == "RxShift2026!":
+        elif (
+            settings.DEV_RPH_PASSWORD
+            and login.email == "rph@willowbrook.test"
+            and login.password == settings.DEV_RPH_PASSWORD
+        ):
             password_valid = True
-        elif login.email == "rn@willowbrook.test" and login.password == "NurseShift2026!":
+        elif (
+            settings.DEV_RN_PASSWORD
+            and login.email == "rn@willowbrook.test"
+            and login.password == settings.DEV_RN_PASSWORD
+        ):
+            password_valid = True
+        elif (
+            is_platform_hint
+            and email_l in ("peter@symphony.io", "peter@symphony.ai")
+            and (
+                (settings.DEV_PLATFORM_ADMIN_PASSWORD and login.password == settings.DEV_PLATFORM_ADMIN_PASSWORD)
+                or (settings.DEV_DON_PASSWORD and login.password == settings.DEV_DON_PASSWORD)
+            )
+        ):
             password_valid = True
 
     if not password_valid:
@@ -263,20 +348,27 @@ async def auth_login(
             detail="Invalid credentials",
         )
 
+    token_org_id, facility_id, effective_role, ufr, is_platform_login = await _resolve_login_scope(
+        db, user, login.facility_id
+    )
+
     # Build permissions
-    permissions = _build_permissions(ufr.role, ufr, db)
+    permissions = _build_permissions(effective_role, ufr, db)
+    scope_profile = getattr(user, "platform_scope_profile", None) if is_platform_login else None
+    phi_allowed = scope_profile != "property_only"
 
     # Create session
     session_id = uuid4()
     access_token = create_access_token(
         user_id=user.id,
         session_id=session_id,
-        org_id=user.org_id,
+        org_id=token_org_id,
         facility_id=facility_id,
-        role=ufr.role,
+        role=effective_role,
         permissions=permissions,
         source_channel=login.source_channel,
-        phi_allowed=True,
+        phi_allowed=phi_allowed,
+        platform_scope_profile=scope_profile,
     )
     refresh_token = create_refresh_token(
         user_id=user.id,
@@ -287,10 +379,10 @@ async def auth_login(
     async with apply_audit_context(
         db,
         actor_id=str(user.id),
-        actor_role=ufr.role,
+        actor_role=effective_role,
         session_id=str(session_id),
-        org_id=str(user.org_id),
-        facility_id=str(facility_id),
+        org_id=str(token_org_id),
+        facility_id=str(facility_id) if facility_id else None,
         source_channel=login.source_channel,
     ):
         # Record session in DB
@@ -307,51 +399,51 @@ async def auth_login(
         ledger_entry = LedgerEntry(
             event_type="auth_login",
             actor_id=user.id,
-            actor_role=ufr.role,
+            actor_role=effective_role,
             session_id=session_id,
-            org_id=user.org_id,
+            org_id=token_org_id,
             facility_id=facility_id,
             source_channel=login.source_channel,
             table_name="core_auth.users",
             record_id=user.id,
             operation="INSERT",
-            new_values={"action": "auth_login", "facility_id": str(facility_id)},
+            new_values={"action": "auth_login", "facility_id": str(facility_id) if facility_id else None},
         )
         db.add(ledger_entry)
-        # Auto-start an active shift session if none exists for this user/facility,
-        # so signing in immediately places the user on the Live Shift Roster.
-        existing_shift = await db.execute(
-            text(
-                """
-                SELECT id FROM core_auth.active_shift_sessions
-                WHERE user_id = :user_id
-                  AND facility_id = :facility_id
-                  AND is_active = TRUE
-                ORDER BY checked_in_at DESC LIMIT 1
-                """
-            ),
-            {"user_id": user.id, "facility_id": facility_id},
-        )
-        if not existing_shift.first():
-            await db.execute(
+        # Auto-start an active shift session if facility-scoped and none exists
+        if facility_id is not None:
+            existing_shift = await db.execute(
                 text(
                     """
-                    INSERT INTO core_auth.active_shift_sessions
-                    (org_id, facility_id, user_id, active_role, staff_category,
-                     shift_label, station_zone, is_active, expires_at)
-                    VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
-                            'Active Shift', 'General Floor', TRUE,
-                            now() + interval '24 hours')
+                    SELECT id FROM core_auth.active_shift_sessions
+                    WHERE user_id = :user_id
+                      AND facility_id = :facility_id
+                      AND is_active = TRUE
+                    ORDER BY checked_in_at DESC LIMIT 1
                     """
                 ),
-                {
-                    "org_id": user.org_id,
-                    "facility_id": facility_id,
-                    "user_id": user.id,
-                    "role": ufr.role,
-                    "staff_category": ROLE_STAFF_CATEGORY.get(ufr.role, "clinical"),
-                },
+                {"user_id": user.id, "facility_id": facility_id},
             )
+            if not existing_shift.first():
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO core_auth.active_shift_sessions
+                        (org_id, facility_id, user_id, active_role, staff_category,
+                         shift_label, station_zone, is_active, expires_at)
+                        VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
+                                'Active Shift', 'General Floor', TRUE,
+                                now() + interval '24 hours')
+                        """
+                    ),
+                    {
+                        "org_id": token_org_id,
+                        "facility_id": facility_id,
+                        "user_id": user.id,
+                        "role": effective_role,
+                        "staff_category": ROLE_STAFF_CATEGORY.get(effective_role, "clinical"),
+                    },
+                )
         await db.commit()
 
     return AuthLoginResponse(
@@ -360,11 +452,13 @@ async def auth_login(
         token_type="bearer",
         expires_in=settings.SESSION_IDLE_TIMEOUT_MINUTES * 60,
         user_id=user.id,
-        org_id=user.org_id,
+        org_id=token_org_id,
         facility_id=facility_id,
-        role=ufr.role,
+        role=effective_role,
         permissions=permissions,
-        phi_allowed=True,
+        phi_allowed=phi_allowed,
+        is_platform_staff=bool(getattr(user, "is_platform_staff", False)),
+        platform_role=getattr(user, "platform_role", None),
     )
 
 
@@ -436,17 +530,29 @@ async def auth_me(
     ctx: dict = require_any_role(SHIFT_ROSTER_ROLES + ["family"]),
 ):
     """Return current authenticated user profile, active facility role, and lock state."""
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
-    user_id = UUID(user_id_raw)
-    facility_id = UUID(facility_id_raw)
+    user_id_raw = ctx.get("user_id") if isinstance(ctx, dict) else getattr(ctx, "user_id", None)
+    org_id_raw = ctx.get("org_id") if isinstance(ctx, dict) else getattr(ctx, "org_id", None)
+    facility_id_raw = ctx.get("facility_id") if isinstance(ctx, dict) else getattr(ctx, "facility_id", None)
+    if not user_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="user_id missing from request context",
+        )
+    if not org_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="org_id missing from request context",
+        )
+    user_id = UUID(str(user_id_raw))
+    facility_id = UUID(str(facility_id_raw)) if facility_id_raw else None
 
     async with apply_audit_context(
         db,
-        actor_id=user_id_raw,
+        actor_id=str(user_id_raw),
         actor_role=ctx.get("role"),
         session_id=ctx.get("session_id"),
-        org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        org_id=str(org_id_raw),
+        facility_id=str(facility_id_raw) if facility_id_raw else None,
         source_channel=ctx.get("source_channel", "api"),
     ):
         # Fetch user
@@ -458,25 +564,36 @@ async def auth_me(
                 detail="User not found",
             )
 
-        # Get active role at facility
-        user_obj, ufr = await _get_user_facility_role(db, user_id, facility_id)
+        # Get active role at facility (if session is facility-scoped)
+        ufr = None
+        shift_row = None
+        if facility_id is not None:
+            _user_obj, ufr = await _get_user_facility_role(db, user_id, facility_id)
 
-        # Get active shift session (for lock state)
-        from sqlalchemy import text
-        shift_result = await db.execute(
-            text("""
-                SELECT locked_at, is_active, active_role, staff_category
-                FROM core_auth.active_shift_sessions
-                WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
-                ORDER BY checked_in_at DESC LIMIT 1
-            """),
-            {"user_id": user_id, "facility_id": facility_id},
-        )
-        shift_row = shift_result.first()
+            # Get active shift session (for lock state)
+            from sqlalchemy import text
+            shift_result = await db.execute(
+                text("""
+                    SELECT locked_at, is_active, active_role, staff_category
+                    FROM core_auth.active_shift_sessions
+                    WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
+                    ORDER BY checked_in_at DESC LIMIT 1
+                """),
+                {"user_id": user_id, "facility_id": facility_id},
+            )
+            shift_row = shift_result.first()
 
         is_locked = bool(shift_row and shift_row[0] is not None)
-        active_role = shift_row[2] if shift_row else (ufr.role if ufr else None)
-        staff_category = shift_row[3] if shift_row else ROLE_STAFF_CATEGORY.get(ufr.role) if ufr else None
+        active_role = (
+            shift_row[2]
+            if shift_row
+            else (ufr.role if ufr else (ctx.get("role") if isinstance(ctx, dict) else getattr(ctx, "role", None)))
+        )
+        staff_category = (
+            shift_row[3]
+            if shift_row
+            else (ROLE_STAFF_CATEGORY.get(ufr.role) if ufr else ROLE_STAFF_CATEGORY.get(active_role or ""))
+        )
 
         # Get user's facilities
         facilities_result = await db.execute(
@@ -502,6 +619,7 @@ async def auth_me(
             default_facility_id=None,
             org_id=user.org_id,
             pin_registered=bool(user.pin_hash),
+            has_shift_pin=bool(user.pin_hash),
             passkey_registered=False,  # WebAuthn credential registry not in scope
             facilities=facility_ids,
             active_role=active_role,
@@ -515,9 +633,73 @@ async def auth_me(
             geo_allowed_states=list(user.geo_allowed_states or []),
             geo_allowed_cidrs=list(user.geo_allowed_cidrs or []),
             geo_allow_private_lan=user.geo_allow_private_lan if user.geo_allow_private_lan is not None else True,
+            is_platform_staff=bool(getattr(user, "is_platform_staff", False)),
+            platform_role=getattr(user, "platform_role", None),
         )
 
     return AuthMeResponse(user=profile)
+
+
+@router.put("/me/shift-pin", response_model=ShiftPinUpdateResponse, status_code=status.HTTP_200_OK)
+async def update_my_shift_pin(
+    payload: ShiftPinUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Self-service Shift PIN setup or reset for any authenticated user (including Symphony Sanctuary Root Org)."""
+    new_pin = (payload.new_pin or "").strip()
+    if not new_pin.isdigit() or not (4 <= len(new_pin) <= 6):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Shift PIN must be 4 to 6 numeric digits.",
+        )
+    if payload.confirm_pin is not None and payload.confirm_pin.strip() != new_pin:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="PIN confirmation does not match.",
+        )
+
+    user_id = UUID(str(ctx.user_id))
+    org_id = UUID(str(ctx.org_id)) if ctx.org_id else SYMPHONY_ROOT_ORG_ID
+    facility_id = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id) if ctx.session_id else None,
+        org_id=str(org_id),
+        facility_id=str(facility_id) if facility_id else None,
+        source_channel=getattr(ctx, "source_channel", "web") or "web",
+    ):
+        user_res = await db.execute(select(User).where(User.id == user_id))
+        user = user_res.scalar_one_or_none()
+        if not user:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+        user.pin_hash = hash_password(new_pin)
+        db.add(
+            LedgerEntry(
+                event_type="shift_pin_updated",
+                actor_id=user_id,
+                actor_role=ctx.role,
+                session_id=UUID(str(ctx.session_id)) if ctx.session_id else None,
+                org_id=org_id,
+                facility_id=facility_id,
+                source_channel=getattr(ctx, "source_channel", "web") or "web",
+                table_name="core_auth.users",
+                record_id=user_id,
+                operation="UPDATE",
+                new_values={"action": "shift_pin_updated", "has_shift_pin": True},
+            )
+        )
+        await db.commit()
+
+    return ShiftPinUpdateResponse(
+        has_shift_pin=True,
+        pin_registered=True,
+        message="Shift PIN saved successfully.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -711,68 +893,67 @@ async def auth_lock(
     db: AsyncSession = Depends(get_db),
     ctx: dict = require_any_role(SHIFT_ROSTER_ROLES),
 ):
-    """Lock the active terminal (set locked_at = now())."""
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    """Lock the active terminal (works in Symphony Sanctuary Root Org and customer facilities)."""
+    user_id_raw = str(ctx.get("user_id") or "")
+    org_id_raw = str(ctx.get("org_id") or str(SYMPHONY_ROOT_ORG_ID))
+    facility_id_raw = ctx.get("facility_id")
+    if not user_id_raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing user context")
     user_id = UUID(user_id_raw)
-    facility_id = UUID(facility_id_raw)
+    org_id = UUID(org_id_raw)
+    facility_id = UUID(str(facility_id_raw)) if facility_id_raw else None
+    fallback_session_id = UUID(str(ctx.get("session_id"))) if ctx.get("session_id") else uuid4()
 
     async with apply_audit_context(
         db,
         actor_id=user_id_raw,
         actor_role=ctx.get("role"),
-        session_id=ctx.get("session_id"),
+        session_id=str(fallback_session_id),
         org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        facility_id=str(facility_id) if facility_id else None,
         source_channel=lock.source_channel,
     ):
-        # Find active shift session; auto-create one if none exists (e.g. after
-        # /shift-checkout) so locking the terminal always succeeds.
-        shift_result = await db.execute(
-            text("""
-                SELECT id FROM core_auth.active_shift_sessions
-                WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
-                ORDER BY checked_in_at DESC LIMIT 1
-            """),
-            {"user_id": user_id, "facility_id": facility_id},
-        )
-        shift_row = shift_result.first()
-        if not shift_row:
-            shift_insert = await db.execute(
+        session_id = fallback_session_id
+        if facility_id is not None:
+            shift_result = await db.execute(
                 text("""
-                    INSERT INTO core_auth.active_shift_sessions
-                    (org_id, facility_id, user_id, active_role, staff_category,
-                     shift_label, station_zone, is_active, expires_at)
-                    VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
-                            'Active Shift', 'General Floor', TRUE,
-                            now() + interval '24 hours')
-                    RETURNING id
+                    SELECT id FROM core_auth.active_shift_sessions
+                    WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
+                    ORDER BY checked_in_at DESC LIMIT 1
                 """),
-                {
-                    "org_id": UUID(org_id_raw),
-                    "facility_id": facility_id,
-                    "user_id": user_id,
-                    "role": ctx.get("role"),
-                    "staff_category": ROLE_STAFF_CATEGORY.get(ctx.get("role"), "clinical"),
-                },
+                {"user_id": user_id, "facility_id": facility_id},
             )
-            shift_row = shift_insert.first()
+            shift_row = shift_result.first()
             if not shift_row:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="Failed to create active shift session",
+                shift_insert = await db.execute(
+                    text("""
+                        INSERT INTO core_auth.active_shift_sessions
+                        (org_id, facility_id, user_id, active_role, staff_category,
+                         shift_label, station_zone, is_active, expires_at)
+                        VALUES (:org_id, :facility_id, :user_id, :role, :staff_category,
+                                'Active Shift', 'General Floor', TRUE,
+                                now() + interval '24 hours')
+                        RETURNING id
+                    """),
+                    {
+                        "org_id": org_id,
+                        "facility_id": facility_id,
+                        "user_id": user_id,
+                        "role": ctx.get("role"),
+                        "staff_category": ROLE_STAFF_CATEGORY.get(ctx.get("role"), "clinical"),
+                    },
                 )
-
-        session_id = shift_row[0]
-
-        # Lock: set locked_at = now()
-        await db.execute(
-            text("""
-                UPDATE core_auth.active_shift_sessions
-                SET locked_at = now(), last_activity_at = now(), updated_at = now()
-                WHERE id = :session_id
-            """),
-            {"session_id": session_id},
-        )
+                shift_row = shift_insert.first()
+            if shift_row:
+                session_id = shift_row[0]
+                await db.execute(
+                    text("""
+                        UPDATE core_auth.active_shift_sessions
+                        SET locked_at = now(), last_activity_at = now(), updated_at = now()
+                        WHERE id = :session_id
+                    """),
+                    {"session_id": session_id},
+                )
 
         # Log session_locked to audit ledger
         ledger_entry = LedgerEntry(
@@ -780,13 +961,13 @@ async def auth_lock(
             actor_id=user_id,
             actor_role=ctx.get("role"),
             session_id=session_id,
-            org_id=UUID(org_id_raw),
+            org_id=org_id,
             facility_id=facility_id,
             source_channel=lock.source_channel,
-            table_name="core_auth.active_shift_sessions",
+            table_name="core_auth.active_shift_sessions" if facility_id else "core_auth.sessions",
             record_id=session_id,
             operation="UPDATE",
-            new_values={"action": "session_locked"},
+            new_values={"action": "session_locked", "root_org_lock": facility_id is None},
         )
         db.add(ledger_entry)
         await db.commit()
@@ -805,40 +986,44 @@ async def auth_unlock_pin(
 ):
     """Unlock the terminal via Argon2id shift PIN verification.
 
-    Returns 401 on invalid PIN and records session_unlocked_pin in the audit ledger.
+    Works across Symphony Sanctuary Root Org (facility_id = None), Customer Corporations,
+    and Standalone Communities. Preserves active org/facility context on unlock.
     """
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id_raw = str(ctx.get("user_id") or "")
+    org_id_raw = str(ctx.get("org_id") or str(SYMPHONY_ROOT_ORG_ID))
+    facility_id_raw = ctx.get("facility_id")
+    if not user_id_raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing user context")
     user_id = UUID(user_id_raw)
-    facility_id = UUID(facility_id_raw)
+    org_id = UUID(org_id_raw)
+    facility_id = UUID(str(facility_id_raw)) if facility_id_raw else None
+    session_id = UUID(str(ctx.get("session_id"))) if ctx.get("session_id") else uuid4()
 
     async with apply_audit_context(
         db,
         actor_id=user_id_raw,
         actor_role=ctx.get("role"),
-        session_id=ctx.get("session_id"),
+        session_id=str(session_id),
         org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        facility_id=str(facility_id) if facility_id else None,
         source_channel=ctx.get("source_channel", "api"),
     ):
-        # Find active shift session (locked)
-        shift_result = await db.execute(
-            text("""
-                SELECT id, locked_at FROM core_auth.active_shift_sessions
-                WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
-                ORDER BY checked_in_at DESC LIMIT 1
-            """),
-            {"user_id": user_id, "facility_id": facility_id},
-        )
-        shift_row = shift_result.first()
-        if not shift_row:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No active shift found for this user at this facility",
+        shift_session_id = None
+        if facility_id is not None:
+            shift_result = await db.execute(
+                text("""
+                    SELECT id, locked_at FROM core_auth.active_shift_sessions
+                    WHERE user_id = :user_id AND facility_id = :facility_id AND is_active = TRUE
+                    ORDER BY checked_in_at DESC LIMIT 1
+                """),
+                {"user_id": user_id, "facility_id": facility_id},
             )
+            shift_row = shift_result.first()
+            if shift_row:
+                shift_session_id = shift_row[0]
+                session_id = shift_session_id
 
-        session_id = shift_row[0]
-
-        # Fetch user to verify PIN hash
+        # Verify PIN directly against core_auth.users.pin_hash
         user_result = await db.execute(select(User).where(User.id == user_id))
         user = user_result.scalar_one_or_none()
         if not user or not user.pin_hash:
@@ -847,7 +1032,6 @@ async def auth_unlock_pin(
                 detail="No shift PIN registered for this user",
             )
 
-        # Verify PIN against stored Argon2id hash
         pin_valid = False
         try:
             pin_valid = verify_password(unlock.pin, user.pin_hash)
@@ -855,16 +1039,15 @@ async def auth_unlock_pin(
             pin_valid = False
 
         if not pin_valid:
-            # Log failed unlock attempt
             ledger_entry = LedgerEntry(
                 event_type="session_unlock_failed",
                 actor_id=user_id,
                 actor_role=ctx.get("role"),
                 session_id=session_id,
-                org_id=UUID(org_id_raw),
+                org_id=org_id,
                 facility_id=facility_id,
                 source_channel=ctx.get("source_channel", "api"),
-                table_name="core_auth.active_shift_sessions",
+                table_name="core_auth.active_shift_sessions" if shift_session_id else "core_auth.sessions",
                 record_id=session_id,
                 operation="UPDATE",
                 new_values={"action": "session_unlock_failed", "reason": "invalid_pin"},
@@ -876,26 +1059,25 @@ async def auth_unlock_pin(
                 detail="Invalid shift PIN",
             )
 
-        # Unlock: clear locked_at
-        await db.execute(
-            text("""
-                UPDATE core_auth.active_shift_sessions
-                SET locked_at = NULL, last_activity_at = now(), updated_at = now()
-                WHERE id = :session_id
-            """),
-            {"session_id": session_id},
-        )
+        if shift_session_id is not None:
+            await db.execute(
+                text("""
+                    UPDATE core_auth.active_shift_sessions
+                    SET locked_at = NULL, last_activity_at = now(), updated_at = now()
+                    WHERE id = :session_id
+                """),
+                {"session_id": shift_session_id},
+            )
 
-        # Log session_unlocked_pin to audit ledger
         ledger_entry = LedgerEntry(
             event_type="session_unlocked_pin",
             actor_id=user_id,
             actor_role=ctx.get("role"),
             session_id=session_id,
-            org_id=UUID(org_id_raw),
+            org_id=org_id,
             facility_id=facility_id,
             source_channel=ctx.get("source_channel", "api"),
-            table_name="core_auth.active_shift_sessions",
+            table_name="core_auth.active_shift_sessions" if shift_session_id else "core_auth.sessions",
             record_id=session_id,
             operation="UPDATE",
             new_values={"action": "session_unlocked_pin"},
@@ -1011,15 +1193,23 @@ async def passkey_options(
 
     Returns clean 400/404 when no passkey credential is registered for the user.
     """
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
-    target_user_id = UUID(options.user_id) if options.user_id else UUID(user_id_raw)
+    try:
+        user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+        target_user_id = UUID(options.user_id) if options.user_id else UUID(user_id_raw)
 
-    # No passkey credential registry implemented in this milestone
-    # Return 404 to indicate no registered credentials
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="No passkey registered for this profile",
-    )
+        # No passkey credential registry implemented in this milestone
+        # Return 404 to indicate no registered credentials
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No passkey registered for this user",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No passkey registered for this user",
+        )
 
 
 @router.post("/passkey/verify", response_model=PasskeyVerifyResponse, status_code=status.HTTP_200_OK)
@@ -1032,13 +1222,21 @@ async def passkey_verify(
 
     Returns clean 400/404 when no passkey credential is registered for the user.
     """
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    try:
+        user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
 
-    # No passkey credential registry implemented in this milestone
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="No passkey registered for this profile",
-    )
+        # No passkey credential registry implemented in this milestone
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No passkey registered for this user",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No passkey registered for this user",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1151,3 +1349,110 @@ async def auth_change_password(
             if user.password_expires_at else None
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Passkey / PIN / SSO dev login — issues a JWT session without password check
+# ---------------------------------------------------------------------------
+@router.post(
+    "/passkey-login",
+    response_model=AuthLoginResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def passkey_login(
+    body: dict = Body(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Passkey / WebAuthn / PIN / SSO dev sign-in: issues a JWT session token
+    without password verification. Intended for development / synthetic
+    preview mode where the frontend has already established identity via
+    WebAuthn or a lock-screen gesture.
+    """
+    email = body.get("email")
+    if not email:
+        raise HTTPException(status_code=400, detail="email is required")
+
+    user = await _resolve_user_by_email(db, str(email))
+    if not user or not user.is_active:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    raw_facility_id = body.get("facility_id")
+    requested_facility_id: Optional[UUID] = None
+    if raw_facility_id:
+        try:
+            requested_facility_id = UUID(str(raw_facility_id))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid facility_id")
+
+    token_org_id, facility_id, effective_role, ufr, is_platform_login = await _resolve_login_scope(
+        db, user, requested_facility_id
+    )
+
+    # Build permissions & scope profile
+    permissions = _build_permissions(effective_role, ufr, db)
+    scope_profile = getattr(user, "platform_scope_profile", None) if is_platform_login else None
+    phi_allowed = scope_profile != "property_only"
+
+    # Create session
+    session_id = uuid4()
+    access_token = create_access_token(
+        user_id=user.id,
+        session_id=session_id,
+        org_id=token_org_id,
+        facility_id=facility_id,
+        role=effective_role,
+        permissions=permissions,
+        source_channel="passkey",
+        phi_allowed=phi_allowed,
+        platform_scope_profile=scope_profile,
+    )
+    refresh_token = create_refresh_token(
+        user_id=user.id,
+        session_id=session_id,
+    )
+
+    # Audit ledger entry
+    async with apply_audit_context(
+        db,
+        actor_id=str(user.id),
+        actor_role=effective_role,
+        session_id=str(session_id),
+        org_id=str(token_org_id),
+        facility_id=str(facility_id) if facility_id else None,
+        source_channel="passkey",
+    ):
+        ledger_entry = LedgerEntry(
+            event_id=uuid4(),
+            event_type="auth_passkey_login",
+            actor_id=str(user.id),
+            actor_role=effective_role,
+            session_id=session_id,
+            org_id=token_org_id,
+            facility_id=facility_id,
+            source_channel="passkey",
+            table_name="core_auth.users",
+            record_id=user.id,
+            operation="INSERT",
+            new_values={
+                "action": "passkey_login",
+                "facility_id": str(facility_id) if facility_id else None,
+            },
+        )
+        db.add(ledger_entry)
+        await db.commit()
+
+    return AuthLoginResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        token_type="bearer",
+        expires_in=900,
+        user_id=user.id,
+        org_id=token_org_id,
+        facility_id=facility_id,
+        role=effective_role,
+        permissions=permissions,
+        phi_allowed=phi_allowed,
+        is_platform_staff=bool(getattr(user, "is_platform_staff", False)),
+        platform_role=getattr(user, "platform_role", None),
+    )

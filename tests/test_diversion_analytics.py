@@ -190,18 +190,15 @@ def _inventory(id_val=INVENTORY_ID_A, quantity_on_hand=Decimal("100"),
 # RBAC enforcement tests
 # ---------------------------------------------------------------------------
 
-def test_diversion_analytics_roles_include_director_nursing_and_rph():
+def test_diversion_analytics_roles_include_admin_and_exclude_floor_roles():
     assert "director_nursing" in DIVERSION_ANALYTICS_ROLES
     assert "rph" in DIVERSION_ANALYTICS_ROLES
     assert "org_admin" in DIVERSION_ANALYTICS_ROLES
     assert "super_admin" in DIVERSION_ANALYTICS_ROLES
-
-
-def test_diversion_analytics_roles_exclude_rn_and_facility_admin():
+    assert "facility_admin" in DIVERSION_ANALYTICS_ROLES
     assert "rn" not in DIVERSION_ANALYTICS_ROLES
     assert "lpn" not in DIVERSION_ANALYTICS_ROLES
     assert "med_aide" not in DIVERSION_ANALYTICS_ROLES
-    assert "facility_admin" not in DIVERSION_ANALYTICS_ROLES
     assert "family" not in DIVERSION_ANALYTICS_ROLES
 
 

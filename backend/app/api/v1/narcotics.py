@@ -6,7 +6,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select, func, and_
+from sqlalchemy import select, func, and_, cast, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.rbac import require_admin_role, require_clinical_role, require_any_role
@@ -69,7 +69,7 @@ async def _verify_witness(
             User.is_active == True,  # noqa: E712
             UserFacilityRole.facility_id == facility_id,
             UserFacilityRole.is_active == True,  # noqa: E712
-            UserFacilityRole.role.in_(witness_roles),
+            cast(UserFacilityRole.role, String).in_(witness_roles),
         )
     )
     witness = result.scalar_one_or_none()

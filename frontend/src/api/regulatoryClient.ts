@@ -57,6 +57,16 @@ export class SymphonyApiError extends Error {
                 : status === 0
                   ? 'NETWORK'
                   : 'UNKNOWN');
+
+    // Notify shell auth listeners when a live JWT expires so views cleanly sign out
+    // instead of spamming 401 / Failed to fetch errors.
+    if (
+      typeof window !== 'undefined' &&
+      status === 401 &&
+      /token has expired|session expired|token expired/i.test(detail)
+    ) {
+      window.dispatchEvent(new CustomEvent('symphony:session-expired', { detail }));
+    }
   }
 }
 
@@ -68,21 +78,21 @@ export function formatFriendlyApiError(
   err: unknown,
   fallback = 'Something went wrong. Please try again.'
 ): string {
-  const raw =
-    err instanceof SymphonyApiError
-      ? err.detail
-      : err instanceof Error
-        ? err.message
-        : typeof err === 'string'
-          ? err
-          : '';
+  let raw = '';
+  let status: number | undefined;
+  if (err instanceof SymphonyApiError) {
+    status = err.status;
+    raw = err.detail;
+  } else if (err instanceof Error) {
+    raw = err.message;
+  } else if (typeof err === 'string') {
+    raw = err;
+  }
   const cleaned = raw
     .replace(/^HTTP\s+\d{3}(?:\s+[A-Za-z -]+)?\s*[:·-]\s*/i, '')
     .trim();
-  if (!cleaned || /^HTTP\s+\d{3}/i.test(cleaned)) {
-    return fallback;
-  }
-  return cleaned;
+  const message = cleaned || fallback;
+  return status ? `${message} (HTTP ${status})` : message;
 }
 
 export interface ApiClientContext {

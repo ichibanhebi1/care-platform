@@ -2,7 +2,7 @@
 # Symphony (care-platform) - Configuration via pydantic-settings
 
 from typing import Literal
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +15,18 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _reject_dev_session_secret_in_production(self) -> "Settings":
+        if self.APP_ENV == "production" and self.SESSION_SECRET_KEY in (
+            "",
+            "dev-secret-change-in-production",
+        ):
+            raise ValueError(
+                "SESSION_SECRET_KEY must be set to a strong non-default value when "
+                "APP_ENV=production (refusing to start with the development fallback)."
+            )
+        return self
 
     # Application
     APP_ENV: Literal["development", "staging", "production"] = "development"
@@ -36,6 +48,26 @@ class Settings(BaseSettings):
         description="Session idle timeout in minutes",
     )
 
+    # Development seeded persona passwords (gitignored dev config only — never commit real values).
+    # Empty by default; local dev must set DEV_PLATFORM_ADMIN_PASSWORD / DEV_DON_PASSWORD /
+    # DEV_RPH_PASSWORD / DEV_RN_PASSWORD via .env or container environment for seeded persona login.
+    DEV_PLATFORM_ADMIN_PASSWORD: str = Field(
+        default="",
+        description="Dev login password for peter@symphony.io / peter@symphony.ai (development only)",
+    )
+    DEV_DON_PASSWORD: str = Field(
+        default="",
+        description="Dev login password for don@willowbrook.test (development only)",
+    )
+    DEV_RPH_PASSWORD: str = Field(
+        default="",
+        description="Dev login password for rph@willowbrook.test (development only)",
+    )
+    DEV_RN_PASSWORD: str = Field(
+        default="",
+        description="Dev login password for rn@willowbrook.test (development only)",
+    )
+
     # NVIDIA NIM (AI Gateway)
     NVIDIA_NIM_BASE_URL: str | None = Field(
         default=None,
@@ -48,6 +80,45 @@ class Settings(BaseSettings):
     NVIDIA_NIM_MODEL: str | None = Field(
         default=None,
         description="Model name for NVIDIA NIM (e.g., meta/llama-3.1-70b-instruct)",
+    )
+
+    # MCP OAuth 2.1 / RFC 8707 / RFC 9207 issuer & resource (env-configurable).
+    # Used by the stateless Symphony MCP server for Identify & Permit validation.
+    MCP_ISSUER: str = Field(
+        default="https://auth.symphony.care/mcp",
+        description="RFC 9207 issuer (iss) for Symphony MCP access tokens.",
+    )
+    MCP_RESOURCE_URL: str = Field(
+        default="https://mcp.symphony.care",
+        description="RFC 8707 resource indicator / JWT audience for Symphony MCP.",
+    )
+
+    # LLM Provider API keys (provider-agnostic Lyric support)
+    ANTHROPIC_API_KEY: str | None = Field(
+        default=None,
+        description="API key for Anthropic Claude",
+    )
+    GOOGLE_API_KEY: str | None = Field(
+        default=None,
+        description="API key for Google Gemini",
+    )
+    OPENAI_API_KEY: str | None = Field(
+        default=None,
+        description="API key for OpenAI",
+    )
+
+    # Lyric model routing
+    LYRIC_PROVIDER: str = Field(
+        default="local",
+        description="Lyric LLM provider: local, anthropic, google, openai, nvidia-nim",
+    )
+    LYRIC_MODEL: str | None = Field(
+        default=None,
+        description="Lyric model name (provider-specific)",
+    )
+    LYRIC_REASONING_EFFORT: str = Field(
+        default="medium",
+        description="Lyric reasoning effort: low, medium, high",
     )
 
     # Channel restrictions - HIPAA compliance

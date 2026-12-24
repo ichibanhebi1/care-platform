@@ -1,14 +1,21 @@
 # backend/app/api/v1/admin.py
 # Symphony (care-platform) - Admin: RBAC role builder and staff provisioning
 
-from fastapi import APIRouter, Depends, HTTPException
+import secrets
+import string
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, delete
 
 from backend.app.core.rbac import require_admin_role, require_any_role
-from backend.app.db.session import get_db
+from backend.app.core.security import hash_password
+from backend.app.db.session import apply_audit_context, get_db
 from backend.app.config import settings
-from backend.app.models import User, UserFacilityRole, RolePreset, CustomRole, UserCustomRole
+from backend.app.models import Facility, User, UserFacilityRole, RolePreset, CustomRole, UserCustomRole
+from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.admin import (
     CreateUser,
     AssignRole,
@@ -89,76 +96,162 @@ async def create_role(
     }
 
 
-@router.post("/users", response_model=dict)
+@router.post("/users", response_model=dict, status_code=status.HTTP_201_CREATED)
 async def create_user(
     user_data: CreateUser,
     db: AsyncSession = Depends(get_db),
     ctx: dict = require_admin_role(),
 ):
     """
-    Provision a new staff account with role assignments.
-    RBAC-enforced: only admin roles can provision users.
+    Provision a new staff account with optional facility role assignments.
+    Supports both facility-scoped staff and org-wide Corporate staff (facility_id = None
+    in 0-facility Corporations), strictly stamped to the active org_id.
     """
-    org_id = ctx.get("org_id", "")
-    
+    ctx_org_id = UUID(str(ctx.get("org_id")))
+    actor_id = UUID(str(ctx.get("user_id")))
+    target_org_id = user_data.org_id if user_data.org_id else ctx_org_id
+
+    if str(target_org_id) != str(ctx_org_id) and str(ctx.get("role") or "").lower() not in (
+        "platform_super_admin",
+        "platform_impl",
+        "super_admin",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot provision users in another organization.",
+        )
+
+    # Resolve facility assignments strictly within target_org_id (empty for org-wide Corp staff)
+    requested_fac_ids: list[UUID] = []
+    if user_data.facility_ids:
+        requested_fac_ids.extend(user_data.facility_ids)
+    elif user_data.facility_id:
+        requested_fac_ids.append(user_data.facility_id)
+    requested_fac_ids = list(dict.fromkeys(requested_fac_ids))
+
+    if requested_fac_ids:
+        fac_res = await db.execute(
+            select(Facility.id).where(
+                Facility.id.in_(requested_fac_ids),
+                Facility.org_id == target_org_id,
+                Facility.is_active == True,  # noqa: E712
+            )
+        )
+        valid_fac_ids = {row[0] for row in fac_res.all()}
+        if len(valid_fac_ids) != len(requested_fac_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="One or more facility_ids do not belong to the active organization.",
+            )
+
     # Check if user already exists
     existing = await db.execute(
-        select(User).where(User.email == user_data.email)
+        select(User).where(User.email.ilike(user_data.email.strip()))
     )
     if existing.scalar_one_or_none():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"User with email '{user_data.email}' already exists",
         )
-    
-    # Hash password
-    password_hash = hash_password(user_data.password)
-    
-    new_user = User(
-        id=uuid4(),
-        org_id=org_id,
-        email=user_data.email,
-        password_hash=password_hash,
-        full_name=user_data.full_name,
-        phone=user_data.phone,
-        is_active=user_data.is_active if hasattr(user_data, 'is_active') else True,
-        mfa_enabled=user_data.mfa_enabled if hasattr(user_data, 'mfa_enabled') else False,
-    )
-    
-    db.add(new_user)
-    await db.flush()
-    
-    # Assign default role if specified
-    if user_data.default_role:
-        # Validate role exists
-        role_result = await db.execute(
-            select(CustomRole).where(
-                CustomRole.org_id == org_id,
-                CustomRole.name == user_data.default_role,
-                CustomRole.is_active == True,
+
+    raw_password = (user_data.initial_password or user_data.password or "").strip()
+    generated_temp_pw: str | None = None
+    if not raw_password:
+        alphabet_upper = string.ascii_uppercase
+        alphabet_lower = string.ascii_lowercase
+        alphabet_digits = string.digits
+        symbols = "!@#$%^&*"
+        core_chars = (
+            [secrets.choice(alphabet_upper) for _ in range(2)]
+            + [secrets.choice(alphabet_lower) for _ in range(6)]
+            + [secrets.choice(alphabet_digits) for _ in range(3)]
+            + [secrets.choice(symbols) for _ in range(2)]
+        )
+        secrets.SystemRandom().shuffle(core_chars)
+        raw_password = "".join(core_chars)
+        generated_temp_pw = raw_password
+
+    password_hash = hash_password(raw_password)
+    new_user_id = uuid4()
+    primary_fac_id = requested_fac_ids[0] if requested_fac_ids else None
+    role_key = (user_data.default_role or ("org_admin" if not requested_fac_ids else "rn")).strip().lower()
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(actor_id),
+        actor_role=ctx.get("role"),
+        session_id=str(ctx.get("session_id")) if ctx.get("session_id") else None,
+        org_id=str(target_org_id),
+        facility_id=str(primary_fac_id) if primary_fac_id else None,
+        source_channel=ctx.get("source_channel", "api"),
+    ):
+        new_user = User(
+            id=new_user_id,
+            org_id=target_org_id,
+            email=user_data.email.strip(),
+            password_hash=password_hash,
+            full_name=user_data.full_name.strip(),
+            phone=user_data.phone,
+            is_active=user_data.is_active,
+            mfa_enabled=user_data.mfa_enabled,
+            force_password_change=user_data.must_change_password,
+            is_platform_staff=False,
+        )
+        db.add(new_user)
+        await db.flush()
+
+        for fid in requested_fac_ids:
+            db.add(
+                UserFacilityRole(
+                    user_id=new_user_id,
+                    facility_id=fid,
+                    role=role_key,
+                    granted_by=actor_id,
+                    is_active=True,
+                )
+            )
+
+        db.add(
+            LedgerEntry(
+                event_type="user_provisioned",
+                actor_id=actor_id,
+                actor_role=ctx.get("role"),
+                session_id=UUID(str(ctx.get("session_id"))) if ctx.get("session_id") else None,
+                org_id=target_org_id,
+                facility_id=primary_fac_id,
+                source_channel=ctx.get("source_channel", "api"),
+                table_name="core_auth.users",
+                record_id=new_user_id,
+                operation="INSERT",
+                new_values={
+                    "email": new_user.email,
+                    "org_id": str(target_org_id),
+                    "facility_ids": [str(f) for f in requested_fac_ids],
+                    "role": role_key,
+                    "temporary_password_issued": generated_temp_pw is not None,
+                    "must_change_password": user_data.must_change_password,
+                },
             )
         )
-        custom_role = result.scalar_one_or_none()
-        if not custom_role:
-            # Try standard role preset
-            role_result = await db.execute(
-                select(RolePreset).where(RolePreset.role_key == user_data.default_role)
-            )
-            preset = result.scalar_one_or_none()
-            if preset:
-                # Create user-facility-role mapping
-                # ... (need facility_id)
-                pass
-    
-    return {
+        await db.commit()
+
+    resp = {
         "id": str(new_user.id),
         "email": new_user.email,
         "full_name": new_user.full_name,
         "org_id": str(new_user.org_id),
+        "facility_id": str(primary_fac_id) if primary_fac_id else None,
+        "facility_ids": [str(f) for f in requested_fac_ids],
+        "role": role_key,
         "is_active": new_user.is_active,
         "mfa_enabled": new_user.mfa_enabled,
-        "created_at": new_user.created_at.isoformat(),
-    } if hasattr(new_user, 'created_at') else {}
+        "must_change_password": user_data.must_change_password,
+        "temporary_password_issued": generated_temp_pw is not None,
+        "created_at": new_user.created_at.isoformat() if getattr(new_user, "created_at", None) else datetime.now(timezone.utc).isoformat(),
+    }
+    if generated_temp_pw is not None:
+        resp["generated_temporary_password"] = generated_temp_pw
+    return resp
 
 
 @router.post("/roles/assign", response_model=dict)

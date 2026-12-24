@@ -61,6 +61,11 @@ export interface LyricContextRead {
   unit_occupancy?: LyricLiveCensusCounts | null;
   make_ready_turn_counts?: LyricMakeReadyCounts | null;
   maintenance_tickets?: LyricMaintenanceTicket[] | null;
+  // Effective AI governance state
+  ai_enabled?: boolean;
+  offline_mode?: boolean;
+  ai_provider?: string;
+  ai_model?: string | null;
 }
 
 export interface LyricMessage {
@@ -93,9 +98,16 @@ export interface ParsedOrderPart {
   frequency?: string | null;
   schedules?: string[];
   scheduled_times?: string[];
+  weekly_weekdays?: string[] | null;
   sliding_scale?: ParsedOrderSlidingTier[] | null;
   part_instructions?: string | null;
   prn_indication?: string | null;
+  prn_max_doses_per_day?: number | null;
+  prn_min_interval_minutes?: number | null;
+  prn_repeat_hold_rules?: string | null;
+  max_24h_dose_amount?: number | null;
+  max_24h_dose_unit?: string | null;
+  hold_rules?: Array<{metric?: string; operator?: string; threshold?: number; free_text?: string}> | null;
   start_date?: string | null;
   end_date?: string | null;
 }
@@ -108,8 +120,14 @@ export interface ParsedOrder {
   frequency?: string | null;
   schedules: string[];
   sliding_scale?: ParsedOrderSlidingTier[] | null;
+  sliding_scale_ranges?: Array<{ min_bg?: number; max_bg?: number; dose_units?: number; action?: string }> | null;
+  instructions?: string | null;
   parts?: ParsedOrderPart[] | null;
+  prn_repeat_hold_rules?: string | null;
   requires_clinician_signoff: boolean;
+  provider_used?: string | null;
+  fallback_reason?: string | null;
+  hitl_confidence_threshold?: number | null;
 }
 
 export interface LyricChatRead {
@@ -120,6 +138,9 @@ export interface LyricChatRead {
   suggested_followups: string[];
   model_route: string;
   privacy_tier: string;
+  ai_enabled?: boolean;
+  deterministic?: boolean;
+  offline_mode?: boolean;
 }
 
 const DEFAULT_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
@@ -140,7 +161,8 @@ async function parseErrorDetail(res: Response): Promise<string> {
 async function requestLyricJson<T>(
   path: string,
   init: RequestInit,
-  ctx?: ApiClientContext
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  signal?: AbortSignal
 ): Promise<T> {
   const base = ctx?.baseUrl ?? DEFAULT_BASE_URL;
   const headers: Record<string, string> = {
@@ -150,17 +172,32 @@ async function requestLyricJson<T>(
   };
 
   let res: Response;
+  const timeoutCtrl = new AbortController();
+  const timer = window.setTimeout(() => timeoutCtrl.abort(), 75000);
+  const onExternalAbort = () => timeoutCtrl.abort();
+  if (signal) {
+    if (signal.aborted) timeoutCtrl.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   try {
     res = await fetch(`${base}${path}`, {
       ...init,
       headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
+      signal: timeoutCtrl.signal,
     });
   } catch (err) {
+    // Let AbortError pass through so callers can distinguish cancellation from network failure.
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
     throw new SymphonyApiError(
       0,
       err instanceof Error ? err.message : 'Backend API unreachable.',
       'NETWORK'
     );
+  } finally {
+    window.clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
   }
 
   if (!res.ok) {
@@ -179,7 +216,7 @@ function isNetworkOrNoAuth(err: unknown, ctx?: ApiClientContext): boolean {
   return false;
 }
 
-function maskFallbackPrompt(raw: string): string {
+export function maskFallbackPrompt(raw: string): string {
   return raw
     .replace(/\bSYNTH-\d{4}\b/gi, '[RESIDENT_A]')
     .replace(/\bRS-\d{4}\b/gi, '[TENANT_A]')
@@ -448,4 +485,437 @@ export async function sendLyricChat(
     }
     throw err;
   }
+}
+
+export async function askLyric(
+  payload: { question: string; facility_id?: string; screen_context?: string },
+  ctx?: ApiClientContext,
+  signal?: AbortSignal
+): Promise<{
+  data: {
+    answer: string;
+    provider_used: string;
+    fallback: boolean;
+    fallback_reason?: string | null;
+    ai_enabled?: boolean;
+    offline_mode?: boolean;
+  };
+  source: 'live' | 'fallback';
+}> {
+  try {
+    const data = await requestLyricJson<{
+      answer: string;
+      provider_used: string;
+      fallback: boolean;
+      fallback_reason?: string | null;
+      ai_enabled?: boolean;
+      offline_mode?: boolean;
+    }>(
+      '/api/v1/lyric/ask',
+      { method: 'POST', body: JSON.stringify(payload) },
+      ctx,
+      signal
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    // Re-throw AbortError so callers can distinguish cancellation/timeout from other failures.
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    // Surface the real provider error instead of a generic dead-end message,
+    // while still never dead-ending on "Unable to reach Lyric".
+    const detail =
+      err instanceof SymphonyApiError
+        ? err.detail
+        : err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : String(err ?? '');
+    return {
+      data: {
+        answer:
+          "I'm unable to reach the AI provider right now." +
+          (detail ? ` Reason: ${detail}` : '') +
+          ' Please try again later or contact your administrator.',
+        provider_used: 'local',
+        fallback: true,
+      },
+      source: 'fallback',
+    };
+  }
+}
+
+export interface OrgAISettingsRead {
+  id?: string | null;
+  org_id: string;
+  facility_id?: string | null;
+  source?: 'org_default' | 'facility_override' | 'platform_default' | string;
+  effective_scope?: 'org_default' | 'facility_override' | 'platform_default' | string;
+  platform_default_inherited?: boolean;
+  is_corporation?: boolean;
+  org_type?: string;
+  clinical_enabled?: boolean;
+  resident_scoped_only?: boolean;
+  provider: string;
+  model: string;
+  base_url?: string | null;
+  has_api_key: boolean;
+  api_key_masked?: string | null;
+  is_enabled: boolean;
+  allow_facility_ai_override?: boolean;
+  override_facility_ids?: string[];
+  facility_override_allowed?: boolean;
+  is_child_community?: boolean;
+  parent_corp_name?: string | null;
+  baa_verified?: boolean;
+  baa_confirmed?: boolean;
+  zdr_confirmed?: boolean;
+  allowed_region?: string | null;
+  feature_toggles?: Record<string, boolean>;
+  compliance_trust_tier: string;
+  reasoning_effort: string;
+  hitl_confidence_threshold: number;
+  intent_routing: Record<string, { provider?: string; model?: string }>;
+  system1_provider?: string | null;
+  system1_model?: string | null;
+  system2_provider?: string | null;
+  system2_model?: string | null;
+  routing_escalation_threshold?: number;
+  ai_deployment_mode?: 'managed_baa' | 'enterprise_byo_ai' | string;
+  hipaa_strict_mode?: boolean;
+  phi_minimization_enabled?: boolean;
+  zdr_attestation_confirmed?: boolean;
+  baa_provider_attestations?: Record<
+    string,
+    {
+      baa_signed?: boolean;
+      zdr_enabled?: boolean;
+      region?: string | null;
+      attested_at?: string | null;
+      attested_by_user_id?: string | null;
+    }
+  >;
+  allow_synthetic_sandbox_keys?: boolean;
+  // Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+  advanced_governance_enabled?: boolean;
+  enable_mcp_console?: boolean;
+  enable_skill_certifications?: boolean;
+  // Computed read-only: honest AI degradation signal. Never exposes key material.
+  has_live_llm_key?: boolean;
+  can_edit_credentials?: boolean;
+  can_edit_corp_defaults?: boolean;
+  updated_by?: string | null;
+  updated_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface OrgAISettingsUpdate {
+  provider?: string;
+  model?: string | null;
+  base_url?: string | null;
+  api_key?: string | null;
+  is_enabled?: boolean;
+  allow_facility_ai_override?: boolean;
+  override_facility_ids?: string[];
+  baa_verified?: boolean;
+  allowed_region?: string | null;
+  feature_toggles?: Record<string, boolean>;
+  compliance_trust_tier?: string;
+  reasoning_effort?: string;
+  hitl_confidence_threshold?: number;
+  intent_routing?: Record<string, { provider?: string; model?: string }>;
+  system1_provider?: string | null;
+  system1_model?: string | null;
+  system2_provider?: string | null;
+  system2_model?: string | null;
+  routing_escalation_threshold?: number;
+  ai_deployment_mode?: 'managed_baa' | 'enterprise_byo_ai' | string;
+  hipaa_strict_mode?: boolean;
+  phi_minimization_enabled?: boolean;
+  zdr_attestation_confirmed?: boolean;
+  baa_provider_attestations?: Record<
+    string,
+    {
+      baa_signed?: boolean;
+      zdr_enabled?: boolean;
+      region?: string | null;
+      attested_at?: string | null;
+      attested_by_user_id?: string | null;
+    }
+  >;
+  allow_synthetic_sandbox_keys?: boolean;
+  // Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
+  advanced_governance_enabled?: boolean;
+  enable_mcp_console?: boolean;
+  enable_skill_certifications?: boolean;
+}
+
+export interface AIUsageRowRead {
+  facility_id?: string | null;
+  fac_code?: string | null;
+  facility_name?: string | null;
+  model: string;
+  feature_key: string;
+  call_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+}
+
+export interface AIUsageSummaryRead {
+  org_id: string;
+  scoped_facility_id?: string | null;
+  days: number;
+  total_calls: number;
+  total_tokens: number;
+  total_estimated_cost_usd: number;
+  rows: AIUsageRowRead[];
+}
+
+export interface AITestRequest {
+  provider: string;
+  model?: string | null;
+  base_url?: string | null;
+  api_key?: string | null;
+}
+
+export interface AITestResponse {
+  success: boolean;
+  latency_ms?: number | null;
+  error?: string | null;
+  provider: string;
+}
+
+export async function fetchAISettings(
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  facilityId?: string | null
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    `/api/v1/settings/ai${qs}`,
+    { method: 'GET' },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  return {
+    data: {
+      id: '',
+      org_id: ctx?.baseUrl ?? '',
+      source: 'org_default',
+      is_corporation: true,
+      allow_facility_ai_override: false,
+      baa_verified: false,
+      allowed_region: null,
+      feature_toggles: {
+        lyric_staging: true,
+        voice_scribing: true,
+        ai_reports: true,
+        emar_copilot: true,
+      },
+      provider: 'local',
+      model: '',
+      base_url: null,
+      has_api_key: false,
+      api_key_masked: null,
+      is_enabled: false,
+      compliance_trust_tier: 'tier_c_standard',
+      reasoning_effort: 'medium',
+      hitl_confidence_threshold: 0.85,
+      intent_routing: {},
+    },
+    source: 'fallback',
+  };
+}
+
+export async function updateAIOrgDefaults(
+  payload: OrgAISettingsUpdate,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    '/api/v1/settings/ai/org-defaults',
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  throw new SymphonyApiError(500, 'Corporate AI settings update failed.');
+}
+
+export async function updateAIFacilityOverride(
+  payload: OrgAISettingsUpdate,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  facilityId?: string | null
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    `/api/v1/settings/ai/facility-override${qs}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  throw new SymphonyApiError(500, 'Facility AI settings update failed.');
+}
+
+export async function deleteAIFacilityOverride(
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  facilityId?: string | null
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    `/api/v1/settings/ai/facility-override${qs}`,
+    { method: 'DELETE' },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  throw new SymphonyApiError(500, 'Revert to Corporate AI defaults failed.');
+}
+
+export async function fetchAIUsageAttribution(
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>,
+  days = 30,
+  facilityId?: string | null
+): Promise<{ data: AIUsageSummaryRead; source: 'live' | 'fallback' }> {
+  const params = new URLSearchParams({ days: String(days) });
+  if (facilityId) params.set('facility_id', facilityId);
+  const live = await requestLyricJson<AIUsageSummaryRead>(
+    `/api/v1/settings/ai/usage?${params.toString()}`,
+    { method: 'GET' },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  return {
+    data: {
+      org_id: '',
+      scoped_facility_id: facilityId ?? null,
+      days,
+      total_calls: 0,
+      total_tokens: 0,
+      total_estimated_cost_usd: 0,
+      rows: [],
+    },
+    source: 'fallback',
+  };
+}
+
+export async function updateAISettings(
+  payload: OrgAISettingsUpdate,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ data: OrgAISettingsRead; source: 'live' | 'fallback' }> {
+  const live = await requestLyricJson<OrgAISettingsRead>(
+    '/api/v1/settings/ai',
+    { method: 'PUT', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  throw new SymphonyApiError(500, 'AI settings update failed (offline mode unsupported).');
+}
+
+export async function testAISettingsConnection(
+  payload: AITestRequest,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ data: AITestResponse; source: 'live' | 'fallback' }> {
+  const live = await requestLyricJson<AITestResponse>(
+    '/api/v1/settings/ai/test',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  return {
+    data: {
+      success: false,
+      latency_ms: null,
+      error: 'Live API unreachable',
+      provider: payload.provider,
+    },
+    source: 'fallback',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Structured order parsing — hits /api/v1/lyric/parse-order which resolves
+// org-scoped LyricLLMClient (org_ai_settings DB -> .env -> local regex fallback)
+// ---------------------------------------------------------------------------
+
+export interface ParseOrderRequest {
+  instruction: string;
+  use_llm?: boolean;
+  screen_context?: string;
+}
+
+export interface ParseOrderPartOut {
+  part_number: number;
+  part_type: string;
+  part_label: string;
+  medication?: string | null;
+  strength?: string | null;
+  dosage?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  schedules: string[];
+  weekly_weekdays?: string[] | null;
+  prn_max_doses_per_day?: number | null;
+  prn_min_interval_minutes?: number | null;
+  prn_repeat_hold_rules?: string | null;
+  max_24h_dose_amount?: number | null;
+  max_24h_dose_unit?: string | null;
+  hold_rules?: Array<{metric?: string; operator?: string; threshold?: number; free_text?: string}> | null;
+  sliding_scale?: any[] | null;
+  part_instructions?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+}
+
+export interface ParseOrderResponse {
+  medication?: string | null;
+  strength?: string | null;
+  dosage?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  schedules: string[];
+  weekly_weekdays?: boolean[] | null;
+  sliding_scale?: any[] | null;
+  sliding_scale_ranges?: Array<{ min_bg?: number; max_bg?: number; dose_units?: number; action?: string }> | null;
+  instructions?: string | null;
+  parts: ParseOrderPartOut[];
+  prn_repeat_hold_rules?: string | null;
+  requires_clinician_signoff: boolean;
+  provider_used: string;
+  raw_response?: string | null;
+  fallback_reason?: string | null;
+  hitl_confidence_threshold?: number | null;
+  multi_medication?: boolean;
+  vitals_hold_rules?: Array<{metric: string; operator: string; threshold: number}> | null;
+  hold_match?: 'any' | 'all';
+  require_vitals?: Array<{metric: string; indication: string}> | null;
+}
+
+export async function parseOrder(
+  payload: ParseOrderRequest,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<{ data: ParseOrderResponse; source: 'live' | 'fallback' }> {
+  const live = await requestLyricJson<ParseOrderResponse>(
+    '/api/v1/lyric/parse-order',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  if (live !== null) return { data: live, source: 'live' };
+  return {
+    data: {
+      medication: null,
+      strength: null,
+      dosage: null,
+      route: null,
+      frequency: null,
+      schedules: [],
+      sliding_scale: null,
+      parts: [],
+      prn_repeat_hold_rules: null,
+      requires_clinician_signoff: false,
+      provider_used: 'local',
+      raw_response: null,
+      fallback_reason: 'Live API unreachable — regex fallback only',
+    },
+    source: 'fallback',
+  };
 }

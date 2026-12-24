@@ -1,14 +1,21 @@
 export interface SymphonyThemeTokens {
+  // Surfaces
   bgCanvas: string;
   bgElevated: string;
   bgCard: string;
   bgSubtle: string;
   bgInput: string;
+  // Borders
   borderSubtle: string;
   borderStrong: string;
+  borderEmerald: string;
+  borderAmber: string;
+  borderRose: string;
+  // Text / ink hierarchy
   textPrimary: string;
   textSecondary: string;
   textMuted: string;
+  // Accents
   accentPrimary: string;
   accentPrimaryHover: string;
   accentPrimarySoft: string;
@@ -18,6 +25,16 @@ export interface SymphonyThemeTokens {
   accentSuccessSoft: string;
   accentDanger: string;
   accentDangerSoft: string;
+  // Light-theme pill / tint backgrounds (clinical semantic accents)
+  bgIndigoTint: string;
+  bgEmeraldTint: string;
+  bgAmberTint: string;
+  bgRoseTint: string;
+  // Avatar badges
+  bgAvatarCircle: string;
+  borderAvatarCircle: string;
+  textAvatarBadge: string;
+  // Texture
   grainDot: string;
 }
 
@@ -28,6 +45,10 @@ export interface SymphonyTheme {
   isBuiltIn: boolean;
   description: string;
   promptOrigin?: string;
+  source?: 'llm' | 'deterministic';
+  providerUsed?: string;
+  modelUsed?: string | null;
+  fallbackReason?: string | null;
   contrastBadge: string;
   tokens: SymphonyThemeTokens;
 }
@@ -49,6 +70,9 @@ export const BUILT_IN_THEMES: SymphonyTheme[] = [
       bgInput: '#0F172A',
       borderSubtle: '#27354F',
       borderStrong: '#384B6E',
+      borderEmerald: '#10B981',
+      borderAmber: '#F59E0B',
+      borderRose: '#F43F5E',
       textPrimary: '#F8FAFC',
       textSecondary: '#94A3B8',
       textMuted: '#64748B',
@@ -61,6 +85,13 @@ export const BUILT_IN_THEMES: SymphonyTheme[] = [
       accentSuccessSoft: 'rgba(16, 185, 129, 0.15)',
       accentDanger: '#F43F5E',
       accentDangerSoft: 'rgba(244, 63, 94, 0.16)',
+      bgIndigoTint: 'rgba(99, 102, 241, 0.16)',
+      bgEmeraldTint: 'rgba(16, 185, 129, 0.15)',
+      bgAmberTint: 'rgba(245, 158, 11, 0.15)',
+      bgRoseTint: 'rgba(244, 63, 94, 0.16)',
+      bgAvatarCircle: '#1E293B',
+      borderAvatarCircle: '#334155',
+      textAvatarBadge: '#F8FAFC',
       grainDot: 'rgba(248, 250, 252, 0.035)',
     },
   },
@@ -70,29 +101,80 @@ export const BUILT_IN_THEMES: SymphonyTheme[] = [
     mode: 'light',
     isBuiltIn: true,
     description:
-      'Daylight warm Washi paper off-white canvas with pure-white clinical cards, charcoal ink, and matcha sage highlights.',
+      'Daylight warm Washi paper off-white canvas with pure-white clinical cards, deep Sumi ink, and high-contrast clinical accents.',
     contrastBadge: 'WCAG AAA · 15.6:1',
     tokens: {
-      bgCanvas: '#FAF9F6',
+      bgCanvas: '#F4F0E8',
       bgElevated: '#FFFFFF',
       bgCard: '#FFFFFF',
-      bgSubtle: '#F5F2EB',
-      bgInput: '#FAF9F6',
-      borderSubtle: '#E7E5E4',
-      borderStrong: '#D6D3D1',
+      bgSubtle: '#EBE5DA',
+      bgInput: '#F4F0E8',
+      borderSubtle: '#BFB6A6',
+      borderStrong: '#AFA391',
+      borderEmerald: '#6EE7B7',
+      borderAmber: '#D97706',
+      borderRose: '#FDA4AF',
       textPrimary: '#1C1917',
-      textSecondary: '#57534E',
-      textMuted: '#78716C',
-      accentPrimary: '#4338CA',
-      accentPrimaryHover: '#3730A3',
-      accentPrimarySoft: 'rgba(67, 56, 202, 0.09)',
-      accentWarm: '#B45309',
-      accentWarmSoft: 'rgba(180, 83, 9, 0.10)',
-      accentSuccess: '#15803D',
-      accentSuccessSoft: 'rgba(21, 128, 61, 0.10)',
-      accentDanger: '#DC2626',
-      accentDangerSoft: 'rgba(220, 38, 38, 0.10)',
+      textSecondary: '#3F3A34',
+      textMuted: '#57534E',
+      accentPrimary: '#3730A3',
+      accentPrimaryHover: '#2F257B',
+      accentPrimarySoft: 'rgba(55, 48, 163, 0.10)',
+      accentWarm: '#92400E',
+      accentWarmSoft: 'rgba(146, 64, 14, 0.10)',
+      accentSuccess: '#047857',
+      accentSuccessSoft: 'rgba(4, 120, 87, 0.10)',
+      accentDanger: '#9F1239',
+      accentDangerSoft: 'rgba(159, 18, 57, 0.10)',
+      bgIndigoTint: '#EEF2FF',
+      bgEmeraldTint: '#ECFDF5',
+      bgAmberTint: '#FEF3C7',
+      bgRoseTint: '#FFE4E6',
+      bgAvatarCircle: '#E0E7FF',
+      borderAvatarCircle: '#A5B4FC',
+      textAvatarBadge: '#3730A3',
       grainDot: 'rgba(28, 25, 23, 0.03)',
+    },
+  },
+  {
+    id: 'parchment-studio',
+    name: 'Parchment Studio',
+    mode: 'light',
+    isBuiltIn: true,
+    description:
+      'Warm parchment studio canvas with maple ink, vermilion clinical warnings, and matcha success accents for calm, high-legibility charting.',
+    contrastBadge: 'WCAG AAA · 14.4:1',
+    tokens: {
+      bgCanvas: '#F7F0E3',
+      bgElevated: '#FFFDF8',
+      bgCard: '#FFFCF5',
+      bgSubtle: '#EFE2CF',
+      bgInput: '#FBF5EA',
+      borderSubtle: '#9B7C53',
+      borderStrong: '#7A5E3B',
+      borderEmerald: '#3F6212',
+      borderAmber: '#A16207',
+      borderRose: '#861717',
+      textPrimary: '#2B1D12',
+      textSecondary: '#4A3424',
+      textMuted: '#5C4633',
+      accentPrimary: '#6F2F0E',
+      accentPrimaryHover: '#57240A',
+      accentPrimarySoft: 'rgba(111, 47, 14, 0.12)',
+      accentWarm: '#8A230E',
+      accentWarmSoft: 'rgba(138, 35, 14, 0.12)',
+      accentSuccess: '#35540E',
+      accentSuccessSoft: 'rgba(53, 84, 14, 0.12)',
+      accentDanger: '#861717',
+      accentDangerSoft: 'rgba(134, 23, 23, 0.12)',
+      bgIndigoTint: '#F5E6D3',
+      bgEmeraldTint: '#E6F0D5',
+      bgAmberTint: '#F9E5CC',
+      bgRoseTint: '#F9DFD8',
+      bgAvatarCircle: '#F0E0C8',
+      borderAvatarCircle: '#B79A72',
+      textAvatarBadge: '#6F2F0E',
+      grainDot: 'rgba(43, 29, 18, 0.035)',
     },
   },
   {
@@ -111,6 +193,9 @@ export const BUILT_IN_THEMES: SymphonyTheme[] = [
       bgInput: '#0F1F19',
       borderSubtle: '#26463A',
       borderStrong: '#34604F',
+      borderEmerald: '#34D399',
+      borderAmber: '#F59E0B',
+      borderRose: '#FB7185',
       textPrimary: '#F2FBF7',
       textSecondary: '#9CB8AC',
       textMuted: '#6C8A7E',
@@ -123,6 +208,13 @@ export const BUILT_IN_THEMES: SymphonyTheme[] = [
       accentSuccessSoft: 'rgba(52, 211, 153, 0.16)',
       accentDanger: '#FB7185',
       accentDangerSoft: 'rgba(251, 113, 133, 0.16)',
+      bgIndigoTint: 'rgba(45, 212, 191, 0.15)',
+      bgEmeraldTint: 'rgba(52, 211, 153, 0.16)',
+      bgAmberTint: 'rgba(245, 158, 11, 0.15)',
+      bgRoseTint: 'rgba(251, 113, 133, 0.16)',
+      bgAvatarCircle: '#142821',
+      borderAvatarCircle: '#26463A',
+      textAvatarBadge: '#F2FBF7',
       grainDot: 'rgba(242, 251, 247, 0.03)',
     },
   },
@@ -142,6 +234,9 @@ export const BUILT_IN_THEMES: SymphonyTheme[] = [
       bgInput: '#0E1729',
       borderSubtle: '#263C63',
       borderStrong: '#38558A',
+      borderEmerald: '#34D399',
+      borderAmber: '#FBBF24',
+      borderRose: '#FB7185',
       textPrimary: '#F4F8FF',
       textSecondary: '#9AB3D5',
       textMuted: '#6882A8',
@@ -154,6 +249,13 @@ export const BUILT_IN_THEMES: SymphonyTheme[] = [
       accentSuccessSoft: 'rgba(52, 211, 153, 0.16)',
       accentDanger: '#FB7185',
       accentDangerSoft: 'rgba(251, 113, 133, 0.16)',
+      bgIndigoTint: 'rgba(56, 189, 248, 0.16)',
+      bgEmeraldTint: 'rgba(52, 211, 153, 0.16)',
+      bgAmberTint: 'rgba(251, 191, 36, 0.15)',
+      bgRoseTint: 'rgba(251, 113, 133, 0.16)',
+      bgAvatarCircle: '#121E36',
+      borderAvatarCircle: '#263C63',
+      textAvatarBadge: '#F4F8FF',
       grainDot: 'rgba(186, 230, 253, 0.04)',
     },
   },
@@ -171,6 +273,42 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
       q
     );
 
+  // Helper: build a full token set from a base palette
+  const fullTokens = (
+    base: Partial<SymphonyThemeTokens>
+  ): SymphonyThemeTokens => ({
+    bgCanvas: base.bgCanvas ?? '#F6F8FA',
+    bgElevated: base.bgElevated ?? '#FFFFFF',
+    bgCard: base.bgCard ?? '#FFFFFF',
+    bgSubtle: base.bgSubtle ?? '#EDF2F7',
+    bgInput: base.bgInput ?? '#F8FAFC',
+    borderSubtle: base.borderSubtle ?? '#DCE3EC',
+    borderStrong: base.borderStrong ?? '#C1CDD9',
+    borderEmerald: base.borderEmerald ?? '#6EE7B7',
+    borderAmber: base.borderAmber ?? '#D97706',
+    borderRose: base.borderRose ?? '#FDA4AF',
+    textPrimary: base.textPrimary ?? '#111827',
+    textSecondary: base.textSecondary ?? '#4B5563',
+    textMuted: base.textMuted ?? '#6B7280',
+    accentPrimary: base.accentPrimary ?? '#2563EB',
+    accentPrimaryHover: base.accentPrimaryHover ?? '#1D4ED8',
+    accentPrimarySoft: base.accentPrimarySoft ?? 'rgba(37, 99, 235, 0.10)',
+    accentWarm: base.accentWarm ?? '#B45309',
+    accentWarmSoft: base.accentWarmSoft ?? 'rgba(180, 83, 9, 0.10)',
+    accentSuccess: base.accentSuccess ?? '#047857',
+    accentSuccessSoft: base.accentSuccessSoft ?? 'rgba(4, 120, 87, 0.10)',
+    accentDanger: base.accentDanger ?? '#DC2626',
+    accentDangerSoft: base.accentDangerSoft ?? 'rgba(220, 38, 38, 0.10)',
+    bgIndigoTint: base.bgIndigoTint ?? 'rgba(37, 99, 235, 0.10)',
+    bgEmeraldTint: base.bgEmeraldTint ?? 'rgba(4, 120, 87, 0.10)',
+    bgAmberTint: base.bgAmberTint ?? 'rgba(212, 132, 32, 0.10)',
+    bgRoseTint: base.bgRoseTint ?? 'rgba(220, 38, 38, 0.10)',
+    bgAvatarCircle: base.bgAvatarCircle ?? '#E0E7FF',
+    borderAvatarCircle: base.borderAvatarCircle ?? '#A5B4FC',
+    textAvatarBadge: base.textAvatarBadge ?? '#2563EB',
+    grainDot: base.grainDot ?? 'rgba(17, 24, 39, 0.03)',
+  });
+
   // Detect dominant mood/palette family
   if (/(autumn|maple|kyoto|terracotta|amber|ochre|紅葉|秋|otoño|automne|herbst)/i.test(q)) {
     if (wantsLight) {
@@ -182,7 +320,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
         promptOrigin: prompt,
         description: 'Warm parchment canvas paired with autumn maple accents and calm sepia borders.',
         contrastBadge: 'WCAG AAA · 13.8:1',
-        tokens: {
+        tokens: fullTokens({
           bgCanvas: '#FBF7F0',
           bgElevated: '#FFFDF9',
           bgCard: '#FFFFFF',
@@ -203,7 +341,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
           accentDanger: '#BE123C',
           accentDangerSoft: 'rgba(190, 18, 60, 0.11)',
           grainDot: 'rgba(35, 26, 20, 0.03)',
-        },
+        }),
       };
     }
     return {
@@ -214,7 +352,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
       promptOrigin: prompt,
       description: 'Deep umber-obsidian night canvas warmed by lantern maple amber and soft cream ink.',
       contrastBadge: 'WCAG AAA · 13.5:1',
-      tokens: {
+      tokens: fullTokens({
         bgCanvas: '#140F0D',
         bgElevated: '#1C1512',
         bgCard: '#231A16',
@@ -235,7 +373,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
         accentDanger: '#FB7185',
         accentDangerSoft: 'rgba(251, 113, 133, 0.18)',
         grainDot: 'rgba(253, 246, 239, 0.03)',
-      },
+      }),
     };
   }
 
@@ -248,7 +386,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
       promptOrigin: prompt,
       description: 'Crisp obsidian-cobalt clinical theme engineered for low-fatigue overnight vigilance.',
       contrastBadge: 'WCAG AAA · 16.4:1',
-      tokens: {
+      tokens: fullTokens({
         bgCanvas: '#060B18',
         bgElevated: '#0A1328',
         bgCard: '#0F1B36',
@@ -269,7 +407,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
         accentDanger: '#FB7185',
         accentDangerSoft: 'rgba(251, 113, 133, 0.18)',
         grainDot: 'rgba(255, 255, 255, 0.03)',
-      },
+      }),
     };
   }
 
@@ -283,7 +421,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
         promptOrigin: prompt,
         description: 'Gentle blossom-tinted washi daylight with deep plum-indigo clinical actions.',
         contrastBadge: 'WCAG AAA · 14.0:1',
-        tokens: {
+        tokens: fullTokens({
           bgCanvas: '#FCF8FA',
           bgElevated: '#FFFFFF',
           bgCard: '#FFFFFF',
@@ -304,7 +442,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
           accentDanger: '#E11D48',
           accentDangerSoft: 'rgba(225, 29, 72, 0.10)',
           grainDot: 'rgba(34, 24, 32, 0.03)',
-        },
+        }),
       };
     }
     return {
@@ -315,7 +453,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
       promptOrigin: prompt,
       description: 'Velvet plum-indigo twilight with soft wisteria accents and warm lantern highlights.',
       contrastBadge: 'WCAG AAA · 14.1:1',
-      tokens: {
+      tokens: fullTokens({
         bgCanvas: '#110D1B',
         bgElevated: '#181226',
         bgCard: '#1F1731',
@@ -336,7 +474,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
         accentDanger: '#FB7185',
         accentDangerSoft: 'rgba(251, 113, 133, 0.18)',
         grainDot: 'rgba(250, 247, 255, 0.03)',
-      },
+      }),
     };
   }
 
@@ -350,7 +488,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
       promptOrigin: prompt,
       description: `AI-tailored daylight palette inspired by "${prompt.slice(0, 48)}".`,
       contrastBadge: 'WCAG AAA · 14.9:1',
-      tokens: {
+      tokens: fullTokens({
         bgCanvas: '#F6F8FA',
         bgElevated: '#FFFFFF',
         bgCard: '#FFFFFF',
@@ -371,7 +509,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
         accentDanger: '#DC2626',
         accentDangerSoft: 'rgba(220, 38, 38, 0.10)',
         grainDot: 'rgba(17, 24, 39, 0.03)',
-      },
+      }),
     };
   }
 
@@ -383,7 +521,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
     promptOrigin: prompt,
     description: `AI-tailored midnight palette inspired by "${prompt.slice(0, 48)}".`,
     contrastBadge: 'WCAG AAA · 14.5:1',
-    tokens: {
+    tokens: fullTokens({
       bgCanvas: '#0D131F',
       bgElevated: '#121B2B',
       bgCard: '#172236',
@@ -404,7 +542,7 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
       accentDanger: '#F43F5E',
       accentDangerSoft: 'rgba(244, 63, 94, 0.16)',
       grainDot: 'rgba(248, 250, 252, 0.035)',
-    },
+    }),
   };
 }
 
@@ -418,6 +556,9 @@ export function applyThemeToDocument(theme: SymphonyTheme) {
   root.style.setProperty('--bg-input', t.bgInput);
   root.style.setProperty('--border-subtle', t.borderSubtle);
   root.style.setProperty('--border-strong', t.borderStrong);
+  root.style.setProperty('--border-emerald', t.borderEmerald);
+  root.style.setProperty('--border-amber', t.borderAmber);
+  root.style.setProperty('--border-rose', t.borderRose);
   root.style.setProperty('--text-primary', t.textPrimary);
   root.style.setProperty('--text-secondary', t.textSecondary);
   root.style.setProperty('--text-muted', t.textMuted);
@@ -430,6 +571,13 @@ export function applyThemeToDocument(theme: SymphonyTheme) {
   root.style.setProperty('--accent-success-soft', t.accentSuccessSoft);
   root.style.setProperty('--accent-danger', t.accentDanger);
   root.style.setProperty('--accent-danger-soft', t.accentDangerSoft);
+  root.style.setProperty('--bg-indigo-tint', t.bgIndigoTint);
+  root.style.setProperty('--bg-emerald-tint', t.bgEmeraldTint);
+  root.style.setProperty('--bg-amber-tint', t.bgAmberTint);
+  root.style.setProperty('--bg-rose-tint', t.bgRoseTint);
+  root.style.setProperty('--bg-avatar-circle', t.bgAvatarCircle);
+  root.style.setProperty('--border-avatar-circle', t.borderAvatarCircle);
+  root.style.setProperty('--text-avatar-badge', t.textAvatarBadge);
   root.style.setProperty('--grain-dot', t.grainDot);
-  root.dataset.themeMode = theme.mode;
+  root.setAttribute('data-theme-mode', theme.mode);
 }

@@ -24,10 +24,8 @@ import {
 import {
   fetchLyricContext,
   formatFriendlyApiError,
-  sendLyricChat,
-  type LyricChatRead,
+  askLyric,
   type LyricContextRead,
-  type LyricMessage,
   type ParsedOrder,
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
@@ -44,6 +42,25 @@ interface ChatTurn {
   suggestedFollowups?: string[];
   modelRoute?: string;
   privacyTier?: string;
+}
+
+/**
+ * Minimal markdown-to-JSX renderer for Lyric chat bubbles.
+ * Handles **bold**, line breaks, numbered lists, and bullet lists.
+ * No external dependencies — keeps bundle small and safe.
+ */
+function renderMarkdown(text: string): React.ReactNode {
+  if (!text) return '';
+  // Escape HTML, then restore allowed markdown formatting
+  const escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  // **bold** → <strong>
+  let html = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  // Line breaks → <br />
+  html = html.replace(/\n/g, '<br />');
+  return <span dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 const SAMPLE_PROMPTS = [
@@ -94,6 +111,7 @@ export const AiDrawer: React.FC = () => {
     locale,
     use24hClock,
     t,
+    portfolio,
   } = useSymphony();
 
   const [drawerSection, setDrawerSection] = useState<'chat' | 'staging' | 'reports'>('chat');
@@ -107,6 +125,7 @@ export const AiDrawer: React.FC = () => {
   const [chatError, setChatError] = useState<string | null>(null);
   const [expandedAirlockIds, setExpandedAirlockIds] = useState<Record<string, boolean>>({});
   const chatBottomRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Report Builder state
   const [nlQuery, setNlQuery] = useState(SAMPLE_PROMPTS[0]);
@@ -131,12 +150,28 @@ export const AiDrawer: React.FC = () => {
     }
   }, [isAiDrawerOpen, aiDrawerTab, isActivePropertyClinical, selectedStagingId]);
 
-  // Reset conversation cleanly when switching property mode (zero clinical bleed into residential)
+  // Reset conversation cleanly when switching org/facility (zero bleed across contexts).
+  // Aborts any in-flight Lyric request so a stale response never lands in the new context.
   useEffect(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
     setTurns([]);
     setChatError(null);
     setExpandedAirlockIds({});
-  }, [effectiveFacilityId, isActivePropertyClinical]);
+    setSendingChat(false);
+  }, [portfolio?.id, effectiveFacilityId, isActivePropertyClinical]);
+
+  // Abort any in-flight request on unmount.
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
+  }, []);
 
   // Load live mode-aware context from GET /api/v1/lyric/context?facility_id=...
   const refreshLyricContext = useCallback(async () => {
@@ -219,9 +254,20 @@ export const AiDrawer: React.FC = () => {
     ];
   }, [isActivePropertyClinical, t.lyric]);
 
-  const handleSendChat = async (overridePrompt?: string, intent?: string) => {
+  const handleSendChat = async (overridePrompt?: string) => {
     const textToSend = (overridePrompt ?? chatInput).trim();
     if (!textToSend || sendingChat) return;
+
+    // Abort any previous in-flight request before starting a new one.
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
+    // Client-side timeout: match lyric.ts (75s) and backend provider timeout (65s).
+    const timeoutId = setTimeout(() => abortController.abort(), 75000);
 
     const userTurn: ChatTurn = {
       id: `u-${Date.now()}`,
@@ -234,40 +280,58 @@ export const AiDrawer: React.FC = () => {
     setChatError(null);
     setSendingChat(true);
 
-    const apiMessages: LyricMessage[] = nextTurns.map((turn) => ({
-      role: turn.role,
-      content: turn.content,
-    }));
-
     try {
-      const res = await sendLyricChat(
-        {
-          messages: apiMessages,
-          facility_id: effectiveFacilityId,
-          intent: intent ?? null,
-        },
+      // Build live screen context for LLM-aware Q&A
+      const screenContext = JSON.stringify({
+        view: 'AiDrawer',
+        module: 'lyric_companion',
+        facility_id: effectiveFacilityId,
+        active_property: activeProperty?.name,
+        open_panel: 'Lyric Clinical Companion',
+        user_role: activeRole?.shortCode,
+        timestamp: new Date().toISOString(),
+      });
+
+      const res = await askLyric(
+        { question: textToSend, facility_id: effectiveFacilityId ?? undefined, screen_context: screenContext },
         getApiClientContext(),
-        {
-          clinicalEnabled: isActivePropertyClinical,
-          facilityName:
-            activeProperty?.name ??
-            (isActivePropertyClinical ? 'Willowbrook Community' : 'Riverstone Flats'),
-        }
+        abortController.signal
       );
-      const data: LyricChatRead = res.data;
+      clearTimeout(timeoutId);
+      abortControllerRef.current = null;
+      const data = res.data;
+      const offlineLabel =
+        data.fallback && data.ai_enabled === false
+          ? 'local · deterministic (AI disabled)'
+          : data.fallback && data.offline_mode
+            ? 'local · deterministic offline'
+            : data.provider_used;
       const assistantTurn: ChatTurn = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        content: data.reply,
-        tokenizedPrompt: data.tokenized_prompt,
-        parsedOrder: isActivePropertyClinical ? data.parsed_order ?? null : null,
-        suggestedFollowups: data.suggested_followups ?? [],
-        modelRoute: data.model_route,
-        privacyTier: data.privacy_tier,
+        content: data.answer,
+        tokenizedPrompt: undefined,
+        parsedOrder: null,
+        suggestedFollowups: [],
+        modelRoute: offlineLabel,
+        privacyTier: res.source === 'fallback' ? 'C' : 'B',
       };
       setTurns((prev) => [...prev, assistantTurn]);
     } catch (err) {
-      setChatError(formatFriendlyApiError(err, 'Unable to reach Lyric Co-Pilot right now.'));
+      clearTimeout(timeoutId);
+      abortControllerRef.current = null;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setChatError('Lyric timed out waiting for the AI provider. Please try again in a few seconds.');
+      } else {
+        const friendly = formatFriendlyApiError(err, 'Unable to reach Lyric right now.');
+        if (/429|503|rate limit|temporary|busy|outage/i.test(friendly)) {
+          setChatError(
+            'AI provider rate limit or temporary busy state — try again in a few seconds or switch provider/model in AI Settings.'
+          );
+        } else {
+          setChatError(friendly);
+        }
+      }
     } finally {
       setSendingChat(false);
     }
@@ -515,8 +579,10 @@ export const AiDrawer: React.FC = () => {
               <div className="font-semibold text-[var(--text-primary)] truncate">
                 {activeByoaiProvider.vendor}
               </div>
-              <div className="font-mono text-[9.5px] text-[var(--accent-warm)] truncate">
-                {tierMeta.shortBadge}
+              <div className="flex items-center gap-1 font-mono text-[9.5px] truncate">
+                <span className="text-[var(--accent-warm)]">{tierMeta.shortBadge}</span>
+                <span className="text-[var(--text-muted)] opacity-80">·</span>
+                <span className="text-[var(--text-secondary)] truncate">{activeByoaiProvider.model}</span>
               </div>
             </div>
             <button
@@ -541,6 +607,20 @@ export const AiDrawer: React.FC = () => {
               {loadingContext && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
               {activeWorkspace.toUpperCase()} · {activeRole.shortCode}
             </span>
+            {lyricContext && (lyricContext.ai_enabled === false || lyricContext.offline_mode) && (
+              <span
+                title={
+                  lyricContext.ai_enabled === false
+                    ? 'Lyric AI is disabled for this organization — deterministic offline mode'
+                    : 'No live LLM key configured — deterministic offline mode'
+                }
+                className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]"
+              >
+                {lyricContext.ai_enabled === false
+                  ? 'AI DISABLED · DETERMINISTIC'
+                  : 'OFFLINE · DETERMINISTIC'}
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-1.5 tabular-nums">
@@ -632,7 +712,7 @@ export const AiDrawer: React.FC = () => {
           </button>
         </div>
 
-        {/* SECTION 1: Multi-Turn Conversational Lyric Co-Pilot */}
+        {/* SECTION 1: Multi-Turn Conversational Lyric Companion */}
         {drawerSection === 'chat' && (
           <div className="flex flex-1 flex-col min-h-0">
             <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
@@ -648,7 +728,7 @@ export const AiDrawer: React.FC = () => {
                       key={chip.label}
                       type="button"
                       disabled={sendingChat}
-                      onClick={() => void handleSendChat(chip.prompt, chip.intent)}
+                      onClick={() => void handleSendChat(chip.prompt)}
                       className="rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/12 hover:text-white disabled:opacity-50 cursor-pointer"
                     >
                       {chip.label}
@@ -690,7 +770,7 @@ export const AiDrawer: React.FC = () => {
                           : 'border border-white/10 bg-[var(--bg-card)] text-slate-100 rounded-bl-sm'
                       }`}
                     >
-                      {turn.content}
+                      {renderMarkdown(turn.content)}
                     </div>
 
                     {/* Structured Parsed Medication Order Preview Card (Clinical Mode ONLY) */}

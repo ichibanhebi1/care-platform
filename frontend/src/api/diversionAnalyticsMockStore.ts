@@ -40,6 +40,11 @@ export function isRoleAuthorizedForDiversion(
     norm === 'rph' ||
     norm === 'org_admin' ||
     norm === 'super_admin' ||
+    norm === 'corp_admin' ||
+    norm === 'facility_admin' ||
+    norm === 'executive_director' ||
+    norm === 'platform_super_admin' ||
+    norm === 'platform_impl' ||
     norm === 'corp' ||
     norm === 'admin' ||
     norm === 'role-corp-admin' ||

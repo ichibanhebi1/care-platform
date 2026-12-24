@@ -1,4 +1,5 @@
 import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regulatoryClient';
+import { safeRandomUUID } from '../utils/uuid';
 
 // ============================================================================
 // Step 10A/10B: eMAR Pass, Receive Meds HL7 Intake Queue, PID-3 Resident Linking,
@@ -26,6 +27,8 @@ export interface FetchEmarBoardParams {
   resident_id?: string | null;
   wing_id?: string | null;
   med_cart?: string | null;
+  med_cart_id?: string | null;
+  station_id?: string | null;
   shift_window?: EmarShiftWindow | string | null;
   local_hour?: number | null;
 }
@@ -40,6 +43,9 @@ export interface MedicationOrderPartCreate {
   scheduled_times: string[];
   part_instructions: string;
   prn_indication?: string | null;
+  hold_rules?: Array<{free_text?: string; metric?: string; operator?: string; threshold?: number}> | null;
+  max_24h_dose_amount?: number | null;
+  max_24h_dose_unit?: string | null;
   start_date?: string | null;
   end_date?: string | null;
   status?: EmarPartStatus | string;
@@ -55,12 +61,34 @@ export interface MedicationOrderPartRead extends MedicationOrderPartCreate {
   updated_at: string;
   last_administration?: MedAdministrationRead | null;
   due_bucket?: string | null;
+  weekly_weekdays?: string[] | null;
+  min_interval_minutes?: number | null;
+  max_doses_per_24h?: number | null;
+  timing_mode?: 'standard' | 'liberal' | 'strict_time_critical';
+  liberal_window_before_min?: number | null;
+  liberal_window_after_min?: number | null;
+  prn_max_frequency?: string | null;
+  prn_reason_for_admin?: string | null;
+  template_id?: string | null;
+  last_given_at?: string | null;
+  last_given_by?: string | null;
+  next_eligible_at?: string | null;
+  cooldown_total_seconds?: number;
+  cooldown_remaining_seconds?: number;
+  cooldown_active?: boolean;
+  doses_given_24h?: number;
+  cooldown_reason?: 'min_interval' | 'max_24h_reached' | string | null;
 }
 
-export interface VitalsHoldRule {
+export interface VitalsHoldRuleCriterion {
   metric: 'sbp' | 'dbp' | 'hr' | 'bg' | string;
   operator: '<' | '>' | '<=' | '>=' | '==' | string;
   threshold: number;
+}
+
+export interface VitalsHoldRule {
+  match: 'any' | 'all';
+  rules: VitalsHoldRuleCriterion[];
 }
 
 export interface SlidingScaleTier {
@@ -101,12 +129,16 @@ export interface InboundPharmacyOrderRead {
   structured_schedules: string[];
   sliding_scale?: SlidingScaleTier[] | null;
   is_controlled: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   status: InboundOrderStatus | string;
+  match_conflict?: string | null;
   raw_hl7_payload?: string | null;
   rx_number?: string | null;
   reviewed_by?: string | null;
   reviewed_at?: string | null;
+  rejection_reason?: string | null;
+  reviewed_by_name?: string | null;
   created_at: string;
 }
 
@@ -142,6 +174,7 @@ export interface LinkAndAcceptOrder {
   sliding_scale?: SlidingScaleTier[] | null;
   vitals_hold_rule?: VitalsHoldRule | null;
   is_controlled?: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   instructions?: string | null;
   prescriber_name?: string | null;
@@ -149,6 +182,8 @@ export interface LinkAndAcceptOrder {
   end_date?: string | null;
   parts?: MedicationOrderPartCreate[] | null;
   rx_number?: string | null;
+  lyric_assisted?: boolean;
+  required_vital_ids?: string[] | null;
 }
 
 export interface CreateMedicationOrder {
@@ -166,6 +201,7 @@ export interface CreateMedicationOrder {
   sliding_scale?: SlidingScaleTier[] | null;
   vitals_hold_rule?: VitalsHoldRule | null;
   is_controlled?: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   instructions?: string | null;
   prescriber_name?: string | null;
@@ -173,6 +209,14 @@ export interface CreateMedicationOrder {
   end_date?: string | null;
   parts?: MedicationOrderPartCreate[] | null;
   rx_number?: string | null;
+  lyric_assisted?: boolean;
+  required_vital_ids?: string[] | null;
+  timing_mode?: 'standard' | 'liberal' | 'strict_time_critical';
+  liberal_window_before_min?: number | null;
+  liberal_window_after_min?: number | null;
+  prn_max_frequency?: string | null;
+  prn_reason_for_admin?: string | null;
+  template_id?: string | null;
 }
 
 export interface MedicationOrderRead {
@@ -193,6 +237,7 @@ export interface MedicationOrderRead {
   sliding_scale?: SlidingScaleTier[] | null;
   vitals_hold_rule?: VitalsHoldRule | null;
   is_controlled: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   instructions?: string | null;
   prescriber_name?: string | null;
@@ -203,9 +248,19 @@ export interface MedicationOrderRead {
   parts: MedicationOrderPartRead[];
   signed_off_by?: string | null;
   signed_off_at?: string | null;
+  weekly_weekdays?: string[] | null;
+  lyric_assisted?: boolean;
   created_by: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface AdminVitalReadingInput {
+  vital_definition_id: string;
+  value_numeric?: number | null;
+  value_text?: string | null;
+  unit?: string | null;
+  notes?: string | null;
 }
 
 export interface CreateMedAdministration {
@@ -216,12 +271,23 @@ export interface CreateMedAdministration {
   status: EmarAdminStatus | string;
   dose_given?: string | null;
   vitals_snapshot?: VitalsSnapshot | null;
+  vital_readings?: AdminVitalReadingInput[] | null;
   hold_override_reason?: string | null;
   witness_user_id?: string | null;
   witness_name?: string | null;
+  witness_pin?: string | null;
+  waste_quantity?: string | null;
+  waste_reason?: string | null;
   prn_reason?: string | null;
+  prn_baseline_score?: number | null;
+  prn_followup_minutes?: number | null;
   prn_followup_note?: string | null;
   notes?: string | null;
+  is_late_entry?: boolean;
+  late_entry_reason?: string | null;
+  cooldown_override?: boolean;
+  cooldown_override_reason?: string | null;
+  med_cart_id?: string | null;
   administered_by: string;
   administered_by_name: string;
   client_recorded_at?: string | null;
@@ -246,19 +312,51 @@ export interface MedAdministrationRead {
   hold_override_reason?: string | null;
   witness_user_id?: string | null;
   witness_name?: string | null;
+  witnessed_at?: string | null;
+  waste_quantity?: string | null;
+  waste_reason?: string | null;
   prn_reason?: string | null;
+  prn_baseline_score?: number | null;
   prn_followup_due_at?: string | null;
+  prn_followup_outcome?: 'effective' | 'partially_effective' | 'ineffective' | string | null;
+  prn_followup_score?: number | null;
   prn_followup_note?: string | null;
+  prn_followup_by?: string | null;
   prn_followup_at?: string | null;
   notes?: string | null;
+  is_late_entry?: boolean;
+  late_entry_reason?: string | null;
+  cooldown_override?: boolean;
+  cooldown_override_reason?: string | null;
+  med_cart_id?: string | null;
   administered_by: string;
   administered_by_name: string;
   created_at: string;
 }
 
+export type PrnFollowupOutcome = 'effective' | 'partially_effective' | 'ineffective';
+
 export interface PrnFollowupPayload {
+  prn_followup_outcome?: PrnFollowupOutcome;
+  prn_followup_score?: number | null;
   prn_followup_note: string;
   prn_followup_at?: string | null;
+}
+
+export interface DuePrnFollowupRead {
+  administration_id: string;
+  order_id: string;
+  resident_id: string;
+  resident_name: string;
+  resident_mrn?: string | null;
+  medication_name: string;
+  dose_given?: string | null;
+  prn_reason?: string | null;
+  prn_baseline_score?: number | null;
+  administered_at: string;
+  prn_followup_due_at: string;
+  is_overdue: boolean;
+  overdue_minutes: number;
 }
 
 export interface MarBoardSummary {
@@ -276,7 +374,9 @@ export interface MarBoardOrder {
   resident_mrn?: string | null;
   wing_id?: string | null;
   wing_name?: string | null;
+  med_cart_id?: string | null;
   med_cart_name?: string | null;
+  station_name?: string | null;
   resident_has_photo?: boolean;
   resident_photo_url?: string | null;
   medication_name: string;
@@ -291,14 +391,33 @@ export interface MarBoardOrder {
   sliding_scale?: SlidingScaleTier[] | null;
   vitals_hold_rule?: VitalsHoldRule | null;
   is_controlled: boolean;
+  is_stat?: boolean;
   dea_schedule?: string | null;
   status: string;
   rx_number?: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  weekly_weekdays?: string[] | null;
   parts: MedicationOrderPartRead[];
   last_administered_at?: string | null;
   last_status?: string | null;
+  required_vital_ids?: string[];
+  min_interval_minutes?: number | null;
+  max_doses_per_24h?: number | null;
+  timing_mode?: 'standard' | 'liberal' | 'strict_time_critical';
+  liberal_window_before_min?: number | null;
+  liberal_window_after_min?: number | null;
+  prn_max_frequency?: string | null;
+  prn_reason_for_admin?: string | null;
+  template_id?: string | null;
+  last_given_at?: string | null;
+  last_given_by?: string | null;
+  next_eligible_at?: string | null;
+  cooldown_total_seconds?: number;
+  cooldown_remaining_seconds?: number;
+  cooldown_active?: boolean;
+  doses_given_24h?: number;
+  cooldown_reason?: 'min_interval' | 'max_24h_reached' | string | null;
 }
 
 export interface MarBoardRead {
@@ -371,19 +490,44 @@ export function evaluateVitalsHoldRule(
   snapshot: VitalsSnapshot | null | undefined
 ): boolean {
   if (!rule || !snapshot) return false;
-  const actual = snapshot[rule.metric];
+  const criteria = rule.rules || [];
+  if (criteria.length === 0) {
+    // Backward compat: old single-rule shape {metric, operator, threshold}
+    const single = rule as unknown as VitalsHoldRuleCriterion & { match?: string };
+    if (
+      single.metric &&
+      single.operator !== undefined &&
+      single.threshold !== undefined
+    ) {
+      return evalCriterion(single, snapshot);
+    }
+    return false;
+  }
+  const results = criteria.map((c) => evalCriterion(c, snapshot));
+  if (rule.match === 'all') return results.every(Boolean);
+  return results.some(Boolean);
+}
+
+function evalCriterion(
+  c: VitalsHoldRuleCriterion,
+  snapshot: VitalsSnapshot
+): boolean {
+  // Vital codes may arrive in any case (catalog codes are often uppercase like
+  // SBP/HR, while snapshot keys are lowercase sbp/hr). Normalize so they match.
+  const metric = c.metric.toLowerCase();
+  const actual = snapshot[metric];
   if (typeof actual !== 'number' || Number.isNaN(actual)) return false;
-  switch (rule.operator) {
+  switch (c.operator) {
     case '<':
-      return actual < rule.threshold;
+      return actual < c.threshold;
     case '>':
-      return actual > rule.threshold;
+      return actual > c.threshold;
     case '<=':
-      return actual <= rule.threshold;
+      return actual <= c.threshold;
     case '>=':
-      return actual >= rule.threshold;
+      return actual >= c.threshold;
     case '==':
-      return actual === rule.threshold;
+      return actual === c.threshold;
     default:
       return false;
   }
@@ -391,25 +535,43 @@ export function evaluateVitalsHoldRule(
 
 export function formatVitalsHoldRule(rule: VitalsHoldRule | null | undefined): string {
   if (!rule) return '';
+  const criteria = rule.rules || [];
+  if (criteria.length === 0) {
+    // Backward compat: old single-rule shape
+    const single = rule as unknown as VitalsHoldRuleCriterion & { match?: string };
+    if (
+      single.metric &&
+      single.operator !== undefined &&
+      single.threshold !== undefined
+    ) {
+      return formatCriterion(single);
+    }
+    return '';
+  }
+  const conj = rule.match === 'all' ? ' AND ' : ' OR ';
+  return criteria.map(formatCriterion).join(conj);
+}
+
+function formatCriterion(c: VitalsHoldRuleCriterion): string {
   const metricLabel =
-    rule.metric === 'sbp'
+    c.metric === 'sbp'
       ? 'SBP'
-      : rule.metric === 'dbp'
+      : c.metric === 'dbp'
         ? 'DBP'
-        : rule.metric === 'hr'
+        : c.metric === 'hr'
           ? 'HR'
-          : rule.metric === 'bg'
+          : c.metric === 'bg'
             ? 'BG'
-            : rule.metric.toUpperCase();
+            : c.metric.toUpperCase();
   const unit =
-    rule.metric === 'sbp' || rule.metric === 'dbp'
+    c.metric === 'sbp' || c.metric === 'dbp'
       ? 'mmHg'
-      : rule.metric === 'hr'
+      : c.metric === 'hr'
         ? 'bpm'
-        : rule.metric === 'bg'
+        : c.metric === 'bg'
           ? 'mg/dL'
           : '';
-  return `Hold if ${metricLabel} ${rule.operator} ${rule.threshold}${unit ? ` ${unit}` : ''}`;
+  return `Hold if ${metricLabel} ${c.operator} ${c.threshold}${unit ? ` ${unit}` : ''}`;
 }
 
 export interface NdcBreakdown {
@@ -553,7 +715,7 @@ function makeFallbackParts(
         ];
 
   return sourceParts.map((p, idx) => ({
-    id: crypto.randomUUID(),
+    id: safeRandomUUID(),
     org_id: FALLBACK_ORG_ID,
     facility_id: FALLBACK_FACILITY_ID,
     order_id: orderId,
@@ -596,7 +758,7 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_type: 'scheduled',
     schedules: ['08:00', '20:00'],
     sliding_scale: null,
-    vitals_hold_rule: { metric: 'sbp', operator: '<', threshold: 90 },
+    vitals_hold_rule: { match: 'any', rules: [{ metric: 'sbp', operator: '<', threshold: 90 }] },
     is_controlled: true,
     dea_schedule: 'C-IV',
     status: 'active',
@@ -768,7 +930,7 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     order_type: 'scheduled',
     schedules: ['08:00', '20:00'],
     sliding_scale: null,
-    vitals_hold_rule: { metric: 'sbp', operator: '<', threshold: 100 },
+    vitals_hold_rule: { match: 'any', rules: [{ metric: 'sbp', operator: '<', threshold: 100 }] },
     is_controlled: false,
     dea_schedule: null,
     status: 'active',
@@ -999,6 +1161,61 @@ let FALLBACK_BOARD_ORDERS: MarBoardOrder[] = [
     last_administered_at: null,
     last_status: null,
   },
+  {
+    order_id: '10000000-0000-0000-0000-000000000006',
+    resident_id: '33333333-3333-3333-3333-333333333331',
+    resident_mrn: 'SYNTH-0001',
+    wing_id: 'w-willow-maple',
+    wing_name: 'Maple Wing',
+    med_cart_name: 'Maple Med Cart',
+    resident_has_photo: false,
+    resident_photo_url: null,
+    rx_number: 'RX-440606',
+    medication_name: 'Methotrexate',
+    ndc: '00093-0058-02',
+    order_source: 'manual_entry',
+    strength: '2.5 mg',
+    dosage: '2.5 mg tablets',
+    route: 'PO',
+    frequency: 'once weekly',
+    order_type: 'scheduled',
+    schedules: ['08:00', '08:00', '08:00', '08:00'],
+    sliding_scale: null,
+    vitals_hold_rule: null,
+    is_controlled: false,
+    dea_schedule: null,
+    status: 'active',
+    start_date: isoDayOffset(-20),
+    end_date: null,
+    weekly_weekdays: ['Mon'],
+    parts: [
+      {
+        id: '11000000-0000-0000-0000-000000000016',
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        order_id: '10000000-0000-0000-0000-000000000006',
+        part_number: 1,
+        tq1_sequence: 1,
+        part_label: 'TQ1-1 Routine',
+        part_type: 'scheduled',
+        dose: '2.5 mg (2 tablets)',
+        frequency: 'once weekly',
+        scheduled_times: ['08:00', '08:00', '08:00', '08:00'],
+        part_instructions:
+          'Take 2.5 mg by mouth once weekly on Monday at 08:00 (same day each week).',
+        prn_indication: null,
+        start_date: isoDayOffset(-20),
+        end_date: null,
+        weekly_weekdays: ['Mon'],
+        status: 'active',
+        created_at: FALLBACK_NOW_ISO,
+        updated_at: FALLBACK_NOW_ISO,
+        last_administration: null,
+      },
+    ],
+    last_administered_at: null,
+    last_status: null,
+  },
 ];
 
 let FALLBACK_INBOUND: InboundPharmacyOrderRead[] = [
@@ -1147,6 +1364,8 @@ export async function fetchEmarBoard(
   if (params.resident_id) qs.set('resident_id', params.resident_id);
   if (params.wing_id) qs.set('wing_id', params.wing_id);
   if (params.med_cart) qs.set('med_cart', params.med_cart);
+  if (params.med_cart_id) qs.set('med_cart_id', params.med_cart_id);
+  if (params.station_id) qs.set('station_id', params.station_id);
   if (params.shift_window) qs.set('shift_window', params.shift_window);
   if (typeof params.local_hour === 'number') qs.set('local_hour', String(params.local_hour));
 
@@ -1230,9 +1449,11 @@ export async function fetchEmarBoard(
 
 export async function fetchReceiveMedsQueue(
   facilityId: string,
-  ctx?: ApiClientContext
+  ctx?: ApiClientContext,
+  status?: 'unmatched' | 'pending_review' | 'rejected' | 'accepted'
 ): Promise<ApiResult<InboundPharmacyOrderRead[]>> {
   const qs = new URLSearchParams({ facility_id: facilityId });
+  if (status) qs.set('status', status);
   try {
     if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
     const data = await requestEmarJson<InboundPharmacyOrderRead[]>(
@@ -1274,7 +1495,7 @@ export async function ingestReceiveMedOrder(
       const linkKey = `${payload.pharmacy_source}::${payload.external_patient_id}`;
       const matchedResidentId = FALLBACK_PID3_LINKS.get(linkKey) ?? null;
       const created: InboundPharmacyOrderRead = {
-        id: crypto.randomUUID(),
+        id: safeRandomUUID(),
         org_id: FALLBACK_ORG_ID,
         facility_id: FALLBACK_FACILITY_ID,
         pharmacy_source: payload.pharmacy_source,
@@ -1345,7 +1566,7 @@ export async function linkAndAcceptInboundOrder(
           ? { ...o, status: 'accepted', resident_id: payload.resident_id, reviewed_at: nowIso }
           : o
       );
-      const orderId = crypto.randomUUID();
+      const orderId = safeRandomUUID();
       const createdParts = makeFallbackParts(orderId, payload.parts, {
         dose: payload.dosage || inbound.dosage,
         frequency: payload.frequency || inbound.frequency,
@@ -1422,6 +1643,41 @@ export async function linkAndAcceptInboundOrder(
   }
 }
 
+export async function rejectInboundOrder(
+  inboundId: string,
+  reason: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; status: string; reason: string | null; rejected_by: string | null; rejected_at: string | null }>> {
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const data = await requestEmarJson<any>(
+      `/api/v1/emar/receive-meds/${encodeURIComponent(inboundId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      const inbound = FALLBACK_INBOUND.find((o) => o.id === inboundId);
+      if (!inbound) {
+        throw new SymphonyApiError(404, 'Inbound pharmacy order not found.');
+      }
+      const nowIso = new Date().toISOString();
+      FALLBACK_INBOUND = FALLBACK_INBOUND.map((o) =>
+        o.id === inboundId ? { ...o, status: 'rejected', reviewed_at: nowIso } : o
+      );
+      return {
+        data: { id: inboundId, status: 'rejected', reason, rejected_by: null, rejected_at: nowIso },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
 export async function createEmarOrder(
   payload: CreateMedicationOrder,
   ctx?: ApiClientContext
@@ -1440,7 +1696,7 @@ export async function createEmarOrder(
   } catch (err) {
     if (isOfflineFallback(err, ctx)) {
       const nowIso = new Date().toISOString();
-      const orderId = crypto.randomUUID();
+      const orderId = safeRandomUUID();
       const createdParts = makeFallbackParts(orderId, payload.parts, {
         dose: payload.dosage,
         frequency: payload.frequency,
@@ -1558,7 +1814,7 @@ export async function recordEmarAdministration(
       const isPrnPart = (matchedPart?.part_type ?? order.order_type) === 'prn';
       const nowIso = new Date().toISOString();
       const rec: MedAdministrationRead = {
-        id: crypto.randomUUID(),
+        id: safeRandomUUID(),
         org_id: FALLBACK_ORG_ID,
         facility_id: FALLBACK_FACILITY_ID,
         resident_id: order.resident_id,
@@ -1568,7 +1824,7 @@ export async function recordEmarAdministration(
         administered_at: nowIso,
         client_recorded_at: payload.client_recorded_at ?? null,
         offline_recorded: Boolean(payload.offline_recorded),
-        idempotency_key: payload.idempotency_key ?? crypto.randomUUID(),
+        idempotency_key: payload.idempotency_key ?? safeRandomUUID(),
         status: effectiveStatus,
         dose_given: payload.dose_given ?? matchedPart?.dose ?? order.dosage,
         vitals_snapshot: payload.vitals_snapshot ?? null,
@@ -1600,6 +1856,27 @@ export async function recordEmarAdministration(
           : o
       );
       return { data: rec, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function fetchDuePrnFollowups(
+  facilityId?: string | null,
+  ctx?: ApiClientContext
+): Promise<ApiResult<DuePrnFollowupRead[]>> {
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+    const data = await requestEmarJson<DuePrnFollowupRead[]>(
+      `/api/v1/emar/prn-followups/due${qs}`,
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      return { data: [], source: 'fallback' };
     }
     throw err;
   }
@@ -1638,4 +1915,614 @@ export async function recordEmarPrnFollowup(
     }
     throw err;
   }
+}
+
+// ============================================================================
+// Step 10B: Related Medications + Vital Definitions / Vital Readings
+// Mirrors backend/app/api/v1/emar.py (related_medications, vital_definitions,
+// vital_readings)
+// ============================================================================
+
+export interface RelatedMedicationCreate {
+  resident_id: string;
+  primary_order_id: string;
+  related_order_id: string;
+  relationship_label?: 'Companion' | 'Co-therapy' | 'Combined Dose' | 'Other';
+  relationship_note?: string | null;
+}
+
+export interface RelatedMedicationRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  resident_id: string;
+  primary_order_id: string;
+  related_order_id: string;
+  relationship_label: string;
+  relationship_note?: string | null;
+  is_active: boolean;
+  unlinked_at?: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RelatedMedicationUpdate {
+  is_active?: boolean;
+  relationship_label?: string;
+  relationship_note?: string | null;
+}
+
+export interface VitalDefinitionCreate {
+  org_id?: string | null;
+  code: string;
+  name: string;
+  unit?: string;
+  input_type?: 'numeric' | 'boolean' | 'text' | 'select';
+  normal_range_low?: number | null;
+  normal_range_high?: number | null;
+  is_composite?: boolean;
+  is_active?: boolean;
+}
+
+export interface VitalDefinitionUpdate {
+  code?: string;
+  name?: string;
+  unit?: string;
+  input_type?: 'numeric' | 'boolean' | 'text' | 'select';
+  normal_range_low?: number | null;
+  normal_range_high?: number | null;
+  is_composite?: boolean;
+  is_active?: boolean;
+}
+
+export interface VitalDefinitionRead {
+  id: string;
+  org_id?: string | null;
+  code: string;
+  name: string;
+  unit: string;
+  input_type: string;
+  normal_range_low?: number | null;
+  normal_range_high?: number | null;
+  is_composite: boolean;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VitalReadingCreate {
+  resident_id: string;
+  vital_definition_id: string;
+  value_numeric?: number | null;
+  value_text?: string | null;
+  unit?: string | null;
+  order_id?: string | null;
+  order_part_id?: string | null;
+  notes?: string | null;
+}
+
+export interface VitalReadingRead {
+  id: string;
+  org_id: string;
+  facility_id: string;
+  resident_id: string;
+  vital_definition_id: string;
+  value_numeric?: number | null;
+  value_text?: string | null;
+  unit?: string | null;
+  recorded_at: string;
+  recorded_by: string;
+  order_id?: string | null;
+  order_part_id?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
+export function vitalLabelForCode(code?: string | null): string {
+  if (!code) return '';
+  const labels: Record<string, string> = {
+    sbp: 'Systolic BP',
+    dbp: 'Diastolic BP',
+    hr: 'Heart Rate',
+    temp: 'Temperature',
+    SBP: 'Systolic BP',
+    DBP: 'Diastolic BP',
+    HR: 'Heart Rate',
+    TEMP: 'Temperature',
+    SPO2: 'Oxygen Saturation',
+    RR: 'Respiratory Rate',
+    BG: 'Blood Glucose',
+    WEIGHT: 'Weight',
+    PAIN: 'Pain Score',
+  };
+  return labels[code] || code;
+}
+
+export function vitalUnitForCode(code?: string | null): string {
+  if (!code) return '';
+  const units: Record<string, string> = {
+    sbp: 'mmHg',
+    dbp: 'mmHg',
+    hr: 'bpm',
+    temp: '°F',
+    SBP: 'mmHg',
+    DBP: 'mmHg',
+    HR: 'bpm',
+    TEMP: '°F',
+    SPO2: '%',
+    RR: 'breaths/min',
+    BG: 'mg/dL',
+    WEIGHT: 'lbs',
+    PAIN: '0-10',
+  };
+  return units[code] || '';
+}
+
+export async function fetchRelatedMedications(
+  residentId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<RelatedMedicationRead[]>> {
+  const qs = new URLSearchParams({ resident_id: residentId });
+  const data = await requestEmarJson<RelatedMedicationRead[]>(
+    `/api/v1/emar/related-medications?${qs.toString()}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createRelatedMedication(
+  payload: RelatedMedicationCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<RelatedMedicationRead>> {
+  const data = await requestEmarJson<RelatedMedicationRead>(
+    '/api/v1/emar/related-medications',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateRelatedMedication(
+  relatedId: string,
+  updateData: RelatedMedicationUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<RelatedMedicationRead>> {
+  const data = await requestEmarJson<RelatedMedicationRead>(
+    `/api/v1/emar/related-medications/${encodeURIComponent(relatedId)}`,
+    { method: 'PATCH', body: JSON.stringify(updateData) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function softUnlinkRelatedMedication(
+  relatedId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<RelatedMedicationRead>> {
+  return updateRelatedMedication(relatedId, { is_active: false }, ctx);
+}
+
+export async function fetchVitalDefinitions(
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalDefinitionRead[]>> {
+  const data = await requestEmarJson<VitalDefinitionRead[]>(
+    '/api/v1/emar/vital-definitions',
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function createVitalDefinition(
+  payload: VitalDefinitionCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalDefinitionRead>> {
+  const data = await requestEmarJson<VitalDefinitionRead>(
+    '/api/v1/emar/vital-definitions',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function updateVitalDefinition(
+  vdId: string,
+  updateData: VitalDefinitionUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalDefinitionRead>> {
+  const data = await requestEmarJson<VitalDefinitionRead>(
+    `/api/v1/emar/vital-definitions/${encodeURIComponent(vdId)}`,
+    { method: 'PATCH', body: JSON.stringify(updateData) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function fetchVitalReadings(
+  residentId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalReadingRead[]>> {
+  const qs = new URLSearchParams({ resident_id: residentId });
+  const data = await requestEmarJson<VitalReadingRead[]>(
+    `/api/v1/emar/vital-readings?${qs.toString()}`,
+    { method: 'GET' },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export async function recordVitalReading(
+  payload: VitalReadingCreate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<VitalReadingRead>> {
+  const data = await requestEmarJson<VitalReadingRead>(
+    '/api/v1/emar/vital-readings',
+    { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+// ============================================================================
+// Step 10F: Order Schedule Update (PATCH /emar/orders/{order_id}/schedule)
+// ============================================================================
+
+export interface EmarScheduleUpdatePayload {
+  scheduled_times?: string[];
+  weekly_weekdays?: string[];
+  start_date?: string | null;
+  end_date?: string | null;
+  min_interval_minutes?: number | null;
+  max_doses_per_24h?: number | null;
+  reason: string; // required audit-trail reason (e.g. "Resident requested time change")
+}
+
+export async function updateEmarOrderSchedule(
+  orderId: string,
+  payload: EmarScheduleUpdatePayload,
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedicationOrderRead>> {
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const data = await requestEmarJson<MedicationOrderRead>(
+      `/api/v1/emar/orders/${encodeURIComponent(orderId)}/schedule`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      const order = FALLBACK_BOARD_ORDERS.find((o) => o.order_id === orderId);
+      if (!order) {
+        throw new SymphonyApiError(404, 'Medication order not found.');
+      }
+      const normalized = dedupeTimes(payload.scheduled_times ?? []);
+      order.schedules = normalized;
+      order.weekly_weekdays = payload.weekly_weekdays ?? null;
+      if (payload.start_date !== undefined) order.start_date = payload.start_date;
+      if (payload.end_date !== undefined) order.end_date = payload.end_date ?? null;
+      for (const p of order.parts ?? []) {
+        if (payload.scheduled_times !== undefined) p.scheduled_times = normalized;
+        if (payload.weekly_weekdays !== undefined)
+          p.weekly_weekdays = payload.weekly_weekdays ?? null;
+      }
+      const updated: MedicationOrderRead = {
+        id: order.order_id,
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        resident_id: order.resident_id,
+        inbound_order_id: null,
+        order_source: order.order_source ?? 'manual_entry',
+        medication_name: order.medication_name,
+        ndc: order.ndc ?? null,
+        strength: order.strength,
+        dosage: order.dosage,
+        route: order.route,
+        frequency: order.frequency,
+        order_type: order.order_type,
+        schedules: normalized,
+        sliding_scale: order.sliding_scale ?? null,
+        vitals_hold_rule: order.vitals_hold_rule ?? null,
+        is_controlled: Boolean(order.is_controlled),
+        dea_schedule: order.dea_schedule ?? null,
+        instructions: null,
+        prescriber_name: null,
+        start_date: order.start_date ?? new Date().toISOString().slice(0, 10),
+        end_date: order.end_date ?? null,
+        status: order.status,
+        rx_number: order.rx_number ?? null,
+        weekly_weekdays: order.weekly_weekdays ?? null,
+        parts: (order.parts ?? []).map((p) => ({
+          ...p,
+          scheduled_times: payload.scheduled_times !== undefined ? normalized : p.scheduled_times,
+          weekly_weekdays:
+            payload.weekly_weekdays !== undefined
+              ? (payload.weekly_weekdays ?? null)
+              : p.weekly_weekdays ?? null,
+        })),
+        signed_off_by: null,
+        signed_off_at: null,
+        lyric_assisted: false,
+        created_by: 'a1111111-2222-3333-4444-555555555555',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+// ============================================================================
+// Global Search (GET /api/v1/search) — Command Palette backend
+// ============================================================================
+
+export interface SearchResident {
+  id: string;
+  mrn?: string | null;
+  name: string;
+  preferred_name?: string | null;
+  status?: string | null;
+  room?: string | null;
+  wing?: string | null;
+  facility?: string | null;
+  facility_id?: string | null;
+}
+
+export interface SearchMedication {
+  order_id: string;
+  medication_name: string;
+  generic_name?: string | null;
+  rx_number?: string | null;
+  dea_schedule?: string | null;
+  is_controlled: boolean;
+  status?: string | null;
+  frequency?: string | null;
+  order_type?: string | null;
+  schedules: string[];
+  weekly_weekdays?: string[] | null;
+  vitals_hold_rule?: Record<string, unknown> | null;
+  instructions?: string | null;
+  prescriber_name?: string | null;
+  strength?: string | null;
+  dosage?: string | null;
+  route?: string | null;
+  resident_id?: string | null;
+  resident_name?: string | null;
+  resident_mrn?: string | null;
+  facility_name?: string | null;
+}
+
+export interface SearchPendingOrder {
+  id: string;
+  rx_number?: string | null;
+  medication_name: string;
+  strength?: string | null;
+  route?: string | null;
+  resident_name?: string | null;
+  mrn?: string | null;
+  source_pharmacy?: string | null;
+  received_at?: string | null;
+  status: string; // "Unmatched" | "Pending Review"
+  raw_status: string; // "unmatched" | "pending_review"
+  instructions?: string | null;
+  is_controlled: boolean;
+  dea_schedule?: string | null;
+  facility_name?: string | null;
+}
+
+export interface SearchModule {
+  id: string;
+  label: string;
+  description: string;
+  workspace_id: string;
+}
+
+export interface SearchRead {
+  query: string;
+  residents: SearchResident[];
+  medications: SearchMedication[];
+  pending_orders?: SearchPendingOrder[];
+  modules: SearchModule[];
+}
+
+export async function fetchGlobalSearch(
+  q: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<SearchRead>> {
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const qs = new URLSearchParams({ q, limit: '8' });
+    const data = await requestEmarJson<SearchRead>(
+      `/api/v1/search?${qs.toString()}`,
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      const query = q.trim().toLowerCase();
+      const meds: SearchMedication[] = [];
+      const seenMed = new Set<string>();
+      for (const o of FALLBACK_BOARD_ORDERS) {
+        const hay = `${o.medication_name} ${o.rx_number ?? ''}`.toLowerCase();
+        if (!query || hay.includes(query)) {
+          const key = `${o.medication_name}|${o.rx_number ?? ''}`;
+          if (seenMed.has(key)) continue;
+          seenMed.add(key);
+          meds.push({
+            order_id: o.order_id,
+            medication_name: o.medication_name,
+            rx_number: o.rx_number ?? null,
+            dea_schedule: o.dea_schedule ?? null,
+            is_controlled: Boolean(o.is_controlled),
+            schedules: o.schedules ?? [],
+            strength: o.strength,
+            dosage: o.dosage,
+            route: o.route,
+          });
+          if (meds.length >= 8) break;
+        }
+      }
+      const mods: SearchModule[] = [
+        {
+          id: 'emar',
+          label: 'eMAR — Medication Pass',
+          description: 'Active orders & MAR history',
+          workspace_id: 'emar',
+        },
+        {
+          id: 'census',
+          label: 'Census — Resident Roster',
+          description: 'Unit board & roster',
+          workspace_id: 'census',
+        },
+      ];
+      return {
+        data: { query, residents: [], medications: meds, pending_orders: [], modules: mods },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
+export interface OrderFieldChange {
+  field: string;
+  from_value?: unknown;
+  to_value?: unknown;
+}
+
+export interface OrderChangeLogEntry {
+  event_id: string;
+  timestamp: string;
+  actor_type: 'pharmacy_interface' | 'manual_user' | 'system' | string;
+  actor_label: string;
+  action: string;
+  reason?: string | null;
+  changes: OrderFieldChange[];
+}
+
+export interface EmarOrderUpdate {
+  medication_name?: string;
+  strength?: string;
+  dosage?: string;
+  route?: string;
+  frequency?: string;
+  rx_number?: string;
+  ndc?: string;
+  prescriber_name?: string;
+  instructions?: string;
+  dea_schedule?: string;
+  vitals_hold_rule?: Record<string, unknown> | null;
+  is_related_med?: boolean;
+  reason?: string;
+}
+
+export interface OrderDetailRead {
+  order: MedicationOrderRead;
+  is_related_med: boolean;
+  administration_count: number;
+  is_clinically_locked: boolean;
+  change_log: OrderChangeLogEntry[];
+  admin_history: MedAdministrationRead[];
+}
+
+export async function fetchEmarOrderDetail(
+  orderId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<OrderDetailRead>> {
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const data = await requestEmarJson<OrderDetailRead>(
+      `/api/v1/emar/orders/${encodeURIComponent(orderId)}/detail`,
+      { method: 'GET' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      const order = FALLBACK_BOARD_ORDERS.find((o) => o.order_id === orderId);
+      if (!order) {
+        throw new SymphonyApiError(404, 'Medication order not found.');
+      }
+      const adminHistory = FALLBACK_ADMINS.filter((a) => a.order_id === orderId);
+      const orderRead: MedicationOrderRead = {
+        id: order.order_id,
+        org_id: FALLBACK_ORG_ID,
+        facility_id: FALLBACK_FACILITY_ID,
+        resident_id: order.resident_id,
+        inbound_order_id: null,
+        order_source: order.order_source ?? 'manual_entry',
+        medication_name: order.medication_name,
+        ndc: order.ndc ?? null,
+        strength: order.strength,
+        dosage: order.dosage,
+        route: order.route,
+        frequency: order.frequency,
+        order_type: order.order_type,
+        schedules: order.schedules ?? [],
+        sliding_scale: order.sliding_scale ?? null,
+        vitals_hold_rule: order.vitals_hold_rule ?? null,
+        is_controlled: Boolean(order.is_controlled),
+        dea_schedule: order.dea_schedule ?? null,
+        instructions: null,
+        prescriber_name: null,
+        start_date: order.start_date ?? new Date().toISOString().slice(0, 10),
+        end_date: order.end_date ?? null,
+        status: order.status,
+        rx_number: order.rx_number ?? null,
+        weekly_weekdays: order.weekly_weekdays ?? null,
+        parts: order.parts ?? [],
+        signed_off_by: null,
+        signed_off_at: null,
+        lyric_assisted: false,
+        created_by: 'a1111111-2222-3333-4444-555555555555',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      return {
+        data: {
+          order: orderRead,
+          is_related_med: false,
+          administration_count: adminHistory.length,
+          is_clinically_locked: adminHistory.length > 0,
+          change_log: [],
+          admin_history: adminHistory,
+        },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
+export async function updateEmarOrder(
+  orderId: string,
+  payload: EmarOrderUpdate,
+  ctx?: ApiClientContext
+): Promise<ApiResult<MedicationOrderRead>> {
+  const data = await requestEmarJson<MedicationOrderRead>(
+    `/api/v1/emar/orders/${encodeURIComponent(orderId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+    ctx
+  );
+  return { data, source: 'live' };
+}
+
+export function dedupeTimes(times: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of times) {
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return out.sort();
 }

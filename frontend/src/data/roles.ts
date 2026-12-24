@@ -19,6 +19,8 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: true,
         admin: true,
+        crm: true,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -57,6 +59,8 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: true,
         admin: true,
+        crm: true,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -95,6 +99,8 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: false,
         admin: true,
+        crm: true,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -129,9 +135,11 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         census: true,
         ehr: true,
         pharmacy: true,
-        property: false,
+        property: true,
         billing: false,
         admin: false,
+        crm: false,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -169,6 +177,8 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: false,
         admin: false,
+        crm: false,
+        'vitals-reports': false,
       },
       ehrTabs: {
         emar: false,
@@ -206,6 +216,8 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: false,
         billing: false,
         admin: false,
+        crm: false,
+        'vitals-reports': true,
       },
       ehrTabs: {
         emar: true,
@@ -243,6 +255,8 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: false,
         admin: false,
+        crm: false,
+        'vitals-reports': false,
       },
       ehrTabs: {
         emar: false,
@@ -280,6 +294,8 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: false,
         billing: true,
         admin: false,
+        crm: false,
+        'vitals-reports': false,
       },
       ehrTabs: {
         emar: false,
@@ -317,6 +333,8 @@ export const STANDARD_ROLE_PRESETS: RoleDefinition[] = [
         property: true,
         billing: false,
         admin: false,
+        crm: false,
+        'vitals-reports': false,
       },
       ehrTabs: {
         emar: false,

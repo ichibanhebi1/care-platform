@@ -433,7 +433,7 @@ export interface paths {
          *     witness's stored Argon2id hash in core_auth.users (the same verifier as
          *     auth.py). Self-witnessing (witness_id == clinician_id) is rejected.
          *
-         *     Writes to clinical_emar.controlled_overrides and core_audit.ledger.
+         *     Writes to core_emar.controlled_overrides and core_audit.ledger.
          */
         post: operations["create_controlled_override_api_v1_emar_controlled_override_post"];
         delete?: never;

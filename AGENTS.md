@@ -2,6 +2,8 @@
 
 This document encodes **strict, non-negotiable rules** for all agents (Hermes, Google Antigravity, human contributors) working on `care-platform`. Violations are regressions.
 
+> **Product Roadmap:** See [`ROADMAP.md`](./ROADMAP.md) for Symphony's phased delivery plan, current Phase 1 milestones, Drift Guardian remediations, and architectural roadmap.
+
 ---
 
 ## 1. Stack & Single Image

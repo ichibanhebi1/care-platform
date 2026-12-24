@@ -559,7 +559,7 @@ export async function fetchOrderHistory(
       org_id: 'corp-welltower',
       facility_id: ctx?.facilityId ?? 'comm-willowbrook',
       source_channel: 'hl7_interface',
-      table_name: 'clinical_emar.medication_orders',
+      table_name: 'core_emar.medication_orders',
       record_id: orderId,
       operation: 'INSERT',
       before_data: null,

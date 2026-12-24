@@ -17,10 +17,12 @@ import {
   fetchCensusResidents,
   fetchCensusSummary,
   fetchProperties,
+  fetchReceiveMedsQueue,
   fetchWings,
   formatFriendlyApiError,
   type BedRead,
   type CensusSummary,
+  type InboundPharmacyOrderRead,
   type PropertyRead,
   type ResidentRead,
   type WingWithBeds,
@@ -34,7 +36,6 @@ import {
   MoveInAdmitModal,
   TransferModal,
 } from './CensusActionModals';
-import { OccupantDrawer } from './OccupantDrawer';
 import { TurnChecklistModal } from './TurnChecklistModal';
 import { ResidentAvatar } from '../../components/ResidentAvatar';
 
@@ -66,9 +67,13 @@ export const CensusWorkspace: React.FC = () => {
     assignedProperties,
     activePropertyId,
     setActivePropertyId,
+    activeProperty,
     registerCreatedProperty,
     unregisterArchivedProperty,
+    openResidentChart,
     refreshAssignedProperties,
+    censusTargetResidentId,
+    setCensusTargetResidentId,
     t,
   } = useSymphony();
   const { profile: liveProfile, isPlatformSuperAdmin } = useLiveAuth();
@@ -98,11 +103,16 @@ export const CensusWorkspace: React.FC = () => {
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>(
     activePropertyId && activePropertyId !== 'all'
       ? activePropertyId
-      : (assignedProperties[0]?.id ?? '')
+      : (activeProperty?.id ?? assignedProperties[0]?.id ?? '')
   );
   const [wings, setWings] = useState<WingWithBeds[]>([]);
   const [residents, setResidents] = useState<ResidentRead[]>([]);
   const [summary, setSummary] = useState<CensusSummary | null>(null);
+  // Resident IDs with unreviewed inbound pharmacy orders (pending_review / unmatched)
+  // used to surface a "Pending Order Review" badge on occupied unit tiles.
+  const [pendingOrderResidentIds, setPendingOrderResidentIds] = useState<Set<string>>(
+    new Set()
+  );
 
   const [viewMode, setViewMode] = useState<'board' | 'roster'>('board');
   const [unitStatusFilter, setUnitStatusFilter] = useState<UnitStatusFilter>('all');
@@ -111,10 +121,19 @@ export const CensusWorkspace: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Slide-over drawer & guided modals
-  const [selectedOccupant, setSelectedOccupant] = useState<ResidentRead | null>(null);
+  // Guided modals
+  const [, setSelectedOccupant] = useState<ResidentRead | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [addPropertyOpen, setAddPropertyOpen] = useState(false);
+
+  // Command Palette: deep-link directly to the full-canvas Resident Chart
+  useEffect(() => {
+    if (!censusTargetResidentId || residents.length === 0) return;
+    const match = residents.find((r) => r.id === censusTargetResidentId);
+    if (!match) return;
+    openResidentChart(match.id);
+    setCensusTargetResidentId(null);
+  }, [censusTargetResidentId, residents, setCensusTargetResidentId, openResidentChart]);
 
   const handleCopyId = (value: string, e: React.MouseEvent, customLabel?: string) => {
     e.stopPropagation();
@@ -135,11 +154,6 @@ export const CensusWorkspace: React.FC = () => {
   const [turnBed, setTurnBed] = useState<BedRead | null>(null);
   const [transferOccupant, setTransferOccupant] = useState<ResidentRead | null>(null);
   const [dischargeOccupant, setDischargeOccupant] = useState<ResidentRead | null>(null);
-
-  const activeProperty = useMemo(
-    () => properties.find((p) => p.id === selectedPropertyId) ?? properties[0] ?? null,
-    [properties, selectedPropertyId]
-  );
 
   // Strict Contextual Silence toggle
   const clinicalEnabled = activeProperty ? activeProperty.clinical_enabled : true;
@@ -174,7 +188,7 @@ export const CensusWorkspace: React.FC = () => {
         if (activePropertyId && activePropertyId !== 'all' && res.data.some((p) => p.id === activePropertyId)) {
           return activePropertyId;
         }
-        return prev && res.data.some((p) => p.id === prev) ? prev : (res.data[0]?.id ?? '');
+        return prev && res.data.some((p) => p.id === prev) ? prev : (activeProperty?.id ?? res.data[0]?.id ?? '');
       });
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to load properties.'));
@@ -188,10 +202,11 @@ export const CensusWorkspace: React.FC = () => {
       setError(null);
       try {
         const ctx = getApiClientContext();
-        const [wingsRes, resRes, sumRes] = await Promise.all([
+        const [wingsRes, resRes, sumRes, queueRes] = await Promise.all([
           fetchWings(facilityId, ctx),
           fetchCensusResidents({ facility_id: facilityId }, ctx),
           fetchCensusSummary(facilityId, ctx),
+          fetchReceiveMedsQueue(facilityId, ctx).catch(() => ({ data: [] as InboundPharmacyOrderRead[] })),
         ]);
         setWings(wingsRes.data);
         setResidents(resRes.data);
@@ -199,6 +214,13 @@ export const CensusWorkspace: React.FC = () => {
         setSelectedOccupant((prev) =>
           prev ? (resRes.data.find((r) => r.id === prev.id) ?? null) : null
         );
+        const unreviewed = new Set<string>();
+        for (const q of queueRes.data ?? []) {
+          if (q.resident_id && (q.status === 'pending_review' || q.status === 'unmatched')) {
+            unreviewed.add(q.resident_id);
+          }
+        }
+        setPendingOrderResidentIds(unreviewed);
       } catch (err) {
         setError(formatFriendlyApiError(err, 'Unable to load occupancy data.'));
       } finally {
@@ -471,20 +493,20 @@ export const CensusWorkspace: React.FC = () => {
 
         return (
           <section className="grid grid-cols-2 gap-4 lg:grid-cols-4 tabular-nums">
-            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5">
               <div className="text-[11px] uppercase tracking-wider text-slate-400">
                 {t.censusHud.kpiOccupancy}
               </div>
-              <div className="mt-2 font-mono text-3xl font-semibold text-slate-50">
+              <div className="mt-2 font-mono text-3xl font-semibold text-[var(--text-primary)]">
                 {summary || allBeds.length > 0 ? `${kpiOccupancyPct}%` : '—'}
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5">
               <div className="text-[11px] uppercase tracking-wider text-slate-400">
                 {clinicalEnabled ? t.censusHud.kpiOccupiedBeds : t.censusHud.kpiOccupiedUnits}
               </div>
-              <div className="mt-2 font-mono text-3xl font-semibold text-emerald-300">
+              <div className="mt-2 font-mono text-3xl font-semibold text-[var(--accent-success)]">
                 {summary || allBeds.length > 0 ? `${kpiOccupied}` : '—'}
                 <span className="ml-1.5 text-sm font-normal text-slate-500">
                   / {kpiTotal}
@@ -492,21 +514,21 @@ export const CensusWorkspace: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5">
               <div className="text-[11px] uppercase tracking-wider text-slate-400">
                 {t.censusHud.kpiAvailable}
               </div>
-              <div className="mt-2 font-mono text-3xl font-semibold text-indigo-300">
+              <div className="mt-2 font-mono text-3xl font-semibold text-[var(--accent-primary)]">
                 {kpiAvailable}
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5">
               <div className="text-[11px] uppercase tracking-wider text-slate-400">
                 {t.censusHud.kpiMakeReadyTurns}
               </div>
               <div className="mt-2 flex items-baseline justify-between gap-2">
-                <span className="font-mono text-3xl font-semibold text-amber-300">
+                <span className="font-mono text-3xl font-semibold text-[var(--accent-warm)]">
                   {kpiMakeReady}
                 </span>
                 {/* Strictly omitted when clinicalEnabled === false */}
@@ -631,20 +653,20 @@ export const CensusWorkspace: React.FC = () => {
                         key={bed.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => setSelectedOccupant(occupant)}
+                        onClick={() => openResidentChart(occupant.id)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setSelectedOccupant(occupant);
+                            openResidentChart(occupant.id);
                           }
                         }}
-                        className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 text-left transition hover:border-indigo-400/50 hover:bg-white/[0.03] cursor-pointer min-h-[144px]"
+                        className="group flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 text-left transition hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-subtle)]/50 cursor-pointer min-h-[144px]"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-semibold text-slate-300">
+                          <span className="font-mono text-xs font-semibold text-[var(--text-muted)]">
                             {unitTitle}
                           </span>
-                          <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                          <span className="h-2 w-2 rounded-full bg-[var(--accent-success)]" />
                         </div>
 
                         <div className="mt-3 flex items-center gap-3">
@@ -663,7 +685,7 @@ export const CensusWorkspace: React.FC = () => {
                               type="button"
                               onClick={(e) => handleCopyId(occupant.mrn, e)}
                               title={`${clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel} · ${t.common.copy}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 transition hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] transition hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] cursor-pointer"
                             >
                               <span className="text-slate-500">
                                 {clinicalEnabled
@@ -672,13 +694,13 @@ export const CensusWorkspace: React.FC = () => {
                               </span>
                               <span>{occupant.mrn}</span>
                               {copiedId === occupant.mrn ? (
-                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                                <Check className="h-2.5 w-2.5 text-[var(--accent-success)]" />
                               ) : (
-                                <Copy className="h-2.5 w-2.5 text-slate-500" />
+                                <Copy className="h-2.5 w-2.5 text-[var(--text-muted)]" />
                               )}
                             </button>
                           </div>
-                          <div className="text-xs text-slate-400">
+                          <div className="text-xs text-[var(--text-muted)]">
                             {clinicalEnabled
                               ? occupant.care_level_tier ?? bed.unit_type
                               : `${bed.unit_type} · ${formatUsdMonthly(occupant.monthly_rate_cents)}/mo`}
@@ -692,28 +714,37 @@ export const CensusWorkspace: React.FC = () => {
                             {hasAllergies && (
                               <span
                                 title={t.censusHud.allergiesLabel}
-                                className="inline-flex items-center gap-1 rounded-full bg-rose-500/12 px-2 py-0.5 text-[10px] font-medium text-rose-300"
+                                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-danger)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-danger)]"
                               >
-                                <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-danger)]" />
                                 {t.censusHud.allergyShort}
                               </span>
                             )}
                             {occupant.fall_risk && (
                               <span
                                 title={t.censusHud.fallRiskShort}
-                                className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-medium text-amber-300"
+                                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-warm)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-warm)]"
                               >
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-warm)]" />
                                 {t.censusHud.fallRiskShort}
                               </span>
                             )}
                             {occupant.isolation_precaution && (
                               <span
                                 title={t.censusHud.isolationShort}
-                                className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-300"
+                                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-primary)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)]"
                               >
-                                <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]" />
                                 {t.censusHud.isolationShort}
+                              </span>
+                            )}
+                            {pendingOrderResidentIds.has(occupant.id) && (
+                              <span
+                                title="Unreviewed pharmacy orders await clinical review"
+                                className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm)]/20 bg-[var(--accent-warm-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-warm)]"
+                              >
+                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-warm)]" />
+                                Pending Order Review
                               </span>
                             )}
                           </div>
@@ -726,19 +757,19 @@ export const CensusWorkspace: React.FC = () => {
                     return (
                       <div
                         key={bed.id}
-                        className="flex flex-col justify-between rounded-2xl border border-amber-400/20 bg-amber-500/[0.04] p-5 min-h-[136px]"
+                        className="flex flex-col justify-between rounded-2xl border border-[var(--border-amber)]/20 bg-[var(--bg-amber-tint)]/40 p-5 min-h-[136px]"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-semibold text-amber-200">
+                          <span className="font-mono text-xs font-semibold text-[var(--accent-warm)]">
                             {unitTitle}
                           </span>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-warm)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-warm)]">
                             <Wrench className="h-2.5 w-2.5" />
                             {t.censusHud.makeReadyBadge}
                           </span>
                         </div>
 
-                        <div className="mt-3 text-xs text-slate-400">
+                        <div className="mt-3 text-xs text-[var(--text-muted)]">
                           {bed.unit_type} · {formatUsdMonthly(bed.monthly_base_rate_cents)}/mo
                         </div>
 
@@ -747,7 +778,7 @@ export const CensusWorkspace: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setTurnBed(bed)}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-[var(--accent-success)] transition hover:bg-emerald-500/20 cursor-pointer"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
                               {t.medPass.openChecklistBtn}
@@ -769,28 +800,26 @@ export const CensusWorkspace: React.FC = () => {
                   return (
                     <div
                       key={bed.id}
-                      className={`flex flex-col justify-between rounded-2xl border p-5 min-h-[136px] ${
-                        isReserved
-                          ? 'border-indigo-400/25 bg-indigo-500/[0.04]'
-                          : 'border-dashed border-white/15 bg-white/[0.015]'
+                      className={`flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 min-h-[136px] ${
+                        isReserved ? 'border-[var(--border-subtle)] bg-[var(--bg-card)]' : ''
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-slate-300">
+                        <span className="font-mono text-xs font-semibold text-[var(--text-secondary)]">
                           {unitTitle}
                         </span>
                         <span
                           className={`text-[10.5px] font-medium ${
                             isReserved
                               ? 'rounded-full bg-indigo-500/15 px-2 py-0.5 text-indigo-300'
-                              : 'text-slate-500'
+                              : 'text-[var(--text-muted)]'
                           }`}
                         >
                           {isReserved ? t.censusHud.filterReserved : t.censusHud.availableBadge}
                         </span>
                       </div>
 
-                      <div className="mt-3 text-xs text-slate-400 tabular-nums">
+                      <div className="mt-3 text-xs text-[var(--text-secondary)] tabular-nums">
                         {bed.unit_type} · {formatUsdMonthly(bed.monthly_base_rate_cents)}/mo
                       </div>
 
@@ -802,7 +831,7 @@ export const CensusWorkspace: React.FC = () => {
                               setAdmitModalBed(bed);
                               setAdmitModalOpen(true);
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-primary-soft)] hover:text-[var(--accent-primary)] cursor-pointer"
                           >
                             <Plus className="h-3.5 w-3.5" />
                             {clinicalEnabled
@@ -871,11 +900,11 @@ export const CensusWorkspace: React.FC = () => {
                   key={r.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => setSelectedOccupant(r)}
+                  onClick={() => openResidentChart(r.id)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setSelectedOccupant(r);
+                      openResidentChart(r.id);
                     }
                   }}
                   className="flex w-full flex-wrap items-center justify-between gap-4 px-5 py-4 text-left transition hover:bg-white/[0.025] cursor-pointer"
@@ -959,21 +988,6 @@ export const CensusWorkspace: React.FC = () => {
           </div>
         </section>
       )}
-
-      {/* Deep Slide-Over Occupant Drawer */}
-      <OccupantDrawer
-        occupant={selectedOccupant}
-        bed={
-          selectedOccupant?.current_bed_id
-            ? bedById.get(selectedOccupant.current_bed_id) ?? null
-            : null
-        }
-        clinicalEnabled={clinicalEnabled}
-        onClose={() => setSelectedOccupant(null)}
-        onOpenTransfer={(occ) => setTransferOccupant(occ)}
-        onOpenDischarge={(occ) => setDischargeOccupant(occ)}
-        onUpdated={() => refreshCurrent()}
-      />
 
       {/* 30-Second Guided Modals */}
       <AddPropertyModal

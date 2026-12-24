@@ -8,7 +8,7 @@ export const ToastStack: React.FC = () => {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed bottom-16 right-5 z-50 flex flex-col gap-2 max-w-sm">
+    <div className="pointer-events-none fixed top-5 right-5 z-[9999] flex flex-col gap-2 max-w-sm">
       {toasts.map((toast) => {
         const icon = {
           indigo: <Info className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />,
@@ -33,8 +33,12 @@ export const ToastStack: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => dismissToast(toast.id)}
-              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label="Dismiss notification"
+              onClick={(e) => {
+                e.stopPropagation();
+                dismissToast(toast.id);
+              }}
+              className="shrink-0 rounded-lg p-1 -m-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>

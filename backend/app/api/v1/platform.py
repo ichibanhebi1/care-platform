@@ -1,16 +1,24 @@
 # backend/app/api/v1/platform.py
 # Symphony (care-platform) - Platform Console, SOX Support Access Requests (Step 8D-A)
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from uuid import UUID, uuid4
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.rbac import require_any_role, get_current_context, AuthContext
+from backend.app.core.rbac import (
+    AuthContext,
+    compute_effective_platform_permissions,
+    get_current_context,
+    require_any_role,
+)
 from backend.app.db.session import get_db, apply_audit_context
 from backend.app.config import settings
 from backend.app.core.security import (
@@ -26,6 +34,8 @@ from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.platform import (
     PlatformOrganizationRead,
     PlatformOrganizationCreate,
+    StandaloneCommunityCreate,
+    StandaloneCommunityRead,
     PlatformStaffRead,
     PlatformStaffCreate,
     PlatformStaffScopeUpdate,
@@ -33,6 +43,8 @@ from backend.app.schemas.platform import (
     SupportAccessRequestCreate,
     SupportAccessRequestReview,
     EnterOrgResponse,
+    PlatformTodaySummaryRead,
+    PlatformTodayZeroFacilityOrg,
     SecurityPolicyRead,
     SecurityPolicyUpdate,
     UserWithGeo,
@@ -41,6 +53,7 @@ from backend.app.schemas.platform import (
 
 router = APIRouter(prefix="/api/v1/platform", tags=["platform"])
 
+SYMPHONY_ROOT_ORG_ID = UUID("00000000-0000-0000-0000-000000000001")
 PLATFORM_SUPER_ADMIN_ROLES = ["super_admin", "platform_super_admin"]
 PLATFORM_STAFF_ROLES = PLATFORM_SUPER_ADMIN_ROLES + ["platform_impl", "platform_support"]
 
@@ -77,11 +90,47 @@ async def list_platform_organizations(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
-        result = await db.execute(select(Organization).order_by(Organization.name))
-        orgs = result.scalars().all()
+        result = await db.execute(
+            select(Organization)
+            .where(
+                Organization.org_type != "platform",
+                Organization.id != SYMPHONY_ROOT_ORG_ID,
+                Organization.is_corporation == True,  # noqa: E712
+                Organization.is_active == True,  # noqa: E712
+            )
+            .order_by(Organization.name)
+        )
+        orgs = [
+            o
+            for o in result.scalars().all()
+            if getattr(o, "org_type", None) != "platform"
+            and getattr(o, "id", None) != SYMPHONY_ROOT_ORG_ID
+            and bool(getattr(o, "is_corporation", True))
+            and bool(getattr(o, "is_active", True))
+        ]
+
+        # Batch-load active facility counts per org (safe in unit test mocks)
+        fac_counts: dict[UUID, int] = {}
+        if orgs:
+            try:
+                cnt_res = await db.execute(
+                    text(
+                        """
+                        SELECT org_id, COUNT(*)
+                        FROM core_org.facilities
+                        WHERE is_active = TRUE
+                        GROUP BY org_id
+                        """
+                    )
+                )
+                for row in cnt_res.all():
+                    if row and len(row) >= 2 and row[0] is not None:
+                        fac_counts[UUID(str(row[0]))] = int(row[1] or 0)
+            except Exception:
+                fac_counts = {}
 
         # Build response with support access info for each org
         org_reads = []
@@ -114,7 +163,10 @@ async def list_platform_organizations(
                 name=org.name,
                 legal_name=org.legal_name,
                 org_type=org.org_type,
+                is_corporation=bool(getattr(org, "is_corporation", True)),
                 account_number=org.account_number,
+                corp_code=getattr(org, "corp_code", None) or org.account_number,
+                facility_count=fac_counts.get(org.id, 0),
                 sox_access_gate_enabled=org.sox_access_gate_enabled,
                 sox_max_grant_days=org.sox_max_grant_days,
                 is_active=org.is_active,
@@ -131,12 +183,26 @@ async def create_platform_organization(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """Onboard a brand-new customer corporation (platform_super_admin only)."""
+    """Onboard a brand-new customer corporation (platform_super_admin only).
+
+    Initial property and initial Corporate Admin are both optional so Symphony
+    staff can create a bare Corporation (CORP ID) with 0 communities and add
+    or attach communities later.
+    """
     _require_platform_super_admin(ctx)
 
+    if (org_data.org_type or "").strip().lower() == "platform":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Symphony Sanctuary (SYM-00000) is the permanent platform root organization and cannot be duplicated.",
+        )
+
     new_org_id = uuid4()
-    new_fac_id = uuid4()
-    new_admin_id = uuid4()
+    property_name = (org_data.property_name or "").strip()
+    admin_email = (org_data.admin_email or "").strip()
+    admin_password = org_data.admin_password or ""
+    created_fac_id: Optional[UUID] = None
+    now = datetime.now(timezone.utc)
 
     async with apply_audit_context(
         db,
@@ -144,14 +210,23 @@ async def create_platform_organization(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
-        # Create organization
+        corp_code: Optional[str] = None
+        try:
+            seq_res = await db.execute(text("SELECT 'CORP-' || nextval('core_org.corp_code_seq')"))
+            seq_val = seq_res.scalar()
+            if seq_val:
+                corp_code = str(seq_val)
+        except Exception:
+            corp_code = f"CORP-{str(new_org_id.int)[:5]}"
+
+        # Create corporation (is_corporation = True)
         new_org = Organization(
             id=new_org_id,
-            name=org_data.name,
-            legal_name=org_data.legal_name,
+            name=org_data.name.strip(),
+            legal_name=(org_data.legal_name or "").strip() or None,
             ein=org_data.ein,
             address_line1=org_data.address_line1,
             city=org_data.city,
@@ -161,77 +236,383 @@ async def create_platform_organization(
             email=org_data.email,
             timezone=org_data.timezone,
             is_active=True,
+            is_corporation=True,
             org_type=org_data.org_type,
+            corp_code=corp_code,
+            created_at=now,
+            updated_at=now,
         )
         db.add(new_org)
         await db.flush()
 
-        # Create initial property/facility
-        # Default clinical_enabled=FALSE for property_management orgs
-        clinical_enabled = org_data.clinical_enabled
-        if org_data.org_type == "property_management":
-            clinical_enabled = False
-        new_fac = Facility(
-            id=new_fac_id,
-            org_id=new_org_id,
-            name=org_data.property_name,
-            property_type=org_data.property_type,
-            clinical_enabled=clinical_enabled,
-            address_line1=org_data.address_line1,
-            city=org_data.city,
-            state=org_data.state,
-            zip_code=org_data.zip_code,
-            phone=org_data.phone,
-            email=org_data.email,
-            timezone=org_data.timezone,
-            is_active=True,
-        )
-        db.add(new_fac)
-        await db.flush()
+        # Optional initial property/facility
+        if property_name:
+            created_fac_id = uuid4()
+            fac_code: Optional[str] = None
+            try:
+                fseq_res = await db.execute(text("SELECT 'FAC-' || nextval('core_org.fac_code_seq')"))
+                fseq_val = fseq_res.scalar()
+                if fseq_val:
+                    fac_code = str(fseq_val)
+            except Exception:
+                fac_code = f"FAC-{str(created_fac_id.int)[:5]}"
 
-        # Create initial org_admin user
-        password_hash = hash_password(org_data.admin_password)
-        new_admin = User(
-            id=new_admin_id,
-            org_id=new_org_id,
-            email=org_data.admin_email,
-            password_hash=password_hash,
-            full_name=org_data.admin_full_name,
-            phone=org_data.admin_phone,
-            is_active=True,
-            mfa_enabled=False,
-            pin_hash=None,
-        )
-        db.add(new_admin)
-        await db.flush()
+            if org_data.clinical_enabled is not None:
+                clinical_enabled = org_data.clinical_enabled
+            else:
+                clinical_enabled = org_data.property_type not in (
+                    "independent_living",
+                    "multifamily",
+                    "residential_portfolio",
+                )
+            if org_data.org_type == "property_management":
+                clinical_enabled = False
 
-        # Seed user_facility_roles so the new org_admin can log in
-        await db.execute(
-            text("""
-                INSERT INTO core_auth.user_facility_roles (id, user_id, facility_id, role, granted_by, granted_at, is_active, created_at, updated_at)
-                VALUES (:id, :uid, :fid, 'org_admin'::role_key, :gby, now(), TRUE, now(), now())
-            """),
-            {"id": uuid4(), "uid": new_admin_id, "fid": new_fac_id, "gby": ctx.user_id},
-        )
-        await db.flush()
+            new_fac = Facility(
+                id=created_fac_id,
+                org_id=new_org_id,
+                name=property_name,
+                fac_code=fac_code,
+                property_type=org_data.property_type,
+                clinical_enabled=clinical_enabled,
+                address_line1=org_data.address_line1,
+                city=org_data.city,
+                state=org_data.state,
+                zip_code=org_data.zip_code,
+                phone=org_data.phone,
+                email=org_data.email,
+                timezone=org_data.timezone,
+                is_active=True,
+            )
+            db.add(new_fac)
+            await db.flush()
+
+        # Optional initial org_admin user
+        if admin_email and admin_password:
+            new_admin_id = uuid4()
+            password_hash = hash_password(admin_password)
+            new_admin = User(
+                id=new_admin_id,
+                org_id=new_org_id,
+                email=admin_email,
+                password_hash=password_hash,
+                full_name=(org_data.admin_full_name or "").strip() or "Corporate Administrator",
+                phone=org_data.admin_phone,
+                is_active=True,
+                mfa_enabled=False,
+                pin_hash=None,
+            )
+            db.add(new_admin)
+            await db.flush()
+
+            # Only seed user_facility_roles when an initial facility was created
+            if created_fac_id is not None:
+                await db.execute(
+                    text("""
+                        INSERT INTO core_auth.user_facility_roles (id, user_id, facility_id, role, granted_by, granted_at, is_active, created_at, updated_at)
+                        VALUES (:id, :uid, :fid, 'org_admin'::role_key, :gby, now(), TRUE, now(), now())
+                    """),
+                    {"id": uuid4(), "uid": new_admin_id, "fid": created_fac_id, "gby": ctx.user_id},
+                )
+                await db.flush()
 
         # Seed default security policy for new org
         sec_policy = SecurityPolicy(org_id=new_org_id)
         db.add(sec_policy)
 
         await db.commit()
-        await db.refresh(new_org)
+        try:
+            await db.refresh(new_org)
+        except Exception:
+            pass
 
     return PlatformOrganizationRead(
         id=new_org.id,
         name=new_org.name,
         legal_name=new_org.legal_name,
         org_type=new_org.org_type,
-        account_number=new_org.account_number,
-        sox_access_gate_enabled=new_org.sox_access_gate_enabled,
-        sox_max_grant_days=new_org.sox_max_grant_days,
-        is_active=new_org.is_active,
-        created_at=new_org.created_at,
+        is_corporation=bool(getattr(new_org, "is_corporation", True)),
+        account_number=getattr(new_org, "account_number", None),
+        corp_code=getattr(new_org, "corp_code", None) or corp_code,
+        facility_count=1 if created_fac_id is not None else 0,
+        sox_access_gate_enabled=bool(getattr(new_org, "sox_access_gate_enabled", False)),
+        sox_max_grant_days=int(getattr(new_org, "sox_max_grant_days", 180) or 180),
+        is_active=bool(getattr(new_org, "is_active", True)),
+        created_at=getattr(new_org, "created_at", None) or now,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Standalone ("Mom & Pop") Communities (FAC ID without CORP ID)
+# ---------------------------------------------------------------------------
+RESIDENTIAL_PROPERTY_TYPES = {"independent_living", "multifamily", "residential_portfolio"}
+
+
+@router.get("/communities", response_model=List[StandaloneCommunityRead])
+async def list_platform_communities(
+    scope: str = Query(default="standalone", description="'standalone' (default) or 'all'"),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """List standalone ('mom & pop') communities without a CORP ID (or all active communities with ?scope=all)."""
+    _require_platform_staff(ctx)
+    scope_norm = (scope if isinstance(scope, str) else "standalone").strip().lower()
+    if scope_norm not in ("standalone", "all"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="scope must be 'standalone' or 'all'",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        where_clause = """
+            o.org_type <> 'platform'
+            AND o.id <> :root_org_id
+            AND o.is_active = TRUE
+            AND f.is_active = TRUE
+        """
+        if scope_norm == "standalone":
+            where_clause += " AND o.is_corporation = FALSE"
+
+        res = await db.execute(
+            text(
+                f"""
+                SELECT f.id, f.fac_code, f.name, f.property_type, f.clinical_enabled,
+                       o.id AS org_id, o.name AS org_name, o.org_type, o.corp_code,
+                       o.is_corporation, f.address_line1, f.city, f.state, f.zip_code,
+                       f.timezone, o.sox_access_gate_enabled, f.is_active, f.created_at
+                FROM core_org.facilities f
+                JOIN core_org.organizations o ON o.id = f.org_id
+                WHERE {where_clause}
+                ORDER BY f.name ASC
+                """
+            ),
+            {"root_org_id": SYMPHONY_ROOT_ORG_ID},
+        )
+        rows = res.all()
+        communities: list[StandaloneCommunityRead] = []
+        for r in rows:
+            is_corp = bool(r[9])
+            sox_gate = bool(r[15])
+            has_active = not sox_gate
+            if sox_gate and ctx.user.is_platform_staff:
+                grant_res = await db.execute(
+                    text(
+                        """
+                        SELECT 1 FROM core_platform.support_access_requests
+                        WHERE platform_user_id = :uid
+                          AND target_org_id = :oid
+                          AND status = 'approved'
+                          AND expires_at > now()
+                        LIMIT 1
+                        """
+                    ),
+                    {"uid": ctx.user_id, "oid": r[5]},
+                )
+                has_active = bool(grant_res.first())
+
+            communities.append(
+                StandaloneCommunityRead(
+                    facility_id=UUID(str(r[0])),
+                    fac_code=r[1],
+                    name=r[2],
+                    property_type=r[3] or "assisted_living",
+                    clinical_enabled=bool(r[4]),
+                    org_id=UUID(str(r[5])),
+                    org_name=r[6],
+                    org_type=r[7] or "senior_living",
+                    corp_code=r[8] if is_corp else None,
+                    is_corporation=is_corp,
+                    address_line1=r[10],
+                    city=r[11],
+                    state=r[12],
+                    zip_code=r[13],
+                    timezone=r[14] or "America/Denver",
+                    sox_access_gate_enabled=sox_gate,
+                    has_active_support_access=has_active,
+                    is_active=bool(r[16]),
+                    created_at=r[17],
+                )
+            )
+        return communities
+
+
+@router.post("/communities", response_model=StandaloneCommunityRead, status_code=status.HTTP_201_CREATED)
+@router.post("/standalone-communities", response_model=StandaloneCommunityRead, status_code=status.HTTP_201_CREATED)
+async def create_standalone_community(
+    payload: StandaloneCommunityCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Create a standalone ('mom & pop') Community (FAC ID) without requiring a CORP ID.
+
+    Backed by an internal is_corporation = FALSE, corp_code = NULL tenant row in
+    core_org.organizations so RLS, security policies, and staff isolation work seamlessly.
+    """
+    if not ctx.user.is_platform_staff or ctx.user.platform_role not in (
+        "platform_super_admin",
+        "platform_impl",
+        "super_admin",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="platform_super_admin or platform_impl required",
+        )
+
+    prop_type = (payload.property_type or "assisted_living").strip().lower()
+    if payload.org_type and payload.org_type.strip().lower() != "platform":
+        resolved_org_type = payload.org_type.strip().lower()
+    elif prop_type in ("multifamily", "residential_portfolio"):
+        resolved_org_type = "property_management"
+    else:
+        resolved_org_type = "senior_living"
+
+    clinical_enabled = prop_type not in RESIDENTIAL_PROPERTY_TYPES and resolved_org_type != "property_management"
+
+    new_org_id = uuid4()
+    new_fac_id = uuid4()
+    now = datetime.now(timezone.utc)
+    clean_name = payload.name.strip()
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        fac_code: Optional[str] = None
+        try:
+            seq_res = await db.execute(text("SELECT 'FAC-' || nextval('core_org.fac_code_seq')"))
+            seq_val = seq_res.scalar()
+            if seq_val:
+                fac_code = str(seq_val)
+        except Exception:
+            fac_code = f"FAC-{str(new_fac_id.int)[:5]}"
+
+        backing_org = Organization(
+            id=new_org_id,
+            name=clean_name,
+            legal_name=clean_name,
+            address_line1=payload.address_line1,
+            city=payload.city,
+            state=payload.state,
+            zip_code=payload.zip_code,
+            phone=payload.phone,
+            email=payload.email,
+            timezone=payload.timezone,
+            is_active=True,
+            is_corporation=False,
+            org_type=resolved_org_type,
+            corp_code=None,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(backing_org)
+        await db.flush()
+
+        new_fac = Facility(
+            id=new_fac_id,
+            org_id=new_org_id,
+            name=clean_name,
+            fac_code=fac_code,
+            property_type=prop_type,
+            clinical_enabled=clinical_enabled,
+            address_line1=payload.address_line1,
+            city=payload.city,
+            state=payload.state,
+            zip_code=payload.zip_code,
+            phone=payload.phone,
+            email=payload.email,
+            timezone=payload.timezone,
+            is_active=True,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(new_fac)
+        await db.flush()
+
+        admin_email = (payload.admin_email or "").strip()
+        admin_password = payload.admin_password or ""
+        if admin_email and admin_password:
+            new_admin_id = uuid4()
+            new_admin = User(
+                id=new_admin_id,
+                org_id=new_org_id,
+                email=admin_email,
+                password_hash=hash_password(admin_password),
+                full_name=(payload.admin_full_name or "").strip() or "Community Administrator",
+                phone=payload.admin_phone,
+                is_active=True,
+                mfa_enabled=False,
+                pin_hash=None,
+            )
+            db.add(new_admin)
+            await db.flush()
+
+            await db.execute(
+                text("""
+                    INSERT INTO core_auth.user_facility_roles (id, user_id, facility_id, role, granted_by, granted_at, is_active, created_at, updated_at)
+                    VALUES (:id, :uid, :fid, 'facility_admin'::role_key, :gby, now(), TRUE, now(), now())
+                """),
+                {"id": uuid4(), "uid": new_admin_id, "fid": new_fac_id, "gby": ctx.user_id},
+            )
+            await db.flush()
+
+        db.add(SecurityPolicy(org_id=new_org_id))
+        db.add(
+            LedgerEntry(
+                event_type="standalone_community_created",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=new_org_id,
+                facility_id=new_fac_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.facilities",
+                record_id=new_fac_id,
+                operation="INSERT",
+                new_values={
+                    "facility_id": str(new_fac_id),
+                    "fac_code": fac_code,
+                    "name": clean_name,
+                    "property_type": prop_type,
+                    "org_id": str(new_org_id),
+                    "is_corporation": False,
+                },
+            )
+        )
+        await db.commit()
+
+    return StandaloneCommunityRead(
+        facility_id=new_fac_id,
+        fac_code=fac_code,
+        name=clean_name,
+        property_type=prop_type,
+        clinical_enabled=clinical_enabled,
+        org_id=new_org_id,
+        org_name=clean_name,
+        org_type=resolved_org_type,
+        corp_code=None,
+        is_corporation=False,
+        address_line1=payload.address_line1,
+        city=payload.city,
+        state=payload.state,
+        zip_code=payload.zip_code,
+        timezone=payload.timezone,
+        sox_access_gate_enabled=False,
+        has_active_support_access=True,
+        is_active=True,
+        created_at=now,
     )
 
 
@@ -240,34 +621,43 @@ async def create_platform_organization(
 # ---------------------------------------------------------------------------
 @router.get("/staff", response_model=List[PlatformStaffRead])
 async def list_platform_staff(
+    include_inactive: bool = Query(default=False, description="Include deactivated Symphony platform staff"),
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """List internal Symphony employees (platform_super_admin only)."""
+    """List internal Symphony employees (platform_super_admin only). Active-only by default."""
     _require_platform_super_admin(ctx)
+    show_inactive = include_inactive if isinstance(include_inactive, bool) else False
     async with apply_audit_context(
         db,
         actor_id=str(ctx.user_id),
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
-        result = await db.execute(
-            select(User).where(User.is_platform_staff == True).order_by(User.email)  # noqa: E712
-        )
-        users = result.scalars().all()
+        stmt = select(User).where(User.is_platform_staff == True)  # noqa: E712
+        if not show_inactive:
+            stmt = stmt.where(User.is_active == True)  # noqa: E712
+        result = await db.execute(stmt.order_by(User.email))
+        users = [
+            u
+            for u in result.scalars().all()
+            if show_inactive or bool(getattr(u, "is_active", True))
+        ]
 
         staff = []
         for u in users:
-            # Get scope orgs
+            # Get scope orgs (pass bind params to db.execute, never as 2nd arg to .where())
             scope_result = await db.execute(
-                select(text("target_org_id")).select_from(
-                    text("core_platform.platform_staff_scopes")
-                ).where(text("platform_user_id = :uid"), {"uid": u.id})
+                text(
+                    "SELECT target_org_id FROM core_platform.platform_staff_scopes "
+                    "WHERE platform_user_id = :uid"
+                ),
+                {"uid": u.id},
             )
-            scopes = [row[0] for row in scope_result.all()]
+            scopes = [UUID(str(row[0])) for row in scope_result.all() if row[0] is not None]
             staff.append(PlatformStaffRead(
                 id=u.id,
                 email=u.email,
@@ -297,7 +687,7 @@ async def create_platform_staff(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         # Check email unique
@@ -350,6 +740,97 @@ async def create_platform_staff(
     )
 
 
+class PlatformStaffUpdate(BaseModel):
+    full_name: Optional[str] = None
+    platform_role: Optional[str] = None
+    platform_scope_profile: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+@router.patch("/staff/{user_id}", response_model=PlatformStaffRead)
+async def update_platform_staff(
+    user_id: UUID,
+    update_data: PlatformStaffUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Update a Symphony platform employee's role, scope profile, or active status."""
+    _require_platform_super_admin(ctx)
+
+    if update_data.platform_role is not None and update_data.platform_role not in (
+        "platform_super_admin",
+        "platform_impl",
+        "platform_support",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid platform_role",
+        )
+
+    if update_data.platform_scope_profile is not None and update_data.platform_scope_profile not in (
+        "full",
+        "clinical_only",
+        "property_only",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid platform_scope_profile",
+        )
+
+    if update_data.platform_role is not None and str(user_id) == str(ctx.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="SOX segregation of duties: cannot modify your own platform role",
+        )
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        user_result = await db.execute(select(User).where(User.id == user_id))
+        user = user_result.scalar_one_or_none()
+        if not user or not user.is_platform_staff:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Platform staff user not found",
+            )
+
+        if update_data.full_name is not None:
+            user.full_name = update_data.full_name.strip()
+        if update_data.platform_role is not None:
+            user.platform_role = update_data.platform_role
+        if update_data.platform_scope_profile is not None:
+            user.platform_scope_profile = update_data.platform_scope_profile
+        if update_data.is_active is not None:
+            user.is_active = update_data.is_active
+        user.updated_at = datetime.now(timezone.utc)
+
+        await db.commit()
+        await db.refresh(user)
+
+        scope_result = await db.execute(
+            text("SELECT target_org_id FROM core_platform.platform_staff_scopes WHERE platform_user_id = :uid"),
+            {"uid": user.id},
+        )
+        scopes = [row[0] for row in scope_result.all()]
+
+    return PlatformStaffRead(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        is_active=user.is_active,
+        is_platform_staff=user.is_platform_staff,
+        platform_role=user.platform_role,
+        org_id=user.org_id,
+        scopes=scopes,
+    )
+
+
 @router.put("/staff/{user_id}/scopes", response_model=PlatformStaffRead)
 async def update_platform_staff_scopes(
     user_id: UUID,
@@ -366,7 +847,7 @@ async def update_platform_staff_scopes(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         user_result = await db.execute(select(User).where(User.id == user_id))
@@ -437,22 +918,28 @@ async def create_support_access_request(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
-        # Verify the platform user has scope to this target org
-        scope_result = await db.execute(
-            text("""
-                SELECT 1 FROM core_platform.platform_staff_scopes
-                WHERE platform_user_id = :uid AND target_org_id = :oid
-            """),
-            {"uid": ctx.user_id, "oid": req.target_org_id},
+        # Verify the platform user has scope to this target org.
+        # Platform super admins have global access to all orgs (present and
+        # future) without requiring a manual platform_staff_scopes row per org.
+        is_platform_super = (
+            ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"
         )
-        if not scope_result.first():
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Not scoped to support this organization",
+        if not is_platform_super:
+            scope_result = await db.execute(
+                text("""
+                    SELECT 1 FROM core_platform.platform_staff_scopes
+                    WHERE platform_user_id = :uid AND target_org_id = :oid
+                """),
+                {"uid": ctx.user_id, "oid": req.target_org_id},
             )
+            if not scope_result.first():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Not scoped to support this organization",
+                )
 
         # Get target org (and its sox_max_grant_days for validation)
         org_result = await db.execute(select(Organization).where(Organization.id == req.target_org_id))
@@ -517,7 +1004,7 @@ async def list_support_access_requests(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
@@ -532,6 +1019,21 @@ async def list_support_access_requests(
                     WHERE sar.status IN ('pending', 'approved')
                     ORDER BY sar.created_at DESC
                 """)
+            )
+        elif ctx.user.is_platform_staff:
+            result = await db.execute(
+                text("""
+                    SELECT sar.id, sar.platform_user_id, u.email, sar.target_org_id,
+                           o.name, sar.reason, sar.duration_hours, sar.status,
+                           sar.reviewed_by, sar.reviewed_at, sar.expires_at, sar.created_at
+                    FROM core_platform.support_access_requests sar
+                    JOIN core_auth.users u ON u.id = sar.platform_user_id
+                    JOIN core_org.organizations o ON o.id = sar.target_org_id
+                    WHERE sar.platform_user_id = :uid
+                      AND sar.status IN ('pending', 'approved')
+                    ORDER BY sar.created_at DESC
+                """),
+                {"uid": ctx.user_id},
             )
         else:
             # org_admin: only requests for their org
@@ -584,7 +1086,7 @@ async def review_support_access_request(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         # Find the request
@@ -611,20 +1113,24 @@ async def review_support_access_request(
                     detail="Not authorized to review requests for this organization",
                 )
 
-        if req_row[3] != "pending":
+        new_status = review.status
+        if new_status not in ("approved", "denied", "revoked"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Status must be 'approved', 'denied', or 'revoked'",
+            )
+
+        if req_row[3] != "pending" and not (req_row[3] == "approved" and new_status == "revoked"):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Request already {req_row[3]}",
             )
 
-        new_status = review.status
-        if new_status not in ("approved", "denied"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Status must be 'approved' or 'denied'",
-            )
-
-        new_expires = review.expires_at or req_row[4]
+        new_expires = (
+            datetime.now(timezone.utc)
+            if new_status == "revoked"
+            else (review.expires_at or req_row[4])
+        )
         if new_status == "approved" and not new_expires:
             new_expires = datetime.now(timezone.utc) + timedelta(hours=8)
 
@@ -635,6 +1141,21 @@ async def review_support_access_request(
                 WHERE id = :rid
             """),
             {"status": new_status, "rb": ctx.user_id, "expires": new_expires, "rid": request_id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type=f"sox_grant_{new_status}",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=UUID(str(req_row[2])),
+                facility_id=None,
+                source_channel=ctx.source_channel,
+                table_name="core_platform.support_access_requests",
+                record_id=request_id,
+                operation="UPDATE",
+                new_values={"status": new_status, "request_id": str(request_id)},
+            )
         )
         await db.commit()
 
@@ -669,12 +1190,211 @@ async def review_support_access_request(
     )
 
 
+@router.post("/sox-grants/{grant_id}/end-early", response_model=SupportAccessRequestRead)
+async def end_sox_grant_early(
+    grant_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """End an active/pending SOX support access grant early (grant owner, platform_super_admin, or target org admin)."""
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id),
+        org_id=str(ctx.org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        req_result = await db.execute(
+            text("""
+                SELECT id, platform_user_id, target_org_id, status
+                FROM core_platform.support_access_requests
+                WHERE id = :rid
+            """),
+            {"rid": grant_id},
+        )
+        req_row = req_result.first()
+        if not req_row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SOX grant not found")
+
+        is_owner = str(req_row[1]) == str(ctx.user_id)
+        is_super = bool(ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin")
+        is_target_admin = str(req_row[2]) == str(ctx.org_id) and str(ctx.role or "").lower() in (
+            "corp_admin",
+            "org_admin",
+            "super_admin",
+        )
+        if not (is_owner or is_super or is_target_admin):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to end this SOX support access grant",
+            )
+
+        if req_row[3] not in ("pending", "approved"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Grant already {req_row[3]}",
+            )
+
+        await db.execute(
+            text("""
+                UPDATE core_platform.support_access_requests
+                SET status = 'revoked', reviewed_by = :rb, reviewed_at = now(), expires_at = now()
+                WHERE id = :rid
+            """),
+            {"rb": ctx.user_id, "rid": grant_id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="sox_grant_ended_early",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=ctx.session_id,
+                org_id=UUID(str(req_row[2])),
+                facility_id=None,
+                source_channel=ctx.source_channel,
+                table_name="core_platform.support_access_requests",
+                record_id=grant_id,
+                operation="UPDATE",
+                new_values={"status": "revoked", "grant_id": str(grant_id), "ended_early": True},
+            )
+        )
+        await db.commit()
+
+        updated = await db.execute(
+            text("""
+                SELECT sar.id, sar.platform_user_id, u.email, sar.target_org_id,
+                       o.name, sar.reason, sar.duration_hours, sar.status,
+                       sar.reviewed_by, sar.reviewed_at, sar.expires_at, sar.created_at
+                FROM core_platform.support_access_requests sar
+                JOIN core_auth.users u ON u.id = sar.platform_user_id
+                JOIN core_org.organizations o ON o.id = sar.target_org_id
+                WHERE sar.id = :rid
+            """),
+            {"rid": grant_id},
+        )
+        urow = updated.first()
+
+    return SupportAccessRequestRead(
+        id=urow[0],
+        platform_user_id=urow[1],
+        platform_user_email=urow[2],
+        target_org_id=urow[3],
+        target_org_name=urow[4],
+        reason=urow[5],
+        duration_hours=urow[6],
+        status=urow[7],
+        reviewed_by=urow[8],
+        reviewed_at=urow[9],
+        expires_at=urow[10],
+        created_at=urow[11],
+    )
+
+
 # ---------------------------------------------------------------------------
 # Enter Org (audited org-scoped session for platform staff)
 # ---------------------------------------------------------------------------
+@router.post("/exit-org", response_model=EnterOrgResponse)
+async def exit_org(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Return a Symphony platform employee's active session to Symphony Orchestrator (Root Org)."""
+    _require_platform_staff(ctx)
+
+    role = getattr(ctx.user, "platform_role", None) or "platform_support"
+    scope_profile = getattr(ctx.user, "platform_scope_profile", "full") or "full"
+    effective_permissions = compute_effective_platform_permissions(role, scope_profile, "platform")
+    phi_allowed = scope_profile != "property_only"
+    session_id = uuid4()
+
+    access_token = create_access_token(
+        user_id=ctx.user_id,
+        session_id=session_id,
+        org_id=SYMPHONY_ROOT_ORG_ID,
+        facility_id=None,
+        role=role,
+        permissions=effective_permissions,
+        source_channel=ctx.source_channel,
+        phi_allowed=phi_allowed,
+        sox_grant_id=None,
+        platform_scope_profile=scope_profile,
+    )
+    refresh_token = create_refresh_token(
+        user_id=ctx.user_id,
+        session_id=session_id,
+    )
+
+    try:
+        async with apply_audit_context(
+            db,
+            actor_id=str(ctx.user_id),
+            actor_role=role,
+            session_id=str(session_id),
+            org_id=str(SYMPHONY_ROOT_ORG_ID),
+            facility_id=None,
+            source_channel=ctx.source_channel,
+        ):
+            db_session = AuthSession(
+                id=session_id,
+                user_id=ctx.user_id,
+                token_hash=None,
+                source_channel=ctx.source_channel,
+                phi_allowed=phi_allowed,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+            )
+            db.add(db_session)
+
+            ledger_entry = LedgerEntry(
+                event_type="platform_exit_org",
+                actor_id=ctx.user_id,
+                actor_role=role,
+                session_id=session_id,
+                org_id=SYMPHONY_ROOT_ORG_ID,
+                facility_id=None,
+                source_channel=ctx.source_channel,
+                table_name="core_org.organizations",
+                record_id=SYMPHONY_ROOT_ORG_ID,
+                operation="READ",
+                new_values={
+                    "action": "exit_org",
+                    "from_org_id": str(ctx.org_id) if ctx.org_id else None,
+                    "target_org_id": str(SYMPHONY_ROOT_ORG_ID),
+                },
+            )
+            db.add(ledger_entry)
+            await db.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("exit_org failed for user_id=%s", ctx.user_id)
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to return to Symphony Orchestrator right now. Please retry.",
+        ) from exc
+
+    return EnterOrgResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.SESSION_IDLE_TIMEOUT_MINUTES * 60,
+        org_id=SYMPHONY_ROOT_ORG_ID,
+        facility_id=None,
+        has_active_facility=False,
+        sox_grant_id=None,
+        effective_permissions=effective_permissions,
+        role=role,
+    )
+
+
 @router.post("/enter-org/{org_id}", response_model=EnterOrgResponse)
 async def enter_org(
     org_id: UUID,
+    facility_id: Optional[UUID] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
@@ -682,28 +1402,37 @@ async def enter_org(
     or a Symphony employee with an active approved SOX request."""
     _require_platform_staff(ctx)
 
-    async with apply_audit_context(
-        db,
-        actor_id=str(ctx.user_id),
-        actor_role=ctx.role,
-        session_id=str(ctx.session_id),
-        org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
-        source_channel=ctx.source_channel,
-    ):
-        # Get target org (needed for SOX gate check)
-        org_result = await db.execute(select(Organization).where(Organization.id == org_id))
-        target_org = org_result.scalar_one_or_none()
-        if not target_org:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Organization not found",
-            )
+    if org_id == SYMPHONY_ROOT_ORG_ID:
+        return await exit_org(db=db, ctx=ctx)
 
-        # SOX gate logic (Step 8F-A)
-        if target_org.sox_access_gate_enabled:
-            # Gate is ON: require active approved grant (unless platform_super_admin)
-            if not (ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"):
+    try:
+        async with apply_audit_context(
+            db,
+            actor_id=str(ctx.user_id),
+            actor_role=ctx.role,
+            session_id=str(ctx.session_id),
+            org_id=str(ctx.org_id) if ctx.org_id else str(SYMPHONY_ROOT_ORG_ID),
+            facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+            source_channel=ctx.source_channel,
+        ):
+            # Get target org (needed for SOX gate check)
+            org_result = await db.execute(select(Organization).where(Organization.id == org_id))
+            target_org = org_result.scalar_one_or_none()
+            if not target_org:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Organization not found",
+                )
+            if not bool(getattr(target_org, "is_active", True)):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Organization is inactive and cannot be entered",
+                )
+
+            # SOX gate logic (Step 8F-A)
+            sox_grant_id: Optional[UUID] = None
+            if bool(getattr(target_org, "sox_access_gate_enabled", False)):
+                # Gate is ON: require an active approved break-glass grant and stamp sox_grant_id
                 req_result = await db.execute(
                     text("""
                         SELECT id FROM core_platform.support_access_requests
@@ -711,95 +1440,221 @@ async def enter_org(
                           AND target_org_id = :oid
                           AND status = 'approved'
                           AND expires_at > now()
+                        ORDER BY expires_at DESC
+                        LIMIT 1
                     """),
                     {"uid": ctx.user_id, "oid": org_id},
                 )
-                if not req_result.first():
+                grant_row = req_result.first()
+                if not grant_row:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="sox_access_required",
                     )
-        else:
-            # Gate is OFF: allow platform_super_admin and scoped staff directly
-            if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
-                pass  # Super admin can always enter
+                sox_grant_id = UUID(str(grant_row[0]))
             else:
-                # Scoped staff must have a scope entry
-                scope_result = await db.execute(
-                    text("""
-                        SELECT 1 FROM core_platform.platform_staff_scopes
-                        WHERE platform_user_id = :uid AND target_org_id = :oid
-                    """),
-                    {"uid": ctx.user_id, "oid": org_id},
-                )
-                if not scope_result.first():
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Not scoped to enter this organization",
+                # Gate is OFF: allow platform_super_admin and scoped staff directly
+                if ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin":
+                    pass  # Super admin can always enter
+                else:
+                    # Scoped staff must have a scope entry
+                    scope_result = await db.execute(
+                        text("""
+                            SELECT 1 FROM core_platform.platform_staff_scopes
+                            WHERE platform_user_id = :uid AND target_org_id = :oid
+                        """),
+                        {"uid": ctx.user_id, "oid": org_id},
                     )
+                    if not scope_result.first():
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Not scoped to enter this organization",
+                        )
 
-        # Get a facility in the target org
-        fac_result = await db.execute(
-            select(Facility).where(Facility.org_id == org_id, Facility.is_active == True).limit(1)
-        )
-        target_fac = fac_result.scalar_one_or_none()
-        if not target_fac:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No active facility in target organization",
+            # Prefer explicit requested facility_id if active in target org; else first active facility
+            target_fac = None
+            if facility_id is not None:
+                explicit_res = await db.execute(
+                    select(Facility).where(
+                        Facility.id == facility_id,
+                        Facility.org_id == org_id,
+                        Facility.is_active == True,  # noqa: E712
+                    )
+                )
+                target_fac = explicit_res.scalar_one_or_none()
+            if target_fac is None:
+                fac_result = await db.execute(
+                    select(Facility).where(
+                        Facility.org_id == org_id,
+                        Facility.is_active == True,  # noqa: E712
+                    ).limit(1)
+                )
+                target_fac = fac_result.scalar_one_or_none()
+            target_facility_id = target_fac.id if target_fac else None
+            has_active_facility = target_fac is not None
+
+            # Effective permission intersection: Symphony Role Matrix ∩ Target Org Modules
+            scope_profile = getattr(ctx.user, "platform_scope_profile", "full") or "full"
+            effective_permissions = compute_effective_platform_permissions(
+                ctx.user.platform_role, scope_profile, getattr(target_org, "org_type", None) or "senior_living"
+            )
+            phi_allowed = scope_profile != "property_only"
+
+            # Create a platform-scoped session token for the target org
+            session_id = uuid4()
+            access_token = create_access_token(
+                user_id=ctx.user_id,
+                session_id=session_id,
+                org_id=org_id,
+                facility_id=target_facility_id,
+                role=ctx.user.platform_role or "platform_support",
+                permissions=effective_permissions,
+                source_channel=ctx.source_channel,
+                phi_allowed=phi_allowed,
+                sox_grant_id=sox_grant_id,
+                platform_scope_profile=scope_profile,
+            )
+            refresh_token = create_refresh_token(
+                user_id=ctx.user_id,
+                session_id=session_id,
             )
 
-        # Create a platform-scoped session token for the target org
-        session_id = uuid4()
-        access_token = create_access_token(
-            user_id=ctx.user_id,
-            session_id=session_id,
-            org_id=org_id,
-            facility_id=target_fac.id,
-            role=ctx.user.platform_role or "platform_support",
-            permissions=["*"],
-            source_channel=ctx.source_channel,
-            phi_allowed=True,
-        )
-        refresh_token = create_refresh_token(
-            user_id=ctx.user_id,
-            session_id=session_id,
-        )
+            # Log enter-org to audit ledger with sox_grant_id provenance
+            db_session = AuthSession(
+                id=session_id,
+                user_id=ctx.user_id,
+                token_hash=None,
+                source_channel=ctx.source_channel,
+                phi_allowed=phi_allowed,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+            )
+            db.add(db_session)
 
-        # Log enter-org to audit ledger
-        db_session = AuthSession(
-            id=session_id,
-            user_id=ctx.user_id,
-            token_hash=None,
-            source_channel=ctx.source_channel,
-            phi_allowed=True,
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
-        )
-        db.add(db_session)
-
-        ledger_entry = LedgerEntry(
-            event_type="platform_enter_org",
-            actor_id=ctx.user_id,
-            actor_role=ctx.role,
-            session_id=session_id,
-            org_id=org_id,
-            facility_id=target_fac.id,
-            source_channel=ctx.source_channel,
-            table_name="core_org.organizations",
-            record_id=org_id,
-            operation="READ",
-            new_values={"action": "enter_org", "target_org_id": str(org_id)},
-        )
-        db.add(ledger_entry)
-        await db.commit()
+            ledger_entry = LedgerEntry(
+                event_type="platform_enter_org",
+                actor_id=ctx.user_id,
+                actor_role=ctx.role,
+                session_id=session_id,
+                org_id=org_id,
+                facility_id=target_facility_id,
+                source_channel=ctx.source_channel,
+                table_name="core_org.organizations",
+                record_id=org_id,
+                operation="READ",
+                sox_grant_id=sox_grant_id,
+                new_values={
+                    "action": "enter_org",
+                    "target_org_id": str(org_id),
+                    "target_facility_id": str(target_facility_id) if target_facility_id else None,
+                    "has_active_facility": has_active_facility,
+                    "sox_grant_id": str(sox_grant_id) if sox_grant_id else None,
+                    "platform_scope_profile": scope_profile,
+                },
+            )
+            db.add(ledger_entry)
+            await db.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("enter_org failed for user_id=%s org_id=%s", ctx.user_id, org_id)
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to enter organization right now. Please retry.",
+        ) from exc
 
     return EnterOrgResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=settings.SESSION_IDLE_TIMEOUT_MINUTES * 60,
         org_id=org_id,
-        facility_id=target_fac.id,
+        facility_id=target_facility_id,
+        has_active_facility=has_active_facility,
+        sox_grant_id=sox_grant_id,
+        effective_permissions=effective_permissions,
         role=ctx.user.platform_role or "platform_support",
+    )
+
+
+@router.get("/today-summary", response_model=PlatformTodaySummaryRead)
+async def get_platform_today_summary(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Operator command center summary for the Symphony Root Org Today Hub."""
+    _require_platform_staff(ctx)
+    root_org_id = UUID("00000000-0000-0000-0000-000000000001")
+
+    pending_sox_res = await db.execute(
+        text("SELECT COUNT(*) FROM core_platform.support_access_requests WHERE status = 'pending'")
+    )
+    pending_sox = int(pending_sox_res.scalar() or 0)
+
+    zero_fac_res = await db.execute(
+        text("""
+            SELECT o.id, o.name, o.account_number, o.org_type
+            FROM core_org.organizations o
+            LEFT JOIN core_org.facilities f ON f.org_id = o.id AND f.is_active = TRUE
+            WHERE o.is_active = TRUE
+              AND o.org_type <> 'platform'
+              AND o.is_corporation = TRUE
+            GROUP BY o.id, o.name, o.account_number, o.org_type
+            HAVING COUNT(f.id) = 0
+            ORDER BY o.name
+        """)
+    )
+    zero_fac_orgs = [
+        PlatformTodayZeroFacilityOrg(
+            id=UUID(str(r[0])),
+            name=r[1],
+            account_number=r[2],
+            org_type=r[3],
+        )
+        for r in zero_fac_res.all()
+    ]
+
+    unmatched_feeds_res = await db.execute(
+        text("""
+            SELECT COUNT(*) FROM core_emar.inbound_pharmacy_orders
+            WHERE status = 'unmatched'
+        """)
+    )
+    unmatched_feeds = int(unmatched_feeds_res.scalar() or 0)
+
+    audit_alerts_res = await db.execute(
+        text("""
+            SELECT COUNT(*) FROM core_audit.ledger
+            WHERE created_at >= now() - interval '24 hours'
+              AND event_type IN (
+                  'narcotic_count_discrepancy',
+                  'controlled_count_discrepancy',
+                  'controlled_discrepancy_flagged',
+                  'diversion_alert',
+                  'domain_event:prn.followup_overdue'
+              )
+        """)
+    )
+    audit_alerts = int(audit_alerts_res.scalar() or 0)
+    try:
+        open_disc_res = await db.execute(
+            text("""
+                SELECT COUNT(*) FROM core_emar.controlled_discrepancies
+                WHERE status IN ('open', 'under_investigation')
+            """)
+        )
+        audit_alerts += int(open_disc_res.scalar() or 0)
+    except Exception:
+        pass
+
+    return PlatformTodaySummaryRead(
+        root_org_id=root_org_id,
+        pending_sox_requests_count=pending_sox,
+        zero_facility_orgs=zero_fac_orgs,
+        unmatched_pharmacy_feeds_count=unmatched_feeds,
+        recent_audit_alerts_count=audit_alerts,
     )
 
 
@@ -851,7 +1706,7 @@ async def update_security_policy(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         result = await db.execute(select(SecurityPolicy).where(SecurityPolicy.org_id == org_id))
@@ -933,7 +1788,7 @@ async def patch_sox_gate(
         actor_role=ctx.role,
         session_id=str(ctx.session_id),
         org_id=str(ctx.org_id),
-        facility_id=str(ctx.facility_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
         source_channel=ctx.source_channel,
     ):
         result = await db.execute(select(Organization).where(Organization.id == org_id))
@@ -986,10 +1841,16 @@ async def patch_sox_gate(
 @router.get("/users/{org_id}", response_model=List[UserWithGeo])
 async def list_users_with_geo(
     org_id: UUID,
+    facility_id: Optional[UUID] = Query(default=None, description="Strict FAC ID filter for per-property staff isolation"),
+    include_org_wide: bool = Query(default=False, description="Corporate Admin toggle to include all facilities in CORP"),
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(get_current_context),
 ):
-    """List users in an org with geo-security fields (org_admin or platform_super_admin)."""
+    """List users in an org with geo-security fields (strictly scoped by FAC ID for customer communities)."""
+    is_corp_or_platform = bool(
+        (ctx.user.is_platform_staff and ctx.user.platform_role in ("platform_super_admin", "platform_impl", "super_admin"))
+        or str(ctx.role or "").lower() in ("corp_admin", "org_admin", "super_admin", "platform_super_admin")
+    )
     if not (ctx.user.is_platform_staff and ctx.user.platform_role == "platform_super_admin"):
         if str(ctx.org_id) != str(org_id):
             raise HTTPException(
@@ -997,17 +1858,77 @@ async def list_users_with_geo(
                 detail="Not authorized to list users for this org",
             )
 
-    result = await db.execute(select(User).where(User.org_id == org_id).order_by(User.email))
-    users = result.scalars().all()
+    # Check whether target org is the internal Symphony root org (org_type == 'platform').
+    # For all customer tenant orgs, exclude internal Symphony platform staff so they live
+    # exclusively under Symphony Platform Console > Symphony Teams & Scopes.
+    org_type_res = await db.execute(
+        select(Organization.org_type).where(Organization.id == org_id)
+    )
+    target_org_type = org_type_res.scalar_one_or_none()
+
+    is_root_org = target_org_type == "platform" or org_id == SYMPHONY_ROOT_ORG_ID
+
+    # Community-level admins can ONLY inspect their own FAC ID — never org-wide or another FAC ID.
+    effective_facility_id = facility_id
+    if not is_root_org and not is_corp_or_platform:
+        effective_facility_id = ctx.facility_id
+        include_org_wide = False
+
+    if is_root_org:
+        # Symphony Sanctuary Root Org lists ONLY active internal Symphony platform employees.
+        stmt = select(User).where(User.is_platform_staff == True, User.is_active == True)  # noqa: E712
+    else:
+        stmt = select(User).where(
+            User.org_id == org_id,
+            User.is_platform_staff == False,  # noqa: E712
+            or_(
+                User.platform_role.is_(None),
+                User.platform_role.notin_(
+                    ("platform_super_admin", "platform_support", "platform_impl", "super_admin")
+                ),
+            ),
+        )
+    result = await db.execute(stmt.order_by(User.email))
+    raw_users = result.scalars().all()
+    if is_root_org:
+        users = [
+            u
+            for u in raw_users
+            if bool(getattr(u, "is_platform_staff", False))
+            and bool(getattr(u, "is_active", True))
+        ]
+    else:
+        users = [
+            u
+            for u in raw_users
+            if not bool(getattr(u, "is_platform_staff", False))
+            and getattr(u, "platform_role", None)
+            not in ("platform_super_admin", "platform_support", "platform_impl", "super_admin")
+        ]
 
     user_list = []
     for u in users:
-        # Get facility assignments
+        # Get facility assignments & primary role
         fac_result = await db.execute(
-            text("SELECT facility_id FROM core_auth.user_facility_roles WHERE user_id = :uid AND is_active"),
+            text(
+                """
+                SELECT facility_id, role
+                FROM core_auth.user_facility_roles
+                WHERE user_id = :uid AND is_active
+                ORDER BY granted_at ASC NULLS LAST
+                """
+            ),
             {"uid": u.id},
         )
-        facility_ids = [row[0] for row in fac_result.all()]
+        ufr_rows = fac_result.all()
+        facility_ids = [UUID(str(row[0])) for row in ufr_rows if row and row[0] is not None]
+        primary_role = next((str(row[1]) for row in ufr_rows if row and len(row) > 1 and row[1]), None)
+
+        # Strict per-property isolation: when scoped to a FAC ID (unless Corp Admin opted into org-wide),
+        # only include users actively assigned to that exact FAC ID.
+        if not is_root_org and effective_facility_id is not None and not include_org_wide:
+            if effective_facility_id not in facility_ids:
+                continue
 
         user_list.append(UserWithGeo(
             id=u.id,
@@ -1017,16 +1938,27 @@ async def list_users_with_geo(
             is_platform_staff=u.is_platform_staff,
             platform_role=u.platform_role,
             org_id=u.org_id,
+            facility_id=facility_ids[0] if facility_ids else None,
             facility_ids=facility_ids,
+            assigned_facilities=facility_ids,
+            role=primary_role,
             geo_policy=UserGeoPolicy(
-                geo_restriction_enabled=u.geo_restriction_enabled,
-                geo_enforcement_mode=u.geo_enforcement_mode,
-                geo_allowed_countries=list(u.geo_allowed_countries or []),
-                geo_allowed_states=list(u.geo_allowed_states or []),
-                geo_allowed_cidrs=list(u.geo_allowed_cidrs or []),
-                geo_allow_private_lan=u.geo_allow_private_lan,
+                geo_restriction_enabled=bool(getattr(u, "geo_restriction_enabled", False) or False),
+                geo_enforcement_mode=getattr(u, "geo_enforcement_mode", None) or "enforce",
+                geo_allowed_countries=list(getattr(u, "geo_allowed_countries", None) or []),
+                geo_allowed_states=list(getattr(u, "geo_allowed_states", None) or []),
+                geo_allowed_cidrs=list(getattr(u, "geo_allowed_cidrs", None) or []),
+                geo_allow_private_lan=(
+                    True
+                    if getattr(u, "geo_allow_private_lan", None) is None
+                    else bool(u.geo_allow_private_lan)
+                ),
             ),
             password_expires_at=u.password_expires_at,
             force_password_change=u.force_password_change,
+            must_change_password=bool(getattr(u, "force_password_change", False)),
+            has_password=bool(getattr(u, "password_hash", None)),
+            has_shift_pin=bool(getattr(u, "pin_hash", None)),
+            webauthn_enrolled=False,
         ))
     return user_list

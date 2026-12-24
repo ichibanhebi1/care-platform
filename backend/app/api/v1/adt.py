@@ -21,7 +21,28 @@ from backend.app.schemas.adt import AdmitRequest, TransferRequest, DischargeRequ
 
 router = APIRouter(prefix="/api/v1/adt", tags=["adt"])
 
-ADT_CLINICAL_ROLES = ["super_admin", "org_admin", "facility_admin", "director_nursing", "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver", "pharmacy_tech", "maintenance"]
+ADT_CLINICAL_ROLES = [
+    "super_admin",
+    "platform_super_admin",
+    "platform_impl",
+    "corp_admin",
+    "org_admin",
+    "executive_director",
+    "facility_admin",
+    "director_nursing",
+    "rn",
+    "lpn",
+    "np",
+    "pa",
+    "md",
+    "do",
+    "rph",
+    "cna",
+    "med_aide",
+    "caregiver",
+    "pharmacy_tech",
+    "maintenance",
+]
 
 
 def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:

@@ -64,6 +64,7 @@ export const AUDIT_CONSOLE_ROLES = [
   'facility_admin',
   'org_admin',
   'super_admin',
+  'platform_super_admin',
 ] as const;
 
 export function isRoleAuthorizedForAuditConsole(
@@ -78,6 +79,7 @@ export function isRoleAuthorizedForAuditConsole(
     norm === 'facility_admin' ||
     norm === 'org_admin' ||
     norm === 'super_admin' ||
+    norm === 'platform_super_admin' ||
     norm === 'corp' ||
     norm === 'admin' ||
     norm === 'role-corp-admin' ||
@@ -85,7 +87,7 @@ export function isRoleAuthorizedForAuditConsole(
   ) {
     return true;
   }
-  return norm.includes('director of nursing') || norm.includes('pharmacist');
+  return norm.includes('director of nursing') || norm.includes('pharmacist') || norm.includes('platform admin');
 }
 
 const DEFAULT_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
@@ -200,6 +202,28 @@ export async function authLock(
   return requestJsonStrict<AuthLockResponse>(
     '/api/v1/auth/lock',
     { method: 'POST', body: JSON.stringify(payload) },
+    ctx
+  );
+}
+
+export interface ShiftPinUpdateRequest {
+  new_pin: string;
+  confirm_pin?: string | null;
+}
+
+export interface ShiftPinUpdateResponse {
+  has_shift_pin: boolean;
+  pin_registered: boolean;
+  message: string;
+}
+
+export async function updateMyShiftPin(
+  payload: ShiftPinUpdateRequest,
+  ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
+): Promise<ShiftPinUpdateResponse> {
+  return requestJsonStrict<ShiftPinUpdateResponse>(
+    '/api/v1/auth/me/shift-pin',
+    { method: 'PUT', body: JSON.stringify(payload) },
     ctx
   );
 }

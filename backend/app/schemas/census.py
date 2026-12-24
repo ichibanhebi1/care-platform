@@ -28,6 +28,8 @@ class PropertyBase(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     timezone: str = "America/Denver"
+    enable_controlled_inventory_count: bool = True
+    enable_ekits: bool = False
     is_active: bool = True
 
 
@@ -49,12 +51,15 @@ class PropertyUpdate(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     timezone: Optional[str] = None
+    enable_controlled_inventory_count: Optional[bool] = None
+    enable_ekits: Optional[bool] = None
     is_active: Optional[bool] = None
 
 
 class PropertyRead(PropertyBase):
     id: UUID
     org_id: UUID
+    fac_code: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
@@ -163,6 +168,9 @@ class ResidentBase(BaseModel):
 class ResidentCreate(ResidentBase):
     facility_id: UUID
     current_bed_id: Optional[UUID] = None
+    med_cart_id: Optional[UUID] = None
+    external_pharmacy_id: Optional[str] = None
+    account_number: Optional[str] = None
 
 
 class ResidentUpdate(BaseModel):
@@ -193,6 +201,7 @@ class ResidentRead(ResidentBase):
     org_id: UUID
     facility_id: UUID
     current_bed_id: Optional[UUID] = None
+    med_cart_id: Optional[UUID] = None
     external_pharmacy_id: Optional[str] = None
     account_number: Optional[str] = None
     admitted_at: Optional[datetime] = None

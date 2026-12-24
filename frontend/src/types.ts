@@ -10,7 +10,9 @@ export type WorkspaceId =
   | 'billing'
   | 'admin'
   | 'audit'
-  | 'platform';
+  | 'vitals-reports'
+  | 'platform'
+  | 'crm';
 
 export type EhrSubTab = 'emar' | 'care-plan' | 'assessments' | 'vitals' | 'notes';
 
@@ -310,6 +312,7 @@ export interface AuditLedgerEntry {
     | 'BILLING_RATE_UPDATE'
     | 'SESSION_LOCK'
     | 'THEME_UPDATE'
+    | 'THEME_DELETE'
     | 'BYOAI_POLICY_UPDATE';
   actorId: string;
   actorRole: string;
@@ -331,8 +334,13 @@ export type AdminSubTab =
   | 'user-settings'
   | 'audit-ledger'
   | 'staff-roles'
+  | 'communities-properties'
+  | 'shifts-pass-windows'
+  | 'stations-carts'
+  | 'clinical-libraries'
   | 'modules-integrations'
   | 'ai-models'
+  | 'agentic-governance'
   | 'regulatory-log'
   | 'security-policies'
   | 'facility-settings'
@@ -343,4 +351,18 @@ export type AdminSubTab =
   | 'appearance'
   | 'byoai';
 export type LyricVisualMode = 'wisp' | 'glyph';
-export type LyricAmbientState = 'calm' | 'insight' | 'hold';
+export type LyricAmbientState =
+  | 'calm'
+  | 'insight'
+  | 'hold'
+  | 'thinking'
+  | 'fallback'
+  | 'working'
+  | 'alert'
+  | 'urgent';
+export type LyricContextMode =
+  | 'idle'
+  | 'search'
+  | 'pharmacist'
+  | 'nurse'
+  | 'agent';

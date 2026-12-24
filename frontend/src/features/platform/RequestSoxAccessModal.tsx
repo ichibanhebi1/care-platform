@@ -40,12 +40,14 @@ export const SOX_DURATION_PRESETS: SoxDurationPreset[] = [
 
 interface RequestSoxAccessModalProps {
   org: PlatformOrganizationRead | null;
+  initialReason?: string;
   onClose: () => void;
   onSubmitted?: (req: SupportAccessRequestRead) => void;
 }
 
 export const RequestSoxAccessModal: React.FC<RequestSoxAccessModalProps> = ({
   org,
+  initialReason,
   onClose,
   onSubmitted,
 }) => {
@@ -65,9 +67,9 @@ export const RequestSoxAccessModal: React.FC<RequestSoxAccessModalProps> = ({
   useEffect(() => {
     if (!org) return;
     setPresetId(availablePresets[0]?.id ?? '4h');
-    setReason('');
+    setReason(initialReason ?? '');
     setError(null);
-  }, [org, availablePresets]);
+  }, [org, availablePresets, initialReason]);
 
   useEffect(() => {
     if (!org) return;

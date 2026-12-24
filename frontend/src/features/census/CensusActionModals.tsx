@@ -368,23 +368,6 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
             </select>
           </div>
 
-          <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-4 py-3 cursor-pointer">
-            <div>
-              <div className="text-xs font-medium text-slate-100">
-                {t.censusHud.clinicalEnabledToggle}
-              </div>
-              <div className="text-[11px] text-slate-400">
-                {t.censusHud.clinicalEnabledHint}
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={clinicalEnabled}
-              onChange={(e) => setClinicalEnabled(e.target.checked)}
-              className="h-4 w-4 accent-emerald-500"
-            />
-          </label>
-
           {/* Street Address + Live Autocomplete */}
           <div className="relative">
             <div className="mb-1.5 flex items-center justify-between">

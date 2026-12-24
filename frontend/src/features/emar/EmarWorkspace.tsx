@@ -1,4 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { OrderCardFooterTabs } from './OrderCardFooterTabs';
+import { EmarReportsPanel } from './EmarReportsPanel';
+import { SearchableResidentCombobox } from '../../components/SearchableResidentCombobox';
+import { OrderDetailModal } from './OrderDetailModal';
 import {
   Activity,
   AlertTriangle,
@@ -18,21 +22,31 @@ import {
   ShieldAlert,
   Sparkles,
   Wrench,
+  X,
 } from 'lucide-react';
 import {
+  checkoutMedCart,
   fetchCensusResidents,
+  fetchDuePrnFollowups,
   fetchEmarBoard,
   fetchReceiveMedsQueue,
+  fetchRelatedMedications,
   fetchWings,
   formatFriendlyApiError,
   formatVitalsHoldRule,
   ingestReceiveMedOrder,
   recordEmarPrnFollowup,
+  releaseMedCart,
+  dedupeTimes,
+  type DuePrnFollowupRead,
   type InboundPharmacyOrderRead,
   type MarBoardOrder,
   type MarBoardRead,
   type MedAdministrationRead,
   type MedicationOrderPartRead,
+  type MedicationOrderRead,
+  type PrnFollowupOutcome,
+  type RelatedMedicationRead,
   type ResidentRead,
   type WingWithBeds,
 } from '../../api';
@@ -44,7 +58,11 @@ import {
   LinkAndAcceptDrawer,
   ManualOrderModal,
   MedNdcDeaMicroBadges,
+  OrderScheduleModal,
+  QuickAdmitModal,
+  TaperStepper,
 } from './EmarModals';
+import { LyricErrorBoundary } from './LyricErrorBoundary';
 
 const FALLBACK_FACILITY_UUID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
@@ -56,7 +74,9 @@ type EmarOrderFilter =
   | 'sliding_scale'
   | 'controlled'
   | 'held'
-  | 'prn_followup';
+  | 'prn_followup'
+  | 'related'
+  | 'discontinued';
 
 type EmarSortMode = 'due_time' | 'room_wing' | 'resident_name';
 
@@ -69,6 +89,8 @@ const VALID_ORDER_FILTERS = new Set<EmarOrderFilter>([
   'controlled',
   'held',
   'prn_followup',
+  'related',
+  'discontinued',
 ]);
 
 const VALID_SORT_MODES = new Set<EmarSortMode>(['due_time', 'room_wing', 'resident_name']);
@@ -136,6 +158,28 @@ function resolvePartLifecycle(part: MedicationOrderPartRead): 'active' | 'upcomi
   return 'active';
 }
 
+function isDiscontinuedOrder(order: MarBoardOrder): boolean {
+  if (order.status === 'discontinued') return true;
+  const parts = order.parts ?? [];
+  return parts.length > 0 && parts.every((p) => p.status === 'discontinued');
+}
+
+export function medicationStatusBadge(order: MarBoardOrder): { label: string; cls: string } | null {
+  const today = new Date().toISOString().slice(0, 10);
+  const sevenDaysLater = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const expiring = (order.parts ?? []).some(
+    (p) =>
+      p.end_date &&
+      p.end_date >= today &&
+      p.end_date <= sevenDaysLater &&
+      (p.status === 'active' || p.status === 'upcoming')
+  );
+  if (expiring) {
+    return { label: 'Expiring Soon', cls: 'border-amber-500/35 bg-amber-500/15 text-amber-300' };
+  }
+  return null;
+}
+
 function resolveOverallDateSpan(order: MarBoardOrder): { start: string | null; end: string | null } {
   const partStarts = (order.parts ?? []).map((p) => p.start_date).filter(Boolean) as string[];
   const partEnds = (order.parts ?? []).map((p) => p.end_date).filter(Boolean) as string[];
@@ -198,11 +242,27 @@ export const EmarWorkspace: React.FC = () => {
     activeProperty,
     activePropertyId,
     isActivePropertyClinical,
+    facilityShiftConfig,
+    stationsAndCarts,
+    refreshStationsAndCarts,
+    selectedMedCartId,
+    setSelectedMedCartId,
+    selectedStationId,
+    setSelectedStationId,
     activeStaff,
     setActiveWorkspace,
+    openResidentChart,
     emarActiveTab: activeTab,
     setEmarActiveTab: setActiveTab,
     getApiClientContext,
+    emarsTargetResidentId,
+    setEmarsTargetResidentId,
+    emarsSearchTerm,
+    setEmarsSearchTerm,
+    emarsScheduleOrderId,
+    setEmarsScheduleOrderId,
+    emarsPendingOrderId,
+    setEmarsPendingOrderId,
     pushToast,
     t,
   } = useSymphony();
@@ -220,7 +280,22 @@ export const EmarWorkspace: React.FC = () => {
   const userScopeId = liveProfile?.id || activeStaff.id || 'default';
 
   const [board, setBoard] = useState<MarBoardRead | null>(null);
+  const hasOverdue = useMemo(
+    () =>
+      (board?.orders ?? []).some((order) =>
+        (order.parts ?? []).some((part) => part.due_bucket === 'overdue')
+      ),
+    [board?.orders]
+  );
   const [inboundQueue, setInboundQueue] = useState<InboundPharmacyOrderRead[]>([]);
+  const [recvTab, setRecvTab] = useState<'pending' | 'rejected'>('pending');
+  const [rejectedQueue, setRejectedQueue] = useState<InboundPharmacyOrderRead[]>([]);
+  const [recvResidentFilter, setRecvResidentFilter] = useState<string>('');
+  const [recvCartFilter, setRecvCartFilter] = useState<string>('');
+  const [recvStationFilter, setRecvStationFilter] = useState<string>('');
+  const [recvRoomFilter, setRecvRoomFilter] = useState<string>('');
+  const [recvControlledOnly, setRecvControlledOnly] = useState<boolean>(false);
+  const [recvSortBy, setRecvSortBy] = useState<'received' | 'resident' | 'room' | 'cart'>('received');
   const [residents, setResidents] = useState<ResidentRead[]>([]);
   const [wings, setWings] = useState<WingWithBeds[]>([]);
   const [dataSource, setDataSource] = useState<'live' | 'fallback'>('live');
@@ -247,9 +322,57 @@ export const EmarWorkspace: React.FC = () => {
     writeSavedEmarPrefs(userScopeId, { sortBy, orderFilter });
   }, [userScopeId, sortBy, orderFilter]);
 
+  // Related-medication links per resident (for the 'Related' filter + linked-Rx badges).
+  const [relatedLinksByResident, setRelatedLinksByResident] = useState<
+    Map<string, RelatedMedicationRead[]>
+  >(new Map());
+
+  useEffect(() => {
+    const residentIds = [...new Set((board?.orders ?? []).map((o) => o.resident_id))];
+    const ctx = getApiClientContext();
+    if (!ctx?.authToken || residentIds.length === 0) return;
+    let cancelled = false;
+    Promise.all(
+      residentIds.map((rid) =>
+        fetchRelatedMedications(rid, ctx).then((r) => ({
+          rid,
+          links: r.source === 'live' ? (r.data ?? []) : [],
+        }))
+      )
+    ).then((results) => {
+      if (cancelled) return;
+      const m = new Map<string, RelatedMedicationRead[]>();
+      results.forEach(({ rid, links }) => m.set(rid, links));
+      setRelatedLinksByResident(m);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [board?.orders, getApiClientContext]);
+
+  const linkedOrderIds = useMemo(() => {
+    const ids = new Set<string>();
+    relatedLinksByResident.forEach((links) => {
+      links.filter((l) => l.is_active).forEach((l) => {
+        ids.add(l.primary_order_id);
+        ids.add(l.related_order_id);
+      });
+    });
+    return ids;
+  }, [relatedLinksByResident]);
+
   // Active modals & drawers
   const [linkingInbound, setLinkingInbound] = useState<InboundPharmacyOrderRead | null>(null);
+  const [quickAdmitModalOpen, setQuickAdmitModalOpen] = useState(false);
+  const [quickAdmitNewResident, setQuickAdmitNewResident] = useState<ResidentRead | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState<boolean>(false);
+  const [scheduleModalOpen, setScheduleModalOpen] = useState<boolean>(false);
+  const [scheduleModalOrder, setScheduleModalOrder] = useState<MarBoardOrder | null>(null);
+  const [scheduleModalResidentName, setScheduleModalResidentName] = useState<string>('');
+  const [detailModalTarget, setDetailModalTarget] = useState<{
+    order: MarBoardOrder;
+    residentName: string;
+  } | null>(null);
   const [simulatingHl7, setSimulatingHl7] = useState<boolean>(false);
   const [simCounter, setSimCounter] = useState<number>(0);
 
@@ -257,8 +380,78 @@ export const EmarWorkspace: React.FC = () => {
   const [sessionPartAdmins, setSessionPartAdmins] = useState<
     Record<string, MedAdministrationRead>
   >({});
+  const [shiftWindow, setShiftWindow] = useState<string>('all');
+
+  const configuredShifts = useMemo(
+    () =>
+      facilityShiftConfig?.shifts?.length
+        ? facilityShiftConfig.shifts
+        : [
+            { code: 'DAY', name: 'Day', start_time: '06:00', end_time: '14:00', crosses_midnight: false, display_order: 1 },
+            { code: 'EVENING', name: 'Evening', start_time: '14:00', end_time: '22:00', crosses_midnight: false, display_order: 2 },
+            { code: 'NIGHT', name: 'Night', start_time: '22:00', end_time: '06:00', crosses_midnight: true, display_order: 3 },
+          ],
+    [facilityShiftConfig?.shifts]
+  );
+  const [duePrnFollowups, setDuePrnFollowups] = useState<DuePrnFollowupRead[]>([]);
+  // Live clock that ticks every minute so overdue duration counters keep counting
+  // up on overdue medication cards and overdue PRN effectiveness follow-ups.
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 60_000);
+    return () => clearInterval(id);
+  }, []);
   const [prnFollowupNotes, setPrnFollowupNotes] = useState<Record<string, string>>({});
+  const [prnFollowupOutcomes, setPrnFollowupOutcomes] = useState<Record<string, PrnFollowupOutcome>>({});
+  const [prnFollowupScores, setPrnFollowupScores] = useState<Record<string, string>>({});
   const [savingFollowupId, setSavingFollowupId] = useState<string | null>(null);
+  const [cartClaimBusy, setCartClaimBusy] = useState(false);
+
+  const allFacilityCarts = useMemo(() => {
+    if (!stationsAndCarts) return [];
+    return [
+      ...stationsAndCarts.stations.flatMap((s) => s.carts),
+      ...stationsAndCarts.unassigned_carts,
+    ];
+  }, [stationsAndCarts]);
+
+  const activeCartObj = useMemo(
+    () => (selectedMedCartId ? allFacilityCarts.find((c) => c.id === selectedMedCartId) ?? null : null),
+    [allFacilityCarts, selectedMedCartId]
+  );
+
+  const handleToggleCartClaim = async () => {
+    if (!activeCartObj) return;
+    setCartClaimBusy(true);
+    try {
+      const isHeldByMe =
+        Boolean(liveProfile?.id) && activeCartObj.assigned_nurse_user_id === liveProfile?.id;
+      if (isHeldByMe) {
+        await releaseMedCart(activeCartObj.id, getApiClientContext());
+        pushToast({
+          title: 'Med Cart Released',
+          detail: `${activeCartObj.name} is now available for handoff.`,
+          tone: 'indigo',
+        });
+      } else {
+        await checkoutMedCart(activeCartObj.id, getApiClientContext());
+        pushToast({
+          title: 'Med Cart Claimed for Shift',
+          detail: `You are now checked out on ${activeCartObj.name}.`,
+          tone: 'matcha',
+        });
+      }
+      await refreshStationsAndCarts();
+    } catch (err) {
+      pushToast({
+        title: 'Cart checkout failed',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setCartClaimBusy(false);
+    }
+  };
 
   const loadWorkspaceData = useCallback(async () => {
     if (!isActivePropertyClinical) {
@@ -270,30 +463,60 @@ export const EmarWorkspace: React.FC = () => {
     const ctx = getApiClientContext();
     try {
       // Omit narrow single-building filter on residents so Link & Review always sees all active residents across the facility/org
-      const [boardRes, inboundRes, orgResidentsRes, wingsRes] = await Promise.all([
-        fetchEmarBoard(resolvedFacilityId, ctx),
+      const [boardRes, inboundRes, orgResidentsRes, wingsRes, duePrnRes] = await Promise.all([
+        fetchEmarBoard(
+          {
+            facility_id: resolvedFacilityId,
+            med_cart_id: selectedMedCartId,
+            station_id: selectedMedCartId ? null : selectedStationId,
+            shift_window: 'all',
+          },
+          ctx
+        ),
         fetchReceiveMedsQueue(resolvedFacilityId, ctx),
         fetchCensusResidents({}, ctx),
         fetchWings(resolvedFacilityId, ctx),
+        fetchDuePrnFollowups(resolvedFacilityId, ctx).catch(() => ({ data: [] as DuePrnFollowupRead[] })),
       ]);
       const activeResidents = orgResidentsRes.data.filter(
         (r) => r.status !== 'discharged' && r.status !== 'archived'
       );
       setBoard(boardRes.data);
       setInboundQueue(inboundRes.data);
-      setResidents(activeResidents.length > 0 ? activeResidents : orgResidentsRes.data);
+      setResidents(Array.isArray(orgResidentsRes.data) ? orgResidentsRes.data : activeResidents.length > 0 ? activeResidents : []);
       setWings(wingsRes.data);
+      setDuePrnFollowups(duePrnRes.data ?? []);
       setDataSource(boardRes.source);
     } catch (err) {
       setErrorMsg(formatFriendlyApiError(err));
     } finally {
       setLoading(false);
     }
-  }, [getApiClientContext, isActivePropertyClinical, resolvedFacilityId]);
+  }, [
+    getApiClientContext,
+    isActivePropertyClinical,
+    resolvedFacilityId,
+    selectedMedCartId,
+    selectedStationId,
+  ]);
 
   useEffect(() => {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
+
+  // Rejected inbound orders for the Receive Meds "Rejected" sub-tab.
+  useEffect(() => {
+    if (recvTab !== 'rejected') return;
+    let cancelled = false;
+    const ctx = getApiClientContext();
+    if (!ctx?.authToken) return;
+    void fetchReceiveMedsQueue(resolvedFacilityId, ctx, 'rejected').then((res) => {
+      if (!cancelled) setRejectedQueue(res.data ?? []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [getApiClientContext, resolvedFacilityId, recvTab]);
 
   const residentMap = useMemo(() => {
     const map = new Map<string, ResidentRead>();
@@ -458,6 +681,45 @@ export const EmarWorkspace: React.FC = () => {
           });
         if (!hasPendingForOrder) return false;
       }
+      if (orderFilter === 'related' && !linkedOrderIds.has(o.order_id)) return false;
+      if (orderFilter === 'discontinued' && !isDiscontinuedOrder(o)) return false;
+      if (shiftWindow !== 'all') {
+        const allTimes = [
+          ...(o.schedules ?? []),
+          ...parts.flatMap((p) => p.scheduled_times ?? []),
+        ];
+        const buckets = parts.map((p) => p.due_bucket).filter(Boolean);
+        const toMin = (tm: string): number | null => {
+          const [h, m] = String(tm).split(':').map(Number);
+          if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+          return h * 60 + m;
+        };
+        const matchesShift = (startStr: string, endStr: string, crossesMidnight: boolean) => {
+          const sMin = toMin(startStr);
+          const eMin = toMin(endStr);
+          if (sMin === null || eMin === null) return true;
+          const overnight = crossesMidnight || eMin <= sMin;
+          return allTimes.some((tm) => {
+            const slotMin = toMin(tm);
+            if (slotMin === null) return false;
+            return overnight ? slotMin >= sMin || slotMin < eMin : slotMin >= sMin && slotMin < eMin;
+          });
+        };
+        if (shiftWindow === 'due_now') {
+          if (!buckets.includes('due_now')) return false;
+        } else if (shiftWindow === 'overdue') {
+          if (!buckets.includes('overdue')) return false;
+        } else {
+          const matchedShift = configuredShifts.find(
+            (s) => s.code.toLowerCase() === shiftWindow.toLowerCase()
+          );
+          if (matchedShift) {
+            if (o.order_type !== 'prn' && !matchesShift(matchedShift.start_time, matchedShift.end_time, matchedShift.crosses_midnight)) {
+              return false;
+            }
+          }
+        }
+      }
       if (q) {
         const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
         const partsHay = parts
@@ -475,6 +737,8 @@ export const EmarWorkspace: React.FC = () => {
     searchTerm,
     selectedResidentFilter,
     sessionPartAdmins,
+    shiftWindow,
+    configuredShifts,
   ]);
 
   const groupedByResident = useMemo(() => {
@@ -572,20 +836,74 @@ export const EmarWorkspace: React.FC = () => {
     }
   };
 
+  const handleDuePrnQuickSubmit = async (item: DuePrnFollowupRead) => {
+    const note = (prnFollowupNotes[item.administration_id] ?? '').trim();
+    if (!note) return;
+    const outcome: PrnFollowupOutcome =
+      prnFollowupOutcomes[item.administration_id] ?? 'effective';
+    const rawScore = (prnFollowupScores[item.administration_id] ?? '').trim();
+    const scoreNum = rawScore ? Number(rawScore) : null;
+    setSavingFollowupId(item.administration_id);
+    try {
+      await recordEmarPrnFollowup(
+        item.administration_id,
+        {
+          prn_followup_outcome: outcome,
+          prn_followup_score:
+            scoreNum !== null && Number.isFinite(scoreNum)
+              ? Math.max(0, Math.min(10, Math.round(scoreNum)))
+              : null,
+          prn_followup_note: note,
+          prn_followup_at: new Date().toISOString(),
+        },
+        getApiClientContext()
+      );
+      setDuePrnFollowups((prev) =>
+        prev.filter((d) => d.administration_id !== item.administration_id)
+      );
+      setPrnFollowupNotes((prev) => ({ ...prev, [item.administration_id]: '' }));
+      pushToast({
+        title: eh.prnFollowupSavedToast,
+        detail: `${item.resident_name} · ${item.medication_name} (${outcome.replace('_', ' ')})`,
+        tone: 'matcha',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Failed to save PRN follow-up',
+        detail: formatFriendlyApiError(err),
+        tone: 'coral',
+      });
+    } finally {
+      setSavingFollowupId(null);
+    }
+  };
+
   const handlePrnFollowupSubmit = async (trackingKey: string, admin: MedAdministrationRead) => {
     const note = (prnFollowupNotes[admin.id] ?? '').trim();
     if (!note) return;
+    const outcome: PrnFollowupOutcome = prnFollowupOutcomes[admin.id] ?? 'effective';
+    const rawScore = (prnFollowupScores[admin.id] ?? '').trim();
+    const scoreNum = rawScore ? Number(rawScore) : null;
     setSavingFollowupId(admin.id);
     try {
       const res = await recordEmarPrnFollowup(
         admin.id,
-        { prn_followup_note: note, prn_followup_at: new Date().toISOString() },
+        {
+          prn_followup_outcome: outcome,
+          prn_followup_score:
+            scoreNum !== null && Number.isFinite(scoreNum)
+              ? Math.max(0, Math.min(10, Math.round(scoreNum)))
+              : null,
+          prn_followup_note: note,
+          prn_followup_at: new Date().toISOString(),
+        },
         getApiClientContext()
       );
       setSessionPartAdmins((prev) => ({
         ...prev,
         [trackingKey]: res.data,
       }));
+      setDuePrnFollowups((prev) => prev.filter((d) => d.administration_id !== admin.id));
       setPrnFollowupNotes((prev) => ({ ...prev, [admin.id]: '' }));
       pushToast({
         title: eh.prnFollowupSavedToast,
@@ -603,6 +921,62 @@ export const EmarWorkspace: React.FC = () => {
       setSavingFollowupId(null);
     }
   };
+
+  const handleOpenScheduleEditor = (order: MarBoardOrder, residentName: string) => {
+    setScheduleModalOrder(order);
+    setScheduleModalResidentName(residentName);
+    setScheduleModalOpen(true);
+  };
+
+  const handleScheduleSave = async (updated: MedicationOrderRead) => {
+    pushToast({
+      title: eh.orderScheduleSavedToast,
+      detail: `${updated.medication_name} ${updated.strength}`,
+      tone: 'matcha',
+    });
+    setScheduleModalOpen(false);
+    setScheduleModalOrder(null);
+    void loadWorkspaceData();
+  };
+
+  // Command Palette: jump to a resident on the eMAR board
+  useEffect(() => {
+    if (emarsTargetResidentId) {
+      setSelectedResidentFilter(emarsTargetResidentId);
+      setEmarsTargetResidentId(null);
+    }
+  }, [emarsTargetResidentId, setEmarsTargetResidentId, setSelectedResidentFilter]);
+
+  // Command Palette: surface a medication by name on the board
+  useEffect(() => {
+    if (emarsSearchTerm && activeTab === 'orders') {
+      setSearchTerm(emarsSearchTerm);
+      setEmarsSearchTerm('');
+    }
+  }, [emarsSearchTerm, activeTab, setEmarsSearchTerm, setSearchTerm]);
+
+  // Command Palette: open an order's schedule drawer
+  useEffect(() => {
+    if (!emarsScheduleOrderId || !board) return;
+    const order = board.orders.find((o) => o.order_id === emarsScheduleOrderId);
+    if (!order) return;
+    const idInfo = resolveResidentIdentity(order.resident_id, order.resident_mrn);
+    setSelectedResidentFilter(order.resident_id);
+    handleOpenScheduleEditor(order, idInfo.formattedName);
+    setEmarsScheduleOrderId(null);
+  }, [emarsScheduleOrderId, board, handleOpenScheduleEditor, setEmarsScheduleOrderId, setSelectedResidentFilter]);
+
+  // Command Palette: deep-link to an unreviewed / pending inbound order and open LinkAndAcceptDrawer
+  useEffect(() => {
+    if (!emarsPendingOrderId) return;
+    if (activeTab !== 'receive-meds') {
+      setActiveTab('receive-meds');
+    }
+    const match = inboundQueue.find((o) => o.id === emarsPendingOrderId);
+    if (!match) return;
+    setLinkingInbound(match);
+    setEmarsPendingOrderId(null);
+  }, [emarsPendingOrderId, inboundQueue, activeTab, setActiveTab, setEmarsPendingOrderId]);
 
   const statusBadge = (st?: string | null) => {
     switch (st) {
@@ -935,7 +1309,7 @@ export const EmarWorkspace: React.FC = () => {
             <Inbox className="h-3.5 w-3.5" />
             {eh.tabReceiveMeds}
             {inboundQueue.length > 0 && (
-              <span className="rounded-full bg-amber-500/25 border border-amber-400/40 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-200">
+              <span className="rounded-full bg-amber-500 border-amber-500 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
                 {inboundQueue.length}
               </span>
             )}
@@ -973,13 +1347,13 @@ export const EmarWorkspace: React.FC = () => {
               onChange={(e) => setSortBy(e.target.value as EmarSortMode)}
               className="bg-transparent text-xs font-medium text-white focus:outline-none cursor-pointer"
             >
-              <option value="due_time" className="bg-[#0B0F17]">
+              <option value="due_time">
                 {eh.sortDueTime}
               </option>
-              <option value="room_wing" className="bg-[#0B0F17]">
+              <option value="room_wing">
                 {eh.sortRoomWing}
               </option>
-              <option value="resident_name" className="bg-[#0B0F17]">
+              <option value="resident_name">
                 {eh.sortResidentName}
               </option>
             </select>
@@ -1007,42 +1381,21 @@ export const EmarWorkspace: React.FC = () => {
           {/* Quiet Filter Bar */}
           <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedResidentFilter('ALL')}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                    selectedResidentFilter === 'ALL'
-                      ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                  }`}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedResidentFilter}
+                  onChange={(e) => setSelectedResidentFilter(e.target.value)}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] max-w-[260px]"
+                  title="Filter by resident"
                 >
-                  {eh.allResidentsFilter}
-                </button>
-                {boardResidents.map((res) => (
-                  <button
-                    key={res.id}
-                    type="button"
-                    onClick={() => setSelectedResidentFilter(res.id)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                      selectedResidentFilter === res.id
-                        ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                        : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                    }`}
-                  >
-                    {res.preferredName ? (
-                      <>
-                        <span className="text-amber-200 font-semibold mr-1">
-                          &ldquo;{res.preferredName}&rdquo;
-                        </span>
-                        <span className="mr-1.5">{res.legalName}</span>
-                      </>
-                    ) : (
-                      res.legalName !== res.mrn && <span className="mr-1.5">{res.legalName}</span>
-                    )}
-                    <span className="font-mono text-[10px] opacity-80">{res.mrn}</span>
-                  </button>
-                ))}
+                  <option value="ALL">{eh.allResidentsFilter}</option>
+                  {boardResidents.map((res) => (
+                    <option key={res.id} value={res.id}>
+                      {res.preferredName ? `"${res.preferredName}" ` : ''}
+                      {res.legalName !== res.mrn ? `${res.legalName} ` : ''}({res.mrn})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="relative w-full sm:w-64">
@@ -1062,13 +1415,14 @@ export const EmarWorkspace: React.FC = () => {
                 {(
                   [
                     { id: 'ALL', label: eh.filterAllOrders },
-                    { id: 'due_now', label: eh.kpiDueNow },
                     { id: 'scheduled', label: eh.typeScheduled },
                     { id: 'prn', label: eh.typePrn },
                     { id: 'sliding_scale', label: eh.typeSlidingScale },
                     { id: 'controlled', label: eh.filterControlled },
                     { id: 'held', label: eh.filterHeld },
                     { id: 'prn_followup', label: eh.kpiPrnFollowups },
+                    { id: 'related', label: 'Related' },
+                    { id: 'discontinued', label: 'Discontinued' },
                   ] as const
                 ).map((pill) => (
                   <button
@@ -1077,25 +1431,239 @@ export const EmarWorkspace: React.FC = () => {
                     onClick={() => setOrderFilter(pill.id)}
                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                       orderFilter === pill.id
-                        ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                        : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
-                    }`}
-                  >
-                    {pill.label}
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}>
+                  {pill.label}
                   </button>
                 ))}
               </div>
 
-              {orderFilter !== 'ALL' && (
+              {(orderFilter !== 'ALL' || shiftWindow !== 'all') && (
                 <button
                   type="button"
-                  onClick={() => setOrderFilter('ALL')}
+                  onClick={() => {
+                    setOrderFilter('ALL');
+                    setShiftWindow('all');
+                  }}
                   className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
                 >
                   {eh.resetFilterBtn}
                 </button>
               )}
             </div>
+
+            {/* Dynamic Shift-Window Filter Bar (resolved from active FAC ID shift config) */}
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+                Shift Window:
+              </span>
+              {[
+                { id: 'all', label: 'All Shifts' },
+                { id: 'due_now', label: 'Due Now' },
+                { id: 'overdue', label: 'Late / Overdue' },
+                ...configuredShifts.map((s) => ({
+                  id: s.code.toLowerCase(),
+                  label: `${s.name} (${s.start_time}–${s.end_time})`,
+                })),
+              ].map((win) => {
+                const overdueUrgent = win.id === 'overdue' && hasOverdue;
+                return (
+                <button
+                  key={win.id}
+                  type="button"
+                  onClick={() => setShiftWindow(win.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    shiftWindow === win.id
+                      ? win.id === 'overdue'
+                        ? `border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]${overdueUrgent ? ' animate-pulse' : ''}`
+                        : 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]'
+                      : overdueUrgent
+                        ? 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] animate-pulse'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}>
+                  {win.label}
+                </button>
+                );
+              })}
+
+              {/* Active Med Cart Selector & Shift Claim Pill (Priority 3) */}
+              {allFacilityCarts.length > 0 && (
+                <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={selectedMedCartId ?? (selectedStationId ? `station:${selectedStationId}` : '')}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) {
+                        setSelectedMedCartId(null);
+                        setSelectedStationId(null);
+                      } else if (val.startsWith('station:')) {
+                        setSelectedStationId(val.slice(8));
+                        setSelectedMedCartId(null);
+                      } else {
+                        const cart = allFacilityCarts.find((c) => c.id === val);
+                        setSelectedMedCartId(val);
+                        setSelectedStationId(cart?.station_id ?? null);
+                      }
+                    }}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)]"
+                    title="Filter Med Pass by Nursing Station or Med Cart"
+                  >
+                    <option value="">All Carts &amp; Stations</option>
+                    {stationsAndCarts?.stations.map((st) => {
+                      const activeCarts = st.carts.filter((c) => c.resident_count > 0);
+                      const emptyCarts = st.carts.filter((c) => c.resident_count === 0);
+                      return (
+                        <optgroup key={st.id} label={`${st.name} (${st.care_level})`}>
+                          {st.carts.length >= 2 && (
+                            <option value={`station:${st.id}`}>All of {st.name}</option>
+                          )}
+                          {[...activeCarts, ...emptyCarts].map((c) => (
+                            <option key={c.id} value={c.id}>
+                              ↳ {c.name} ({c.resident_count} res)
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                    {stationsAndCarts?.unassigned_carts
+                      .slice()
+                      .sort((a, b) => (a.resident_count === 0 ? 1 : 0) - (b.resident_count === 0 ? 1 : 0))
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.resident_count} res)
+                        </option>
+                      ))}
+                  </select>
+
+                  {activeCartObj && (
+                    <button
+                      type="button"
+                      disabled={cartClaimBusy}
+                      onClick={() => void handleToggleCartClaim()}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                        activeCartObj.assigned_nurse_user_id === liveProfile?.id
+                          ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                          : 'border-sky-400/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+                      }`}
+                      title={
+                        activeCartObj.assigned_nurse_name
+                          ? `Currently held by ${activeCartObj.assigned_nurse_name}`
+                          : 'Claim this med cart for your current shift'
+                      }
+                    >
+                      {cartClaimBusy
+                        ? 'Updating…'
+                        : activeCartObj.assigned_nurse_user_id === liveProfile?.id
+                          ? `Release Cart (${activeCartObj.assigned_nurse_name ?? 'You'})`
+                          : activeCartObj.assigned_nurse_name
+                            ? `Take Over Cart (Held by ${activeCartObj.assigned_nurse_name})`
+                            : 'Claim Cart for Shift'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Due / Overdue PRN Effectiveness Follow-Ups Banner */}
+            {duePrnFollowups.length > 0 && (
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/[0.07] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                    <Clock className="h-3.5 w-3.5 text-amber-300" />
+                    PRN Effectiveness Follow-Ups Due ({duePrnFollowups.length})
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {duePrnFollowups.map((item) => (
+                    <div
+                      key={item.administration_id}
+                      className="flex flex-col gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/75 p-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-0.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-white">{item.resident_name}</span>
+                          {item.resident_mrn && (
+                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                              {item.resident_mrn}
+                            </span>
+                          )}
+                          <span className="text-indigo-200 font-medium">{item.medication_name}</span>
+                          {item.is_overdue ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse ring-1 ring-[var(--accent-danger)]/50">
+                              Overdue {item.overdue_minutes + tick}m
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                              Due Now
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          Reason: {item.prn_reason ?? 'PRN'}
+                          {item.prn_baseline_score !== null && item.prn_baseline_score !== undefined
+                            ? ` · Baseline ${item.prn_baseline_score}/10`
+                            : ''}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          value={prnFollowupOutcomes[item.administration_id] ?? 'effective'}
+                          onChange={(e) =>
+                            setPrnFollowupOutcomes((prev) => ({
+                              ...prev,
+                              [item.administration_id]: e.target.value as PrnFollowupOutcome,
+                            }))
+                          }
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)]"
+                        >
+                          <option value="effective">Effective</option>
+                          <option value="partially_effective">Partially Effective</option>
+                          <option value="ineffective">Ineffective</option>
+                        </select>
+                        <input
+                          type="number"
+                          min={0}
+                          max={10}
+                          value={prnFollowupScores[item.administration_id] ?? ''}
+                          onChange={(e) =>
+                            setPrnFollowupScores((prev) => ({
+                              ...prev,
+                              [item.administration_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Score"
+                          className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] tabular-nums text-[var(--text-primary)]"
+                        />
+                        <input
+                          type="text"
+                          value={prnFollowupNotes[item.administration_id] ?? ''}
+                          onChange={(e) =>
+                            setPrnFollowupNotes((prev) => ({
+                              ...prev,
+                              [item.administration_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Follow-up note..."
+                          className="w-40 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            savingFollowupId === item.administration_id ||
+                            !(prnFollowupNotes[item.administration_id] ?? '').trim()
+                          }
+                          onClick={() => void handleDuePrnQuickSubmit(item)}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
+                        >
+                          Complete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Resident-Grouped Parent Prescriptions + Plain Clinical Schedule Rows */}
@@ -1128,7 +1696,12 @@ export const EmarWorkspace: React.FC = () => {
                   {/* Resident Group Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-2xl border-b border-white/[0.07] bg-white/[0.02] px-5 py-3">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <h2 className="text-sm font-semibold text-white flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openResidentChart(group.residentId)}
+                        className="text-sm font-semibold text-white hover:text-indigo-200 hover:underline flex items-center gap-1.5 cursor-pointer text-left"
+                        title={`Open Face Sheet for ${group.legalName}`}
+                      >
                         {group.preferredName ? (
                           <>
                             <span className="text-amber-200">
@@ -1139,7 +1712,7 @@ export const EmarWorkspace: React.FC = () => {
                         ) : (
                           <span>{group.legalName}</span>
                         )}
-                      </h2>
+                      </button>
                       <span className="text-[var(--text-muted)]">·</span>
                       <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-200">
                         {group.mrn}
@@ -1156,10 +1729,37 @@ export const EmarWorkspace: React.FC = () => {
                     </span>
                   </div>
 
-                  {/* Parent Prescriptions */}
+                  {/* Parent Prescriptions (visually groups split/titration siblings sharing rx_number) */}
                   <div className="divide-y divide-white/[0.08]">
-                    {group.orders.map((order) => {
+                    {(() => {
+                      const rxCounts = new Map<string, number>();
+                      for (const ord of group.orders) {
+                        const k = (ord.rx_number ?? '').trim();
+                        if (k) rxCounts.set(k, (rxCounts.get(k) ?? 0) + 1);
+                      }
+                      const groupedOrders: Array<{ groupKey: string | null; rxLabel: string | null; orders: typeof group.orders }> = [];
+                      const groupIndexByKey = new Map<string, number>();
+                      for (const o of group.orders) {
+                        const parentId = (o as unknown as { parent_order_id?: string | null }).parent_order_id?.trim() ?? '';
+                        const rk = (o.rx_number ?? '').trim();
+                        const gk = parentId || (rk && (rxCounts.get(rk) ?? 0) > 1 ? `rx:${rk}` : '');
+                        if (gk && groupIndexByKey.has(gk)) {
+                          groupedOrders[groupIndexByKey.get(gk)!].orders.push(o);
+                        } else if (gk) {
+                          groupIndexByKey.set(gk, groupedOrders.length);
+                          groupedOrders.push({ groupKey: gk, rxLabel: rk || parentId, orders: [o] });
+                        } else {
+                          groupedOrders.push({ groupKey: null, rxLabel: null, orders: [o] });
+                        }
+                      }
+                      return groupedOrders.map((oGroup, ogIdx) => {
+                        const isCohesiveSplit = Boolean(oGroup.groupKey && oGroup.orders.length > 1);
+                        const renderOrderCard = (order: (typeof group.orders)[number]) => {
                       const overallDates = resolveOverallDateSpan(order);
+                      const orderResidentName = resolveResidentIdentity(
+                        order.resident_id,
+                        order.resident_mrn
+                      ).formattedName;
                       const hasParts = order.parts && order.parts.length > 0;
                       const displayParts: Array<{
                         part: MedicationOrderPartRead | null;
@@ -1187,7 +1787,7 @@ export const EmarWorkspace: React.FC = () => {
                               partType: p.part_type,
                               dose: p.dose,
                               frequency: p.frequency,
-                              times: p.scheduled_times ?? [],
+                              times: dedupeTimes(p.scheduled_times ?? []),
                               instructions: p.part_instructions,
                               startDate: p.start_date,
                               endDate: p.end_date,
@@ -1204,7 +1804,7 @@ export const EmarWorkspace: React.FC = () => {
                               partType: order.order_type,
                               dose: order.dosage,
                               frequency: order.frequency,
-                              times: order.schedules ?? [],
+                              times: dedupeTimes(order.schedules ?? []),
                               instructions: `${order.dosage} · ${order.route} · ${order.frequency}`,
                               startDate: overallDates.start,
                               endDate: overallDates.end,
@@ -1214,7 +1814,10 @@ export const EmarWorkspace: React.FC = () => {
                           ];
 
                       return (
-                        <div key={order.order_id} className="p-4 sm:px-5 space-y-3">
+                        <div
+                          key={order.order_id}
+                          className="p-4 sm:px-5 space-y-3"
+                        >
                           {/* Parent Rx Header */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
@@ -1237,10 +1840,38 @@ export const EmarWorkspace: React.FC = () => {
                                 isControlled={order.is_controlled}
                                 deaSchedule={order.dea_schedule}
                               />
+                              {order.is_stat && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10.5px] font-medium text-rose-200">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  STAT
+                                </span>
+                              )}
+                              {order.timing_mode === 'liberal' && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-200">
+                                  Liberal ±{order.liberal_window_after_min ?? order.liberal_window_before_min ?? 120}m
+                                </span>
+                              )}
+                              {order.timing_mode === 'strict_time_critical' && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/45 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
+                                  Time-Critical ±{order.liberal_window_after_min ?? order.liberal_window_before_min ?? 30}m
+                                </span>
+                              )}
                               {order.vitals_hold_rule && (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
                                   <AlertTriangle className="h-3 w-3" />
                                   {formatVitalsHoldRule(order.vitals_hold_rule)}
+                                </span>
+                              )}
+                              {linkedOrderIds.has(order.order_id) && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-200">
+                                  <Link2 className="h-3 w-3" />
+                                  Related
+                                </span>
+                              )}
+                              {medicationStatusBadge(order) && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  {medicationStatusBadge(order)!.label}
                                 </span>
                               )}
                             </div>
@@ -1295,7 +1926,9 @@ export const EmarWorkspace: React.FC = () => {
                                 <div
                                   key={row.key}
                                   className={`rounded-xl border p-3.5 space-y-2.5 transition ${
-                                    isFuture || isCompleted
+                                    row.part?.due_bucket === 'overdue'
+                                      ? 'border-[var(--accent-danger)] bg-[var(--bg-card)]/50 ring-2 ring-[var(--accent-danger)]/60 animate-pulse'
+                                      : isFuture || isCompleted
                                       ? 'border-white/[0.06] bg-white/[0.015] opacity-75'
                                       : 'border-white/10 bg-white/[0.025] hover:border-white/20'
                                   }`}
@@ -1310,6 +1943,16 @@ export const EmarWorkspace: React.FC = () => {
                                         >
                                           {clinicalBadge}
                                         </span>
+                                        {row.part?.due_bucket === 'due_now' && (
+                                          <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                            Due
+                                          </span>
+                                        )}
+                                        {row.part?.due_bucket === 'overdue' && (
+                                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse ring-1 ring-[var(--accent-danger)]/50">
+                                            Late / Overdue
+                                          </span>
+                                        )}
                                         {subLabel && (
                                           <span className="text-xs font-semibold text-white">
                                             {subLabel}
@@ -1318,16 +1961,32 @@ export const EmarWorkspace: React.FC = () => {
                                         <span className="text-xs text-[var(--text-secondary)]">
                                           {row.dose} · {row.frequency}
                                         </span>
-                                        {row.times.length > 0 && (
+                                        {row.times.length > 0 ? (
                                           <span className="inline-flex flex-wrap items-center gap-1">
                                             {row.times.map((slot) => (
                                               <span
                                                 key={slot}
-                                                className="rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-primary)]"
+                                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-primary)]"
                                               >
                                                 {slot}
                                               </span>
                                             ))}
+                                          </span>
+                                        ) : (
+                                          <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                                            {row.partType === 'sliding_scale' ||
+                                            /insulin/i.test(order.medication_name)
+                                              ? 'AC Meals · BG Check'
+                                              : row.partType === 'prn'
+                                                ? 'PRN · As Needed'
+                                                : row.frequency || 'Scheduled'}
+                                          </span>
+                                        )}
+                                        {/* Clinical / Lab Hold badge — non-vital holds on this part */}
+                                        {(row.part as any)?.hold_rules && (row.part as any).hold_rules.length > 0 && (
+                                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
+                                            <AlertTriangle className="h-3 w-3" />
+                                            Clinical / Lab Hold
                                           </span>
                                         )}
                                       </div>
@@ -1359,6 +2018,28 @@ export const EmarWorkspace: React.FC = () => {
                                               {eh.partCompletedBadge}
                                             </span>
                                           )}
+                                        </div>
+                                      )}
+                                      {row.partType === 'titration' && (
+                                        <div className="mt-2">
+                                          <TaperStepper
+                                            part={{
+                                              start_date: row.startDate ?? undefined,
+                                              end_date: row.endDate ?? undefined,
+                                              part_instructions: row.instructions,
+                                              dose: row.dose,
+                                            }}
+                                            partIndex={
+                                              displayParts.filter(
+                                                (p) => p.partType === 'titration'
+                                              ).findIndex((p) => p.key === row.key)
+                                            }
+                                            totalParts={
+                                              displayParts.filter(
+                                                (p) => p.partType === 'titration'
+                                              ).length
+                                            }
+                                          />
                                         </div>
                                       )}
                                     </div>
@@ -1393,7 +2074,17 @@ export const EmarWorkspace: React.FC = () => {
                                         <span className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-300">
                                           {eh.partCompletedBadge}
                                         </span>
-                                      ) : null}
+                                      ) : row.partType === 'prn' ||
+                                        row.part?.due_bucket === 'due_now' ||
+                                        row.part?.due_bucket === 'overdue' ? (
+                                        <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
+                                          Administer on Med Pass Today
+                                        </span>
+                                      ) : (
+                                        <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
+                                          Scheduled · Pass in Today
+                                        </span>
+                                      )}
                                     </div>
                                   </div>
 
@@ -1420,7 +2111,7 @@ export const EmarWorkspace: React.FC = () => {
                                             }))
                                           }
                                           placeholder={eh.prnFollowupNotePlaceholder}
-                                          className="flex-1 rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-1.5 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-sky-400 focus:outline-none"
+                                          className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
                                         />
                                         <button
                                           type="button"
@@ -1456,26 +2147,46 @@ export const EmarWorkspace: React.FC = () => {
                             })}
                           </div>
 
-                          {/* Collapsed Technical / HL7 Details for Pharmacy / IT */}
-                          <details className="text-[10.5px] text-[var(--text-muted)]">
-                            <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)] w-fit">
-                              {eh.technicalDetailsToggle}
-                            </summary>
-                            <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[10px] space-y-0.5">
-                              <div>
-                                Order ID: {order.order_id} · Source: {order.order_source ?? 'manual_entry'}
-                              </div>
-                              <div>
-                                Segments:{' '}
-                                {displayParts
-                                  .map((p) => `TQ1-${p.tq1Sequence} (${p.partType})`)
-                                  .join(', ')}
-                              </div>
-                            </div>
-                          </details>
+                          {/* 3-Tab Medication Card Footer: Admin History · Change Log · Technical / HL7 */}
+                          <OrderCardFooterTabs orderId={order.order_id} />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDetailModalTarget({ order, residentName: orderResidentName })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:border-indigo-400/50 hover:bg-indigo-500/20 transition cursor-pointer"
+                            >
+                              <ClipboardCheck className="h-3.5 w-3.5" />
+                              View Details
+                            </button>
+                          </div>
                         </div>
                       );
-                    })}
+                        };
+                        if (isCohesiveSplit) {
+                          return (
+                            <div
+                              key={oGroup.groupKey ?? `split-${ogIdx}`}
+                              className="mx-3 my-3 overflow-hidden rounded-xl border border-indigo-400/30 bg-indigo-500/[0.03] divide-y divide-indigo-400/15"
+                            >
+                              <div className="flex items-center justify-between gap-2 bg-indigo-500/10 px-4 py-2 text-[11px] font-medium text-indigo-200">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Link2 className="h-3.5 w-3.5 shrink-0" />
+                                  Linked Split / Titration Prescription
+                                  {oGroup.rxLabel ? ` · Rx ${oGroup.rxLabel}` : ''}
+                                </span>
+                                <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold">
+                                  {oGroup.orders.length} linked orders
+                                </span>
+                              </div>
+                              {oGroup.orders.map((order) => renderOrderCard(order))}
+                            </div>
+                          );
+                        }
+                        return renderOrderCard(oGroup.orders[0]);
+                      });
+                    })()}
                   </div>
                 </section>
               ))}
@@ -1484,62 +2195,9 @@ export const EmarWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: MAR HISTORY GRID */}
+      {/* TAB 3: MAR HISTORY GRID & MEDICATION REPORTS */}
       {activeTab === 'mar-grid' && (
-        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-3">
-          <p className="text-xs text-[var(--text-secondary)]">{t.medPass.marGridHint}</p>
-          {(board?.orders ?? []).length === 0 ? (
-            <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-              {t.medPass.marGridEmpty}
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-white/10 text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-                    <th className="py-2 pr-3 font-medium">{eh.sortResidentName}</th>
-                    <th className="py-2 pr-3 font-medium">{eh.title}</th>
-                    <th className="py-2 pr-3 font-medium">{eh.schedulePrefix}</th>
-                    <th className="py-2 pr-3 font-medium">{eh.adminStatusLabel}</th>
-                    <th className="py-2 font-medium">{eh.sortDueTime}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.06]">
-                  {(board?.orders ?? []).flatMap((o) => {
-                    const idInfo = resolveResidentIdentity(o.resident_id, o.resident_mrn);
-                    const rows = o.parts && o.parts.length > 0 ? o.parts : [null];
-                    return rows.map((p, i) => {
-                      const adm = p ? (sessionPartAdmins[p.id] ?? p.last_administration) : null;
-                      const st = statusBadge(adm?.status ?? (rows.length === 1 ? o.last_status : null));
-                      const at = adm?.administered_at ?? (rows.length === 1 ? o.last_administered_at : null);
-                      return (
-                        <tr key={`${o.order_id}-${p?.id ?? i}`}>
-                          <td className="py-2 pr-3 text-white">{idInfo.formattedName}</td>
-                          <td className="py-2 pr-3 text-[var(--text-secondary)]">
-                            {o.medication_name} {o.strength}
-                          </td>
-                          <td className="py-2 pr-3 tabular-nums text-[var(--text-secondary)]">
-                            {p ? `${eh.schedulePrefix} ${p.tq1_sequence || p.part_number}` : '—'}
-                          </td>
-                          <td className="py-2 pr-3">
-                            {st ? (
-                              <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${st.cls}`}>
-                                {st.label}
-                              </span>
-                            ) : (
-                              '—'
-                            )}
-                          </td>
-                          <td className="py-2 tabular-nums text-[var(--text-muted)]">{formatShortTime(at)}</td>
-                        </tr>
-                      );
-                    });
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+        <EmarReportsPanel facilityId={resolvedFacilityId} residents={residents} />
       )}
 
       {/* TAB 2: RECEIVE MEDS STAGING QUEUE */}
@@ -1551,12 +2209,147 @@ export const EmarWorkspace: React.FC = () => {
             <div className="space-y-0.5">
               <div className="font-semibold text-amber-200">{eh.receiveMedsHeaderTitle}</div>
               <p className="text-amber-100/85">{eh.receiveMedsStagingBanner}</p>
+              </div>
             </div>
+
+            {/* Pending / Rejected sub-tabs */}
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-[var(--bg-card)] p-1">
+            <button
+              type="button"
+              onClick={() => setRecvTab('pending')}
+              className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                recvTab === 'pending'
+                  ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Pending ({inboundQueue.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRecvTab('rejected')}
+              className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                recvTab === 'rejected'
+                  ? 'border-rose-500/50 bg-rose-500/20 text-rose-200'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Rejected ({rejectedQueue.length})
+            </button>
           </div>
 
           {loading ? (
             <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
               {eh.loadingQueue}
+            </div>
+          ) : recvTab === 'rejected' ? (
+            <div className="space-y-3">
+              {rejectedQueue.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-10 text-center space-y-2">
+                  <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-400 opacity-80" />
+                  <p className="text-sm font-medium text-white">No rejected orders</p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Rejected inbound orders appear here with their rejection reason, reviewing nurse, and timestamp.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {rejectedQueue
+                    .slice()
+                    .sort((a, b) => String(b.reviewed_at ?? b.created_at).localeCompare(String(a.reviewed_at ?? a.created_at)))
+                    .map((item) => {
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 sm:p-5 space-y-3 overflow-visible"
+                        >
+                          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-full border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-rose-200">
+                                  {eh.badgeRejected ?? 'Rejected'}
+                                </span>
+                                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                                  {item.pharmacy_source}
+                                </span>
+                              </div>
+                              <h3 className="text-sm font-semibold text-white">
+                                {item.medication_name}{' '}
+                                <span className="font-normal text-[var(--text-secondary)]">
+                                  {item.strength} · {item.dosage} · {item.route} · {item.frequency}
+                                </span>
+                              </h3>
+                              {item.rx_number && (
+                                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                                  {item.rx_number}
+                                </span>
+                              )}
+                              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                                {item.raw_sig}
+                              </p>
+                              {item.matched_resident_name && (
+                                <div className="flex items-center gap-2 text-[10.5px] text-[var(--text-secondary)]">
+                                  <span>{item.matched_resident_name}</span>
+                                  {item.matched_resident_mrn && <span>· {item.matched_resident_mrn}</span>}
+                                </div>
+                              )}
+                              <div className="flex items-center gap-3 text-[10px] text-[var(--text-muted)]">
+                                <span>
+                                  <span className="font-semibold text-[var(--text-primary)]">Rejected:</span>{' '}
+                                  {item.rejection_reason ?? 'No reason recorded'}
+                                </span>
+                                <span>
+                                  {item.reviewed_by_name && (
+                                    <>
+                                      by <span className="font-medium text-[var(--text-primary)]">{item.reviewed_by_name}</span>
+                                    </>
+                                  )}
+                                  {item.reviewed_at && (
+                                    <>
+                                      ·{' '}
+                                      <span className="font-mono text-[var(--text-secondary)]">
+                                        {new Date(item.reviewed_at).toLocaleString()}
+                                      </span>
+                                    </>
+                                  )}
+                                </span>
+                              </div>
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setLinkingInbound(item)}
+                                disabled={true}
+                                aria-label="Rejected order"
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20 transition cursor-not-allowed"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                {eh.reviewAndRejectBtn ?? 'Rejected'}
+                              </button>
+                            </div>
+                          {/* Collapsed Technical / HL7 Details */}
+                          <details className="text-[10.5px] text-[var(--text-muted)] pt-1 border-t border-white/[0.05]">
+                            <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)] w-fit">
+                              {eh.technicalDetailsToggle}
+                            </summary>
+                            <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[10px] space-y-0.5 break-all">
+                              <div>
+                                HL7 Type: {item.hl7_message_type} · External Order: {item.external_order_id}
+                              </div>
+                              <div>
+                                PID-3 (External Patient ID): {item.external_patient_id}
+                                {item.matched_resident_mrn ? ` · MRN: ${item.matched_resident_mrn}` : ''}
+                              </div>
+                              {item.raw_hl7_payload && <div className="opacity-75">{item.raw_hl7_payload}</div>}
+                            </div>
+                          </details>
+                        </div>
+                      );
+                    })}
+
+            </div>
+              )}
             </div>
           ) : inboundQueue.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-10 text-center space-y-2">
@@ -1566,7 +2359,118 @@ export const EmarWorkspace: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-3">
-              {inboundQueue.map((item) => {
+              {/* Compact Receive Meds Filter & Sort Bar */}
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[var(--bg-card)] px-3.5 py-2.5 text-xs">
+                <SearchableResidentCombobox
+                  value={recvResidentFilter}
+                  onChange={setRecvResidentFilter}
+                  allLabel="All Residents"
+                  options={residents.map((r) => ({
+                    id: r.id,
+                    label: `${r.first_name} ${r.last_name}`.trim(),
+                    sublabel: r.mrn ?? undefined,
+                    searchText: `${r.first_name} ${r.last_name} ${r.preferred_name ?? ''} ${r.mrn ?? ''}`,
+                  }))}
+                />
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={recvControlledOnly}
+                    onChange={(e) => setRecvControlledOnly(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-rose-500"
+                  />
+                  Controlled only
+                </label>
+                <select
+                  value={recvStationFilter}
+                  onChange={(e) => setRecvStationFilter(e.target.value)}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
+                  aria-label="Filter by nursing station"
+                >
+                  <option value="">All Stations</option>
+                  {(stationsAndCarts?.stations ?? []).map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={recvCartFilter}
+                  onChange={(e) => setRecvCartFilter(e.target.value)}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
+                  aria-label="Filter by med cart"
+                >
+                  <option value="">All Med Carts</option>
+                  {allFacilityCarts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={recvRoomFilter}
+                  onChange={(e) => setRecvRoomFilter(e.target.value)}
+                  placeholder="Room…"
+                  className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder-slate-500"
+                />
+                <select
+                  value={recvSortBy}
+                  onChange={(e) => setRecvSortBy(e.target.value as 'received' | 'resident' | 'room' | 'cart')}
+                  className="ml-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
+                  aria-label="Sort pending orders"
+                >
+                  <option value="received">Sort: Received / Urgency</option>
+                  <option value="resident">Sort: Resident</option>
+                  <option value="room">Sort: Room</option>
+                  <option value="cart">Sort: Med Cart</option>
+                </select>
+              </div>
+              {inboundQueue
+                .filter((item) => {
+                  const resObj = item.resident_id ? residentMap.get(item.resident_id) : null;
+                  if (recvResidentFilter && item.resident_id !== recvResidentFilter) return false;
+                  if (recvControlledOnly && !item.is_controlled) return false;
+                  if (recvCartFilter && resObj?.med_cart_id !== recvCartFilter) return false;
+                  if (recvStationFilter) {
+                    const st = stationsAndCarts?.stations.find((s) => s.id === recvStationFilter);
+                    const stCartIds = new Set((st?.carts ?? []).map((c) => c.id));
+                    if (!resObj?.med_cart_id || !stCartIds.has(resObj.med_cart_id)) return false;
+                  }
+                  if (recvRoomFilter.trim()) {
+                    const q = recvRoomFilter.trim().toLowerCase();
+                    const resolvedRoom =
+                      item.matched_room_label ??
+                      (resObj ? resolveResidentIdentity(resObj.id, resObj.mrn).roomLabel : null) ??
+                      '';
+                    if (!resolvedRoom.toLowerCase().includes(q)) return false;
+                  }
+                  return true;
+                })
+                .slice()
+                .sort((a, b) => {
+                  const resA = a.resident_id ? residentMap.get(a.resident_id) : null;
+                  const resB = b.resident_id ? residentMap.get(b.resident_id) : null;
+                  if (recvSortBy === 'resident') {
+                    return String(a.patient_name_raw ?? '').localeCompare(String(b.patient_name_raw ?? ''));
+                  }
+                  if (recvSortBy === 'room') {
+                    const rmA =
+                      a.matched_room_label ??
+                      (resA ? resolveResidentIdentity(resA.id, resA.mrn).roomLabel : null) ??
+                      '';
+                    const rmB =
+                      b.matched_room_label ??
+                      (resB ? resolveResidentIdentity(resB.id, resB.mrn).roomLabel : null) ??
+                      '';
+                    return rmA.localeCompare(rmB);
+                  }
+                  if (recvSortBy === 'cart') {
+                    return String(resA?.med_cart_id ?? '').localeCompare(String(resB?.med_cart_id ?? ''));
+                  }
+                  return 0;
+                })
+                .map((item) => {
                 const isUnmatched = item.status === 'unmatched' || !item.resident_id;
                 const matchedResident = item.resident_id ? residentMap.get(item.resident_id) : null;
                 const matchedIdInfo = matchedResident
@@ -1709,44 +2613,147 @@ export const EmarWorkspace: React.FC = () => {
 
       {/* Portaled Modals & Drawers */}
       {linkingInbound && (
-        <LinkAndAcceptDrawer
-          inbound={linkingInbound}
-          residents={residents}
-          residentRoomLookup={residentRoomLookup}
+        <LyricErrorBoundary
+          fallback={
+            <div className="fixed inset-0 z-[100] flex justify-end bg-black/60 backdrop-blur-sm">
+              <div className="fixed inset-0" aria-hidden="true" onClick={() => setLinkingInbound(null)} />
+              <aside
+                role="dialog"
+                aria-modal="true"
+                className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl"
+              >
+                <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
+                  <div className="text-rose-400 text-xs font-semibold mb-1">
+                    Review drawer encountered an error
+                  </div>
+                  <div className="text-[10px] text-rose-200/90 text-center max-w-xs">
+                    Unable to render the order review form. Please close and reopen the drawer.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLinkingInbound(null)}
+                    className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </aside>
+            </div>
+          }
+        >
+          <LinkAndAcceptDrawer
+            inbound={linkingInbound}
+            residents={residents}
+            residentRoomLookup={residentRoomLookup}
+            facilityId={resolvedFacilityId}
+            actorId={actorId}
+            defaultResidentId={quickAdmitNewResident?.id ?? undefined}
+            onClose={() => setLinkingInbound(null)}
+            onAdmitResident={() => {
+              setQuickAdmitModalOpen(true);
+            }}
+            onAccepted={(createdOrder) => {
+              setLinkingInbound(null);
+              pushToast({
+                title: eh.orderPromotedToastTitle,
+                detail: `${createdOrder.medication_name} ${createdOrder.strength}`,
+                tone: 'matcha',
+              });
+              void loadWorkspaceData();
+            }}
+            onRejected={() => {
+              setLinkingInbound(null);
+              void loadWorkspaceData();
+            }}
+          />
+        </LyricErrorBoundary>
+      )}
+
+      {quickAdmitModalOpen && (
+        <QuickAdmitModal
           facilityId={resolvedFacilityId}
-          actorId={actorId}
-          onClose={() => setLinkingInbound(null)}
-          onAdmitResident={() => {
-            setLinkingInbound(null);
-            setActiveWorkspace('census');
+          onClose={() => {
+            setQuickAdmitModalOpen(false);
+            setQuickAdmitNewResident(null);
           }}
-          onAccepted={(createdOrder) => {
-            setLinkingInbound(null);
+          onResidentCreated={(newResident) => {
+            setResidents((prev) => [...prev, newResident]);
+            setQuickAdmitNewResident(newResident);
+            setQuickAdmitModalOpen(false);
             pushToast({
-              title: eh.orderPromotedToastTitle,
-              detail: `${createdOrder.medication_name} ${createdOrder.strength}`,
+              title: eh.quickAdmitSuccessTitle ?? 'Resident Admitted',
+              detail: `${newResident.first_name} ${newResident.last_name} (${newResident.mrn})`,
               tone: 'matcha',
             });
-            void loadWorkspaceData();
           }}
         />
       )}
 
       {isManualModalOpen && (
-        <ManualOrderModal
-          residents={residents}
-          residentRoomLookup={residentRoomLookup}
-          facilityId={resolvedFacilityId}
-          onClose={() => setIsManualModalOpen(false)}
-          onCreated={(createdOrder) => {
-            setIsManualModalOpen(false);
-            pushToast({
-              title: eh.manualOrderCreatedToast,
-              detail: `${createdOrder.medication_name} ${createdOrder.strength}`,
-              tone: 'matcha',
-            });
-            void loadWorkspaceData();
-          }}
+        <LyricErrorBoundary
+          fallback={
+            <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm">
+              <div className="fixed inset-0" aria-hidden="true" onClick={() => setIsManualModalOpen(false)} />
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="relative z-10 w-full max-w-3xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 text-[var(--text-primary)] shadow-2xl"
+              >
+                <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
+                  <div className="text-rose-400 text-xs font-semibold mb-1">
+                    Manual order form encountered an error
+                  </div>
+                  <div className="text-[10px] text-rose-200/90 text-center max-w-xs">
+                    Unable to render the manual order form. Please close and reopen it.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsManualModalOpen(false)}
+                    className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          }
+        >
+          <ManualOrderModal
+            residents={residents}
+            residentRoomLookup={residentRoomLookup}
+            facilityId={resolvedFacilityId}
+            onClose={() => setIsManualModalOpen(false)}
+            onCreated={(createdOrder) => {
+              setIsManualModalOpen(false);
+              pushToast({
+                title: eh.manualOrderCreatedToast,
+                detail: `${createdOrder.medication_name} ${createdOrder.strength}`,
+                tone: 'matcha',
+              });
+              void loadWorkspaceData();
+            }}
+          />
+        </LyricErrorBoundary>
+      )}
+
+      {detailModalTarget && (
+        <OrderDetailModal
+          orderId={detailModalTarget.order.order_id}
+          residentName={detailModalTarget.residentName}
+          onClose={() => setDetailModalTarget(null)}
+          onEditSchedule={() =>
+            handleOpenScheduleEditor(detailModalTarget.order, detailModalTarget.residentName)
+          }
+          onUpdated={() => void loadWorkspaceData()}
+        />
+      )}
+
+      {scheduleModalOpen && scheduleModalOrder && (
+        <OrderScheduleModal
+          order={scheduleModalOrder}
+          residentName={scheduleModalResidentName}
+          onClose={() => setScheduleModalOpen(false)}
+          onSaved={handleScheduleSave}
         />
       )}
     </div>

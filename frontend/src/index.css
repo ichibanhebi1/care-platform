@@ -30,6 +30,41 @@
   --grain-dot: rgba(248, 250, 252, 0.035);
 }
 
+/* Twilight Sanctuary override — forces login screen to dark theme tokens
+   regardless of any saved user theme (e.g. Washi Light) in localStorage. */
+[data-theme="twilight"] {
+  --bg-canvas: #0B1120;
+  --bg-elevated: #0F172A;
+  --bg-card: #131C31;
+  --bg-subtle: #1A2642;
+  --bg-input: #0F172A;
+  --border-subtle: #27354F;
+  --border-strong: #384B6E;
+  --border-emerald: #10B981;
+  --border-amber: #F59E0B;
+  --border-rose: #F43F5E;
+  --text-primary: #F8FAFC;
+  --text-secondary: #94A3B8;
+  --text-muted: #64748B;
+  --accent-primary: #6366F1;
+  --accent-primary-hover: #818CF8;
+  --accent-primary-soft: rgba(99, 102, 241, 0.16);
+  --accent-warm: #F59E0B;
+  --accent-warm-soft: rgba(245, 158, 11, 0.15);
+  --accent-success: #10B981;
+  --accent-success-soft: rgba(16, 185, 129, 0.15);
+  --accent-danger: #F43F5E;
+  --accent-danger-soft: rgba(244, 63, 94, 0.16);
+  --bg-indigo-tint: rgba(99, 102, 241, 0.16);
+  --bg-emerald-tint: rgba(16, 185, 129, 0.15);
+  --bg-amber-tint: rgba(245, 158, 11, 0.15);
+  --bg-rose-tint: rgba(244, 63, 94, 0.16);
+  --bg-avatar-circle: #1E293B;
+  --border-avatar-circle: #334155;
+  --text-avatar-badge: #F8FAFC;
+  --grain-dot: rgba(248, 250, 252, 0.035);
+}
+
 @layer base {
   html,
   body,
@@ -203,4 +238,415 @@
 .sanctuary-grain {
   background-image: radial-gradient(var(--grain-dot) 1px, transparent 0);
   background-size: 22px 22px;
+}
+
+/* Thinking overlay: faster glow/orbit. */
+@keyframes lyricThinkingOrbit {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg) scale(1);
+    opacity: 0.5;
+  }
+  50% {
+    transform: translate(-50%, -50%) rotate(180deg) scale(1.15);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg) scale(1);
+    opacity: 0.5;
+  }
+}
+
+.animate-lyric-thinking {
+  animation: lyricThinkingOrbit 2.2s linear infinite;
+}
+
+/* Fallback overlay: soft amber tint pulse (regex fallback). */
+@keyframes lyricFallbackPulse {
+  0%, 100% {
+    opacity: 0.25;
+    filter: blur(0px);
+  }
+  50% {
+    opacity: 0.5;
+    filter: blur(2px);
+  }
+}
+
+.animate-lyric-fallback {
+  animation: lyricFallbackPulse 3s ease-in-out infinite;
+}
+
+/* Distant multi-wisp drift loops — slow, staggered, faint. */
+@keyframes wispDrift1 {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); opacity: 0.14; }
+  25% { transform: translate(14px, -18px) rotate(6deg); opacity: 0.22; }
+  50% { transform: translate(-12px, 10px) rotate(-4deg); opacity: 0.12; }
+  75% { transform: translate(8px, 22px) rotate(3deg); opacity: 0.2; }
+}
+@keyframes wispDrift2 {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); opacity: 0.16; }
+  20% { transform: translate(-16px, 14px) rotate(-5deg); opacity: 0.24; }
+  40% { transform: translate(20px, -8px) rotate(7deg); opacity: 0.13; }
+  60% { transform: translate(4px, -20px) rotate(-2deg); opacity: 0.18; }
+  80% { transform: translate(-10px, 16px) rotate(4deg); opacity: 0.22; }
+}
+@keyframes wispDrift3 {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); opacity: 0.13; }
+  30% { transform: translate(10px, -12px) rotate(5deg); opacity: 0.19; }
+  50% { transform: translate(-14px, 6px) rotate(-6deg); opacity: 0.11; }
+  70% { transform: translate(-6px, -14px) rotate(2deg); opacity: 0.17; }
+  90% { transform: translate(12px, 18px) rotate(-3deg); opacity: 0.21; }
+}
+@keyframes wispDrift4 {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); opacity: 0.15; }
+  15% { transform: translate(-18px, -12px) rotate(-7deg); opacity: 0.21; }
+  35% { transform: translate(6px, 16px) rotate(4deg); opacity: 0.14; }
+  55% { transform: translate(16px, -6px) rotate(1deg); opacity: 0.23; }
+  75% { transform: translate(-8px, -10px) rotate(-5deg); opacity: 0.16; }
+  95% { transform: translate(10px, 8px) rotate(3deg); opacity: 0.19; }
+}
+@keyframes wispDrift5 {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); opacity: 0.12; }
+  40% { transform: translate(12px, 14px) rotate(8deg); opacity: 0.2; }
+  60% { transform: translate(-6px, -16px) rotate(-3deg); opacity: 0.14; }
+  80% { transform: translate(-14px, 8px) rotate(5deg); opacity: 0.18; }
+}
+@keyframes wispDrift6 {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); opacity: 0.18; }
+  25% { transform: translate(-10px, -20px) rotate(-4deg); opacity: 0.25; }
+  50% { transform: translate(14px, 10px) rotate(6deg); opacity: 0.15; }
+  75% { transform: translate(-20px, -12px) rotate(-7deg); opacity: 0.22; }
+}
+
+.animate-wisp-drift-1 { animation: wispDrift1 11s ease-in-out infinite; }
+.animate-wisp-drift-2 { animation: wispDrift2 14s ease-in-out infinite reverse; }
+.animate-wisp-drift-3 { animation: wispDrift3 16s ease-in-out infinite; }
+.animate-wisp-drift-4 { animation: wispDrift4 12s ease-in-out infinite reverse; }
+.animate-wisp-drift-5 { animation: wispDrift5 13s ease-in-out infinite; }
+.animate-wisp-drift-6 { animation: wispDrift6 15s ease-in-out infinite reverse; }
+
+/* Pensieve fog banks: soft billowing fog drifting around outer edges. */
+@keyframes pensieveFog1 {
+  0%, 100% { transform: translate(0, 0) scale(1); opacity: 0.18; }
+  33% { transform: translate(24px, -18px) scale(1.08); opacity: 0.26; }
+  66% { transform: translate(-16px, 14px) scale(0.95); opacity: 0.14; }
+}
+@keyframes pensieveFog2 {
+  0%, 100% { transform: translate(0, 0) scale(1); opacity: 0.16; }
+  40% { transform: translate(-28px, 22px) scale(1.12); opacity: 0.24; }
+  80% { transform: translate(18px, -10px) scale(0.92); opacity: 0.12; }
+}
+@keyframes pensieveFog3 {
+  0%, 100% { transform: translate(0, 0) scale(1); opacity: 0.2; }
+  50% { transform: translate(12px, 18px) scale(1.06); opacity: 0.28; }
+}
+
+.pensieve-fog-bank {
+  border-radius: 50%;
+  filter: blur(40px);
+  position: absolute;
+  pointer-events: none;
+}
+
+.pensieve-fog-bank-1 { animation: pensieveFog1 16s ease-in-out infinite; }
+.pensieve-fog-bank-2 { animation: pensieveFog2 20s ease-in-out infinite reverse; }
+.pensieve-fog-bank-3 { animation: pensieveFog3 18s ease-in-out infinite; }
+
+/* Pensieve vignette: emerge from mist (opacity 0->0.48, blur 6px->0.5px, scale 0.94->1.02). */
+@keyframes pensieveEmerge {
+  0% { opacity: 0; filter: blur(6px); transform: scale(0.94); }
+  35% { opacity: 0.48; filter: blur(0.5px); transform: scale(1.02); }
+  65% { opacity: 0.48; filter: blur(0.5px); transform: scale(1.0); }
+  100% { opacity: 0; filter: blur(6px); transform: scale(0.94); }
+}
+
+.pensieve-vignette {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  filter: blur(6px);
+  transform: scale(0.94);
+  will-change: opacity, filter, transform;
+}
+
+.pensieve-vignette-a { animation: pensieveEmerge 14s ease-in-out infinite; }
+.pensieve-vignette-b { animation: pensieveEmerge 14s ease-in-out infinite 5s; }
+.pensieve-vignette-c { animation: pensieveEmerge 14s ease-in-out infinite 10s; }
+
+/* Internal wisp float loop inside an active vignette (GPU-composited). */
+@keyframes pensieveWispFloat {
+  0%, 100% { transform: translate(0, 0) scale(1); opacity: 0.7; }
+  50% { transform: translate(-6px, -8px) scale(1.12); opacity: 1; }
+}
+
+.pensieve-wisp-float { animation: pensieveWispFloat 4s ease-in-out infinite; }
+
+/* Checkmark ripple for Agent vignette. */
+@keyframes pensieveCheckmarkRipple {
+  0% { transform: scale(0.8); opacity: 0.6; }
+  50% { transform: scale(1.15); opacity: 0.9; }
+  100% { transform: scale(0.8); opacity: 0.6; }
+}
+
+.pensieve-checkmark-ripple { animation: pensieveCheckmarkRipple 3s ease-in-out infinite; }
+
+/* Respect reduced motion: hold mist static, show subtle low-opacity silhouettes. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-wisp-drift-1,
+  .animate-wisp-drift-2,
+  .animate-wisp-drift-3,
+  .animate-wisp-drift-4,
+  .animate-wisp-drift-5,
+  .animate-wisp-drift-6,
+  .animate-lyric-thinking,
+  .animate-lyric-fallback,
+  .animate-lyric-calm,
+  .animate-lyric-insight,
+  .animate-lyric-hold,
+  .animate-lyric-figure8,
+  .animate-float-slow,
+  .animate-float-slower,
+  .animate-lantern,
+  .pensieve-fog-bank-1,
+  .pensieve-fog-bank-2,
+  .pensieve-fog-bank-3,
+  .pensieve-vignette-a,
+  .pensieve-vignette-b,
+  .pensieve-vignette-c,
+  .pensieve-wisp-float,
+  .pensieve-checkmark-ripple {
+    animation-play-state: paused !important;
+    transition: none !important;
+  }
+  .pensieve-vignette {
+    opacity: 0.18 !important;
+    filter: blur(1px) !important;
+  }
+}
+
+/* ============================================================================
+   Global text selection — always readable highlight color in both light and
+   dark themes (accent-primary background, crisp white text).
+   ============================================================================ */
+::selection {
+  background-color: var(--accent-primary);
+  color: #FFFFFF;
+}
+::-moz-selection {
+  background-color: var(--accent-primary);
+  color: #FFFFFF;
+}
+
+/* ============================================================================
+   Global Light-Mode Contrast Safety Net
+   Guarantees readable text on every light-mode screen and card across the
+   entire app (Residential Operations Overview, Dashboard KPIs,
+   Move-In/Move-Out lists, modals, drawers). White / pale text on white
+   cards is never allowed in light mode.
+   ----------------------------------------------------------------------------
+   Exclusions: explicitly colored solid CTAs (.bg-indigo-600, .bg-emerald-600,
+   .bg-rose-600, [data-solid-cta]) keep white text.
+   ============================================================================ */
+
+/* Solid CTAs stay white-on-color (never overridden by the light-mode text safety net).
+   Inline-style colored buttons, var(--accent-*) solid backgrounds, every named
+   accent/slate dark surface, and [data-solid-cta] keep crisp #FFFFFF text. */
+[data-theme-mode="light"] button[style*="background-color"].text-white,
+[data-theme-mode="light"] [class*="bg-[var(--accent-"].text-white,
+[data-theme-mode="light"] [class*="bg-indigo-"].text-white,
+[data-theme-mode="light"] [class*="bg-blue-"].text-white,
+[data-theme-mode="light"] [class*="bg-emerald-"].text-white,
+[data-theme-mode="light"] [class*="bg-rose-"].text-white,
+[data-theme-mode="light"] [class*="bg-violet-"].text-white,
+[data-theme-mode="light"] [class*="bg-slate-800"].text-white,
+[data-theme-mode="light"] [class*="bg-slate-900"].text-white,
+[data-theme-mode="light"] [data-solid-cta].text-white,
+[data-theme-mode="light"] .bg-indigo-600.text-white,
+[data-theme-mode="light"] .bg-emerald-600.text-white,
+[data-theme-mode="light"] .bg-rose-600.text-white {
+  color: #FFFFFF !important;
+}
+
+/* Pale/white text on light cards/canvas -> semantic dark ink (all -50/-100/-200 shades + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-slate-50"],
+[data-theme-mode="light"] [class*="text-slate-100"],
+[data-theme-mode="light"] [class*="text-slate-200"],
+[data-theme-mode="light"] [class*="text-zinc-50"],
+[data-theme-mode="light"] [class*="text-zinc-100"],
+[data-theme-mode="light"] [class*="text-zinc-200"],
+[data-theme-mode="light"] [class*="text-gray-50"],
+[data-theme-mode="light"] [class*="text-gray-100"],
+[data-theme-mode="light"] [class*="text-gray-200"],
+[data-theme-mode="light"] [class*="text-neutral-50"],
+[data-theme-mode="light"] [class*="text-neutral-100"],
+[data-theme-mode="light"] [class*="text-neutral-200"],
+[data-theme-mode="light"] .text-white,
+[data-theme-mode="light"] .text-slate-50,
+[data-theme-mode="light"] .text-slate-100,
+[data-theme-mode="light"] .text-slate-200 {
+  color: var(--text-primary) !important;
+}
+
+/* Muted light text -> semantic muted ink (all -300/-400 shades + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-slate-300"],
+[data-theme-mode="light"] [class*="text-slate-400"],
+[data-theme-mode="light"] [class*="text-zinc-300"],
+[data-theme-mode="light"] [class*="text-zinc-400"],
+[data-theme-mode="light"] [class*="text-gray-300"],
+[data-theme-mode="light"] [class*="text-gray-400"],
+[data-theme-mode="light"] [class*="text-neutral-300"],
+[data-theme-mode="light"] [class*="text-neutral-400"],
+[data-theme-mode="light"] .text-slate-300,
+[data-theme-mode="light"] .text-slate-400 {
+  color: var(--text-muted) !important;
+}
+
+/* Warm accent text on light tints -> warm ink (amber / yellow / orange 100–400 + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-amber-100"],
+[data-theme-mode="light"] [class*="text-amber-200"],
+[data-theme-mode="light"] [class*="text-amber-300"],
+[data-theme-mode="light"] [class*="text-amber-400"],
+[data-theme-mode="light"] [class*="text-yellow-100"],
+[data-theme-mode="light"] [class*="text-yellow-200"],
+[data-theme-mode="light"] [class*="text-yellow-300"],
+[data-theme-mode="light"] [class*="text-yellow-400"],
+[data-theme-mode="light"] [class*="text-orange-100"],
+[data-theme-mode="light"] [class*="text-orange-200"],
+[data-theme-mode="light"] [class*="text-orange-300"],
+[data-theme-mode="light"] [class*="text-orange-400"],
+[data-theme-mode="light"] .text-amber-300,
+[data-theme-mode="light"] .text-amber-400,
+[data-theme-mode="light"] .text-yellow-300 {
+  color: var(--accent-warm) !important;
+}
+
+/* Primary accent text on light tints -> primary ink (indigo / blue / violet / purple 100–400 + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-indigo-100"],
+[data-theme-mode="light"] [class*="text-indigo-200"],
+[data-theme-mode="light"] [class*="text-indigo-300"],
+[data-theme-mode="light"] [class*="text-indigo-400"],
+[data-theme-mode="light"] [class*="text-blue-100"],
+[data-theme-mode="light"] [class*="text-blue-200"],
+[data-theme-mode="light"] [class*="text-blue-300"],
+[data-theme-mode="light"] [class*="text-blue-400"],
+[data-theme-mode="light"] [class*="text-violet-100"],
+[data-theme-mode="light"] [class*="text-violet-200"],
+[data-theme-mode="light"] [class*="text-violet-300"],
+[data-theme-mode="light"] [class*="text-violet-400"],
+[data-theme-mode="light"] [class*="text-purple-100"],
+[data-theme-mode="light"] [class*="text-purple-200"],
+[data-theme-mode="light"] [class*="text-purple-300"],
+[data-theme-mode="light"] [class*="text-purple-400"],
+[data-theme-mode="light"] .text-indigo-300,
+[data-theme-mode="light"] .text-indigo-400,
+[data-theme-mode="light"] .text-blue-300 {
+  color: var(--accent-primary) !important;
+}
+
+/* Success accent text on light tints -> success ink (cyan / sky / teal / emerald / green 100–400 + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-cyan-100"],
+[data-theme-mode="light"] [class*="text-cyan-200"],
+[data-theme-mode="light"] [class*="text-cyan-300"],
+[data-theme-mode="light"] [class*="text-cyan-400"],
+[data-theme-mode="light"] [class*="text-sky-100"],
+[data-theme-mode="light"] [class*="text-sky-200"],
+[data-theme-mode="light"] [class*="text-sky-300"],
+[data-theme-mode="light"] [class*="text-sky-400"],
+[data-theme-mode="light"] [class*="text-teal-100"],
+[data-theme-mode="light"] [class*="text-teal-200"],
+[data-theme-mode="light"] [class*="text-teal-300"],
+[data-theme-mode="light"] [class*="text-teal-400"],
+[data-theme-mode="light"] [class*="text-emerald-100"],
+[data-theme-mode="light"] [class*="text-emerald-200"],
+[data-theme-mode="light"] [class*="text-emerald-300"],
+[data-theme-mode="light"] [class*="text-emerald-400"],
+[data-theme-mode="light"] [class*="text-green-100"],
+[data-theme-mode="light"] [class*="text-green-200"],
+[data-theme-mode="light"] [class*="text-green-300"],
+[data-theme-mode="light"] [class*="text-green-400"],
+[data-theme-mode="light"] .text-emerald-300,
+[data-theme-mode="light"] .text-emerald-400 {
+  color: var(--accent-success) !important;
+}
+
+/* Danger accent text on light tints -> danger ink (rose / pink / red 100–400 + opacity modifiers) */
+[data-theme-mode="light"] [class*="text-rose-100"],
+[data-theme-mode="light"] [class*="text-rose-200"],
+[data-theme-mode="light"] [class*="text-rose-300"],
+[data-theme-mode="light"] [class*="text-rose-400"],
+[data-theme-mode="light"] [class*="text-pink-100"],
+[data-theme-mode="light"] [class*="text-pink-200"],
+[data-theme-mode="light"] [class*="text-pink-300"],
+[data-theme-mode="light"] [class*="text-pink-400"],
+[data-theme-mode="light"] [class*="text-red-100"],
+[data-theme-mode="light"] [class*="text-red-200"],
+[data-theme-mode="light"] [class*="text-red-300"],
+[data-theme-mode="light"] [class*="text-red-400"],
+[data-theme-mode="light"] .text-rose-300,
+[data-theme-mode="light"] .text-rose-400 {
+  color: var(--accent-danger) !important;
+}
+
+/* Hardcoded dark inputs can never survive light mode — force semantic theme vars */
+[data-theme-mode="light"] input[class*="bg-slate-900"],
+[data-theme-mode="light"] input[class*="bg-[#0B0F17]"],
+[data-theme-mode="light"] input[class*="bg-[#0F172A]"],
+[data-theme-mode="light"] input[class*="bg-[#121826]"],
+[data-theme-mode="light"] select[class*="bg-slate-900"],
+[data-theme-mode="light"] select[class*="bg-[#0B0F17]"],
+[data-theme-mode="light"] select[class*="bg-[#0F172A]"],
+[data-theme-mode="light"] select[class*="bg-[#121826]"],
+[data-theme-mode="light"] textarea[class*="bg-slate-900"],
+[data-theme-mode="light"] textarea[class*="bg-[#0B0F17]"],
+[data-theme-mode="light"] textarea[class*="bg-[#0F172A]"],
+[data-theme-mode="light"] textarea[class*="bg-[#121826]"] {
+  background-color: var(--bg-input) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+  caret-color: var(--text-primary);
+}
+
+
+/* ============================================================================
+   Monthly MAR Grid — theme-aware row dividers, subtle zebra tinting and
+   vertical day-column borders across Twilight, Washi, Parchment Studio and
+   all custom themes.
+   ============================================================================ */
+.mar-grid-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  background-color: var(--bg-card);
+}
+.mar-grid-table thead tr {
+  background-color: var(--bg-subtle);
+}
+.mar-grid-table th,
+.mar-grid-table td {
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+}
+.mar-grid-table th:last-child,
+.mar-grid-table td:last-child {
+  border-right: 0;
+}
+.mar-grid-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.mar-grid-table tbody tr:nth-child(odd) {
+  background-color: var(--bg-card);
+}
+.mar-grid-table tbody tr:nth-child(even) {
+  background-color: var(--bg-subtle);
+  background-color: color-mix(in srgb, var(--bg-subtle) 58%, var(--bg-card));
+}
+.mar-grid-table tbody tr:hover {
+  background-color: var(--accent-primary-soft);
+  background-color: color-mix(in srgb, var(--accent-primary-soft) 45%, var(--bg-card));
+}
+.mar-grid-table .mar-sticky-col {
+  background-color: inherit;
+}
+.mar-grid-table .mar-day-col {
+  border-left: 1px solid var(--border-subtle);
+  text-align: center;
 }

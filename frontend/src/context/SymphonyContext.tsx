@@ -3,6 +3,9 @@ import {
   adoptRegulatoryUpdate,
   appendFallbackOrderAudit,
   createControlledOverride,
+  fetchFacilityShifts,
+  fetchFacilityStationsCarts,
+  fetchPlatformCommunities,
   fetchPlatformOrganizations,
   fetchProperties,
   fetchRegulatoryUpdates,
@@ -12,14 +15,17 @@ import {
   type ApiClientContext,
   type ControlledOverrideCreate,
   type ControlledOverrideRead,
+  type FacilityShiftConfigRead,
+  type FacilityStationsCartsResponse,
   type PlatformOrganizationRead,
   type PropertyRead,
   type RegulatoryUpdateRead,
   type RulebookRead,
+  type StandaloneCommunityRead,
   type UserProfileRead,
   type WatchdogRunResponse,
 } from '../api';
-import { getLiveAccessToken, useLiveAuth } from '../features/auth/LiveAuthContext';
+import { getLiveAccessToken, useLiveAuth, writePersistedAuth } from '../features/auth/LiveAuthContext';
 import {
   INITIAL_BYOAI_PROVIDERS,
   type ByoaiProviderConfig,
@@ -103,6 +109,17 @@ export interface ToastMessage {
   tone: 'indigo' | 'matcha' | 'amber' | 'coral';
 }
 
+export interface PreviewUserState {
+  id: string;
+  fullName: string;
+  email: string;
+  role: string;
+  orgId: string;
+  facilityId: string | null;
+  facilityIds: string[];
+  permissions: string[];
+}
+
 interface SymphonyContextValue {
   // Auth, Lock Screen & RBAC
   isAuthenticated: boolean;
@@ -145,6 +162,36 @@ interface SymphonyContextValue {
   // Platform Staff Accessible Customer Corporations (/api/v1/platform/organizations)
   platformOrganizations: PlatformOrganizationRead[];
   refreshPlatformOrganizations: () => Promise<PlatformOrganizationRead[]>;
+  // Platform Staff Standalone ("Mom & Pop") Communities (/api/v1/platform/communities)
+  standaloneCommunities: StandaloneCommunityRead[];
+  refreshStandaloneCommunities: () => Promise<StandaloneCommunityRead[]>;
+  // Active Facility Shifts & Pass Windows + Corporation Guardrail (/api/v1/settings/shifts)
+  facilityShiftConfig: FacilityShiftConfigRead | null;
+  refreshFacilityShiftConfig: () => Promise<FacilityShiftConfigRead | null>;
+  activeFacilityId: string | null;
+  stationsAndCarts: FacilityStationsCartsResponse | null;
+  refreshStationsAndCarts: () => Promise<FacilityStationsCartsResponse | null>;
+  selectedMedCartId: string | null;
+  setSelectedMedCartId: (id: string | null) => void;
+  selectedStationId: string | null;
+  setSelectedStationId: (id: string | null) => void;
+  isActiveOrgCorporation: boolean;
+  isClinicalOrg: boolean;
+  isActiveFacilityClinical: boolean;
+  isControlledVaultEnabled: boolean;
+  isEkitsEnabled: boolean;
+  pendingShiftCountCartId: string | null;
+  setPendingShiftCountCartId: (cartId: string | null) => void;
+  openControlledVaultForShiftCount: (cartId?: string | null) => void;
+  previewUser: PreviewUserState | null;
+  enterPreviewUser: (target: PreviewUserState) => void;
+  exitPreviewUser: () => void;
+  personalProfileDrawerOpen: boolean;
+  setPersonalProfileDrawerOpen: (open: boolean) => void;
+  focusAccountPasswordSection: boolean;
+  setFocusAccountPasswordSection: (focus: boolean) => void;
+  openUserSettingsPasswordSection: () => void;
+  beginAtomicOrgSwitch: (targetFacilityId?: string | null) => number;
   syncCorporateTemplates: () => void;
   updateCommunityState: (communityId: string, stateCode: UsStateCode) => void;
   updateCommunityModules: (
@@ -195,6 +242,7 @@ interface SymphonyContextValue {
   selectTheme: (themeId: string) => void;
   setPreviewTheme: (theme: SymphonyTheme | null) => void;
   saveCustomTheme: (theme: SymphonyTheme) => void;
+  deleteCustomTheme: (themeId: string) => void;
 
   // Multilingual i18n
   locale: LocaleCode;
@@ -229,6 +277,16 @@ interface SymphonyContextValue {
   openAdminTab: (tab: AdminSubTab) => void;
   selectedResidentId: string;
   setSelectedResidentId: (id: string) => void;
+  emarsTargetResidentId: string | null;
+  setEmarsTargetResidentId: (id: string | null) => void;
+  emarsSearchTerm: string;
+  setEmarsSearchTerm: (term: string) => void;
+  emarsScheduleOrderId: string | null;
+  setEmarsScheduleOrderId: (id: string | null) => void;
+  emarsPendingOrderId: string | null;
+  setEmarsPendingOrderId: (id: string | null) => void;
+  censusTargetResidentId: string | null;
+  setCensusTargetResidentId: (id: string | null) => void;
   activeEhrTab: EhrSubTab;
   setActiveEhrTab: (tab: EhrSubTab) => void;
   openResidentChart: (residentId: string, tab?: EhrSubTab) => void;
@@ -353,12 +411,76 @@ function writeStoredPropertyId(id: string): void {
   }
 }
 
+// Theme persistence: custom composed themes and the last active theme ID
+// survive logouts and are re-hydrated on mount / after login. The active
+// theme ID is intentionally never cleared by signOut().
+const CUSTOM_THEMES_STORAGE_KEY = 'symphony:custom-themes';
+const ACTIVE_THEME_STORAGE_KEY = 'symphony:active-theme-id';
+const DEFAULT_THEME_ID = 'twilight-sanctuary';
+
+function readStoredCustomThemes(): SymphonyTheme[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_THEMES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (t): t is SymphonyTheme =>
+          Boolean(
+            t &&
+            typeof t === 'object' &&
+            t.id &&
+            t.name &&
+            t.mode &&
+            t.tokens &&
+            !t.isBuiltIn
+          )
+      )
+      .filter(
+        (t) =>
+          !BUILT_IN_THEMES.some(
+            (builtIn) =>
+              builtIn.id === t.id ||
+              builtIn.name.trim().toLowerCase() === t.name.trim().toLowerCase()
+          )
+      );
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredCustomThemes(next: SymphonyTheme[]): void {
+  try {
+    window.localStorage.setItem(
+      CUSTOM_THEMES_STORAGE_KEY,
+      JSON.stringify(next.filter((t) => !t.isBuiltIn))
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function writeStoredActiveThemeId(id: string): void {
+  try {
+    window.localStorage.setItem(ACTIVE_THEME_STORAGE_KEY, id);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     accessToken: liveAccessToken,
     facilityId: liveFacilityId,
     orgId: liveOrgId,
     isPlatformStaff: liveIsPlatformStaff,
+    setAccessToken: setLiveAccessToken,
+    setRefreshToken: setLiveRefreshToken,
+    setFacilityId: setLiveFacilityId,
+    setOrgId: setLiveOrgId,
+    setPermissions: setLivePermissions,
+    refreshMe,
   } = useLiveAuth();
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -393,6 +515,51 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [platformOrganizations, setPlatformOrganizations] = useState<PlatformOrganizationRead[]>(
     []
   );
+  const [standaloneCommunities, setStandaloneCommunities] = useState<StandaloneCommunityRead[]>(
+    []
+  );
+  const [facilityShiftConfig, setFacilityShiftConfig] = useState<FacilityShiftConfigRead | null>(
+    null
+  );
+  const [stationsAndCarts, setStationsAndCarts] = useState<FacilityStationsCartsResponse | null>(
+    null
+  );
+  const [selectedMedCartId, setSelectedMedCartId] = useState<string | null>(null);
+  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+  const [previewUser, setPreviewUser] = useState<PreviewUserState | null>(null);
+  const [personalProfileDrawerOpen, setPersonalProfileDrawerOpen] = useState(false);
+  const [focusAccountPasswordSection, setFocusAccountPasswordSection] = useState(false);
+  const [pendingShiftCountCartId, setPendingShiftCountCartId] = useState<string | null>(null);
+  const switchEpochRef = React.useRef(0);
+  const switchAbortRef = React.useRef<AbortController | null>(null);
+
+  const openControlledVaultForShiftCount = useCallback((cartId?: string | null) => {
+    setPendingShiftCountCartId(cartId ?? '__AUTO__');
+    setActiveWorkspace('pharmacy');
+  }, []);
+
+  const openUserSettingsPasswordSection = useCallback(() => {
+    setFocusAccountPasswordSection(true);
+    setPersonalProfileDrawerOpen(true);
+  }, []);
+
+  const beginAtomicOrgSwitch = useCallback((targetFacilityId?: string | null): number => {
+    switchEpochRef.current += 1;
+    if (switchAbortRef.current) {
+      switchAbortRef.current.abort();
+    }
+    switchAbortRef.current = new AbortController();
+    const nextFac = targetFacilityId ?? '';
+    setPreviewUser(null);
+    setAssignedProperties([]);
+    setActivePropertyIdState(nextFac);
+    writeStoredPropertyId(nextFac);
+    setSelectedMedCartId(null);
+    setSelectedStationId(null);
+    setFacilityShiftConfig(null);
+    setStationsAndCarts(null);
+    return switchEpochRef.current;
+  }, []);
 
   // State Rulebooks (local summary + live OpenAPI-typed RulebookRead / RegulatoryUpdateRead)
   const [stateRulebooks, setStateRulebooks] =
@@ -405,8 +572,21 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [lastWatchdogRun, setLastWatchdogRun] = useState<WatchdogRunResponse | null>(null);
 
   // Theme State (Twilight Sanctuary default)
-  const [themes, setThemes] = useState<SymphonyTheme[]>(BUILT_IN_THEMES);
-  const [activeThemeId, setActiveThemeId] = useState<string>('twilight-sanctuary');
+  // Custom AI-composed themes and the last active theme ID are hydrated from
+  // localStorage so the user's theme choice survives logout / login.
+  const [themes, setThemes] = useState<SymphonyTheme[]>(() => [
+    ...BUILT_IN_THEMES,
+    ...readStoredCustomThemes(),
+  ]);
+  const [activeThemeId, setActiveThemeId] = useState<string>(() => {
+    try {
+      const stored = window.localStorage.getItem(ACTIVE_THEME_STORAGE_KEY);
+      if (typeof stored === 'string' && stored.length > 0) return stored;
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_THEME_ID;
+  });
   const [previewTheme, setPreviewTheme] = useState<SymphonyTheme | null>(null);
 
   // Multilingual i18n
@@ -454,6 +634,11 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
   const [adminActiveTab, setAdminActiveTab] = useState<AdminSubTab>('user-settings');
   const [selectedResidentId, setSelectedResidentId] = useState<string>('SYNTH-0001');
+  const [emarsTargetResidentId, setEmarsTargetResidentId] = useState<string | null>(null);
+  const [emarsSearchTerm, setEmarsSearchTerm] = useState<string>('');
+  const [emarsScheduleOrderId, setEmarsScheduleOrderId] = useState<string | null>(null);
+  const [emarsPendingOrderId, setEmarsPendingOrderId] = useState<string | null>(null);
+  const [censusTargetResidentId, setCensusTargetResidentId] = useState<string | null>(null);
   const [activeEhrTab, setActiveEhrTab] = useState<EhrSubTab>('assessments');
 
   // Shift clock
@@ -484,10 +669,34 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [staffAccounts, activeStaffId]
   );
 
-  const activeRole = useMemo(
-    () => roles.find((r) => r.id === activeStaff.roleId) ?? roles[0],
-    [roles, activeStaff]
-  );
+  const activeRole = useMemo(() => {
+    const baseRole = roles.find((r) => r.id === activeStaff.roleId) ?? roles[0];
+    if (!previewUser) return baseRole;
+    const r = previewUser.role.toLowerCase();
+    const matched = roles.find((def) => {
+      const id = def.id.toLowerCase();
+      const sc = def.shortCode.toLowerCase();
+      if (r === 'corp_admin' || r === 'org_admin' || r === 'super_admin' || r === 'platform_super_admin') {
+        return id === 'role-corp-admin' || sc === 'corp' || id === 'role-exec-director';
+      }
+      if (r === 'facility_admin' || r === 'executive_director' || r === 'admin') {
+        return id === 'role-exec-director' || sc === 'admin';
+      }
+      if (r === 'director_nursing' || r === 'don') return sc === 'don' || id === 'role-don';
+      if (r === 'rph' || r === 'pharmacist') return sc === 'rph';
+      if (r === 'rn' || r === 'lpn' || r === 'np' || r === 'pa' || r === 'md' || r === 'do') {
+        return id === 'role-rn-lpn' || sc === 'rn';
+      }
+      if (r === 'med_aide' || r === 'qma' || r === 'med_tech' || r === 'caregiver' || r === 'cna') {
+        return id === 'role-med-tech' || sc === 'qma';
+      }
+      if (r === 'maintenance' || r === 'property' || r === 'property_manager') {
+        return sc === 'prop' || id.includes('property');
+      }
+      return sc === r || id.includes(r);
+    });
+    return matched ?? baseRole;
+  }, [roles, activeStaff, previewUser]);
 
   const activeCommunity = useMemo(
     () => communities.find((c) => c.id === activeCommunityId) ?? communities[0],
@@ -546,31 +755,13 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     staffAccounts,
   ]);
 
-  const activeProperty = useMemo(
-    () =>
-      activePropertyIdState === 'all'
-        ? null
-        : assignedProperties.find((p) => p.id === activePropertyIdState) ??
-          assignedProperties[0] ??
-          null,
-    [assignedProperties, activePropertyIdState]
-  );
-
-  const isAllPropertiesPortfolioMode = activePropertyIdState === 'all';
-
-  const isActivePropertyClinical = useMemo(() => {
-    if (activeProperty) return Boolean(activeProperty.clinical_enabled);
-    if (isAllPropertiesPortfolioMode && assignedProperties.length > 0) {
-      return assignedProperties.some((p) => p.clinical_enabled);
-    }
-    return true;
-  }, [activeProperty, isAllPropertiesPortfolioMode, assignedProperties]);
-
   const setActivePropertyId = useCallback(
     (nextId: string) => {
       setActivePropertyIdState(nextId);
       writeStoredPropertyId(nextId);
-      if (nextId !== 'all') {
+      setSelectedMedCartId(null);
+      setSelectedStationId(null);
+      if (nextId && nextId !== 'all') {
         const target = assignedProperties.find((p) => p.id === nextId);
         if (target && !target.clinical_enabled) {
           setActiveWorkspace((prev) =>
@@ -582,14 +773,45 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [assignedProperties]
   );
 
+  const activeProperty = useMemo(() => {
+    if (activePropertyIdState === 'all') return null;
+    const isRoot = !liveOrgId || liveOrgId === '00000000-0000-0000-0000-000000000001';
+    const orgScoped =
+      !isRoot && liveOrgId
+        ? assignedProperties.filter((p) => !p.org_id || p.org_id === liveOrgId)
+        : assignedProperties;
+    if (orgScoped.length === 0) return null;
+    return orgScoped.find((p) => p.id === activePropertyIdState) ?? orgScoped[0] ?? null;
+  }, [assignedProperties, activePropertyIdState, liveOrgId]);
+
+  const isAllPropertiesPortfolioMode = activePropertyIdState === 'all';
+
+  const isActivePropertyClinical = useMemo(() => {
+    if (activeProperty) return Boolean(activeProperty.clinical_enabled);
+    if (isAllPropertiesPortfolioMode && assignedProperties.length > 0) {
+      return assignedProperties.some((p) => p.clinical_enabled);
+    }
+    return true;
+  }, [activeProperty, isAllPropertiesPortfolioMode, assignedProperties]);
+
   const refreshAssignedProperties = useCallback(async (): Promise<PropertyRead[]> => {
+    const epoch = switchEpochRef.current;
     setPropertiesLoading(true);
     try {
       const apiCtx = buildApiContext();
       const res = await fetchProperties(apiCtx);
-      const list = res.data;
+      if (epoch !== switchEpochRef.current) return [];
+      const isRoot = !liveOrgId || liveOrgId === '00000000-0000-0000-0000-000000000001';
+      const list =
+        !isRoot && liveOrgId
+          ? res.data.filter((p) => !p.org_id || p.org_id === liveOrgId)
+          : res.data;
       setAssignedProperties(list);
       setActivePropertyIdState((prev) => {
+        if (list.length === 0) {
+          writeStoredPropertyId('');
+          return '';
+        }
         if (prev === 'all' && list.length > 0) return 'all';
         if (prev && list.some((p) => p.id === prev)) return prev;
         if (liveFacilityId && list.some((p) => p.id === liveFacilityId)) {
@@ -597,16 +819,18 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return liveFacilityId;
         }
         const firstId = list[0]?.id ?? '';
-        if (firstId) writeStoredPropertyId(firstId);
+        writeStoredPropertyId(firstId);
         return firstId;
       });
       return list;
     } catch {
       return [];
     } finally {
-      setPropertiesLoading(false);
+      if (epoch === switchEpochRef.current) {
+        setPropertiesLoading(false);
+      }
     }
-  }, [buildApiContext, liveFacilityId]);
+  }, [buildApiContext, liveFacilityId, liveOrgId]);
 
   const registerCreatedProperty = useCallback((prop: PropertyRead) => {
     setAssignedProperties((prev) =>
@@ -647,20 +871,203 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [buildApiContext, liveIsPlatformStaff]);
 
+  const refreshStandaloneCommunities = useCallback(async (): Promise<
+    StandaloneCommunityRead[]
+  > => {
+    if (!liveIsPlatformStaff) {
+      setStandaloneCommunities([]);
+      return [];
+    }
+    try {
+      const res = await fetchPlatformCommunities(buildApiContext(), 'standalone');
+      setStandaloneCommunities(res.data);
+      return res.data;
+    } catch {
+      return [];
+    }
+  }, [buildApiContext, liveIsPlatformStaff]);
+
+  const refreshFacilityShiftConfig = useCallback(async (): Promise<
+    FacilityShiftConfigRead | null
+  > => {
+    const epoch = switchEpochRef.current;
+    if (!liveAccessToken) {
+      setFacilityShiftConfig(null);
+      return null;
+    }
+    try {
+      const fid =
+        activePropertyIdState && activePropertyIdState !== 'all'
+          ? activePropertyIdState
+          : liveFacilityId ?? null;
+      const res = await fetchFacilityShifts(buildApiContext(), fid);
+      if (epoch !== switchEpochRef.current) return null;
+      setFacilityShiftConfig(res.data);
+      return res.data;
+    } catch {
+      if (epoch === switchEpochRef.current) setFacilityShiftConfig(null);
+      return null;
+    }
+  }, [buildApiContext, liveAccessToken, activePropertyIdState, liveFacilityId]);
+
+  const isActiveOrgCorporation = useMemo(() => {
+    if (liveOrgId && standaloneCommunities.some((c) => c.org_id === liveOrgId)) {
+      return false;
+    }
+    if (liveOrgId) {
+      const matchedCorp = platformOrganizations.find((o) => o.id === liveOrgId);
+      if (matchedCorp) return matchedCorp.is_corporation !== false;
+    }
+    if (facilityShiftConfig && typeof facilityShiftConfig.is_corporation === 'boolean') {
+      return facilityShiftConfig.is_corporation;
+    }
+    return true;
+  }, [liveOrgId, standaloneCommunities, facilityShiftConfig, platformOrganizations]);
+
+  const isActiveFacilityClinical = useMemo(
+    () => Boolean(activeProperty && activeProperty.clinical_enabled !== false),
+    [activeProperty]
+  );
+
+  const isControlledVaultEnabled = useMemo(
+    () =>
+      Boolean(
+        activeProperty &&
+          activeProperty.clinical_enabled !== false &&
+          activeProperty.enable_controlled_inventory_count !== false
+      ),
+    [activeProperty]
+  );
+
+  const isEkitsEnabled = useMemo(
+    () =>
+      Boolean(
+        isControlledVaultEnabled && activeProperty && activeProperty.enable_ekits === true
+      ),
+    [activeProperty, isControlledVaultEnabled]
+  );
+
+  const isClinicalOrg = useMemo(() => {
+    if (assignedProperties.some((p) => p.clinical_enabled === true)) {
+      return true;
+    }
+    if (liveOrgId) {
+      const matchedCorp = platformOrganizations.find((o) => o.id === liveOrgId);
+      if (matchedCorp) {
+        const ot = (matchedCorp.org_type || '').toLowerCase();
+        if (ot === 'property_management' || ot === 'residential') {
+          return false;
+        }
+        return true;
+      }
+      const matchedStandalone = standaloneCommunities.find((c) => c.org_id === liveOrgId);
+      if (matchedStandalone) {
+        const pt = (matchedStandalone.property_type || '').toLowerCase();
+        if (pt === 'multifamily' || pt === 'residential' || pt === 'property_management') {
+          return false;
+        }
+        return true;
+      }
+    }
+    if (assignedProperties.length > 0) {
+      return assignedProperties.some((p) => p.clinical_enabled === true);
+    }
+    return true;
+  }, [assignedProperties, liveOrgId, platformOrganizations, standaloneCommunities]);
+
+  const enterPreviewUser = useCallback(
+    (target: PreviewUserState) => {
+      setPreviewUser(target);
+      const targetFac =
+        target.facilityId && assignedProperties.some((p) => p.id === target.facilityId)
+          ? target.facilityId
+          : target.facilityIds.find((fid) => assignedProperties.some((p) => p.id === fid)) ?? null;
+      if (targetFac) {
+        setActivePropertyIdState(targetFac);
+        writeStoredPropertyId(targetFac);
+      }
+      setActiveWorkspace('today');
+    },
+    [assignedProperties]
+  );
+
+  const exitPreviewUser = useCallback(() => {
+    setPreviewUser(null);
+  }, []);
+
+  // Strict activeOrg <-> activeFacility coherence guard:
+  // Whenever liveOrgId changes, bump switchEpoch & abort stale fetches while clearing
+  // facility/cart/station/preview selections from the previous org before new properties resolve.
+  useEffect(() => {
+    beginAtomicOrgSwitch(liveFacilityId ?? '');
+  }, [liveOrgId, liveFacilityId, beginAtomicOrgSwitch]);
+
+  const activeFacilityId = useMemo(() => {
+    if (activePropertyIdState && activePropertyIdState !== 'all') {
+      return activePropertyIdState;
+    }
+    return liveFacilityId ?? null;
+  }, [activePropertyIdState, liveFacilityId]);
+
+  const refreshStationsAndCarts = useCallback(async (): Promise<
+    FacilityStationsCartsResponse | null
+  > => {
+    const epoch = switchEpochRef.current;
+    if (!liveAccessToken || !activeFacilityId) {
+      setStationsAndCarts(null);
+      return null;
+    }
+    try {
+      const res = await fetchFacilityStationsCarts(activeFacilityId, buildApiContext());
+      if (epoch !== switchEpochRef.current) return null;
+      setStationsAndCarts(res.data);
+      return res.data;
+    } catch {
+      return null;
+    }
+  }, [activeFacilityId, buildApiContext, liveAccessToken]);
+
+  // Re-fetch shift config & stations/carts whenever org, facility, or auth token changes
+  useEffect(() => {
+    if (!liveAccessToken) {
+      setFacilityShiftConfig(null);
+      setStationsAndCarts(null);
+      return;
+    }
+    setSelectedMedCartId(null);
+    setSelectedStationId(null);
+    void refreshFacilityShiftConfig();
+    void refreshStationsAndCarts();
+  }, [
+    liveAccessToken,
+    liveOrgId,
+    liveFacilityId,
+    activePropertyIdState,
+    refreshFacilityShiftConfig,
+    refreshStationsAndCarts,
+  ]);
+
   // Re-fetch assigned properties whenever auth session or org changes
   useEffect(() => {
     if (!isAuthenticated && !liveAccessToken) return;
     void refreshAssignedProperties();
   }, [isAuthenticated, liveAccessToken, liveOrgId, liveFacilityId, refreshAssignedProperties]);
 
-  // Fetch accessible customer corporations for platform staff
+  // Fetch accessible customer corporations & standalone communities for platform staff
   useEffect(() => {
     if (!liveIsPlatformStaff) {
       setPlatformOrganizations([]);
+      setStandaloneCommunities([]);
       return;
     }
     void refreshPlatformOrganizations();
-  }, [liveIsPlatformStaff, liveAccessToken, refreshPlatformOrganizations]);
+    void refreshStandaloneCommunities();
+  }, [
+    liveIsPlatformStaff,
+    liveAccessToken,
+    refreshPlatformOrganizations,
+    refreshStandaloneCommunities,
+  ]);
 
   // If the active property switches to residential-only, ensure clinical workspaces redirect cleanly
   useEffect(() => {
@@ -754,6 +1161,31 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     applyThemeToDocument(effectiveTheme);
   }, [effectiveTheme]);
 
+  // Hydrate persisted custom themes + last active theme after login so the
+  // user lands back on the exact theme they last selected (survives logout).
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const storedCustoms = readStoredCustomThemes();
+    if (storedCustoms.length > 0) {
+      setThemes((prev) => {
+        const builtIn = prev.filter((t) => t.isBuiltIn);
+        const builtInIds = new Set(builtIn.map((t) => t.id));
+        return [
+          ...builtIn,
+          ...storedCustoms.filter((t) => !builtInIds.has(t.id)),
+        ];
+      });
+    }
+    try {
+      const stored = window.localStorage.getItem(ACTIVE_THEME_STORAGE_KEY);
+      if (typeof stored === 'string' && stored.length > 0) {
+        setActiveThemeId(stored);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [isAuthenticated]);
+
   // Lyric real-time ambient pulse state
   const lyricAmbientState = useMemo<LyricAmbientState>(() => {
     const selectedRes = residents.find((r) => r.id === selectedResidentId);
@@ -808,9 +1240,22 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+    let added = false;
+    setToasts((prev) => {
+      const duplicate = prev.some(
+        (item) =>
+          item.title === toast.title &&
+          (item.detail ?? '') === (toast.detail ?? '') &&
+          item.tone === toast.tone
+      );
+      if (duplicate) return prev;
+      added = true;
+      return [...prev.slice(-3), { ...toast, id }];
+    });
     window.setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
+      if (added) {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }
     }, 4500);
   }, []);
 
@@ -931,7 +1376,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const signInAsStaff = useCallback(
-    (staffId: string, methodLabel = 'Passkey / WebAuthn') => {
+    async (staffId: string, methodLabel = 'Passkey / WebAuthn') => {
       const target = staffAccounts.find((s) => s.id === staffId);
       if (!target) return;
       const targetRole = roles.find((r) => r.id === target.roleId) ?? roles[0];
@@ -944,6 +1389,57 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsAuthenticated(true);
       setLockedByStaffId(null);
+
+      // Issue a real JWT via the passkey-login dev endpoint so that
+      // getApiClientContext() carries a Bearer token for all subsequent API calls.
+      try {
+        const apiBase = import.meta.env.VITE_API_BASE_URL ?? '';
+        const loginRes = await fetch(`${apiBase}/api/v1/auth/passkey-login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: target.email }),
+        });
+        if (loginRes.ok) {
+          const data = (await loginRes.json()) as {
+            access_token: string;
+            refresh_token: string;
+            user_id: string;
+            org_id: string;
+            facility_id: string;
+            role: string;
+            permissions: string[];
+          };
+          setLiveAccessToken(data.access_token);
+          setLiveRefreshToken(data.refresh_token);
+          setLiveFacilityId(data.facility_id);
+          setLiveOrgId(data.org_id);
+          setLivePermissions(data.permissions);
+          writePersistedAuth({
+            accessToken: data.access_token,
+            refreshToken: data.refresh_token,
+            facilityId: data.facility_id,
+            orgId: data.org_id,
+            userId: data.user_id,
+            role: data.role,
+            permissions: data.permissions,
+            activeShift: null,
+          });
+          // Load the user profile so RBAC/pinned data is available immediately.
+          await refreshMe();
+        } else {
+          pushToast({
+            title: 'Session token issue',
+            detail: `passkey-login returned HTTP ${loginRes.status}`,
+            tone: 'amber',
+          });
+        }
+      } catch (err) {
+        pushToast({
+          title: 'Session token issue',
+          detail: err instanceof Error ? err.message : 'Unable to obtain session token.',
+          tone: 'amber',
+        });
+      }
 
       if (paused) {
         setActiveWorkspace(paused.workspace);
@@ -1059,6 +1555,24 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       tone: 'indigo',
     });
   }, [activeStaff.id, pushToast]);
+
+  // Cleanly redirect to sign-in when a live JWT expires (HTTP 401 Token has expired)
+  useEffect(() => {
+    const onSessionExpired = () => {
+      setIsAuthenticated(false);
+      setLockedByStaffId(null);
+      setAuthScreenMode('signed-out');
+      setCommandPaletteOpen(false);
+      setAiDrawerOpen(false);
+      pushToast({
+        title: 'Session expired',
+        detail: 'Your security token has expired. Please sign in again.',
+        tone: 'amber',
+      });
+    };
+    window.addEventListener('symphony:session-expired', onSessionExpired);
+    return () => window.removeEventListener('symphony:session-expired', onSessionExpired);
+  }, [pushToast]);
 
   const syncCorporateTemplates = useCallback(() => {
     const ts = `2026-12-13 ${nowTime()}`;
@@ -1267,7 +1781,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         org_id: portfolio.id,
         facility_id: activeCommunity.id,
         source_channel: 'web',
-        table_name: 'clinical_emar.controlled_overrides',
+        table_name: 'core_emar.controlled_overrides',
         record_id: medId,
         operation: 'UPDATE',
         before_data: { schedule: res.data.default_schedule, is_controlled: Boolean(targetMed.isControlled) },
@@ -1375,6 +1889,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!found) return;
       setPreviewTheme(null);
       setActiveThemeId(themeId);
+      writeStoredActiveThemeId(themeId);
       appendAudit('THEME_UPDATE', `Switched facility theme to "${found.name}" (${found.mode})`);
       pushToast({
         title: `Theme applied: ${found.name}`,
@@ -1391,8 +1906,14 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const exists = prev.some((item) => item.id === theme.id);
         return exists ? prev.map((item) => (item.id === theme.id ? theme : item)) : [...prev, theme];
       });
+      const custom = themes.filter((t) => !t.isBuiltIn);
+      const nextCustom = custom.some((t) => t.id === theme.id)
+        ? custom.map((t) => (t.id === theme.id ? theme : t))
+        : [...custom, theme];
+      writeStoredCustomThemes(nextCustom);
       setPreviewTheme(null);
       setActiveThemeId(theme.id);
+      writeStoredActiveThemeId(theme.id);
       appendAudit('THEME_UPDATE', `Saved AI-composed custom theme "${theme.name}"`, true);
       pushToast({
         title: `Saved "${theme.name}" to Theme Library`,
@@ -1400,7 +1921,30 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         tone: 'matcha',
       });
     },
-    [appendAudit, pushToast]
+    [appendAudit, pushToast, themes]
+  );
+
+  const deleteCustomTheme = useCallback(
+    (themeId: string) => {
+      const target = themes.find((t) => t.id === themeId);
+      if (!target || target.isBuiltIn) return;
+      setThemes((prev) => {
+        const next = prev.filter((t) => t.id !== themeId);
+        writeStoredCustomThemes(next);
+        return next;
+      });
+      if (activeThemeId === themeId) {
+        setActiveThemeId(DEFAULT_THEME_ID);
+        writeStoredActiveThemeId(DEFAULT_THEME_ID);
+      }
+      appendAudit('THEME_DELETE', `Deleted custom theme "${target.name}"`, true);
+      pushToast({
+        title: 'Theme deleted',
+        detail: `"${target.name}" removed from the theme library.`,
+        tone: 'amber',
+      });
+    },
+    [activeThemeId, appendAudit, pushToast, themes]
   );
 
   const updateByoaiProvider = useCallback(
@@ -2351,6 +2895,34 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     unregisterArchivedProperty,
     platformOrganizations,
     refreshPlatformOrganizations,
+    standaloneCommunities,
+    refreshStandaloneCommunities,
+    facilityShiftConfig,
+    refreshFacilityShiftConfig,
+    activeFacilityId,
+    stationsAndCarts,
+    refreshStationsAndCarts,
+    selectedMedCartId,
+    setSelectedMedCartId,
+    selectedStationId,
+    setSelectedStationId,
+    isActiveOrgCorporation,
+    isClinicalOrg,
+    isActiveFacilityClinical,
+    isControlledVaultEnabled,
+    isEkitsEnabled,
+    pendingShiftCountCartId,
+    setPendingShiftCountCartId,
+    openControlledVaultForShiftCount,
+    previewUser,
+    enterPreviewUser,
+    exitPreviewUser,
+    personalProfileDrawerOpen,
+    setPersonalProfileDrawerOpen,
+    focusAccountPasswordSection,
+    setFocusAccountPasswordSection,
+    openUserSettingsPasswordSection,
+    beginAtomicOrgSwitch,
     syncCorporateTemplates,
     updateCommunityState,
     updateCommunityModules,
@@ -2379,6 +2951,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     selectTheme,
     setPreviewTheme,
     saveCustomTheme,
+    deleteCustomTheme,
 
     locale,
     setLocale,
@@ -2410,6 +2983,16 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     openAdminTab,
     selectedResidentId,
     setSelectedResidentId,
+    emarsTargetResidentId,
+    setEmarsTargetResidentId,
+    emarsSearchTerm,
+    setEmarsSearchTerm,
+    emarsScheduleOrderId,
+    setEmarsScheduleOrderId,
+    emarsPendingOrderId,
+    setEmarsPendingOrderId,
+    censusTargetResidentId,
+    setCensusTargetResidentId,
     activeEhrTab,
     setActiveEhrTab,
     openResidentChart,

@@ -15,25 +15,35 @@ import { useLiveAuth } from './LiveAuthContext';
 
 export const SEEDED_DEV_PERSONAS = [
   {
+    key: 'platform' as const,
+    shortTag: 'Platform',
+    roleHint: 'platform_super_admin',
+    email: 'peter@symphony.io',
+    password:
+      import.meta.env.VITE_DEV_PLATFORM_ADMIN_PASSWORD ??
+      import.meta.env.VITE_DEV_DON_PASSWORD ??
+      '',
+  },
+  {
     key: 'don' as const,
     shortTag: 'DON',
     roleHint: 'director_nursing',
     email: 'don@willowbrook.test',
-    password: 'DonShift2026!',
+    password: import.meta.env.VITE_DEV_DON_PASSWORD ?? '',
   },
   {
     key: 'rph' as const,
     shortTag: 'RPh',
     roleHint: 'rph',
     email: 'rph@willowbrook.test',
-    password: 'RxShift2026!',
+    password: import.meta.env.VITE_DEV_RPH_PASSWORD ?? '',
   },
   {
     key: 'rn' as const,
     shortTag: 'RN',
     roleHint: 'rn',
     email: 'rn@willowbrook.test',
-    password: 'NurseShift2026!',
+    password: import.meta.env.VITE_DEV_RN_PASSWORD ?? '',
   },
 ];
 
@@ -49,8 +59,11 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
   const { login } = useLiveAuth();
   const { syncLiveProfileToShell, pushToast, t } = useSymphony();
 
-  const [email, setEmail] = useState('don@willowbrook.test');
-  const [password, setPassword] = useState('DonShift2026!');
+  const isDevPrefill = import.meta.env.VITE_DEV_LOGIN_PREFILL === 'true';
+  const [email, setEmail] = useState<string>(() => (isDevPrefill ? 'peter@symphony.io' : ''));
+  const [password, setPassword] = useState<string>(() =>
+    isDevPrefill ? (import.meta.env.VITE_DEV_PLATFORM_ADMIN_PASSWORD ?? import.meta.env.VITE_DEV_DON_PASSWORD ?? '') : ''
+  );
   const [facilityId, setFacilityId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<{ status: number; detail: string } | null>(null);
@@ -93,7 +106,8 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
     }
   };
 
-  const personaLabel = (key: 'don' | 'rph' | 'rn') => {
+  const personaLabel = (key: 'platform' | 'don' | 'rph' | 'rn') => {
+    if (key === 'platform') return 'Platform Admin';
     if (key === 'don') return t.authLive.personaDon;
     if (key === 'rph') return t.authLive.personaRph;
     return t.authLive.personaRn;
@@ -119,7 +133,7 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
           <Sparkles className="h-3 w-3" />
           {t.authLive.seededPersonasLabel}
         </div>
-        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
           {SEEDED_DEV_PERSONAS.map((p) => {
             const active = email.trim().toLowerCase() === p.email;
             return (
@@ -127,17 +141,19 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
                 key={p.key}
                 type="button"
                 onClick={() => applyPersona(p)}
-                className={`rounded-xl border px-2.5 py-2 text-left transition cursor-pointer ${
+                className={`rounded-xl border px-2.5 py-2 text-left overflow-hidden min-w-0 transition cursor-pointer ${
                   active
                     ? 'border-indigo-400/70 bg-indigo-500/20 text-white'
                     : 'border-slate-700/80 bg-[#0B0F17]/80 text-slate-300 hover:border-slate-500'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-mono text-[11px] font-bold text-indigo-300">
+                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                  <span className="font-mono text-[11px] font-bold text-indigo-300 shrink-0">
                     {p.shortTag}
                   </span>
-                  <span className="font-mono text-[9.5px] text-slate-400">{p.roleHint}</span>
+                  <span className="font-mono text-[9.5px] text-slate-400 truncate min-w-0 overflow-hidden">
+                    {p.roleHint}
+                  </span>
                 </div>
                 <div className="mt-0.5 truncate text-[10.5px] text-slate-300">
                   {personaLabel(p.key)}
