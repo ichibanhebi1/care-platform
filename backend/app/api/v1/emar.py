@@ -2428,9 +2428,12 @@ async def link_and_accept_order(
             signed_off_by=None,
             signed_off_at=None,
             lyric_assisted=bool(link_data.lyric_assisted),
-            # reviewed_by/reviewed_at set server-side when Lyric-assisted.
-            reviewed_by=link_data.linked_by if link_data.lyric_assisted else None,
-            reviewed_at=datetime.now(timezone.utc) if link_data.lyric_assisted else None,
+            # Approving a pharmacy-sent inbound order *is* the mandatory clinical
+            # review (migration 051). Reviewer is the clinician who approved it;
+            # manual-entry orders continue to require distinct second-person
+            # review enforcement at administration time.
+            reviewed_by=link_data.linked_by,
+            reviewed_at=datetime.now(timezone.utc),
             required_vital_ids=list(link_data.required_vital_ids or []),
             min_interval_minutes=(
                 link_data.min_interval_minutes

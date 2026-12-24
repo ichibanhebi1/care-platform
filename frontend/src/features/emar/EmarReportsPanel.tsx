@@ -6,6 +6,7 @@ import {
   Calendar,
   Download,
   FileText,
+  Lock,
   Printer,
   RefreshCw,
   ShieldAlert,
@@ -40,6 +41,9 @@ type ReportTabId = 'monthly-mar' | 'exceptions' | 'prn' | 'controlled' | 'vitals
 interface EmarReportsPanelProps {
   facilityId: string;
   residents: ResidentRead[];
+  /** When set, the Resident filter is locked to this resident (resident chart MAR History). */
+  lockedResidentId?: string;
+  lockedResidentName?: string;
 }
 
 function isoDateOffset(daysOffset: number): string {
@@ -105,6 +109,8 @@ function formatMarTimestamp(value: unknown): string {
 export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   facilityId,
   residents,
+  lockedResidentId,
+  lockedResidentName,
 }) => {
   const { getApiClientContext, activeStaff, pushToast, stationsAndCarts } = useSymphony();
   const { profile: liveProfile } = useLiveAuth();
@@ -115,7 +121,9 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   const [month, setMonth] = useState<number>(now.getMonth() + 1);
   const [startDate, setStartDate] = useState<string>(() => isoDateOffset(-30));
   const [endDate, setEndDate] = useState<string>(() => isoDateOffset(0));
-  const [residentId, setResidentId] = useState<string>('');
+  const [residentId, setResidentId] = useState<string>(() => lockedResidentId || '');
+  const isResidentLocked = Boolean(lockedResidentId);
+  const effectiveResidentId = lockedResidentId || residentId;
   const [selectedCartFilter, setSelectedCartFilter] = useState<string>('');
   const [varianceType, setVarianceType] = useState<'all' | 'hole' | 'missed' | 'timing_variance'>('all');
 
@@ -222,7 +230,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const resFilter = residentId || null;
+      const resFilter = effectiveResidentId || null;
       if (reportTab === 'monthly-mar') {
         const r = await fetchMonthlyMarReport(
           { year, month, resident_id: resFilter, facility_id: facilityId },
@@ -275,7 +283,12 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [reportTab, year, month, startDate, endDate, residentId, selectedCartFilter, varianceType, facilityId, getApiClientContext]);
+  }, [reportTab, year, month, startDate, endDate, effectiveResidentId, selectedCartFilter, varianceType, facilityId, getApiClientContext]);
+
+  // Resident Chart MAR History passes a fixed resident; keep the filter in sync.
+  useEffect(() => {
+    if (lockedResidentId) setResidentId(lockedResidentId);
+  }, [lockedResidentId]);
 
   const handleResolveHole = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -452,7 +465,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   const marHoldReason = nullableText(marDetail?.hold_reason ?? marDetailFallback?.hold);
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-4">
+    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
       {/* Report Switcher + Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -490,7 +503,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
           <button
             type="button"
             onClick={() => void loadReport()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -498,7 +511,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
             Print
@@ -515,20 +528,33 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
       </div>
 
       {/* Filters */}
-      <div className="flex flex-wrap items-end gap-3 border-t border-white/[0.06] pt-3 text-xs print:hidden">
+      <div className="flex flex-wrap items-end gap-3 border-t border-[var(--border-subtle)] pt-3 text-xs print:hidden">
         <div>
           <label className="block text-[10.5px] text-[var(--text-muted)] mb-1">Resident</label>
-          <SearchableResidentCombobox
-            value={residentId}
-            onChange={setResidentId}
-            allLabel="All Residents"
-            options={residents.map((r) => ({
-              id: r.id,
-              label: `${r.first_name} ${r.last_name}`.trim(),
-              sublabel: r.mrn ?? undefined,
-              searchText: `${r.first_name} ${r.last_name} ${r.preferred_name ?? ''} ${r.mrn ?? ''}`,
-            }))}
-          />
+          {isResidentLocked ? (
+            <div
+              data-testid="mar-history-locked-resident"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)]"
+            >
+              <Lock className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              {lockedResidentName || 'Current resident'}
+              <span className="font-mono text-[10px] font-normal text-[var(--text-muted)]">
+                locked
+              </span>
+            </div>
+          ) : (
+            <SearchableResidentCombobox
+              value={residentId}
+              onChange={setResidentId}
+              allLabel="All Residents"
+              options={residents.map((r) => ({
+                id: r.id,
+                label: `${r.first_name} ${r.last_name}`.trim(),
+                sublabel: r.mrn ?? undefined,
+                searchText: `${r.first_name} ${r.last_name} ${r.preferred_name ?? ''} ${r.mrn ?? ''}`,
+              }))}
+            />
+          )}
         </div>
 
         {reportTab === 'monthly-mar' ? (
@@ -538,7 +564,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
               <select
                 value={month}
                 onChange={(e) => setMonth(Number(e.target.value))}
-                className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
               >
                 {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
                   <option key={m} value={m}>
@@ -555,7 +581,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                 max={2100}
                 value={year}
                 onChange={(e) => setYear(Number(e.target.value))}
-                className="w-24 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white"
+                className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)]"
               />
             </div>
           </>
@@ -593,7 +619,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)]"
               />
             </div>
             <div>
@@ -602,7 +628,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs tabular-nums text-white"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-primary)]"
               />
             </div>
           </>
@@ -696,23 +722,23 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-6 text-xs">
             {[
-              { label: 'Total Exceptions', val: exceptions.total, cls: 'text-white' },
+              { label: 'Total Exceptions', val: exceptions.total, cls: 'text-[var(--text-primary)]' },
               { label: 'Held', val: exceptions.held, cls: 'text-amber-300' },
               { label: 'Missed', val: exceptions.missed, cls: 'text-slate-200' },
               { label: 'Refused', val: exceptions.refused, cls: 'text-rose-300' },
               { label: 'Hold Rule Tripped', val: exceptions.hold_rule_tripped_count, cls: 'text-amber-200' },
               { label: 'Hold Overridden', val: exceptions.hold_rule_overridden_count, cls: 'text-rose-200' },
             ].map((k) => (
-              <div key={k.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-2.5">
+              <div key={k.label} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 p-2.5">
                 <div className="text-[10px] text-[var(--text-muted)]">{k.label}</div>
                 <div className={`text-lg font-semibold tabular-nums ${k.cls}`}>{k.val}</div>
               </div>
             ))}
           </div>
-          <div className="overflow-x-auto rounded-xl border border-white/10">
+          <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-white/10 bg-white/[0.02] text-[10.5px] uppercase text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 text-[10.5px] uppercase text-[var(--text-muted)]">
                   <th className="px-3 py-2">When</th>
                   <th className="px-3 py-2">Resident</th>
                   <th className="px-3 py-2">Medication</th>
@@ -721,13 +747,13 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                   <th className="px-3 py-2">Clinician</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.06]">
+              <tbody className="divide-y divide-[var(--border-subtle)]">
                 {exceptions.items.map((item) => (
                   <tr key={item.administration_id}>
                     <td className="px-3 py-2 tabular-nums text-[var(--text-muted)]">
                       {new Date(item.administered_at).toLocaleString()}
                     </td>
-                    <td className="px-3 py-2 text-white">{item.resident_name}</td>
+                    <td className="px-3 py-2 text-[var(--text-primary)]">{item.resident_name}</td>
                     <td className="px-3 py-2 text-[var(--text-secondary)]">
                       {item.medication_name} {item.strength}
                     </td>
@@ -768,22 +794,22 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 text-xs">
             {[
-              { label: 'Total PRN', val: prnReport.total_prn, cls: 'text-white' },
+              { label: 'Total PRN', val: prnReport.total_prn, cls: 'text-[var(--text-primary)]' },
               { label: 'Completed Follow-Ups', val: prnReport.completed_count, cls: 'text-emerald-300' },
               { label: 'Overdue Follow-Ups', val: prnReport.overdue_count, cls: 'text-rose-300' },
               { label: 'Compliance Rate', val: `${prnReport.compliance_rate_pct}%`, cls: 'text-indigo-200' },
               { label: 'Effective / Partial / Ineff', val: `${prnReport.outcome_counts.effective ?? 0} / ${prnReport.outcome_counts.partially_effective ?? 0} / ${prnReport.outcome_counts.ineffective ?? 0}`, cls: 'text-sky-200' },
             ].map((k) => (
-              <div key={k.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-2.5">
+              <div key={k.label} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 p-2.5">
                 <div className="text-[10px] text-[var(--text-muted)]">{k.label}</div>
                 <div className={`text-base font-semibold tabular-nums ${k.cls}`}>{k.val}</div>
               </div>
             ))}
           </div>
-          <div className="overflow-x-auto rounded-xl border border-white/10">
+          <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-white/10 bg-white/[0.02] text-[10.5px] uppercase text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 text-[10.5px] uppercase text-[var(--text-muted)]">
                   <th className="px-3 py-2">Administered</th>
                   <th className="px-3 py-2">Resident</th>
                   <th className="px-3 py-2">Medication</th>
@@ -792,13 +818,13 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                   <th className="px-3 py-2">Note</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.06]">
+              <tbody className="divide-y divide-[var(--border-subtle)]">
                 {prnReport.items.map((item) => (
                   <tr key={item.administration_id}>
                     <td className="px-3 py-2 tabular-nums text-[var(--text-muted)]">
                       {new Date(item.administered_at).toLocaleString()}
                     </td>
-                    <td className="px-3 py-2 text-white">{item.resident_name}</td>
+                    <td className="px-3 py-2 text-[var(--text-primary)]">{item.resident_name}</td>
                     <td className="px-3 py-2 text-[var(--text-secondary)]">{item.medication_name}</td>
                     <td className="px-3 py-2 text-[var(--text-secondary)]">
                       {item.prn_reason ?? '—'}
@@ -845,21 +871,21 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
             {[
-              { label: 'Controlled Doses', val: controlledReport.total_controlled_doses, cls: 'text-white' },
+              { label: 'Controlled Doses', val: controlledReport.total_controlled_doses, cls: 'text-[var(--text-primary)]' },
               { label: 'Witness Co-Signed', val: controlledReport.witnessed_count, cls: 'text-emerald-300' },
               { label: 'Waste Events', val: controlledReport.waste_events_count, cls: 'text-amber-300' },
               { label: 'Count Discrepancies', val: controlledReport.discrepancy_count, cls: 'text-rose-300' },
             ].map((k) => (
-              <div key={k.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-2.5">
+              <div key={k.label} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 p-2.5">
                 <div className="text-[10px] text-[var(--text-muted)]">{k.label}</div>
                 <div className={`text-lg font-semibold tabular-nums ${k.cls}`}>{k.val}</div>
               </div>
             ))}
           </div>
-          <div className="overflow-x-auto rounded-xl border border-white/10">
+          <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-white/10 bg-white/[0.02] text-[10.5px] uppercase text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 text-[10.5px] uppercase text-[var(--text-muted)]">
                   <th className="px-3 py-2">When</th>
                   <th className="px-3 py-2">Resident</th>
                   <th className="px-3 py-2">Medication / DEA</th>
@@ -868,15 +894,15 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                   <th className="px-3 py-2">Partial Waste</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.06]">
+              <tbody className="divide-y divide-[var(--border-subtle)]">
                 {controlledReport.administrations.map((item) => (
                   <tr key={item.administration_id}>
                     <td className="px-3 py-2 tabular-nums text-[var(--text-muted)]">
                       {new Date(item.administered_at).toLocaleString()}
                     </td>
-                    <td className="px-3 py-2 text-white">{item.resident_name}</td>
+                    <td className="px-3 py-2 text-[var(--text-primary)]">{item.resident_name}</td>
                     <td className="px-3 py-2 text-[var(--text-secondary)]">
-                      <span className="font-medium text-white">{item.medication_name}</span>{' '}
+                      <span className="font-medium text-[var(--text-primary)]">{item.medication_name}</span>{' '}
                       {item.dea_schedule && (
                         <span className="rounded border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] text-rose-200">
                           {item.dea_schedule}
@@ -917,10 +943,10 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
             <FileText className="h-3.5 w-3.5 text-indigo-400" />
             <span>{vitalsReport.total_readings} persisted vital reading(s)</span>
           </div>
-          <div className="overflow-x-auto rounded-xl border border-white/10">
+          <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-white/10 bg-white/[0.02] text-[10.5px] uppercase text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 text-[10.5px] uppercase text-[var(--text-muted)]">
                   <th className="px-3 py-2">Recorded</th>
                   <th className="px-3 py-2">Resident</th>
                   <th className="px-3 py-2">Vital</th>
@@ -929,13 +955,13 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                   <th className="px-3 py-2">Notes</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.06]">
+              <tbody className="divide-y divide-[var(--border-subtle)]">
                 {vitalsReport.items.map((item) => (
                   <tr key={item.reading_id}>
                     <td className="px-3 py-2 tabular-nums text-[var(--text-muted)]">
                       {new Date(item.recorded_at).toLocaleString()}
                     </td>
-                    <td className="px-3 py-2 text-white">{item.resident_name}</td>
+                    <td className="px-3 py-2 text-[var(--text-primary)]">{item.resident_name}</td>
                     <td className="px-3 py-2 text-[var(--text-secondary)]">
                       {item.vital_name}{' '}
                       <span className="font-mono text-[10px] text-[var(--text-muted)]">({item.vital_code})</span>
@@ -972,7 +998,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
               { label: 'Timing Variances', val: missedReport.summary.timing_variances, cls: 'text-sky-200' },
               { label: 'MAR Completion Rate', val: `${missedReport.summary.completion_rate_pct}%`, cls: 'text-emerald-300' },
             ].map((k) => (
-              <div key={k.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-2.5">
+              <div key={k.label} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 p-2.5">
                 <div className="text-[10px] text-[var(--text-muted)]">{k.label}</div>
                 <div className={`text-lg font-semibold tabular-nums ${k.cls}`}>{k.val}</div>
               </div>
@@ -994,10 +1020,10 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                   key={pill.id}
                   type="button"
                   onClick={() => setVarianceType(pill.id)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
                     varianceType === pill.id
-                      ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
-                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                      ? 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {pill.label}
@@ -1011,7 +1037,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                 <select
                   value={selectedCartFilter}
                   onChange={(e) => setSelectedCartFilter(e.target.value)}
-                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1 text-[11px] text-slate-200"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
                 >
                   <option value="">All Stations &amp; Carts</option>
                   {stationsAndCarts.stations.map((st) => (
@@ -1047,7 +1073,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                 <select
                   value={lateStatus}
                   onChange={(e) => setLateStatus(e.target.value as EmarAdminStatus)}
-                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
                 >
                   <option value="missed">Missed</option>
                   <option value="given">Given (Late Charting)</option>
@@ -1061,7 +1087,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                     if (e.target.value !== 'Other') setLateReason(e.target.value);
                     else setLateReason('');
                   }}
-                  className="rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
                 >
                   <option value="Charting omission">Charting omission</option>
                   <option value="Resident away / appointment">Resident away / appointment</option>
@@ -1074,7 +1100,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                   value={lateReason}
                   onChange={(e) => setLateReason(e.target.value)}
                   placeholder={lateReasonCode === 'Other' ? 'Required explanation note for Other...' : 'Optional clinical note...'}
-                  className="flex-1 min-w-[220px] rounded-lg border border-white/10 bg-[#121826] px-3 py-1.5 text-xs text-white"
+                  className="flex-1 min-w-[220px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
                 />
                 <button
                   type="submit"
@@ -1086,7 +1112,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setResolvingHole(null)}
-                  className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -1094,10 +1120,10 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
             </form>
           )}
 
-          <div className="overflow-x-auto rounded-xl border border-white/10">
+          <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-white/10 bg-white/[0.02] text-[10.5px] uppercase text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 text-[10.5px] uppercase text-[var(--text-muted)]">
                   <th className="px-3 py-2">Scheduled</th>
                   <th className="px-3 py-2">Resident</th>
                   <th className="px-3 py-2">Medication / Rx</th>
@@ -1106,18 +1132,18 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                   <th className="px-3 py-2 text-right print:hidden">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.06]">
+              <tbody className="divide-y divide-[var(--border-subtle)]">
                 {missedReport.rows.map((r, idx) => (
                   <tr key={`${r.order_id}-${r.scheduled_date}-${r.scheduled_time}-${idx}`}>
                     <td className="px-3 py-2 font-mono tabular-nums text-[var(--text-secondary)]">
                       {r.scheduled_date} · {r.scheduled_time}
                     </td>
-                    <td className="px-3 py-2 text-white">
+                    <td className="px-3 py-2 text-[var(--text-primary)]">
                       <div>{r.resident_name}</div>
                       {r.mrn && <div className="font-mono text-[10px] text-[var(--text-muted)]">{r.mrn}</div>}
                     </td>
                     <td className="px-3 py-2 text-[var(--text-secondary)]">
-                      <span className="font-medium text-white">{r.medication_name}</span>
+                      <span className="font-medium text-[var(--text-primary)]">{r.medication_name}</span>
                       {r.rx_number && (
                         <span className="ml-1.5 font-mono text-[10px] text-indigo-300">{r.rx_number}</span>
                       )}
@@ -1159,7 +1185,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                             Resolve Hole (Late Entry)
                           </button>
                         ) : (
-                          <span className="inline-block rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                          <span className="inline-block rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-2 py-1 text-[10px] text-[var(--text-muted)]">
                             Admin / DON resolution required
                           </span>
                         )

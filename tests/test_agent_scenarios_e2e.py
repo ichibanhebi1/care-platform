@@ -165,6 +165,8 @@ async def scratch(db: AsyncSession):
         "DELETE FROM core_emar.vital_readings WHERE org_id = :o",
         "DELETE FROM core_emar.medication_order_parts WHERE org_id = :o",
         "DELETE FROM core_emar.medication_orders WHERE org_id = :o",
+        "DELETE FROM core_emar.inbound_pharmacy_orders WHERE org_id = :o",
+        "DELETE FROM core_emar.pharmacy_resident_links WHERE org_id = :o",
         "DELETE FROM core_ai.staging_queue WHERE source_org_id = :o",
         "DELETE FROM core_ai.pairing_events WHERE org_id = :o",
         "DELETE FROM core_ai.pairing_sessions WHERE org_id = :o",
@@ -967,6 +969,72 @@ async def test_manual_order_second_person_review_gate_end_to_end(db, scratch):
         for row in ledger_rows
     )
     await verify_ledger_chain_for_org(db, org_id)
+
+
+@pytest.mark.asyncio
+async def test_inline_inbound_approval_stamps_mandatory_clinical_review(db, scratch):
+    """Approving a pharmacy-sent inbound order via link-and-accept (the inline
+    Review & Approve drawer used by the resident Medications tab) must stamp
+    reviewed_by/reviewed_at even when Lyric was not used, satisfying the
+    mandatory clinical review gate for pharmacy_hl7 orders (migration 051)."""
+    org_id = await seed_org(scratch, db, "Inline Review Org")
+    fac_id = await seed_facility(
+        scratch, db, org_id, name="Inline Review Facility", require_second_person=True
+    )
+    reviewer = await seed_user(scratch, db, org_id, full_name="Inline Approver RN")
+    admin = await seed_user(scratch, db, org_id, role="org_admin", full_name="Synthetic Admin")
+    await seed_facility_role(db, user_id=reviewer, facility_id=fac_id, role="rn", granted_by=admin)
+    resident = await seed_resident(scratch, db, org_id, fac_id)
+
+    inbound_id = uuid4()
+    await db.execute(
+        text(
+            "INSERT INTO core_emar.inbound_pharmacy_orders ("
+            "id, org_id, facility_id, pharmacy_source, hl7_message_type, external_order_id, "
+            "external_patient_id, patient_name_raw, resident_id, medication_name, strength, "
+            "dosage, route, frequency, raw_sig, structured_schedules, is_controlled, status, created_at"
+            ") VALUES ("
+            ":id, :org, :fac, 'synthetic_pharmacy', 'RDE^O11', :ext_order, :ext_pat, "
+            "'Synthia Testsmythe', :res, 'Synthetic Inbound Med', '10 mg', '1 tablet', 'PO', "
+            "'QD', 'Take 1 tablet by mouth daily', CAST(:sched AS jsonb), FALSE, "
+            "'pending_review', now()"
+            ")"
+        ),
+        {
+            "id": inbound_id,
+            "org": org_id,
+            "fac": fac_id,
+            "ext_order": f"EXT-ORD-{uuid4().hex[:8]}",
+            "ext_pat": f"EXT-PAT-{uuid4().hex[:8]}",
+            "res": resident,
+            "sched": json.dumps(["08:00"]),
+        },
+    )
+    await db.commit()
+
+    ctx = make_ctx(org_id, fac_id, reviewer, "rn")
+    async with asgi_client(db, ctx) as client:
+        r = await client.post(
+            f"/api/v1/emar/receive-meds/{inbound_id}/link-and-accept",
+            json={
+                "resident_id": str(resident),
+                "linked_by": str(reviewer),
+                "schedules": ["08:00"],
+                "lyric_assisted": False,
+                "instructions": "Take 1 tablet by mouth daily",
+            },
+        )
+        assert r.status_code == 201, r.text
+        created = r.json()
+        assert created["order_source"] == "pharmacy_hl7"
+        assert str(created["reviewed_by"]) == str(reviewer), (
+            "approving a pharmacy inbound order must record the reviewing clinician"
+        )
+        assert created["reviewed_at"] is not None
+
+        # Mandatory pharmacy clinical-review gate is now satisfied for admin.
+        r = await client.post("/api/v1/emar/administer", json=admin_payload(UUID(created["id"])))
+        assert r.status_code == 200, r.text
 
 
 @pytest.mark.asyncio

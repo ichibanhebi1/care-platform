@@ -43,8 +43,14 @@ import { useLiveAuth } from '../auth/LiveAuthContext';
 import { formatClinicalDate, formatClinicalTime } from '../../i18n';
 import { OrderCardFooterTabs } from '../emar/OrderCardFooterTabs';
 import { medicationStatusBadge } from '../emar/EmarWorkspace';
+import { EmarReportsPanel } from '../emar/EmarReportsPanel';
 import { ResidentPulseAndRadar } from './ResidentPulseAndRadar';
-import { AdministerMedModal, ModalErrorBoundary, OrderScheduleModal } from '../emar/EmarModals';
+import {
+  AdministerMedModal,
+  LinkAndAcceptDrawer,
+  ModalErrorBoundary,
+  OrderScheduleModal,
+} from '../emar/EmarModals';
 import { OrderDetailModal } from '../emar/OrderDetailModal';
 import { LyricErrorBoundary } from '../emar/LyricErrorBoundary';
 
@@ -143,9 +149,10 @@ export const ResidentChartView: React.FC = () => {
   const [adminTarget, setAdminTarget] = useState<MarBoardOrder | null>(null);
   const [detailModalTarget, setDetailModalTarget] = useState<{ order: MarBoardOrder; residentName: string } | null>(null);
   const [scheduleEditorOrder, setScheduleEditorOrder] = useState<{ order: MarBoardOrder; residentName: string } | null>(null);
+  const [reviewInbound, setReviewInbound] = useState<InboundPharmacyOrderRead | null>(null);
 
-  // Medications sub-tab (Active vs Discontinued) within the Resident Chart
-  const [medSubTab, setMedSubTab] = useState<'active' | 'discontinued'>('active');
+  // Medications sub-tab (Active / Discontinued / resident-scoped MAR History) within the Resident Chart
+  const [medSubTab, setMedSubTab] = useState<'active' | 'discontinued' | 'history'>('active');
 
   const isChartOrderDiscontinued = (o: MarBoardOrder): boolean => {
     if (o.status === 'discontinued') return true;
@@ -376,6 +383,19 @@ export const ResidentChartView: React.FC = () => {
   const displayName = liveResident
     ? `${liveResident.first_name} ${liveResident.last_name}`.trim()
     : fallbackResident?.displayName || 'Loading resident…';
+  const chartFacilityId =
+    liveResident?.facility_id || activeProperty?.id || activePropertyId || liveFacilityId || '';
+  const modalResidents = useMemo(
+    () => (liveResident ? [liveResident] : []),
+    [liveResident]
+  );
+  const residentRoomLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    if (liveResident?.id && fallbackResident?.room) {
+      map.set(liveResident.id, fallbackResident.room);
+    }
+    return map;
+  }, [fallbackResident?.room, liveResident?.id]);
   const mrn = liveResident?.mrn || (isUuid ? targetId.slice(0, 8) : fallbackResident?.id || '—');
   const preferredName = liveResident?.preferred_name ?? null;
   const codeStatus = liveResident?.code_status || 'None recorded';
@@ -849,40 +869,56 @@ export const ResidentChartView: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Active Medications ({activeOrders.length})
+                  {medSubTab === 'history'
+                    ? `MAR History · ${displayName}`
+                    : `Active Medications (${activeOrders.length})`}
                 </h2>
-                {discontinuedOrders.length > 0 && (
-                  <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
+                {medSubTab !== 'history' && discontinuedOrders.length > 0 && (
+                  <span className="rounded-full border border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-danger)]">
                     {discontinuedOrders.length} Discontinued
                   </span>
                 )}
                 {pendingOrders.length > 0 && (
-                  <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
+                  <span className="rounded-full border border-[var(--accent-warm)]/40 bg-[var(--accent-warm-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-warm)]">
                     {pendingOrders.length} Pending Review
                   </span>
                 )}
                 <div className="flex flex-wrap gap-1">
                   <button
                     type="button"
+                    aria-pressed={medSubTab === 'active'}
                     onClick={() => setMedSubTab('active')}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
                       medSubTab === 'active'
                         ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     Active
                   </button>
                   <button
                     type="button"
+                    aria-pressed={medSubTab === 'discontinued'}
                     onClick={() => setMedSubTab('discontinued')}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
                       medSubTab === 'discontinued'
-                        ? 'border-rose-500 bg-rose-500/15 text-rose-200'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        ? 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     Discontinued
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={medSubTab === 'history'}
+                    onClick={() => setMedSubTab('history')}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                      medSubTab === 'history'
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    MAR History
                   </button>
                 </div>
               </div>
@@ -895,17 +931,17 @@ export const ResidentChartView: React.FC = () => {
               </button>
             </div>
 
-            {/* Pending Review Orders */}
+            {/* Pending Review Orders — inline clinical review (no redirect) */}
             {pendingOrders.length > 0 && (
-              <div className="rounded-2xl border border-amber-400/30 bg-amber-500/[0.06] p-4 space-y-2">
-                <div className="text-xs font-semibold text-amber-200">
+              <div className="rounded-2xl border border-[var(--accent-warm)]/30 bg-[var(--accent-warm-soft)] p-4 space-y-2">
+                <div className="text-xs font-semibold text-[var(--accent-warm)]">
                   Pending Review Orders ({pendingOrders.length})
                 </div>
                 <div className="space-y-2">
                   {pendingOrders.map((po) => (
                     <div
                       key={po.id}
-                      className="rounded-xl border border-white/10 bg-[var(--bg-card)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                     >
                       <div>
                         <div className="font-semibold text-[var(--text-primary)]">
@@ -921,10 +957,11 @@ export const ResidentChartView: React.FC = () => {
                       </div>
                       <button
                         type="button"
-                        onClick={() => setActiveWorkspace('emar')}
-                        className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                        data-testid={`inline-review-approve-${po.id}`}
+                        onClick={() => setReviewInbound(po)}
+                        className="rounded-lg border border-[var(--accent-warm)]/50 bg-[var(--bg-card)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-warm)] hover:border-[var(--accent-warm)] hover:bg-[var(--bg-subtle)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                       >
-                        Review in Receive Meds →
+                        Review &amp; Approve
                       </button>
                     </div>
                   ))}
@@ -932,8 +969,28 @@ export const ResidentChartView: React.FC = () => {
               </div>
             )}
 
-            {/* Active / Discontinued list */}
-            {loadingOrders ? (
+            {/* Active / Discontinued list OR resident-locked MAR History */}
+            {medSubTab === 'history' ? (
+              liveResident && chartFacilityId ? (
+                <EmarReportsPanel
+                  facilityId={chartFacilityId}
+                  residents={modalResidents}
+                  lockedResidentId={liveResident.id}
+                  lockedResidentName={displayName}
+                />
+              ) : (
+                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
+                  {loadingLive ? (
+                    <>
+                      <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" /> Loading resident
+                      MAR history…
+                    </>
+                  ) : (
+                    'MAR history is available once this resident has a charted record.'
+                  )}
+                </div>
+              )
+            ) : loadingOrders ? (
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
                 <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" /> Loading resident medications…
               </div>
@@ -1149,6 +1206,47 @@ export const ResidentChartView: React.FC = () => {
             }}
           />
         </ModalErrorBoundary>
+      )}
+      {/* Inline Pending Order Review (existing inbound/manual order review drawer) */}
+      {reviewInbound && liveResident && (
+        <LinkAndAcceptDrawer
+          inbound={reviewInbound}
+          residents={modalResidents}
+          residentRoomLookup={residentRoomLookup}
+          facilityId={chartFacilityId}
+          actorId={liveProfile?.id ?? null}
+          defaultResidentId={liveResident.id}
+          onClose={() => setReviewInbound(null)}
+          onAdmitResident={() => {
+            const med = reviewInbound.medication_name;
+            setReviewInbound(null);
+            pushToast({
+              title: 'Admit new resident',
+              detail: `Use Full eMAR → Receive Meds to admit a resident and link ${med}.`,
+              tone: 'indigo',
+            });
+          }}
+          onAccepted={(createdOrder) => {
+            setReviewInbound(null);
+            setMedSubTab('active');
+            pushToast({
+              title: 'Order Approved',
+              detail: `${createdOrder.medication_name} ${createdOrder.strength} moved to Active Medications`,
+              tone: 'matcha',
+            });
+            void loadLiveOrders();
+          }}
+          onRejected={() => {
+            const med = reviewInbound.medication_name;
+            setReviewInbound(null);
+            pushToast({
+              title: 'Order Rejected',
+              detail: `${med} rejected — pharmacy notified`,
+              tone: 'coral',
+            });
+            void loadLiveOrders();
+          }}
+        />
       )}
       {scheduleEditorOrder && (
         <ModalErrorBoundary onClose={() => setScheduleEditorOrder(null)} title="Unable to open Schedule Editor">
