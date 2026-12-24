@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   Sparkles,
   Wrench,
+  X,
 } from 'lucide-react';
 import {
   checkoutMedCart,
@@ -280,6 +281,8 @@ export const EmarWorkspace: React.FC = () => {
 
   const [board, setBoard] = useState<MarBoardRead | null>(null);
   const [inboundQueue, setInboundQueue] = useState<InboundPharmacyOrderRead[]>([]);
+  const [recvTab, setRecvTab] = useState<'pending' | 'rejected'>('pending');
+  const [rejectedQueue, setRejectedQueue] = useState<InboundPharmacyOrderRead[]>([]);
   const [recvResidentFilter, setRecvResidentFilter] = useState<string>('');
   const [recvCartFilter, setRecvCartFilter] = useState<string>('');
   const [recvStationFilter, setRecvStationFilter] = useState<string>('');
@@ -466,7 +469,7 @@ export const EmarWorkspace: React.FC = () => {
       );
       setBoard(boardRes.data);
       setInboundQueue(inboundRes.data);
-      setResidents(activeResidents.length > 0 ? activeResidents : orgResidentsRes.data);
+      setResidents(Array.isArray(orgResidentsRes.data) ? orgResidentsRes.data : activeResidents.length > 0 ? activeResidents : []);
       setWings(wingsRes.data);
       setDuePrnFollowups(duePrnRes.data ?? []);
       setDataSource(boardRes.source);
@@ -486,6 +489,20 @@ export const EmarWorkspace: React.FC = () => {
   useEffect(() => {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
+
+  // Rejected inbound orders for the Receive Meds "Rejected" sub-tab.
+  useEffect(() => {
+    if (recvTab !== 'rejected') return;
+    let cancelled = false;
+    const ctx = getApiClientContext();
+    if (!ctx?.authToken) return;
+    void fetchReceiveMedsQueue(resolvedFacilityId, ctx, 'rejected').then((res) => {
+      if (!cancelled) setRejectedQueue(res.data ?? []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [getApiClientContext, resolvedFacilityId, recvTab]);
 
   const residentMap = useMemo(() => {
     const map = new Map<string, ResidentRead>();
@@ -1278,7 +1295,7 @@ export const EmarWorkspace: React.FC = () => {
             <Inbox className="h-3.5 w-3.5" />
             {eh.tabReceiveMeds}
             {inboundQueue.length > 0 && (
-              <span className="rounded-full bg-amber-500/25 border border-amber-400/40 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-200">
+              <span className="rounded-full bg-amber-500 border-amber-500 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
                 {inboundQueue.length}
               </span>
             )}
@@ -2173,12 +2190,147 @@ export const EmarWorkspace: React.FC = () => {
             <div className="space-y-0.5">
               <div className="font-semibold text-amber-200">{eh.receiveMedsHeaderTitle}</div>
               <p className="text-amber-100/85">{eh.receiveMedsStagingBanner}</p>
+              </div>
             </div>
+
+            {/* Pending / Rejected sub-tabs */}
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-[var(--bg-card)] p-1">
+            <button
+              type="button"
+              onClick={() => setRecvTab('pending')}
+              className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                recvTab === 'pending'
+                  ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Pending ({inboundQueue.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRecvTab('rejected')}
+              className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                recvTab === 'rejected'
+                  ? 'border-rose-500/50 bg-rose-500/20 text-rose-200'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Rejected ({rejectedQueue.length})
+            </button>
           </div>
 
           {loading ? (
             <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
               {eh.loadingQueue}
+            </div>
+          ) : recvTab === 'rejected' ? (
+            <div className="space-y-3">
+              {rejectedQueue.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-10 text-center space-y-2">
+                  <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-400 opacity-80" />
+                  <p className="text-sm font-medium text-white">No rejected orders</p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Rejected inbound orders appear here with their rejection reason, reviewing nurse, and timestamp.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {rejectedQueue
+                    .slice()
+                    .sort((a, b) => String(b.reviewed_at ?? b.created_at).localeCompare(String(a.reviewed_at ?? a.created_at)))
+                    .map((item) => {
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 sm:p-5 space-y-3 overflow-visible"
+                        >
+                          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-full border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-rose-200">
+                                  {eh.badgeRejected ?? 'Rejected'}
+                                </span>
+                                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                                  {item.pharmacy_source}
+                                </span>
+                              </div>
+                              <h3 className="text-sm font-semibold text-white">
+                                {item.medication_name}{' '}
+                                <span className="font-normal text-[var(--text-secondary)]">
+                                  {item.strength} · {item.dosage} · {item.route} · {item.frequency}
+                                </span>
+                              </h3>
+                              {item.rx_number && (
+                                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                                  {item.rx_number}
+                                </span>
+                              )}
+                              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                                {item.raw_sig}
+                              </p>
+                              {item.matched_resident_name && (
+                                <div className="flex items-center gap-2 text-[10.5px] text-[var(--text-secondary)]">
+                                  <span>{item.matched_resident_name}</span>
+                                  {item.matched_resident_mrn && <span>· {item.matched_resident_mrn}</span>}
+                                </div>
+                              )}
+                              <div className="flex items-center gap-3 text-[10px] text-[var(--text-muted)]">
+                                <span>
+                                  <span className="font-semibold text-[var(--text-primary)]">Rejected:</span>{' '}
+                                  {item.rejection_reason ?? 'No reason recorded'}
+                                </span>
+                                <span>
+                                  {item.reviewed_by_name && (
+                                    <>
+                                      by <span className="font-medium text-[var(--text-primary)]">{item.reviewed_by_name}</span>
+                                    </>
+                                  )}
+                                  {item.reviewed_at && (
+                                    <>
+                                      ·{' '}
+                                      <span className="font-mono text-[var(--text-secondary)]">
+                                        {new Date(item.reviewed_at).toLocaleString()}
+                                      </span>
+                                    </>
+                                  )}
+                                </span>
+                              </div>
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setLinkingInbound(item)}
+                                disabled={true}
+                                aria-label="Rejected order"
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20 transition cursor-not-allowed"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                {eh.reviewAndRejectBtn ?? 'Rejected'}
+                              </button>
+                            </div>
+                          {/* Collapsed Technical / HL7 Details */}
+                          <details className="text-[10.5px] text-[var(--text-muted)] pt-1 border-t border-white/[0.05]">
+                            <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)] w-fit">
+                              {eh.technicalDetailsToggle}
+                            </summary>
+                            <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[10px] space-y-0.5 break-all">
+                              <div>
+                                HL7 Type: {item.hl7_message_type} · External Order: {item.external_order_id}
+                              </div>
+                              <div>
+                                PID-3 (External Patient ID): {item.external_patient_id}
+                                {item.matched_resident_mrn ? ` · MRN: ${item.matched_resident_mrn}` : ''}
+                              </div>
+                              {item.raw_hl7_payload && <div className="opacity-75">{item.raw_hl7_payload}</div>}
+                            </div>
+                          </details>
+                        </div>
+                      );
+                    })}
+
+            </div>
+              )}
             </div>
           ) : inboundQueue.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-10 text-center space-y-2">

@@ -339,11 +339,12 @@ export const ResidentChartView: React.FC = () => {
   const handleSaveVitals = (e: React.FormEvent) => {
     e.preventDefault();
     if (!fallbackResident) return;
+    const v = fallbackResident.vitals ?? {};
     recordVitals(fallbackResident.id, {
-      systolic: Number(bpSys) || fallbackResident.vitals.systolic,
-      diastolic: Number(bpDia) || fallbackResident.vitals.diastolic,
-      heartRate: Number(hr) || fallbackResident.vitals.heartRate,
-      spo2: Number(spo2) || fallbackResident.vitals.spo2,
+      systolic: Number(bpSys) || v.systolic,
+      diastolic: Number(bpDia) || v.diastolic,
+      heartRate: Number(hr) || v.heartRate,
+      spo2: Number(spo2) || v.spo2,
     });
     setBpSys('');
     setBpDia('');

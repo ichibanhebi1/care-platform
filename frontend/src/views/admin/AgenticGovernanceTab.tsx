@@ -1226,7 +1226,7 @@ export const AgenticGovernanceTab: React.FC = () => {
       {/* Kill-Switch Confirmation Modal */}
       {killTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#0F1420] p-5 space-y-4 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-rose-300">
                 <ShieldAlert className="h-5 w-5" />
@@ -1256,7 +1256,7 @@ export const AgenticGovernanceTab: React.FC = () => {
                 value={killReason}
                 onChange={(e) => setKillReason(e.target.value)}
                 placeholder="Describe why this agent is being halted…"
-                className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-rose-400 focus:outline-none"
               />
             </div>
             <div className="flex items-center justify-end gap-2">

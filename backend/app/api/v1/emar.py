@@ -1841,11 +1841,17 @@ async def emar_board(
 @router.get("/receive-meds", response_model=list[InboundPharmacyOrderRead], status_code=status.HTTP_200_OK)
 async def receive_meds(
     facility_id: Optional[UUID] = None,
+    status: Optional[str] = Query(
+        None, description="Filter inbound orders by status (e.g. 'rejected' for the Rejected sub-tab)"
+    ),
     db: AsyncSession = Depends(get_db),
     ctx: dict = require_any_role(EMAR_BOARD_ROLES),
-):
+) -> list[InboundPharmacyOrderRead]:
     """
     List unmatched and pending_review inbound pharmacy orders for the facility.
+    When `status` is supplied (e.g. 'rejected') only orders with that status are
+    returned, joined with the reviewing user so the Rejected sub-tab can show the
+    rejection reason, nurse name, and timestamp.
     Joins core_census.residents so every pending_review row returns matched resident
     fields. Enforces that any inbound order with resident_id IS NULL always has
     status = 'unmatched' (never 'pending_review').
@@ -1904,16 +1910,24 @@ async def receive_meds(
             {"facility_id": target_facility_id},
         )
 
-        # Join residents so pending_review rows return matched resident fields
+        # Build the status filter: pending queue by default, or a single status
+        # (e.g. 'rejected') for the Rejected sub-tab.
+        statuses: list[str] = ["unmatched", "pending_review"]
+        if status:
+            statuses = [status]
+
+        # Join residents so matched rows return resident fields, and the reviewing
+        # user so rejected rows can show the rejecting nurse's name.
         result = await db.execute(
-            select(InboundPharmacyOrder, CensusResident)
+            select(InboundPharmacyOrder, CensusResident, User)
             .outerjoin(
                 CensusResident,
                 CensusResident.id == InboundPharmacyOrder.resident_id,
             )
+            .outerjoin(User, User.id == InboundPharmacyOrder.reviewed_by)
             .where(
                 InboundPharmacyOrder.facility_id == target_facility_id,
-                InboundPharmacyOrder.status.in_(["unmatched", "pending_review"]),
+                InboundPharmacyOrder.status.in_(statuses),
             )
             .order_by(InboundPharmacyOrder.created_at.asc())
         )
@@ -1946,13 +1960,16 @@ async def receive_meds(
                 is_controlled=o.is_controlled,
                 dea_schedule=o.dea_schedule,
                 status=o.status,
+                match_conflict=o.match_conflict,
                 raw_hl7_payload=o.raw_hl7_payload,
                 rx_number=o.rx_number,
                 reviewed_by=o.reviewed_by,
                 reviewed_at=o.reviewed_at,
+                rejection_reason=o.rejection_reason,
+                reviewed_by_name=(u.full_name if u else None),
                 created_at=o.created_at,
             )
-            for o, r in rows
+            for o, r, u in rows
         ]
 
 
@@ -2472,6 +2489,7 @@ async def reject_inbound_order(
         inbound.status = "rejected"
         inbound.reviewed_by = UUID(user_id_raw)
         inbound.reviewed_at = datetime.now(timezone.utc)
+        inbound.rejection_reason = reject_data.reason
 
         # Audit ledger entry
         ledger_entry = LedgerEntry(

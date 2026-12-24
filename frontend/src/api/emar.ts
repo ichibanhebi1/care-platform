@@ -137,6 +137,8 @@ export interface InboundPharmacyOrderRead {
   rx_number?: string | null;
   reviewed_by?: string | null;
   reviewed_at?: string | null;
+  rejection_reason?: string | null;
+  reviewed_by_name?: string | null;
   created_at: string;
 }
 
@@ -1447,9 +1449,11 @@ export async function fetchEmarBoard(
 
 export async function fetchReceiveMedsQueue(
   facilityId: string,
-  ctx?: ApiClientContext
+  ctx?: ApiClientContext,
+  status?: 'unmatched' | 'pending_review' | 'rejected' | 'accepted'
 ): Promise<ApiResult<InboundPharmacyOrderRead[]>> {
   const qs = new URLSearchParams({ facility_id: facilityId });
+  if (status) qs.set('status', status);
   try {
     if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
     const data = await requestEmarJson<InboundPharmacyOrderRead[]>(

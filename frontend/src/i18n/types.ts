@@ -1046,6 +1046,7 @@ export interface TranslationDict {
     emptyQueueSubtitle: string;
     badgeUnmatched: string;
     badgePendingReview: string;
+    badgeRejected: string;
     linkAndAcceptBtn: string;
     linkDrawerTitle: string;
     selectResidentLabel: string;
@@ -1071,6 +1072,7 @@ export interface TranslationDict {
     fieldOrderType: string;
     acceptingBtn: string;
     linkAndPromoteBtn: string;
+    reviewAndRejectBtn: string;
     orderPromotedToastTitle: string;
     manualModalTitle: string;
     manualModalSubtitle: string;

@@ -2574,7 +2574,7 @@ function VitalRequirementsEditor({
   );
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-[#0B0F17]/60 p-3 space-y-3">
+    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-primary)] p-3 space-y-3">
       {/* Require Vitals */}
       <div className="border-t border-white/[0.06] pt-2 space-y-2">
         <div className="flex items-center gap-2">
@@ -2653,6 +2653,13 @@ function VitalRequirementsEditor({
                 })}
               </div>
             )}
+            <button
+              type="button"
+              onClick={onManageCustomVitals}
+              className="text-[9px] text-indigo-300 underline underline-offset-2 hover:text-indigo-200 cursor-pointer mt-1 block"
+            >
+              + Manage custom vitals
+            </button>
           </div>
         )}
       </div>
@@ -2739,7 +2746,7 @@ function VitalRequirementsEditor({
               <button
                 type="button"
                 onClick={addHoldRow}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/[0.05] cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10px] font-semibold text-[var(--text-primary)] hover:bg-white/[0.05] cursor-pointer"
               >
                 <span className="text-[10px]">+</span> Add rule
               </button>
@@ -4899,7 +4906,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
     };
   }, [facilityId, getApiClientContext]);
 
-  const [residentId, setResidentId] = useState<string>(residents[0]?.id ?? '');
+  const [residentId, setResidentId] = useState<string>((residents?.[0]?.id) ?? '');
   const [modalResidentSearch, setModalResidentSearch] = useState('');
 
   const filteredResidentsManual = () => {
@@ -6258,18 +6265,6 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
   );
 };
 
-// ============================================================================
-// Order Schedule Drawer/Modal — view & edit an order's schedule (times,
-// weekly weekdays, start/end dates) with a required audit-trail reason.
-// ============================================================================
-
-export interface OrderScheduleModalProps {
-  order: MarBoardOrder;
-  residentName: string;
-  onClose: () => void;
-  onSaved: (updated: MedicationOrderRead) => void;
-}
-
 const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
 const WEEKDAYS: Array<{key: string; label: string}> = [
@@ -6282,38 +6277,62 @@ const WEEKDAYS: Array<{key: string; label: string}> = [
   {key: 'Sat', label: 'Sat'},
 ];
 
+export interface OrderScheduleModalProps {
+  order: MarBoardOrder;
+  residentName: string;
+  onClose: () => void;
+  onSaved: (updated: MedicationOrderRead) => void;
+}
+
 export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
   order,
   residentName,
   onClose,
   onSaved,
 }) => {
-  const { getApiClientContext, facilityShiftConfig, t, pushToast } = useSymphony();
+  const { getApiClientContext, t, pushToast } = useSymphony();
   const eh = t.emarHub;
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [timeInput, setTimeInput] = useState<string>('');
   const [timeErr, setTimeErr] = useState<string | null>(null);
 
-  const freqDefaultTimes = (() => {
-    const map = facilityShiftConfig?.default_frequency_times;
-    if (!map) return [];
-    const freqUp = (order.frequency || '').trim().toUpperCase();
-    for (const [k, v] of Object.entries(map)) {
-      if (freqUp === k || freqUp.startsWith(`${k} `) || freqUp.includes(` ${k}`)) {
-        return Array.isArray(v) ? v : [];
-      }
-    }
-    return [];
-  })();
-
-  const rawInitialTimes = dedupeTimes(order.schedules ?? []);
-  const initialTimes = rawInitialTimes.length > 0 ? rawInitialTimes : freqDefaultTimes;
-  const initialWeekdays = dedupeTimes(
+  // ---- Prescriber-intent guardrails ----
+  // Routine daily / BID / TID / QID orders lock their daily time-slot count
+  // and their repeat-on days; only unanchored weekly orders allow free
+  // day-of-week selection.
+  const ORDER_FREQUENCY_SLOTS: Record<string, number> = {
+    daily: 1,
+    qd: 1,
+    bid: 2,
+    'twice daily': 2,
+    tid: 3,
+    'three times daily': 3,
+    qid: 4,
+    'four times daily': 4,
+  };
+  const orderFrequency = (order.frequency || '').trim().toLowerCase();
+  const orderWeekdays = dedupeTimes(
     (order.weekly_weekdays ?? order.parts?.[0]?.weekly_weekdays ?? []).filter(
       (d) => WEEKDAYS.some((w) => w.key === d)
     )
   );
+  const isWeeklyOrder = orderFrequency.includes('weekly') || orderWeekdays.length > 0;
+  const requiredSlots = isWeeklyOrder
+    ? null
+    : ORDER_FREQUENCY_SLOTS[orderFrequency] ??
+      (orderFrequency.includes('daily') ? 1 : null);
+  const isAnchoredRoutine = requiredSlots !== null;
+
+  // Hydrate saved times from the order level first, then part 1, so reopening
+  // an order (e.g. twice-daily Tramadol) never blanks its saved slots.
+  const orderLevelTimes = dedupeTimes(order.schedules ?? []);
+  const partLevelTimes = dedupeTimes(order.parts?.[0]?.scheduled_times ?? []);
+  const rawInitialTimes = orderLevelTimes.length > 0 ? orderLevelTimes : partLevelTimes;
+  const initialTimes =
+    rawInitialTimes.length > 0 ? rawInitialTimes : isAnchoredRoutine ? [] : [];
+  // Anchored routines repeat every day; their repeat-on days are locked.
+  const initialWeekdays = isAnchoredRoutine ? WEEKDAYS.map((d) => d.key) : orderWeekdays;
 
   const normalizeDate = (d?: string | null): string =>
     d ? new String(d).slice(0, 10) : '';
@@ -6350,6 +6369,15 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
       setTimeErr(eh.scheduleInvalidTime);
       return;
     }
+    if (isAnchoredRoutine && times.length >= (requiredSlots ?? 0)) {
+      const slotCount = requiredSlots ?? 0;
+      setTimeErr(
+        `${order.frequency} locks ${slotCount} time slot${
+          slotCount > 1 ? 's' : ''
+        } — you cannot add more.`
+      );
+      return;
+    }
     const [h, m] = t0.split(':').map(Number);
     const normalized = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
     if (times.includes(normalized)) {
@@ -6362,10 +6390,20 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
   };
 
   const removeTime = (t: string) => {
+    if (isAnchoredRoutine && times.length <= (requiredSlots ?? 0)) {
+      const slotCount = requiredSlots ?? 0;
+      setTimeErr(
+        `${order.frequency} requires at least ${slotCount} time slot${
+          slotCount > 1 ? 's' : ''
+        } — you cannot remove this one.`
+      );
+      return;
+    }
     setTimes(times.filter((x) => x !== t));
   };
 
   const toggleWeekday = (key: string) => {
+    if (isAnchoredRoutine) return; // locked for daily / BID / TID / QID
     setWeekdays((prev) =>
       prev.includes(key) ? prev.filter((d) => d !== key) : [...prev, key]
     );
@@ -6376,6 +6414,15 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
     setErrorMsg(null);
     if (!reason.trim()) {
       setErrorMsg(eh.scheduleReasonRequired);
+      return;
+    }
+    if (isAnchoredRoutine && times.length !== (requiredSlots ?? 0)) {
+      const slotCount = requiredSlots ?? 0;
+      setErrorMsg(
+        `${order.frequency} requires exactly ${slotCount} time slot${
+          slotCount > 1 ? 's' : ''
+        } — current schedule has ${times.length}.`
+      );
       return;
     }
     const ctx = getApiClientContext();
@@ -6448,6 +6495,24 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
         </div>
 
         <div className="space-y-4">
+          {/* Sig / Administration Instructions — prescriber directions shown prominently while editing times */}
+          {(() => {
+            const sig = order.parts?.[0]?.part_instructions ?? '';
+            if (!sig && !order.frequency) return null;
+            return (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3.5 space-y-1.5">
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                  Sig / Administration Instructions
+                </label>
+                <p className="text-sm leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
+                  {sig || `(No structured instructions on file · ${order.frequency})`}
+                </p>
+                <p className="text-[10px] text-[var(--text-muted)]">
+                  Prescriber directions — schedule times below must match the prescribed frequency.
+                </p>
+              </div>
+            );
+          })()}
           <div>
             <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-2">
               {order.medication_name} {order.strength} · {order.route} · {order.frequency}
@@ -6457,7 +6522,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
             </p>
             <div className="flex flex-wrap gap-2 mt-2">
               {times.map((t) => (
-                <span key={t} className="flex items-center gap-1.5 rounded border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-xs font-mono text-[var(--text-primary)]">
+                <span key={t} className="flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-mono text-[var(--text-primary)]">
                   {t}
                   <button
                     type="button"
@@ -6500,25 +6565,38 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
               {eh.scheduleRepeatsLabel}
             </label>
             <div className="grid grid-cols-7 gap-1">
-              {WEEKDAYS.map((d) => (
-                <button
-                  key={d.key}
-                  type="button"
-                  onClick={() => toggleWeekday(d.key)}
-                  aria-pressed={weekdays.includes(d.key)}
-                  className={`h-8 rounded-lg border transition flex flex-col items-center justify-center text-xs font-semibold ${
-                    weekdays.includes(d.key)
-                      ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
-                      : 'bg-[var(--bg-subtle)]/50 border-[var(--border-subtle)] text-[var(--text-muted)]'
-                  }`}
-                >
-                  {d.label}
-                </button>
-              ))}
+              {WEEKDAYS.map((d) => {
+                const selected = weekdays.includes(d.key);
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    onClick={() => toggleWeekday(d.key)}
+                    disabled={isAnchoredRoutine}
+                    aria-pressed={selected}
+                    className={`h-8 rounded-lg border transition flex flex-col items-center justify-center text-xs font-semibold ${
+                      selected
+                        ? 'bg-indigo-500/20 border-indigo-400 text-indigo-100'
+                        : 'bg-[var(--bg-subtle)]/50 border-[var(--border-subtle)] text-[var(--text-muted)]'
+                    } ${isAnchoredRoutine ? 'opacity-60 cursor-not-allowed' : ''}`}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
             </div>
             <p className="text-[10px] text-[var(--text-muted)] mt-1">
-              {weekdays.length === 0 ? 'Any day' : `Weekly on ${weekdays.join(', ')}`}
+              {isAnchoredRoutine
+                ? `Locked — every day for ${order.frequency}`
+                : weekdays.length === 0
+                ? 'Any day'
+                : `Weekly on ${weekdays.join(', ')}`}
             </p>
+            {isAnchoredRoutine && (
+              <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">
+                Repeat-on days are locked for {order.frequency}. Only unanchored weekly orders allow free day-of-week selection.
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -6624,15 +6702,3 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
     document.body
   );
 };
-
-// ============================================================================
-// Order Schedule Drawer/Modal — view & edit an order's schedule (times,
-// weekly weekdays, start/end dates) with a required audit-trail reason.
-// ============================================================================
-
-export interface OrderScheduleModalProps {
-  order: MarBoardOrder;
-  residentName: string;
-  onClose: () => void;
-  onSaved: (updated: MedicationOrderRead) => void;
-}

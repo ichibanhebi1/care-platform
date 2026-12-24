@@ -544,7 +544,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
               <table className="w-full border-collapse text-left text-[11px]">
                 <thead>
                   <tr className="border-b border-white/10 bg-white/[0.02] text-[10px] uppercase text-[var(--text-muted)]">
-                    <th className="sticky left-0 z-10 bg-[#0F1522] px-3 py-2 font-medium min-w-[140px]">Resident</th>
+                    <th className="sticky left-0 z-10 bg-[var(--bg-card)] text-[var(--text-primary)] border-r border-[var(--border-subtle)] px-3 py-2 font-medium min-w-[140px]">Resident</th>
                     <th className="px-2 py-2 font-medium min-w-[160px]">Medication</th>
                     <th className="px-2 py-2 font-medium">Time</th>
                     {Array.from({ length: monthlyMar.days_in_month }, (_, i) => i + 1).map((d) => (
@@ -555,7 +555,7 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
                 <tbody className="divide-y divide-white/[0.06]">
                   {monthlyMar.rows.map((r) => (
                     <tr key={`${r.order_id}-${r.scheduled_time}`} className="hover:bg-white/[0.015]">
-                      <td className="sticky left-0 z-10 bg-[#0F1522] px-3 py-2 font-medium text-white">
+                      <td className="sticky left-0 z-10 bg-[var(--bg-card)] text-[var(--text-primary)] border-r border-[var(--border-subtle)] px-3 py-2 font-medium">
                         <div>{r.resident_name}</div>
                         <div className="font-mono text-[9.5px] text-[var(--text-muted)]">{r.resident_mrn}</div>
                       </td>

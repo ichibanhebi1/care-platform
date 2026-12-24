@@ -954,8 +954,8 @@ const ClinicalTodayView: React.FC = () => {
             {t.medPass.emptyQueue}
           </div>
         ) : (
-          viewMode === 'by-resident' ?
-            <div className="space-y-3">
+          viewMode === 'by-resident' ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {passCardsByResident.map(([residentId, cards]) => {
                 const first = cards[0];
                 const info = residentInfo(first.order);
@@ -966,7 +966,11 @@ const ClinicalTodayView: React.FC = () => {
                   <div
                     key={residentId}
                     onClick={() => setExpandedResidentId(isExpanded ? null : residentId)}
-                    className="rounded-xl border p-4 space-y-3 transition cursor-pointer"
+                    className={`rounded-xl border p-3 transition cursor-pointer ${
+                      isExpanded
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]/20'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
                   >
                     <div className="flex items-start gap-3">
                       <button
@@ -1048,7 +1052,7 @@ const ClinicalTodayView: React.FC = () => {
                           return (
                             <div
                               key={key}
-                              className={`rounded-xl border p-3 space-y-2 transition cursor-pointer ${
+                              className={`rounded-xl border p-2 space-y-2 transition cursor-pointer ${
                                 isOverdue
                                   ? 'border-amber-400/35 bg-amber-500/[0.05] hover:border-amber-400/60'
                                   : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
@@ -1134,7 +1138,7 @@ const ClinicalTodayView: React.FC = () => {
                 );
               })}
             </div>
-          :
+          ) :
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               {passCards.map(({ key, order, part, seq, totalParts }) => {
                 const info = residentInfo(order);

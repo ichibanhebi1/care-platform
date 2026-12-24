@@ -1535,7 +1535,7 @@ const [customModelValue, setCustomModelValue] = useState('');
                   routing_escalation_threshold: parseFloat(e.target.value),
                 }))
               }
-              className="w-full h-2 rounded-lg bg-[var(--bg-input)] appearance-none cursor-pointer accent-indigo-500"
+              className="w-full h-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] appearance-none cursor-pointer accent-indigo-500"
             />
             <p className="text-[11px] text-[var(--text-secondary)]">
               Routine checks resolve deterministically at zero LLM cost; moderate signals route to{' '}
@@ -1614,7 +1614,7 @@ const [customModelValue, setCustomModelValue] = useState('');
                     ...prev,
                     hitl_confidence_threshold: parseFloat(e.target.value),
                   }))}
-                className="w-full h-2 bg-[var(--bg-input)] rounded-lg appearance-none cursor-pointer accent-[var(--accent-primary)]"
+                className="w-full h-2 border border-[var(--border-subtle)] bg-[var(--bg-input)] rounded-lg appearance-none cursor-pointer accent-[var(--accent-primary)]"
               />
               <span className="font-mono text-xs text-[var(--text-primary)]">
                 {form.hitl_confidence_threshold.toFixed(2)}
