@@ -1120,7 +1120,7 @@ async def get_order_administrations(
 async def get_order_technical_details(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
-    ctx: dict = require_clinical_role(),
+    ctx: dict = require_any_role(ORDER_TAB_READ_ROLES),
 ):
     """Structured feed metadata + RBAC-gated raw HL7/SCRIPT message for Technical / HL7 tab."""
     _user_id_raw, _org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
@@ -1841,7 +1841,7 @@ async def emar_board(
 @router.get("/receive-meds", response_model=list[InboundPharmacyOrderRead], status_code=status.HTTP_200_OK)
 async def receive_meds(
     facility_id: Optional[UUID] = None,
-    status: Optional[str] = Query(
+    status_filter: Optional[str] = Query(
         None, description="Filter inbound orders by status (e.g. 'rejected' for the Rejected sub-tab)"
     ),
     db: AsyncSession = Depends(get_db),
@@ -1913,8 +1913,8 @@ async def receive_meds(
         # Build the status filter: pending queue by default, or a single status
         # (e.g. 'rejected') for the Rejected sub-tab.
         statuses: list[str] = ["unmatched", "pending_review"]
-        if status:
-            statuses = [status]
+        if status_filter:
+            statuses = [status_filter]
 
         # Join residents so matched rows return resident fields, and the reviewing
         # user so rejected rows can show the rejecting nurse's name.

@@ -127,6 +127,26 @@ async def scratch(db):
             pass
     for fid in list(s.facilities):
         try:
+            await db.execute(text("DELETE FROM core_census.residents WHERE facility_id = :f"), {"f": fid})
+        except Exception:
+            pass
+        try:
+            await db.execute(text("DELETE FROM core_census.beds WHERE facility_id = :f"), {"f": fid})
+        except Exception:
+            pass
+        try:
+            await db.execute(text("DELETE FROM core_census.wings WHERE facility_id = :f"), {"f": fid})
+        except Exception:
+            pass
+        try:
+            await db.execute(text("DELETE FROM core_org.nursing_stations WHERE facility_id = :f"), {"f": fid})
+        except Exception:
+            pass
+        try:
+            await db.execute(text("DELETE FROM core_org.med_carts WHERE facility_id = :f"), {"f": fid})
+        except Exception:
+            pass
+        try:
             await db.execute(text("DELETE FROM core_org.facilities WHERE id = :f"), {"f": fid})
         except Exception:
             pass
