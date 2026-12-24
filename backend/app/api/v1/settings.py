@@ -149,6 +149,10 @@ def _build_ai_settings_read(resolved: dict, ctx: AuthContext) -> OrgAISettingsRe
         org_id=resolved["org_id"],
         facility_id=resolved.get("facility_id"),
         source=resolved.get("source", "org_default"),
+        effective_scope=resolved.get(
+            "effective_scope", resolved.get("source", "org_default")
+        ),
+        platform_default_inherited=bool(resolved.get("platform_default_inherited", False)),
         is_corporation=is_corp,
         org_type=resolved.get("org_type", "senior_living"),
         clinical_enabled=bool(resolved.get("clinical_enabled", True)),
@@ -161,6 +165,8 @@ def _build_ai_settings_read(resolved: dict, ctx: AuthContext) -> OrgAISettingsRe
         is_enabled=bool(resolved.get("is_enabled", False)),
         allow_facility_ai_override=allow_ov,
         baa_verified=bool(resolved.get("baa_verified", False)),
+        baa_confirmed=bool(resolved.get("baa_confirmed", False)),
+        zdr_confirmed=bool(resolved.get("zdr_confirmed", False)),
         allowed_region=resolved.get("allowed_region"),
         feature_toggles=dict(resolved.get("feature_toggles") or DEFAULT_FEATURE_TOGGLES),
         compliance_trust_tier=resolved.get("compliance_trust_tier", "tier_c_standard"),
@@ -353,6 +359,23 @@ def _apply_ai_update_to_row(row: OrgAISettings, update: OrgAISettingsUpdate, *, 
     if allow_override_flag and update.allow_facility_ai_override is not None:
         row.allow_facility_ai_override = bool(update.allow_facility_ai_override)
         changed_fields.append("allow_facility_ai_override")
+    # Single source of truth: advanced_governance_enabled is the one Enterprise
+    # Mode switch. Returning to Essentials Mode resets any BYO-AI deployment
+    # mode; selecting Enterprise BYO-AI deployment implies Enterprise Mode.
+    if (
+        getattr(update, "advanced_governance_enabled", None) is False
+        and getattr(update, "ai_deployment_mode", None) is None
+        and getattr(row, "ai_deployment_mode", "managed_baa") == "enterprise_byo_ai"
+    ):
+        row.ai_deployment_mode = "managed_baa"
+        if "ai_deployment_mode" not in changed_fields:
+            changed_fields.append("ai_deployment_mode")
+    if getattr(row, "ai_deployment_mode", "managed_baa") == "enterprise_byo_ai" and not bool(
+        getattr(row, "advanced_governance_enabled", False)
+    ):
+        row.advanced_governance_enabled = True
+        if "advanced_governance_enabled" not in changed_fields:
+            changed_fields.append("advanced_governance_enabled")
     return changed_fields
 
 
@@ -732,57 +755,7 @@ async def put_ai_settings(
 
     row = await _get_or_create_settings(db, org_id, ctx)
 
-    changed_fields = []
-    if update.provider is not None:
-        if update.provider not in ALLOWED_PROVIDERS:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid provider. Allowed: {sorted(ALLOWED_PROVIDERS)}",
-            )
-        row.provider = update.provider
-        changed_fields.append("provider")
-    if update.model is not None:
-        row.model = update.model
-        changed_fields.append("model")
-    if update.base_url is not None:
-        row.base_url = update.base_url
-        changed_fields.append("base_url")
-
-    # When provider changes to a non-OpenAI-compatible provider, clear any stale base_url.
-    if (
-        update.provider is not None
-        and update.provider not in ("openai", "nvidia-nim", "local")
-        and row.base_url is not None
-    ):
-        row.base_url = None
-        if "base_url" not in changed_fields:
-            changed_fields.append("base_url")
-    if update.api_key is not None:
-        if update.api_key == "":
-            # Explicitly clear the key
-            row.api_key_encrypted = None
-            row.api_key_masked = None
-            changed_fields.append("api_key_cleared")
-        else:
-            row.api_key_encrypted = encrypt_api_key(update.api_key)
-            row.api_key_masked = mask_api_key(update.api_key)
-            changed_fields.append("api_key_set")
-    if update.is_enabled is not None:
-        row.is_enabled = update.is_enabled
-        changed_fields.append("is_enabled")
-    if update.compliance_trust_tier is not None:
-        row.compliance_trust_tier = update.compliance_trust_tier
-        changed_fields.append("compliance_trust_tier")
-    if update.reasoning_effort is not None:
-        row.reasoning_effort = update.reasoning_effort
-        changed_fields.append("reasoning_effort")
-    if update.hitl_confidence_threshold is not None:
-        row.hitl_confidence_threshold = update.hitl_confidence_threshold
-        changed_fields.append("hitl_confidence_threshold")
-    if update.intent_routing is not None:
-        row.intent_routing = update.intent_routing
-        changed_fields.append("intent_routing")
-
+    changed_fields = _apply_ai_update_to_row(row, update, allow_override_flag=True)
     row.updated_by = UUID(ctx.user_id) if ctx.user_id else None
 
     # Audit ledger entry (provider/model change only — never the key)
@@ -812,6 +785,8 @@ async def put_ai_settings(
                 "provider": row.provider,
                 "model": row.model,
                 "is_enabled": row.is_enabled,
+                "advanced_governance_enabled": bool(row.advanced_governance_enabled),
+                "ai_deployment_mode": row.ai_deployment_mode,
                 "has_api_key": has_encrypted_key(row.api_key_encrypted),
             },
         )
@@ -819,29 +794,9 @@ async def put_ai_settings(
         await db.commit()
         await db.refresh(row)
 
-    return OrgAISettingsRead(
-        id=row.id,
-        org_id=row.org_id,
-        provider=row.provider,
-        model=row.model,
-        base_url=row.base_url,
-        has_api_key=has_encrypted_key(row.api_key_encrypted),
-        api_key_masked=row.api_key_masked,
-        is_enabled=row.is_enabled,
-        compliance_trust_tier=row.compliance_trust_tier,
-        reasoning_effort=row.reasoning_effort,
-        hitl_confidence_threshold=row.hitl_confidence_threshold,
-        intent_routing=row.intent_routing,
-        # Baton D — Progressive disclosure / dormant enterprise flags (Migration 049).
-        advanced_governance_enabled=row.advanced_governance_enabled,
-        enable_mcp_console=row.enable_mcp_console,
-        enable_skill_certifications=row.enable_skill_certifications,
-        # Honest degradation — computed read-only, never exposes key material.
-        has_live_llm_key=_has_live_llm_key_for_row(row),
-        updated_by=row.updated_by,
-        updated_at=row.updated_at.isoformat() if row.updated_at else None,
-        created_at=row.created_at.isoformat() if row.created_at else None,
-    )
+    target_fid = UUID(str(ctx.facility_id)) if ctx.facility_id else None
+    resolved = await resolve_facility_ai_config(db, org_id, target_fid)
+    return _build_ai_settings_read(resolved, ctx)
 
 
 @router.post(

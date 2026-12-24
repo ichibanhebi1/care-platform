@@ -73,13 +73,131 @@ from backend.app.core.ai_governance import record_ai_usage, resolve_facility_ai_
 from cryptography.fernet import InvalidToken
 from backend.app.core.rbac import get_current_context, AuthContext, require_any_role
 from backend.app.db.session import get_db, apply_audit_context
-from backend.app.models import Facility, Bed, OrgAISettings
+from backend.app.models import Facility, Bed
 from backend.app.models.census import CensusResident
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.models.core_ai import RegulatoryUpdate
 from backend.app.models.core_auth import User
 
 router = APIRouter(prefix="/api/v1/lyric", tags=["lyric"])
+
+
+async def _resolve_lyric_ai_state(
+    db: AsyncSession,
+    ctx: AuthContext,
+    facility_id: Optional[UUID] = None,
+) -> dict[str, Any]:
+    """Resolve the effective org/facility AI configuration and the authoritative
+    org AI enabled switch used to gate every Lyric LLM call.
+
+    Precedence follows ``resolve_facility_ai_config`` (facility override when
+    permitted -> org default -> platform default credentials). ``is_enabled`` is
+    the org/facility enable switch: when FALSE, Lyric endpoints must stay in a
+    clearly-labeled deterministic/offline mode and never call an LLM provider.
+    """
+    org_raw = getattr(ctx, "org_id", None)
+    fac_raw = facility_id or getattr(ctx, "facility_id", None)
+    if not org_raw:
+        return {
+            "enabled": False,
+            "cfg": {},
+            "provider": "local",
+            "model": "",
+            "has_live_key": False,
+            "offline": True,
+        }
+    try:
+        cfg = await resolve_facility_ai_config(
+            db,
+            UUID(str(org_raw)),
+            UUID(str(fac_raw)) if fac_raw else None,
+        )
+    except Exception:
+        cfg = {}
+    provider = str(cfg.get("provider") or "local")
+    has_live_key = bool(cfg.get("has_live_llm_key", False))
+    enabled = bool(cfg.get("is_enabled"))
+    return {
+        "enabled": enabled,
+        "cfg": cfg,
+        "provider": provider,
+        "model": str(cfg.get("model") or ""),
+        "has_live_key": has_live_key,
+        "offline": (not enabled) or provider == "local" or not has_live_key,
+    }
+
+
+def _lyric_org_credentials(state: dict[str, Any]) -> dict[str, Any]:
+    """Extract provider/model/base_url/api_key/reasoning/threshold/baa from a
+    resolved AI state when org AI is enabled; otherwise return all-None creds."""
+    cfg = state.get("cfg") or {}
+    if not state.get("enabled"):
+        return {
+            "provider": None,
+            "model": None,
+            "base_url": None,
+            "api_key": None,
+            "reasoning_effort": None,
+            "hitl_confidence_threshold": None,
+            "baa_verified": False,
+            "allowed_region": None,
+        }
+    api_key = None
+    enc_key = cfg.get("api_key_encrypted")
+    if enc_key:
+        try:
+            api_key = decrypt_api_key(enc_key)
+        except InvalidToken:
+            api_key = None
+    return {
+        "provider": cfg.get("provider"),
+        "model": cfg.get("model"),
+        "base_url": cfg.get("base_url"),
+        "api_key": api_key,
+        "reasoning_effort": cfg.get("reasoning_effort"),
+        "hitl_confidence_threshold": cfg.get("hitl_confidence_threshold"),
+        "baa_verified": bool(cfg.get("baa_verified", False)),
+        "allowed_region": cfg.get("allowed_region"),
+    }
+
+
+def _deterministic_theme_fallback(prompt: str) -> dict[str, Any]:
+    """Offline deterministic theme synthesis used when AI is disabled/offline."""
+    try:
+        from frontend.src.data.themes import synthesizeThemeFromPrompt  # type: ignore
+
+        theme = synthesizeThemeFromPrompt(prompt)
+        if isinstance(theme, dict):
+            return theme
+    except Exception:
+        pass
+    return {
+        "id": "lyric-offline-deterministic",
+        "name": "Symphony Offline Deterministic",
+        "mode": "dark",
+        "description": "Deterministic fallback theme (AI disabled or offline).",
+        "tokens": {
+            "bgCanvas": "#0B1120",
+            "bgElevated": "#0F172A",
+            "bgCard": "#131C31",
+            "bgSubtle": "#1A2642",
+            "bgInput": "#0F172A",
+            "borderSubtle": "#27354F",
+            "borderStrong": "#384B6E",
+            "textPrimary": "#F8FAFC",
+            "textSecondary": "#94A3B8",
+            "textMuted": "#64748B",
+            "accentPrimary": "#6366F1",
+            "accentPrimaryHover": "#818CF8",
+            "accentPrimarySoft": "rgba(99, 102, 241, 0.16)",
+            "accentWarm": "#F59E0B",
+            "accentWarmSoft": "rgba(245, 158, 11, 0.15)",
+            "accentSuccess": "#10B981",
+            "accentSuccessSoft": "rgba(16, 185, 129, 0.15)",
+            "accentDanger": "#F43F5E",
+            "accentDangerSoft": "rgba(244, 63, 94, 0.16)",
+        },
+    }
 
 # ---------------------------------------------------------------------------
 # Request / Response Schemas
@@ -99,6 +217,11 @@ class LyricContextRead(BaseModel):
     unit_occupancy: Optional[dict] = None
     make_ready_turn_counts: Optional[dict] = None
     maintenance_tickets: Optional[list[dict]] = None
+    # Effective AI governance state (honest offline/deterministic labeling)
+    ai_enabled: bool = False
+    offline_mode: bool = True
+    ai_provider: str = "local"
+    ai_model: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -144,6 +267,11 @@ class LyricChatRead(BaseModel):
     suggested_followups: list[str] = []
     model_route: str = "lyric-local"
     privacy_tier: str = "hipaa_sox_airlock"
+    # Chat replies are deterministic (no outbound LLM call); expose the org AI
+    # enable switch + offline state so the UI can label deterministic/offline mode.
+    ai_enabled: bool = False
+    deterministic: bool = True
+    offline_mode: bool = True
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -1599,6 +1727,7 @@ async def lyric_context(
                 "created_at": row[4].isoformat() if row[4] else None,
             })
 
+    ai_state = await _resolve_lyric_ai_state(db, ctx, target_facility)
     return LyricContextRead(
         mode=mode,
         facility_id=target_facility,
@@ -1610,6 +1739,10 @@ async def lyric_context(
         unit_occupancy=live_census if not clinical_enabled else None,
         make_ready_turn_counts=make_ready if not clinical_enabled else None,
         maintenance_tickets=maintenance_tickets if not clinical_enabled else None,
+        ai_enabled=bool(ai_state["enabled"]),
+        offline_mode=bool(ai_state["offline"]),
+        ai_provider=str(ai_state["provider"]),
+        ai_model=ai_state["model"] or None,
     )
 
 
@@ -2036,7 +2169,10 @@ async def parse_order(
     Pre-populates the order form with extracted strength, route, frequency, PRN flags/intervals,
     sliding scale toggle, and titration steps.
     """
-    # Resolve org-scoped AI settings (DB first -> .env second -> local fallback)
+    # Resolve effective AI configuration (facility override -> org default ->
+    # platform default) and enforce the authoritative org AI enabled switch.
+    # When disabled (or lyric_staging toggle off) we stay in a clearly-labeled
+    # deterministic offline mode and never call an external LLM provider.
     org_provider = None
     org_model = None
     org_base_url = None
@@ -2045,30 +2181,47 @@ async def parse_order(
     org_hitl_confidence_threshold = None
     org_baa_verified = False
     org_allowed_region = None
+    ai_state: dict[str, Any] = {"enabled": False, "cfg": {}}
+    staging_toggle_enabled = True
+    local_fallback_reason: Optional[str] = None
     if req.use_llm and ctx.org_id:
-        ai_cfg = await resolve_facility_ai_config(
-            db,
-            UUID(str(ctx.org_id)),
-            UUID(str(ctx.facility_id)) if ctx.facility_id else None,
+        ai_state = await _resolve_lyric_ai_state(
+            db, ctx, UUID(str(ctx.facility_id)) if ctx.facility_id else None
         )
-        if ai_cfg.get("is_enabled"):
-            org_provider = ai_cfg.get("provider")
-            org_model = ai_cfg.get("model")
-            org_base_url = ai_cfg.get("base_url")
-            org_reasoning_effort = ai_cfg.get("reasoning_effort")
-            org_hitl_confidence_threshold = ai_cfg.get("hitl_confidence_threshold")
-            org_baa_verified = bool(ai_cfg.get("baa_verified", False))
-            org_allowed_region = ai_cfg.get("allowed_region")
-            enc_key = ai_cfg.get("api_key_encrypted")
-            if enc_key:
-                try:
-                    org_api_key = decrypt_api_key(enc_key)
-                except InvalidToken:
-                    org_api_key = None  # key corrupt / secret rotated
+        cfg = ai_state.get("cfg") or {}
+        toggles = cfg.get("feature_toggles") if isinstance(cfg.get("feature_toggles"), dict) else {}
+        staging_toggle_enabled = bool(toggles.get("lyric_staging", True))
+        if not ai_state.get("enabled"):
+            local_fallback_reason = (
+                "AI disabled for this organization — deterministic regex fallback used"
+            )
+        elif not staging_toggle_enabled:
+            local_fallback_reason = (
+                "Lyric staging disabled in organization AI feature toggles — "
+                "deterministic regex fallback used"
+            )
+        elif ai_state.get("enabled") and staging_toggle_enabled:
+            creds = _lyric_org_credentials(ai_state)
+            org_provider = creds["provider"]
+            org_model = creds["model"]
+            org_base_url = creds["base_url"]
+            org_api_key = creds["api_key"]
+            org_reasoning_effort = creds["reasoning_effort"]
+            org_hitl_confidence_threshold = creds["hitl_confidence_threshold"]
+            org_baa_verified = bool(creds["baa_verified"])
+            org_allowed_region = creds["allowed_region"]
+
+    will_attempt_llm = bool(
+        req.use_llm
+        and ctx.org_id
+        and ai_state.get("enabled")
+        and staging_toggle_enabled
+        and (org_provider or settings.LYRIC_PROVIDER != "local")
+    )
 
     # HIPAA Privacy Shield: enforce BAA/ZDR route lock and minimize PHI before
     # any outbound LLM call.
-    if req.use_llm and ctx.org_id:
+    if will_attempt_llm:
         org_uuid = UUID(str(ctx.org_id))
         fac_uuid = UUID(str(ctx.facility_id)) if ctx.facility_id else None
         shield = await read_privacy_shield_settings(db, org_uuid, fac_uuid)
@@ -2102,7 +2255,7 @@ async def parse_order(
         if shield.get("phi_minimization_enabled", True) if isinstance(shield, dict) else True:
             req.instruction, _, _ = minimize_phi_payload(req.instruction or "")
 
-    if req.use_llm and (org_provider or settings.LYRIC_PROVIDER != "local"):
+    if will_attempt_llm:
         result = await _parse_order_with_llm(
             req.instruction,
             org_provider=org_provider,
@@ -2177,12 +2330,12 @@ async def parse_order(
             requires_clinician_signoff=parsed.requires_clinician_signoff,
             provider_used="local",
             hitl_confidence_threshold=org_hitl_confidence_threshold,
-            fallback_reason="LLM provider not configured — regex fallback used",
+            fallback_reason=local_fallback_reason or "LLM provider not configured — regex fallback used",
         )
     return ParseOrderResponse(
         provider_used="local",
         hitl_confidence_threshold=org_hitl_confidence_threshold,
-        fallback_reason="LLM provider not configured — no fields extracted",
+        fallback_reason=local_fallback_reason or "LLM provider not configured — no fields extracted",
         weekly_weekdays=None,
         yearly_date=None,
     )
@@ -2330,14 +2483,19 @@ async def lyric_chat(
         db.add(ledger_entry)
         await db.commit()
 
+    chat_ai_state = await _resolve_lyric_ai_state(db, ctx, target_facility)
     return LyricChatRead(
         mode=mode,
         reply=reply,
         tokenized_prompt=tokenized_prompt,
         parsed_order=parsed_order,
         suggested_followups=suggested_followups,
-        model_route=(parsed_order.provider_used if parsed_order else None) or "lyric-local",
+        model_route=(parsed_order.provider_used if parsed_order else None)
+        or ("lyric-local-deterministic" if chat_ai_state["enabled"] else "lyric-local-deterministic-offline"),
         privacy_tier="hipaa_sox_airlock",
+        ai_enabled=bool(chat_ai_state["enabled"]),
+        deterministic=True,
+        offline_mode=bool(chat_ai_state["offline"]),
     )
 
 
@@ -2354,6 +2512,7 @@ class ThemeComposeResponse(BaseModel):
     theme: dict[str, Any]
     provider_used: str
     fallback: bool = False
+    fallback_reason: Optional[str] = None
 
 
 class LyricAskRequest(BaseModel):
@@ -2369,6 +2528,8 @@ class LyricAskResponse(BaseModel):
     provider_used: str
     fallback: bool = False
     fallback_reason: Optional[str] = None
+    ai_enabled: bool = False
+    offline_mode: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -2385,24 +2546,21 @@ async def theme_compose(
 
     Falls back to deterministic local synthesis if the provider is unreachable.
     """
-    org_provider = None
-    org_model = None
-    org_base_url = None
-    org_api_key = None
-    if ctx.org_id:
-        result = await db.execute(
-            select(OrgAISettings).where(OrgAISettings.org_id == UUID(ctx.org_id))
+    ai_state = await _resolve_lyric_ai_state(db, ctx, req.facility_id)
+    if not ai_state.get("enabled"):
+        return ThemeComposeResponse(
+            theme=_deterministic_theme_fallback(req.prompt),
+            provider_used="local",
+            fallback=True,
+            fallback_reason=(
+                "AI disabled for this organization — deterministic local theme synthesis"
+            ),
         )
-        row = result.scalar_one_or_none()
-        if row and row.is_enabled:
-            org_provider = row.provider
-            org_model = row.model
-            org_base_url = row.base_url
-            if row.api_key_encrypted:
-                try:
-                    org_api_key = decrypt_api_key(row.api_key_encrypted)
-                except InvalidToken:
-                    org_api_key = None
+    creds = _lyric_org_credentials(ai_state)
+    org_provider = creds["provider"]
+    org_model = creds["model"]
+    org_base_url = creds["base_url"]
+    org_api_key = creds["api_key"]
 
     client = LyricLLMClient(
         org_provider=org_provider,
@@ -2461,14 +2619,12 @@ async def theme_compose(
             fallback=False,
         )
     except Exception:
-        # Deterministic local fallback
-        from frontend.src.data.themes import synthesizeThemeFromPrompt  # type: ignore
-        # Use local synthesis instead
-        theme = synthesizeThemeFromPrompt(req.prompt)
+        # Deterministic local fallback (never depends on external LLM/imports)
         return ThemeComposeResponse(
-            theme=theme,
+            theme=_deterministic_theme_fallback(req.prompt),
             provider_used="local",
             fallback=True,
+            fallback_reason="AI provider unavailable — deterministic local theme synthesis",
         )
 
 
@@ -2488,24 +2644,25 @@ async def lyric_ask(
     """
     target_facility = req.facility_id or ctx.facility_id
 
-    org_provider = None
-    org_model = None
-    org_base_url = None
-    org_api_key = None
-    if ctx.org_id:
-        result = await db.execute(
-            select(OrgAISettings).where(OrgAISettings.org_id == UUID(ctx.org_id))
+    ai_state = await _resolve_lyric_ai_state(db, ctx, target_facility)
+    if not ai_state.get("enabled"):
+        return LyricAskResponse(
+            answer=(
+                "Lyric AI is disabled for this organization. Enable 'Lyric AI' in "
+                "Settings → AI & Lyric Models to use live AI answers. Deterministic "
+                "offline mode is active; no provider received PHI."
+            ),
+            provider_used="local",
+            fallback=True,
+            fallback_reason="AI disabled for this organization — deterministic offline mode",
+            ai_enabled=False,
+            offline_mode=True,
         )
-        row = result.scalar_one_or_none()
-        if row and row.is_enabled:
-            org_provider = row.provider
-            org_model = row.model
-            org_base_url = row.base_url
-            if row.api_key_encrypted:
-                try:
-                    org_api_key = decrypt_api_key(row.api_key_encrypted)
-                except InvalidToken:
-                    org_api_key = None
+    creds = _lyric_org_credentials(ai_state)
+    org_provider = creds["provider"]
+    org_model = creds["model"]
+    org_base_url = creds["base_url"]
+    org_api_key = creds["api_key"]
 
     client = LyricLLMClient(
         org_provider=org_provider,
@@ -2558,11 +2715,15 @@ Use the screen context above to reference what the user is currently viewing, in
                 provider_used="local",
                 fallback=True,
                 fallback_reason="No LLM provider configured — local fallback only",
+                ai_enabled=True,
+                offline_mode=bool(ai_state.get("offline")),
             )
         return LyricAskResponse(
             answer=answer,
             provider_used=org_provider or settings.LYRIC_PROVIDER or "local",
             fallback=False,
+            ai_enabled=True,
+            offline_mode=bool(ai_state.get("offline")),
         )
     except Exception as e:
         provider = client.provider or settings.LYRIC_PROVIDER or "local"
@@ -2582,4 +2743,6 @@ Use the screen context above to reference what the user is currently viewing, in
             provider_used="local",
             fallback=True,
             fallback_reason=error_detail,
+            ai_enabled=True,
+            offline_mode=bool(ai_state.get("offline")),
         )

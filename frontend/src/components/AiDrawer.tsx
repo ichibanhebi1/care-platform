@@ -300,6 +300,12 @@ export const AiDrawer: React.FC = () => {
       clearTimeout(timeoutId);
       abortControllerRef.current = null;
       const data = res.data;
+      const offlineLabel =
+        data.fallback && data.ai_enabled === false
+          ? 'local · deterministic (AI disabled)'
+          : data.fallback && data.offline_mode
+            ? 'local · deterministic offline'
+            : data.provider_used;
       const assistantTurn: ChatTurn = {
         id: `a-${Date.now()}`,
         role: 'assistant',
@@ -307,7 +313,7 @@ export const AiDrawer: React.FC = () => {
         tokenizedPrompt: undefined,
         parsedOrder: null,
         suggestedFollowups: [],
-        modelRoute: data.provider_used,
+        modelRoute: offlineLabel,
         privacyTier: res.source === 'fallback' ? 'C' : 'B',
       };
       setTurns((prev) => [...prev, assistantTurn]);
@@ -601,6 +607,20 @@ export const AiDrawer: React.FC = () => {
               {loadingContext && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
               {activeWorkspace.toUpperCase()} · {activeRole.shortCode}
             </span>
+            {lyricContext && (lyricContext.ai_enabled === false || lyricContext.offline_mode) && (
+              <span
+                title={
+                  lyricContext.ai_enabled === false
+                    ? 'Lyric AI is disabled for this organization — deterministic offline mode'
+                    : 'No live LLM key configured — deterministic offline mode'
+                }
+                className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent-warm)]"
+              >
+                {lyricContext.ai_enabled === false
+                  ? 'AI DISABLED · DETERMINISTIC'
+                  : 'OFFLINE · DETERMINISTIC'}
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-1.5 tabular-nums">

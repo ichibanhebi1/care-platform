@@ -422,6 +422,22 @@ const [customModelValue, setCustomModelValue] = useState('');
     };
   }, [getApiClientContext, resolvedFacilityId]);
 
+  const persistScopedAiUpdate = async (payload: OrgAISettingsUpdate) => {
+    const ctx = getApiClientContext();
+    const isCorpNow = Boolean(settings?.is_corporation ?? isActiveOrgCorporation);
+    const scopeNow = settings?.effective_scope || settings?.source || 'org_default';
+    if (isCorpNow && editScope === 'org_default') {
+      return updateAIOrgDefaults(payload, ctx);
+    }
+    if (
+      resolvedFacilityId &&
+      (isCorpNow ? editScope === 'facility_override' : scopeNow === 'facility_override')
+    ) {
+      return updateAIFacilityOverride(payload, ctx, resolvedFacilityId);
+    }
+    return updateAISettings(payload, ctx);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -459,15 +475,12 @@ const [customModelValue, setCustomModelValue] = useState('');
         zdr_attestation_confirmed: form.zdr_attestation_confirmed,
         baa_provider_attestations: form.baa_provider_attestations,
         allow_synthetic_sandbox_keys: form.allow_synthetic_sandbox_keys,
+        ...(form.ai_deployment_mode === 'enterprise_byo_ai'
+          ? { advanced_governance_enabled: true }
+          : {}),
       };
       const isCorp = settings?.is_corporation ?? isActiveOrgCorporation;
-      const ctx = getApiClientContext();
-      const res =
-        isCorp && editScope === 'org_default'
-          ? await updateAIOrgDefaults(payload, ctx)
-          : resolvedFacilityId
-            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
-            : await updateAISettings(payload, ctx);
+      const res = await persistScopedAiUpdate(payload);
       setSettings(res.data);
       onSettingsUpdated?.(res.data);
       setForm((prev) => ({
@@ -666,12 +679,53 @@ const [customModelValue, setCustomModelValue] = useState('');
   const advancedGovernanceEnabled = Boolean(settings.advanced_governance_enabled);
   const hasLiveKey = Boolean(settings.has_live_llm_key);
   const aiEnabled = Boolean(settings.is_enabled);
-
-  // When scoped to a child community whose parent corporation disallows
-  // per-community AI overrides, render only a read-only "Managed by [Parent]"
-  // card — never the Enterprise Governance toggle, AI cards, or override checkbox.
+  const isCorpScope = Boolean(settings.is_corporation ?? isActiveOrgCorporation);
+  const canEditCredentials = Boolean(
+    settings.can_edit_credentials || settings.can_edit_corp_defaults || isPlatformDefaultScope
+  );
+  // A facility under a corporation whose parent locks overrides (and who is not
+  // a corporate/org admin) is the only read-only "managed by corporate" case.
+  // Standalone communities are never restricted by a parent corporation.
   const isRestrictedChildCommunity =
-    Boolean(settings?.is_corporation === false) && Boolean(settings?.allow_facility_ai_override === false);
+    Boolean(settings?.is_corporation) &&
+    Boolean(resolvedFacilityId) &&
+    !settings?.allow_facility_ai_override &&
+    !settings?.can_edit_corp_defaults;
+
+  // Effective AI route summary (single authoritative precedence view)
+  const effectiveScope = settings.effective_scope || settings.source || 'org_default';
+  const providerAttestation = settings.baa_provider_attestations?.[settings.provider] ?? {};
+  const baaConfirmed = Boolean(
+    settings.baa_confirmed ??
+      (settings.provider === 'local' || settings.baa_verified || providerAttestation.baa_signed)
+  );
+  const zdrConfirmed = Boolean(
+    settings.zdr_confirmed ??
+      (settings.provider === 'local' ||
+        settings.zdr_attestation_confirmed ||
+        providerAttestation.zdr_enabled)
+  );
+  const aiRouteScopeLabel = isPlatformDefaultScope
+    ? 'Platform Default (Symphony Orchestration)'
+    : effectiveScope === 'platform_default'
+      ? 'Platform Default (inherited)'
+      : effectiveScope === 'facility_override'
+        ? `Community / Facility override${activeProperty?.name ? ` · ${activeProperty.name}` : ''}`
+        : isCorpScope
+          ? `Corporate AI defaults${activeOrgName ? ` · ${activeOrgName}` : ''}`
+          : `Community AI settings${activeOrgName ? ` · ${activeOrgName}` : ''}`;
+  const aiRouteSourceLabel =
+    effectiveScope === 'platform_default'
+      ? 'Platform Default row (SYM-00000)'
+      : effectiveScope === 'facility_override'
+        ? 'Facility override row'
+        : isCorpScope
+          ? 'Organization default row (Corporation)'
+          : 'Organization default row';
+  const aiRouteModeLabel =
+    (form.ai_deployment_mode || settings.ai_deployment_mode) === 'enterprise_byo_ai'
+      ? 'Enterprise BYO-AI'
+      : 'Symphony Managed BAA';
 
   const offlinePill =
     !aiEnabled
@@ -684,16 +738,11 @@ const [customModelValue, setCustomModelValue] = useState('');
     setError(null);
     setSaving(true);
     try {
-      const ctx = getApiClientContext();
       const payload: OrgAISettingsUpdate = { is_enabled: nextVal };
-      const res =
-        settings?.is_corporation === false || editScope === 'facility_override'
-          ? resolvedFacilityId
-            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
-            : await updateAISettings(payload, ctx)
-          : await updateAIOrgDefaults(payload, ctx);
+      const res = await persistScopedAiUpdate(payload);
       setSettings(res.data);
       onSettingsUpdated?.(res.data);
+      setForm((prev) => ({ ...prev, is_enabled: nextVal }));
       pushToast({
         title: nextVal ? 'Lyric AI enabled' : 'Lyric AI disabled',
         tone: 'matcha',
@@ -709,14 +758,8 @@ const [customModelValue, setCustomModelValue] = useState('');
     setError(null);
     setSaving(true);
     try {
-      const ctx = getApiClientContext();
       const payload: OrgAISettingsUpdate = { advanced_governance_enabled: true };
-      const res =
-        settings?.is_corporation === false || editScope === 'facility_override'
-          ? resolvedFacilityId
-            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
-            : await updateAISettings(payload, ctx)
-          : await updateAIOrgDefaults(payload, ctx);
+      const res = await persistScopedAiUpdate(payload);
       setSettings(res.data);
       onSettingsUpdated?.(res.data);
       pushToast({
@@ -738,14 +781,8 @@ const [customModelValue, setCustomModelValue] = useState('');
     setError(null);
     setSavingToggles(true);
     try {
-      const ctx = getApiClientContext();
       const payload: OrgAISettingsUpdate = { [key]: nextVal };
-      const res =
-        settings?.is_corporation === false || editScope === 'facility_override'
-          ? resolvedFacilityId
-            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
-            : await updateAISettings(payload, ctx)
-          : await updateAIOrgDefaults(payload, ctx);
+      const res = await persistScopedAiUpdate(payload);
       setSettings(res.data);
       onSettingsUpdated?.(res.data);
       pushToast({ title: 'Enterprise module updated', tone: 'matcha' });
@@ -760,16 +797,14 @@ const [customModelValue, setCustomModelValue] = useState('');
     setError(null);
     setSaving(true);
     try {
-      const ctx = getApiClientContext();
-      const payload: OrgAISettingsUpdate = { advanced_governance_enabled: false };
-      const res =
-        settings?.is_corporation === false || editScope === 'facility_override'
-          ? resolvedFacilityId
-            ? await updateAIFacilityOverride(payload, ctx, resolvedFacilityId)
-            : await updateAISettings(payload, ctx)
-          : await updateAIOrgDefaults(payload, ctx);
+      const payload: OrgAISettingsUpdate = {
+        advanced_governance_enabled: false,
+        ai_deployment_mode: 'managed_baa',
+      };
+      const res = await persistScopedAiUpdate(payload);
       setSettings(res.data);
       onSettingsUpdated?.(res.data);
+      setForm((prev) => ({ ...prev, ai_deployment_mode: 'managed_baa' }));
       pushToast({
         title: 'Symphony Essentials Mode',
         detail: 'Calm, single-switch Lyric AI experience restored.',
@@ -831,6 +866,127 @@ const [customModelValue, setCustomModelValue] = useState('');
         </button>
       </div>
       )}
+
+      {/* Effective AI Route summary — single authoritative precedence view */}
+      <div
+        data-testid="effective-ai-route-banner"
+        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-primary)]">
+              <Sparkles className="h-3.5 w-3.5" />
+              Effective AI Route
+            </div>
+            <h3 className="mt-0.5 text-sm font-semibold text-[var(--text-primary)]">
+              {aiRouteScopeLabel}
+            </h3>
+            <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+              Precedence: Facility / Community override → Corporate / Org default → Platform
+              Default (SYM-00000). The organization AI enable switch is authoritative.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {!isRestrictedChildCommunity && (
+              <button
+                type="button"
+                disabled={saving}
+                data-testid="ai-master-toggle"
+                onClick={() => void handleToggleAiEnabled(!aiEnabled)}
+                title="Single source of truth: enable or disable Lyric AI for this scope"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-45 ${
+                  aiEnabled
+                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {aiEnabled ? (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                )}
+                {aiEnabled ? 'Lyric AI Enabled — click to disable' : 'Lyric AI Disabled — click to enable'}
+              </button>
+            )}
+            <span
+              className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                aiEnabled && hasLiveKey
+                  ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-400/35 bg-amber-500/10 text-amber-300'
+              }`}
+            >
+              {offlinePill}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Scope
+            </div>
+            <div className="mt-0.5 font-semibold text-[var(--text-primary)]">
+              {aiRouteScopeLabel}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Source
+            </div>
+            <div className="mt-0.5 font-mono text-[var(--text-primary)]">
+              {aiRouteSourceLabel}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Provider / Model
+            </div>
+            <div className="mt-0.5 font-mono text-[var(--text-primary)]">
+              {settings.provider || 'local'}
+              <span className="text-[var(--text-muted)]">
+                {' '}
+                · {settings.model || (settings.provider === 'local' ? 'deterministic fallback' : '—')}
+              </span>
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5 space-y-1">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              BAA / ZDR · Mode
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <span
+                className={`rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                  settings.provider === 'local' || baaConfirmed
+                    ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-400/35 bg-amber-500/10 text-amber-300'
+                }`}
+              >
+                {settings.provider === 'local'
+                  ? 'BAA · Local (no egress)'
+                  : baaConfirmed
+                    ? 'BAA Confirmed'
+                    : 'BAA Not Verified'}
+              </span>
+              <span
+                className={`rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                  settings.provider === 'local' || zdrConfirmed
+                    ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-400/35 bg-amber-500/10 text-amber-300'
+                }`}
+              >
+                {settings.provider === 'local'
+                  ? 'ZDR · Local'
+                  : zdrConfirmed
+                    ? 'ZDR Confirmed'
+                    : 'ZDR Not Confirmed'}
+              </span>
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[var(--text-secondary)]">
+                {aiRouteModeLabel}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {isRestrictedChildCommunity && (
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
@@ -1179,22 +1335,20 @@ const [customModelValue, setCustomModelValue] = useState('');
                 <span className="font-semibold">Enterprise BYO-AI Mode</span> above only if your
                 organization requires direct cloud billing or custom VPC model endpoints.
               </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={form.is_enabled}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, is_enabled: e.target.checked }))
-                  }
-                  className="rounded border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent-primary)] focus:ring-[var(--accent-primary)]"
-                />
-                <label className="text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
-                  Enable Lyric AI &amp; Agentic Workflows for this organization
-                </label>
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 text-[11px] text-[var(--text-secondary)]">
+                Lyric AI is currently{' '}
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {aiEnabled ? 'ENABLED' : 'DISABLED'}
+                </span>{' '}
+                for this scope. Use the single master switch in the{' '}
+                <span className="font-semibold">Effective AI Route</span> banner above to
+                enable or disable Lyric AI &amp; agentic workflows; select{' '}
+                <span className="font-semibold">Enterprise BYO-AI Mode</span> above to configure a
+                custom endpoint, API key, and BAA/ZDR attestations.
               </div>
             </div>
           ) : (
-            (settings.is_corporation === true || settings.allow_facility_ai_override === true) ? (
+            (canEditCredentials || isPlatformDefaultScope) ? (
               <>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1340,17 +1494,10 @@ const [customModelValue, setCustomModelValue] = useState('');
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={form.is_enabled}
-              onChange={(e) =>
-                setForm((prev) => ({ ...prev, is_enabled: e.target.checked }))}
-              className="rounded border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent-primary)] focus:ring-[var(--accent-primary)]"
-            />
-            <label className="text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
-              Enable Lyric AI provider for this organization
-            </label>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 text-[11px] text-[var(--text-secondary)]">
+            Enterprise BYO-AI provider, endpoint, API key, and BAA/ZDR attestation controls are
+            active below. Lyric AI enable/disable is controlled by the single master switch in the
+            Effective AI Route banner above.
           </div>
 
           {/* Per-Provider BAA & ZDR Attestations */}
@@ -2138,17 +2285,10 @@ const [customModelValue, setCustomModelValue] = useState('');
               />
             </label>
           </div>
-          <div className="mt-4 flex justify-end">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleReturnToEssentials()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Return to Essentials Mode
-            </button>
-          </div>
+          <p className="text-[11px] text-[var(--text-secondary)]">
+            Use the single <span className="font-semibold">Enterprise Governance Mode</span> switch
+            at the top of this page to return to Essentials Mode.
+          </p>
         </div>
       ) : (
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
@@ -2163,7 +2303,7 @@ const [customModelValue, setCustomModelValue] = useState('');
               <h2 className="mt-0.5 font-serif text-2xl text-[var(--text-primary)]">
                 {isPlatformDefaultScope
                   ? 'Platform Default AI (Symphony Managed BAA — inherited by all communities unless overridden)'
-                  : 'Lyric AI · Active (HIPAA Managed BAA)'}
+                  : `Lyric AI · ${aiEnabled ? 'Active' : 'Disabled'} (HIPAA Managed BAA)`}
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
                 {isPlatformDefaultScope
@@ -2322,17 +2462,13 @@ const [customModelValue, setCustomModelValue] = useState('');
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.is_enabled}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, is_enabled: e.target.checked }))
-                    }
-                    className="h-4 w-4 accent-[var(--accent-primary)]"
-                  />
-                  Enable Platform Default AI (Symphony Managed BAA)
-                </label>
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  Lyric AI is currently{' '}
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    {aiEnabled ? 'ENABLED' : 'DISABLED'}
+                  </span>{' '}
+                  — use the master switch in the Effective AI Route banner above.
+                </span>
 
                 <div className="flex items-center gap-2">
                   <button
@@ -2357,16 +2493,14 @@ const [customModelValue, setCustomModelValue] = useState('');
               </div>
             </form>
           ) : (
-            <div className="flex items-center gap-3">
-              <input
-                type="checkbox"
-                checked={aiEnabled}
-                onChange={(e) => void handleToggleAiEnabled(e.target.checked)}
-                className="rounded border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent-primary)] focus:ring-[var(--accent-primary)] h-4 w-4"
-              />
-              <label className="text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
-                Enable Lyric AI for this community
-              </label>
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 text-[11px] text-[var(--text-secondary)]">
+              Lyric AI is{' '}
+              <span className="font-semibold text-[var(--text-primary)]">
+                {aiEnabled ? 'ENABLED' : 'DISABLED'}
+              </span>{' '}
+              for this community. Use the single master switch in the{' '}
+              <span className="font-semibold">Effective AI Route</span> banner above to change
+              this state.
             </div>
           )}
 
@@ -2376,27 +2510,11 @@ const [customModelValue, setCustomModelValue] = useState('');
               until a Platform Default key or Enterprise BYO-AI key is connected.
             </div>
           )}
-          <div className="border-t border-[var(--border-subtle)] pt-4">
-            <label
-              className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 cursor-pointer"
-            >
-              <input
-                type="checkbox"
-                checked={advancedGovernanceEnabled}
-                onChange={() => void handleUnlockEnterprise()}
-                disabled={saving}
-                className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
-              />
-              <div>
-                <div className="text-xs font-semibold text-[var(--text-primary)]">
-                  Unlock Enterprise Governance
-                </div>
-                <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                  Enables BYO-AI models, System 1/2 routing, Agent Kill-Switches, MCP 2026-07-28 &amp; Skill Certifications
-                </div>
-              </div>
-            </label>
-          </div>
+          <p className="border-t border-[var(--border-subtle)] pt-4 text-[11px] text-[var(--text-secondary)]">
+            Need BYO-AI endpoints, API keys, or BAA/ZDR attestations? Use the single{' '}
+            <span className="font-semibold">Enterprise Governance Mode</span> switch at the top of
+            this page, then select Enterprise BYO-AI Mode.
+          </p>
         </div>
       )}
     </div>

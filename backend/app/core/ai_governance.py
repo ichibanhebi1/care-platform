@@ -225,6 +225,39 @@ async def resolve_facility_ai_config(
         clinical_enabled=clinical_enabled,
     )
 
+    # BAA + ZDR posture for the effective route: local models never egress PHI;
+    # otherwise trust the org/credential-row baa_verified flag or a per-provider
+    # signed attestation (baa_signed / zdr_enabled) from either policy row.
+    effective_provider = str(getattr(cred_row, "provider", "local") if cred_row else "local")
+    attestation_map: dict[str, Any] = {}
+    for candidate_row in (effective_row, cred_row):
+        if candidate_row is None:
+            continue
+        candidate_att = getattr(candidate_row, "baa_provider_attestations", None)
+        if isinstance(candidate_att, dict):
+            attestation_map.update(candidate_att)
+    provider_alias_keys = {
+        "google": ("google", "gcp_vertex"),
+        "openai": ("openai", "azure_openai"),
+        "nvidia-nim": ("nvidia-nim", "aws_bedrock"),
+        "anthropic": ("anthropic",),
+    }.get(effective_provider, (effective_provider,))
+    baa_attested = any(
+        bool((attestation_map.get(k) or {}).get("baa_signed")) for k in provider_alias_keys
+    )
+    zdr_attested = any(
+        bool((attestation_map.get(k) or {}).get("zdr_enabled")) for k in provider_alias_keys
+    )
+    is_local_provider = effective_provider == "local"
+    zdr_attestation_flag = (
+        bool(getattr(effective_row, "zdr_attestation_confirmed", False))
+        if effective_row is not None
+        else bool(getattr(cred_row, "zdr_attestation_confirmed", False))
+        if cred_row is not None
+        else False
+    )
+    baa_verified_flag = bool(getattr(cred_row, "baa_verified", False)) if cred_row else False
+
     return {
         "effective_row": effective_row,
         "org_default": org_default,
@@ -232,12 +265,14 @@ async def resolve_facility_ai_config(
         "org_id": org_id,
         "facility_id": facility_id,
         "source": source,
+        "effective_scope": source,
+        "platform_default_inherited": source == "platform_default",
         "is_corporation": is_corporation,
         "org_type": org_type,
         "clinical_enabled": clinical_enabled,
         "resident_scoped_only": resident_scoped_only,
         "allow_facility_ai_override": allow_override,
-        "provider": getattr(cred_row, "provider", "local") if cred_row else "local",
+        "provider": effective_provider,
         "model": getattr(cred_row, "model", "") if cred_row else "",
         "base_url": getattr(cred_row, "base_url", None) if cred_row else None,
         "api_key_encrypted": getattr(cred_row, "api_key_encrypted", None) if cred_row else None,
@@ -249,7 +284,9 @@ async def resolve_facility_ai_config(
         "is_enabled": bool(getattr(effective_row, "is_enabled", False)) if effective_row else (
             bool(getattr(cred_row, "is_enabled", False)) if cred_row else False
         ),
-        "baa_verified": bool(getattr(cred_row, "baa_verified", False)) if cred_row else False,
+        "baa_verified": baa_verified_flag,
+        "baa_confirmed": bool(is_local_provider or baa_verified_flag or baa_attested),
+        "zdr_confirmed": bool(is_local_provider or zdr_attestation_flag or zdr_attested),
         "allowed_region": getattr(cred_row, "allowed_region", None) if cred_row else None,
         "compliance_trust_tier": (
             getattr(cred_row, "compliance_trust_tier", "tier_c_standard")
@@ -292,14 +329,12 @@ async def resolve_facility_ai_config(
             if effective_row
             else True
         ),
-        "zdr_attestation_confirmed": (
-            bool(getattr(effective_row, "zdr_attestation_confirmed", False))
-            if effective_row
-            else False
-        ),
+        "zdr_attestation_confirmed": zdr_attestation_flag,
         "baa_provider_attestations": (
             dict(getattr(effective_row, "baa_provider_attestations", None) or {})
             if effective_row
+            else dict(getattr(cred_row, "baa_provider_attestations", None) or {})
+            if cred_row
             else {}
         ),
         "allow_synthetic_sandbox_keys": (

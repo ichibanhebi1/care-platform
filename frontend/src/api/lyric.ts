@@ -61,6 +61,11 @@ export interface LyricContextRead {
   unit_occupancy?: LyricLiveCensusCounts | null;
   make_ready_turn_counts?: LyricMakeReadyCounts | null;
   maintenance_tickets?: LyricMaintenanceTicket[] | null;
+  // Effective AI governance state
+  ai_enabled?: boolean;
+  offline_mode?: boolean;
+  ai_provider?: string;
+  ai_model?: string | null;
 }
 
 export interface LyricMessage {
@@ -133,6 +138,9 @@ export interface LyricChatRead {
   suggested_followups: string[];
   model_route: string;
   privacy_tier: string;
+  ai_enabled?: boolean;
+  deterministic?: boolean;
+  offline_mode?: boolean;
 }
 
 const DEFAULT_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
@@ -483,9 +491,26 @@ export async function askLyric(
   payload: { question: string; facility_id?: string; screen_context?: string },
   ctx?: ApiClientContext,
   signal?: AbortSignal
-): Promise<{ data: { answer: string; provider_used: string; fallback: boolean }; source: 'live' | 'fallback' }> {
+): Promise<{
+  data: {
+    answer: string;
+    provider_used: string;
+    fallback: boolean;
+    fallback_reason?: string | null;
+    ai_enabled?: boolean;
+    offline_mode?: boolean;
+  };
+  source: 'live' | 'fallback';
+}> {
   try {
-    const data = await requestLyricJson<{ answer: string; provider_used: string; fallback: boolean }>(
+    const data = await requestLyricJson<{
+      answer: string;
+      provider_used: string;
+      fallback: boolean;
+      fallback_reason?: string | null;
+      ai_enabled?: boolean;
+      offline_mode?: boolean;
+    }>(
       '/api/v1/lyric/ask',
       { method: 'POST', body: JSON.stringify(payload) },
       ctx,
@@ -525,7 +550,9 @@ export interface OrgAISettingsRead {
   id?: string | null;
   org_id: string;
   facility_id?: string | null;
-  source?: 'org_default' | 'facility_override' | string;
+  source?: 'org_default' | 'facility_override' | 'platform_default' | string;
+  effective_scope?: 'org_default' | 'facility_override' | 'platform_default' | string;
+  platform_default_inherited?: boolean;
   is_corporation?: boolean;
   org_type?: string;
   clinical_enabled?: boolean;
@@ -538,6 +565,8 @@ export interface OrgAISettingsRead {
   is_enabled: boolean;
   allow_facility_ai_override?: boolean;
   baa_verified?: boolean;
+  baa_confirmed?: boolean;
+  zdr_confirmed?: boolean;
   allowed_region?: string | null;
   feature_toggles?: Record<string, boolean>;
   compliance_trust_tier: string;

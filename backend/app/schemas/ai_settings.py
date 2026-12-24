@@ -136,7 +136,12 @@ class OrgAISettingsRead(BaseModel):
     id: Optional[UUID] = None
     org_id: UUID
     facility_id: Optional[UUID] = None
-    source: str = "org_default"  # 'org_default' | 'facility_override'
+    source: str = "org_default"  # 'org_default' | 'facility_override' | 'platform_default'
+    effective_scope: str = Field(
+        "org_default",
+        description="Authoritative credential scope: org_default | facility_override | platform_default",
+    )
+    platform_default_inherited: bool = False
     is_corporation: bool = True
     org_type: str = "senior_living"
     clinical_enabled: bool = True
@@ -154,6 +159,14 @@ class OrgAISettingsRead(BaseModel):
     is_enabled: bool
     allow_facility_ai_override: bool = False
     baa_verified: bool = False
+    baa_confirmed: bool = Field(
+        False,
+        description="Effective BAA posture: local model, baa_verified, or signed provider attestation",
+    )
+    zdr_confirmed: bool = Field(
+        False,
+        description="Effective ZDR posture: local model, org ZDR attestation, or provider ZDR attestation",
+    )
     allowed_region: Optional[str] = None
     feature_toggles: dict[str, bool] = Field(default_factory=dict)
     compliance_trust_tier: str
