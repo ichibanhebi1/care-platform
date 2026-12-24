@@ -2,7 +2,7 @@
 # Symphony (care-platform) - Configuration via pydantic-settings
 
 from typing import Literal
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +15,18 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _reject_dev_session_secret_in_production(self) -> "Settings":
+        if self.APP_ENV == "production" and self.SESSION_SECRET_KEY in (
+            "",
+            "dev-secret-change-in-production",
+        ):
+            raise ValueError(
+                "SESSION_SECRET_KEY must be set to a strong non-default value when "
+                "APP_ENV=production (refusing to start with the development fallback)."
+            )
+        return self
 
     # Application
     APP_ENV: Literal["development", "staging", "production"] = "development"

@@ -341,7 +341,9 @@ async def test_lyric_endpoints_enforce_org_ai_disabled_state_with_zero_llm_calls
     org_id = await seed_org(scratch, db, is_corporation=False)
     fac_id = await seed_facility(scratch, db, org_id)
     user_id = await seed_user(scratch, db, org_id)
-    ctx = make_ctx(org_id, fac_id, user_id, "rn")
+    # Theme composer (and admin settings) calls use an admin role; non-admins
+    # are rejected; admin uses org_admin below for all Lyric endpoints.
+    ctx = make_ctx(org_id, fac_id, user_id, "org_admin")
 
     await put_ai_settings(
         OrgAISettingsUpdate(
@@ -502,3 +504,17 @@ async def test_lyric_endpoints_enforce_org_ai_disabled_state_with_zero_llm_calls
             assert ctx_resp.json()["ai_enabled"] is True
             # live key present → not offline
             assert ctx_resp.json()["offline_mode"] is False
+
+
+@pytest.mark.asyncio
+async def test_legacy_theme_compose_requires_admin_role(db, scratch):
+    """Legacy /api/v1/lyric/theme-compose is admin-gated like the agentic path."""
+    org_id = await seed_org(scratch, db, is_corporation=False)
+    fac_id = await seed_facility(scratch, db, org_id)
+    user_id = await seed_user(scratch, db, org_id)
+    rn_ctx = make_ctx(org_id, fac_id, user_id, "rn")
+    async with asgi_client(db, rn_ctx) as client:
+        r = await client.post(
+            "/api/v1/lyric/theme-compose", json={"prompt": "Warm parchment studio"}
+        )
+        assert r.status_code == 403, r.text

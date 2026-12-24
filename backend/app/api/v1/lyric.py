@@ -1827,17 +1827,20 @@ async def parse_order(
     )
 
     # HIPAA Privacy Shield: enforce BAA/ZDR route lock and minimize PHI before
-    # any outbound LLM call.
+    # any outbound LLM call. Pass the resolved org/facility provider + model
+    # (not a "local" default) so strict-mode routing is evaluated accurately.
     if will_attempt_llm:
         org_uuid = UUID(str(ctx.org_id))
         fac_uuid = UUID(str(ctx.facility_id)) if ctx.facility_id else None
         shield = await read_privacy_shield_settings(db, org_uuid, fac_uuid)
+        resolved_provider = org_provider or settings.LYRIC_PROVIDER or "local"
+        resolved_model = org_model or settings.LYRIC_MODEL
         await enforce_hipaa_route(
             db,
             org_id=org_uuid,
             facility_id=fac_uuid,
-            provider=shield.get("provider", "local") if isinstance(shield, dict) else "local",
-            model_id=shield.get("model") if isinstance(shield, dict) else None,
+            provider=resolved_provider,
+            model_id=resolved_model,
             ai_deployment_mode=shield.get("ai_deployment_mode", "managed_baa")
             if isinstance(shield, dict)
             else "managed_baa",
@@ -2158,6 +2161,17 @@ async def theme_compose(
     ``/api/v1/agentic/themes/compose``. ``source`` attribution is honest:
     ``llm`` only when a validated provider response succeeded.
     """
+    # Admin-gated like /api/v1/agentic/themes/compose (spends org LLM quota).
+    if getattr(ctx, "role", None) not in (
+        "super_admin",
+        "org_admin",
+        "facility_admin",
+        "platform_super_admin",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization admin role required for AI theme composer",
+        )
     org_id = UUID(str(ctx.org_id)) if getattr(ctx, "org_id", None) else None
     if req.facility_id is not None:
         facility_id = req.facility_id
