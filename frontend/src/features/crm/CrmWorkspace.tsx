@@ -759,7 +759,7 @@ function NewInquiryModal({ open, onClose, onSubmit, referralSources }: NewInquir
             <button
               type="submit"
               disabled={submitting || !form.first_name || !form.last_name}
-              className="rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
+              className="rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
             >
               {submitting ? 'Creating…' : 'Create Inquiry'}
             </button>
@@ -891,7 +891,7 @@ function NewReferralModal({ open, onClose, onSubmit }: NewReferralModalProps) {
             <button
               type="submit"
               disabled={submitting || !form.name}
-              className="rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
+              className="rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
             >
               {submitting ? 'Creating…' : 'Add Referral Partner'}
             </button>

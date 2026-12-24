@@ -42,6 +42,7 @@ import {
 } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
 import { PairWithLyricBar } from '../../components/PairWithLyricBar';
+import { LyricErrorBoundary } from '../../features/emar/LyricErrorBoundary';
 
 type Tab = 'overview' | 'hold' | 'checklist' | 'pairing';
 
@@ -876,18 +877,20 @@ export const ProspectDetailDrawer: React.FC<{
               </div>
 
               {pairingSession || detail?.pairing_session ? (
-                <PairWithLyricBar
-                  entityType="crm_move_in"
-                  entityId={pairedEntityId}
-                  canvasState={intakeCanvas}
-                  fieldLabels={{
-                    care_needs: 'Care Needs',
-                    family_notes: 'Family Notes',
-                    move_in_preferences: 'Move-In Preferences',
-                    special_instructions: 'Special Instructions',
-                  }}
-                  onApplyField={handleApplyField}
-                />
+                <LyricErrorBoundary fallback={<div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-[var(--text-muted)]">Unable to render Pair with Lyric for this prospect.</div>}>
+                  <PairWithLyricBar
+                    entityType="crm_move_in"
+                    entityId={pairedEntityId}
+                    canvasState={intakeCanvas}
+                    fieldLabels={{
+                      care_needs: 'Care Needs',
+                      family_notes: 'Family Notes',
+                      move_in_preferences: 'Move-In Preferences',
+                      special_instructions: 'Special Instructions',
+                    }}
+                    onApplyField={handleApplyField}
+                  />
+                </LyricErrorBoundary>
               ) : null}
             </div>
           )}

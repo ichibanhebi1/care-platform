@@ -65,6 +65,7 @@ export const CensusWorkspace: React.FC = () => {
     assignedProperties,
     activePropertyId,
     setActivePropertyId,
+    activeProperty,
     registerCreatedProperty,
     unregisterArchivedProperty,
     openResidentChart,
@@ -100,7 +101,7 @@ export const CensusWorkspace: React.FC = () => {
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>(
     activePropertyId && activePropertyId !== 'all'
       ? activePropertyId
-      : (assignedProperties[0]?.id ?? '')
+      : (activeProperty?.id ?? assignedProperties[0]?.id ?? '')
   );
   const [wings, setWings] = useState<WingWithBeds[]>([]);
   const [residents, setResidents] = useState<ResidentRead[]>([]);
@@ -147,11 +148,6 @@ export const CensusWorkspace: React.FC = () => {
   const [transferOccupant, setTransferOccupant] = useState<ResidentRead | null>(null);
   const [dischargeOccupant, setDischargeOccupant] = useState<ResidentRead | null>(null);
 
-  const activeProperty = useMemo(
-    () => properties.find((p) => p.id === selectedPropertyId) ?? properties[0] ?? null,
-    [properties, selectedPropertyId]
-  );
-
   // Strict Contextual Silence toggle
   const clinicalEnabled = activeProperty ? activeProperty.clinical_enabled : true;
 
@@ -185,7 +181,7 @@ export const CensusWorkspace: React.FC = () => {
         if (activePropertyId && activePropertyId !== 'all' && res.data.some((p) => p.id === activePropertyId)) {
           return activePropertyId;
         }
-        return prev && res.data.some((p) => p.id === prev) ? prev : (res.data[0]?.id ?? '');
+        return prev && res.data.some((p) => p.id === prev) ? prev : (activeProperty?.id ?? res.data[0]?.id ?? '');
       });
     } catch (err) {
       setError(formatFriendlyApiError(err, 'Unable to load properties.'));

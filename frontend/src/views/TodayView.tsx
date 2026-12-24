@@ -317,6 +317,8 @@ const ClinicalTodayView: React.FC = () => {
   // Live Shift Med Pass Queue state
   const [shiftWindow, setShiftWindow] = useState<string>('due_now');
   const [selectedShiftCode, setSelectedShiftCode] = useState<string>('ALL');
+  const [showPrns, setShowPrns] = useState<boolean>(true);
+  const [orderType, setOrderType] = useState<'all' | 'medication' | 'treatment' | 'adl'>('all');
   const [passBuckets, setPassBuckets] = useState<PassTimeBucket[]>([
     { id: 'am', label: 'AM', start: '06:00', end: '10:59' },
     { id: 'midday', label: 'Midday', start: '11:00', end: '15:59' },
@@ -465,21 +467,41 @@ const ClinicalTodayView: React.FC = () => {
   );
 
   const passCards = useMemo(() => {
-    const cards: Array<{
+    const cards: {
       key: string;
       order: MarBoardOrder;
       part: MedicationOrderPartRead | null;
       seq: number;
       totalParts: number;
-    }> = [];
+    }[] = [];
+    const isPrnFilter = shiftWindow === 'prn';
     (passBoard?.orders ?? []).forEach((order) => {
+      // Order type filter (applied at order level)
+      if (orderType !== 'all') {
+        const ot = String(order.order_type ?? '').toLowerCase();
+        if (orderType === 'medication' && ot !== 'medication' && ot !== 'routine') return;
+        if (orderType === 'treatment' && ot !== 'treatment') return;
+        if (orderType === 'adl' && ot !== 'adl') return;
+      }
       const parts = order.parts ?? [];
       if (parts.length === 0) {
-        cards.push({ key: order.order_id, order, part: null, seq: 1, totalParts: 1 });
+        // No parts: show order-level card unless PRN filter is active and order is PRN
+        if (isPrnFilter && String(order.order_type ?? '').toLowerCase() === 'prn') {
+          cards.push({ key: order.order_id, order, part: null, seq: 1, totalParts: 1 });
+        } else if (!isPrnFilter) {
+          cards.push({ key: order.order_id, order, part: null, seq: 1, totalParts: 1 });
+        }
         return;
       }
       parts.forEach((p) => {
-        if (shiftWindow !== 'all' && (p.status === 'upcoming' || p.status === 'completed')) return;
+        const partType = String(p.part_type ?? '').toLowerCase();
+        const isPrnPart = partType === 'prn';
+        // Show PRNs OFF: hide PRN parts
+        if (!showPrns && isPrnPart) return;
+        // PRN filter active: only PRN parts
+        if (isPrnFilter && !isPrnPart) return;
+        // Shift window status filter
+        if (shiftWindow !== 'all' && !isPrnFilter && (p.status === 'upcoming' || p.status === 'completed')) return;
         cards.push({
           key: p.id,
           order,
@@ -496,7 +518,7 @@ const ClinicalTodayView: React.FC = () => {
       return aOver - bOver;
     });
     return cards;
-  }, [passBoard, shiftWindow]);
+  }, [passBoard, shiftWindow, showPrns, orderType]);
 
   // Group due/overdue pass cards by resident for the residents-first Shift Med Pass board.
   const passCardsByResident = useMemo(() => {
@@ -912,6 +934,46 @@ const ClinicalTodayView: React.FC = () => {
                 <span className="rounded-full bg-white/10 px-1.5 py-px font-mono text-[9.5px] tabular-nums">
                   {cart.count}
                 </span>
+              </button>
+            ))}
+          </div>
+          {/* Show PRNs toggle + Order Type filter */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] text-[var(--text-muted)]">
+              Show PRNs:
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPrns((v) => !v)}
+              aria-pressed={showPrns}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                showPrns
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                  : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}>
+              {showPrns ? 'On' : 'Off'}
+            </button>
+            <span className="w-px h-4 bg-white/[0.1] mx-0.5"></span>
+            <span className="mr-1 text-[11px] text-[var(--text-muted)]">
+              Order Type:
+            </span>
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'medication', label: 'Medications' },
+              { id: 'treatment', label: 'Treatments' },
+              { id: 'adl', label: 'ADLs' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setOrderType(opt.id as 'all' | 'medication' | 'treatment' | 'adl')}
+                aria-pressed={orderType === opt.id}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  orderType === opt.id
+                    ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}>
+                {opt.label}
               </button>
             ))}
           </div>
