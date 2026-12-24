@@ -1542,6 +1542,9 @@ async def get_administration_detail(
         "vitals_snapshot": admin.vitals_snapshot,
         "witness_name": admin.witness_name,
         "witness_role": witness_role,
+        "witnessed_at": getattr(admin, "witnessed_at", None).isoformat()
+        if getattr(admin, "witnessed_at", None)
+        else None,
         "waste_qty": admin.waste_quantity,
         "waste_reason": admin.waste_reason,
         "prn_followup_note": admin.prn_followup_note,

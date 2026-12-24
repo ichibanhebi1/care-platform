@@ -606,3 +606,47 @@
   caret-color: var(--text-primary);
 }
 
+
+/* ============================================================================
+   Monthly MAR Grid — theme-aware row dividers, subtle zebra tinting and
+   vertical day-column borders across Twilight, Washi, Parchment Studio and
+   all custom themes.
+   ============================================================================ */
+.mar-grid-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  background-color: var(--bg-card);
+}
+.mar-grid-table thead tr {
+  background-color: var(--bg-subtle);
+}
+.mar-grid-table th,
+.mar-grid-table td {
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+}
+.mar-grid-table th:last-child,
+.mar-grid-table td:last-child {
+  border-right: 0;
+}
+.mar-grid-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.mar-grid-table tbody tr:nth-child(odd) {
+  background-color: var(--bg-card);
+}
+.mar-grid-table tbody tr:nth-child(even) {
+  background-color: var(--bg-subtle);
+  background-color: color-mix(in srgb, var(--bg-subtle) 58%, var(--bg-card));
+}
+.mar-grid-table tbody tr:hover {
+  background-color: var(--accent-primary-soft);
+  background-color: color-mix(in srgb, var(--accent-primary-soft) 45%, var(--bg-card));
+}
+.mar-grid-table .mar-sticky-col {
+  background-color: inherit;
+}
+.mar-grid-table .mar-day-col {
+  border-left: 1px solid var(--border-subtle);
+  text-align: center;
+}

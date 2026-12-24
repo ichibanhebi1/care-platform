@@ -71,6 +71,7 @@ router = APIRouter(prefix="/api/v1/reports", tags=["reports"])
 
 class MarGridCell(BaseModel):
     day: int
+    administration_id: Optional[str] = None
     status: str  # given | held | refused | missed | late
     code: str  # G | H | R | M | L | PRN
     initials: str
@@ -79,6 +80,10 @@ class MarGridCell(BaseModel):
     dose_given: Optional[str] = None
     hold_reason: Optional[str] = None
     notes: Optional[str] = None
+    witness_name: Optional[str] = None
+    witnessed_at: Optional[datetime] = None
+    waste_quantity: Optional[str] = None
+    waste_reason: Optional[str] = None
 
 
 class MarGridRow(BaseModel):
@@ -447,6 +452,7 @@ async def get_monthly_mar_report(
                     day_num = a.administered_at.day
                     cells[day_num] = MarGridCell(
                         day=day_num,
+                        administration_id=str(a.id),
                         status=a.status,
                         code=_status_code(a.status, is_prn),
                         initials=_clinician_initials(a.administered_by_name),
@@ -455,6 +461,10 @@ async def get_monthly_mar_report(
                         dose_given=a.dose_given,
                         hold_reason=a.hold_override_reason or (a.notes if a.status == "held" else None),
                         notes=a.notes,
+                        witness_name=getattr(a, "witness_name", None),
+                        witnessed_at=getattr(a, "witnessed_at", None),
+                        waste_quantity=getattr(a, "waste_quantity", None),
+                        waste_reason=getattr(a, "waste_reason", None),
                     )
                 rows.append(
                     MarGridRow(

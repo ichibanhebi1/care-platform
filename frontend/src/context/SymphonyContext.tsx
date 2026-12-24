@@ -424,18 +424,27 @@ function readStoredCustomThemes(): SymphonyTheme[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (t): t is SymphonyTheme =>
-        Boolean(
-          t &&
-          typeof t === 'object' &&
-          t.id &&
-          t.name &&
-          t.mode &&
-          t.tokens &&
-          !t.isBuiltIn
-        )
-    );
+    return parsed
+      .filter(
+        (t): t is SymphonyTheme =>
+          Boolean(
+            t &&
+            typeof t === 'object' &&
+            t.id &&
+            t.name &&
+            t.mode &&
+            t.tokens &&
+            !t.isBuiltIn
+          )
+      )
+      .filter(
+        (t) =>
+          !BUILT_IN_THEMES.some(
+            (builtIn) =>
+              builtIn.id === t.id ||
+              builtIn.name.trim().toLowerCase() === t.name.trim().toLowerCase()
+          )
+      );
   } catch {
     return [];
   }

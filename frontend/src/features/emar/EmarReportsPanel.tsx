@@ -51,19 +51,55 @@ function isoDateOffset(daysOffset: number): string {
 function cellCodeStyle(code: string): string {
   switch (code) {
     case 'G':
-      return 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200';
+      return 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]';
     case 'PRN':
-      return 'border-sky-500/35 bg-sky-500/15 text-sky-200';
+      return 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]';
     case 'H':
-      return 'border-amber-500/40 bg-amber-500/15 text-amber-200';
+      return 'border-[var(--accent-warm)] bg-[var(--accent-warm-soft)] text-[var(--accent-warm)]';
     case 'R':
-      return 'border-rose-500/40 bg-rose-500/15 text-rose-200';
+      return 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]';
     case 'M':
     case 'L':
-      return 'border-slate-500/40 bg-slate-500/20 text-slate-200';
+      return 'border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
     default:
-      return 'border-white/10 bg-white/[0.04] text-[var(--text-secondary)]';
+      return 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
   }
+}
+
+function marStatusStyle(status: string): string {
+  switch (status.toLowerCase()) {
+    case 'given':
+      return 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]';
+    case 'held':
+    case 'late':
+      return 'border-[var(--accent-warm)] bg-[var(--accent-warm-soft)] text-[var(--accent-warm)]';
+    case 'refused':
+    case 'missed':
+      return 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]';
+    default:
+      return 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
+  }
+}
+
+function nullableText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value);
+  return text.trim() ? text : null;
+}
+
+function formatMarTimestamp(value: unknown): string {
+  if (!value) return '—';
+  const raw = String(value).trim();
+  if (!raw) return '—';
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return parsed.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
@@ -104,7 +140,19 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
   const [marDetailOpen, setMarDetailOpen] = useState(false);
   const [marDetailLoading, setMarDetailLoading] = useState(false);
   const [marDetail, setMarDetail] = useState<Record<string, unknown> | null>(null);
-  const [marDetailFallback, setMarDetailFallback] = useState<{ status: string; initials: string; name: string; notes?: string | null; hold?: string | null } | null>(null);
+  const [marDetailFallback, setMarDetailFallback] = useState<{
+    status: string;
+    initials: string;
+    name: string;
+    administered_at?: string | null;
+    dose_given?: string | null;
+    notes?: string | null;
+    hold?: string | null;
+    witness_name?: string | null;
+    witnessed_at?: string | null;
+    waste_quantity?: string | null;
+    waste_reason?: string | null;
+  } | null>(null);
 
   const canResolveVariances = (() => {
     const role = String(liveProfile?.platform_role || liveProfile?.active_role || '').trim().toLowerCase();
@@ -120,14 +168,34 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
     ].includes(role);
   })();
 
-  const openMarCellDetail = async (cell: { id?: string; administration_id?: string; status: string; initials: string; administered_by_name: string; notes?: string | null; hold_reason?: string | null }) => {
+  const openMarCellDetail = async (cell: {
+    id?: string;
+    administration_id?: string | null;
+    status: string;
+    initials: string;
+    administered_by_name: string;
+    administered_at?: string | null;
+    dose_given?: string | null;
+    notes?: string | null;
+    hold_reason?: string | null;
+    witness_name?: string | null;
+    witnessed_at?: string | null;
+    waste_quantity?: string | null;
+    waste_reason?: string | null;
+  }) => {
     const adminId = cell.administration_id || cell.id;
     setMarDetailFallback({
       status: cell.status,
       initials: cell.initials,
       name: cell.administered_by_name,
+      administered_at: cell.administered_at,
+      dose_given: cell.dose_given,
       notes: cell.notes,
       hold: cell.hold_reason,
+      witness_name: cell.witness_name,
+      witnessed_at: cell.witnessed_at,
+      waste_quantity: cell.waste_quantity,
+      waste_reason: cell.waste_reason,
     });
     setMarDetail(null);
     setMarDetailOpen(true);
@@ -360,6 +428,29 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
     }
   };
 
+  const marRecordStatus = String(marDetail?.status ?? marDetailFallback?.status ?? '—');
+  const marClinicianName = String(
+    marDetail?.administered_by_name ?? marDetailFallback?.name ?? '—'
+  );
+  const marClinicianRole = marDetail?.administered_by_role
+    ? String(marDetail.administered_by_role).replace(/_/g, ' ').toUpperCase()
+    : null;
+  const marTimestamp = formatMarTimestamp(
+    marDetail?.administered_at ?? marDetailFallback?.administered_at
+  );
+  const marDoseGiven = nullableText(marDetail?.dose_given ?? marDetailFallback?.dose_given);
+  const marWitnessName = nullableText(marDetail?.witness_name ?? marDetailFallback?.witness_name);
+  const marWitnessRole = marDetail?.witness_role
+    ? String(marDetail.witness_role).replace(/_/g, ' ').toUpperCase()
+    : null;
+  const marWitnessedAt = nullableText(marDetail?.witnessed_at ?? marDetailFallback?.witnessed_at);
+  const marWasteQty = nullableText(
+    marDetail?.waste_qty ?? marDetail?.waste_quantity ?? marDetailFallback?.waste_quantity
+  );
+  const marWasteReason = nullableText(marDetail?.waste_reason ?? marDetailFallback?.waste_reason);
+  const marNotes = nullableText(marDetail?.notes ?? marDetailFallback?.notes);
+  const marHoldReason = nullableText(marDetail?.hold_reason ?? marDetailFallback?.hold);
+
   return (
     <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-4">
       {/* Report Switcher + Actions */}
@@ -528,60 +619,62 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
       {reportTab === 'monthly-mar' && monthlyMar && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
-            <span className="font-semibold text-white">Legend:</span>
-            <span><strong className="text-emerald-300">G</strong> Given</span>
-            <span><strong className="text-amber-300">H</strong> Held</span>
-            <span><strong className="text-rose-300">R</strong> Refused</span>
-            <span><strong className="text-slate-300">M</strong> Missed</span>
-            <span><strong className="text-sky-300">PRN</strong> PRN Given</span>
+            <span className="font-semibold text-[var(--text-primary)]">Legend:</span>
+            <span><strong className="text-[var(--accent-success)]">G</strong> Given</span>
+            <span><strong className="text-[var(--accent-warm)]">H</strong> Held</span>
+            <span><strong className="text-[var(--accent-danger)]">R</strong> Refused</span>
+            <span><strong className="text-[var(--text-secondary)]">M</strong> Missed</span>
+            <span><strong className="text-[var(--accent-primary)]">PRN</strong> PRN Given</span>
           </div>
           {monthlyMar.rows.length === 0 ? (
             <div className="py-8 text-center text-xs text-[var(--text-muted)]">
               No active medication orders for this period.
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-white/10">
-              <table className="w-full border-collapse text-left text-[11px]">
+            <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]">
+              <table className="mar-grid-table w-full text-left text-[11px]">
                 <thead>
-                  <tr className="border-b border-white/10 bg-white/[0.02] text-[10px] uppercase text-[var(--text-muted)]">
-                    <th className="sticky left-0 z-10 bg-[var(--bg-card)] text-[var(--text-primary)] border-r border-[var(--border-subtle)] px-3 py-2 font-medium min-w-[140px]">Resident</th>
+                  <tr className="text-[10px] uppercase text-[var(--text-muted)]">
+                    <th className="mar-sticky-col sticky left-0 z-10 text-[var(--text-primary)] px-3 py-2 font-medium min-w-[140px]">Resident</th>
                     <th className="px-2 py-2 font-medium min-w-[160px]">Medication</th>
                     <th className="px-2 py-2 font-medium">Time</th>
                     {Array.from({ length: monthlyMar.days_in_month }, (_, i) => i + 1).map((d) => (
-                      <th key={d} className="px-1.5 py-2 text-center font-mono">{d}</th>
+                      <th key={d} className="mar-day-col px-1.5 py-2 text-center font-mono">{d}</th>
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/[0.06]">
+                <tbody>
                   {monthlyMar.rows.map((r) => (
-                    <tr key={`${r.order_id}-${r.scheduled_time}`} className="hover:bg-white/[0.015]">
-                      <td className="sticky left-0 z-10 bg-[var(--bg-card)] text-[var(--text-primary)] border-r border-[var(--border-subtle)] px-3 py-2 font-medium">
+                    <tr key={`${r.order_id}-${r.scheduled_time}`}>
+                      <td className="mar-sticky-col sticky left-0 z-10 text-[var(--text-primary)] px-3 py-2 font-medium">
                         <div>{r.resident_name}</div>
                         <div className="font-mono text-[9.5px] text-[var(--text-muted)]">{r.resident_mrn}</div>
                       </td>
                       <td className="px-2 py-2 text-[var(--text-secondary)]">
-                        <div className="font-medium text-white">{r.medication_name} {r.strength}</div>
+                        <div className="font-medium text-[var(--text-primary)]">{r.medication_name} {r.strength}</div>
                         <div className="text-[10px] text-[var(--text-muted)]">{r.dosage} · {r.route}</div>
                       </td>
-                      <td className="px-2 py-2 font-mono text-[10.5px] text-indigo-200">{r.scheduled_time}</td>
+                      <td className="px-2 py-2 font-mono text-[10.5px] text-[var(--accent-primary)]">{r.scheduled_time}</td>
                       {Array.from({ length: monthlyMar.days_in_month }, (_, i) => i + 1).map((d) => {
                         const cell = r.cells[String(d)];
                         if (!cell) {
-                          return <td key={d} className="px-1 py-1.5 text-center text-white/15">·</td>;
+                          return <td key={d} className="mar-day-col px-1 py-1.5 text-center text-[var(--text-muted)] opacity-40">·</td>;
                         }
                         const tip = [
                           `${cell.status.toUpperCase()} by ${cell.administered_by_name}`,
+                          `At: ${formatMarTimestamp(cell.administered_at)}`,
+                          cell.witness_name ? `Witness: ${cell.witness_name}` : '',
                           cell.hold_reason ? `Hold/Override: ${cell.hold_reason}` : '',
                           cell.notes ? `Note: ${cell.notes}` : '',
                         ]
                           .filter(Boolean)
                           .join(' | ');
                         return (
-                          <td key={d} className="px-1 py-1.5 text-center" title={tip}>
+                          <td key={d} className="mar-day-col px-1 py-1.5 text-center" title={tip}>
                             <button
                               type="button"
-                              onClick={() => void openMarCellDetail(cell as unknown as { id?: string; administration_id?: string; status: string; initials: string; administered_by_name: string; notes?: string | null; hold_reason?: string | null })}
-                              className={`inline-block rounded border px-1 py-0.5 font-mono text-[9.5px] font-semibold transition hover:scale-105 hover:border-white/60 cursor-pointer ${cellCodeStyle(cell.code)}`}
+                              onClick={() => void openMarCellDetail(cell)}
+                              className={`inline-block rounded border px-1 py-0.5 font-mono text-[9.5px] font-semibold transition hover:scale-105 hover:brightness-110 cursor-pointer ${cellCodeStyle(cell.code)}`}
                             >
                               {cell.code}
                               <span className="block text-[8px] opacity-80">{cell.initials}</span>
@@ -1090,77 +1183,124 @@ export const EmarReportsPanel: React.FC<EmarReportsPanelProps> = ({
       {/* Interactive Monthly MAR Cell Detail Popover */}
       {marDetailOpen && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
           onClick={() => setMarDetailOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Administration Record"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0F1522] p-5 text-xs text-slate-200 shadow-2xl space-y-3"
+            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 text-xs text-[var(--text-primary)] shadow-2xl space-y-3"
           >
-            <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
-              <div>
-                <h3 className="text-sm font-semibold text-white">Administration Record</h3>
-                <p className="text-[11px] text-slate-400">
-                  Status: <strong className="uppercase text-emerald-300">{String(marDetail?.status ?? marDetailFallback?.status ?? '—')}</strong>
-                </p>
+            <div className="flex items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Administration Record
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${marStatusStyle(marRecordStatus)}`}
+                  >
+                    {marRecordStatus}
+                  </span>
+                  {marDetail?.is_late_entry ? (
+                    <span className="inline-flex items-center rounded-full border border-[var(--accent-warm)] bg-[var(--accent-warm-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-warm)]">
+                      Late Entry
+                    </span>
+                  ) : null}
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMarDetailOpen(false)}
-                className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:text-white cursor-pointer"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 Close
               </button>
             </div>
             {marDetailLoading ? (
-              <div className="py-4 text-center text-slate-400">Loading administration record…</div>
+              <div className="py-4 text-center text-[var(--text-muted)]">
+                Loading administration record…
+              </div>
             ) : (
-              <dl className="space-y-1.5">
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-400">Administered By</dt>
-                  <dd className="font-medium text-white text-right">
-                    {String(marDetail?.administered_by_name ?? marDetailFallback?.name ?? '—')}
+              <dl className="space-y-2">
+                <div className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3 py-2">
+                  <dt className="text-[var(--text-muted)]">Clinician</dt>
+                  <dd className="font-semibold text-[var(--text-primary)] text-right">
+                    {marClinicianName}
+                    {marClinicianRole ? (
+                      <span className="block text-[10px] font-normal text-[var(--text-secondary)]">
+                        {marClinicianRole}
+                      </span>
+                    ) : null}
                   </dd>
                 </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-400">Timestamp</dt>
-                  <dd className="font-mono text-right">
-                    {marDetail?.administered_at ? new Date(String(marDetail.administered_at)).toLocaleString() : '—'}
+                <div className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3 py-2">
+                  <dt className="text-[var(--text-muted)]">Timestamp</dt>
+                  <dd className="font-mono font-semibold text-[var(--text-primary)] text-right">
+                    {marTimestamp}
                   </dd>
                 </div>
-                {marDetail?.dose_given != null && (
-                  <div className="flex justify-between gap-3">
-                    <dt className="text-slate-400">Dose Given</dt>
-                    <dd className="font-mono text-right">{String(marDetail.dose_given)}</dd>
+                {marDoseGiven != null && (
+                  <div className="flex items-start justify-between gap-3 px-1">
+                    <dt className="text-[var(--text-muted)]">Dose Given</dt>
+                    <dd className="font-mono text-right text-[var(--text-primary)]">
+                      {String(marDoseGiven)}
+                    </dd>
                   </div>
                 )}
-                {marDetail?.witness_name != null && (
-                  <div className="flex justify-between gap-3">
-                    <dt className="text-slate-400">2nd Witness</dt>
-                    <dd className="text-right text-amber-200">{String(marDetail.witness_name)}</dd>
-                  </div>
-                )}
-                {marDetail?.waste_quantity != null && (
-                  <div className="flex justify-between gap-3">
-                    <dt className="text-slate-400">Waste / Disposal</dt>
-                    <dd className="text-right text-rose-200">
-                      {String(marDetail.waste_quantity)} {marDetail.waste_reason ? `(${String(marDetail.waste_reason)})` : ''}
+                <div className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3 py-2">
+                  <dt className="text-[var(--text-muted)]">2nd Witness</dt>
+                  <dd className="text-right text-[var(--accent-warm)]">
+                    {marWitnessName ? (
+                      <>
+                        <span className="font-semibold">{String(marWitnessName)}</span>
+                        {marWitnessRole ? (
+                          <span className="block text-[10px] text-[var(--text-secondary)]">
+                            {marWitnessRole}
+                          </span>
+                        ) : null}
+                        {marWitnessedAt ? (
+                          <span className="block font-mono text-[10px] text-[var(--text-muted)]">
+                            {formatMarTimestamp(marWitnessedAt)}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="text-[var(--text-muted)]">None recorded</span>
+                    )}
+                  </dd>
+                </div>
+                {marWasteQty != null && (
+                  <div className="flex items-start justify-between gap-3 rounded-xl border border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] px-3 py-2">
+                    <dt className="font-semibold text-[var(--accent-danger)]">Waste / Disposal</dt>
+                    <dd className="text-right font-medium text-[var(--accent-danger)]">
+                      {String(marWasteQty)}
+                      {marWasteReason ? (
+                        <span className="block text-[10px] opacity-90">{String(marWasteReason)}</span>
+                      ) : null}
                     </dd>
                   </div>
                 )}
                 {marDetail?.prn_followup_note != null && (
-                  <div className="rounded-lg border border-sky-400/25 bg-sky-500/10 p-2 text-sky-200">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--accent-primary-soft)] p-2.5 text-[var(--accent-primary)]">
                     <strong>PRN Follow-up:</strong> {String(marDetail.prn_followup_note)}
                   </div>
                 )}
-                {(marDetail?.notes || marDetailFallback?.notes) && (
-                  <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2 text-slate-200">
-                    <strong>Notes:</strong> {String(marDetail?.notes ?? marDetailFallback?.notes)}
+                {marNotes && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5 text-[var(--text-secondary)]">
+                    <strong className="text-[var(--text-primary)]">Notes:</strong> {String(marNotes)}
                   </div>
                 )}
-                {(marDetail?.hold_override_reason || marDetailFallback?.hold) && (
-                  <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-2 text-amber-200">
-                    <strong>Hold / Override:</strong> {String(marDetail?.hold_override_reason ?? marDetailFallback?.hold)}
+                {marHoldReason && (
+                  <div className="rounded-xl border border-[var(--accent-warm)]/40 bg-[var(--accent-warm-soft)] p-2.5 text-[var(--accent-warm)]">
+                    <strong>Hold / Override:</strong> {String(marHoldReason)}
+                  </div>
+                )}
+                {marDetail?.variance_reason != null && (
+                  <div className="rounded-xl border border-[var(--accent-warm)]/40 bg-[var(--accent-warm-soft)] p-2.5 text-[var(--accent-warm)]">
+                    <strong>Variance Reason:</strong> {String(marDetail.variance_reason)}
                   </div>
                 )}
               </dl>

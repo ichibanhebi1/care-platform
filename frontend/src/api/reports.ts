@@ -30,6 +30,7 @@ async function requestJson<T>(
 
 export interface MarGridCell {
   day: number;
+  administration_id?: string | null;
   status: string;
   code: string;
   initials: string;
@@ -38,6 +39,10 @@ export interface MarGridCell {
   dose_given?: string | null;
   hold_reason?: string | null;
   notes?: string | null;
+  witness_name?: string | null;
+  witnessed_at?: string | null;
+  waste_quantity?: string | null;
+  waste_reason?: string | null;
 }
 
 export interface MarGridRow {
