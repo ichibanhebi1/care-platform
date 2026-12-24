@@ -2170,6 +2170,11 @@ async def get_ekit_activity_log(
     ek_row = ek_res.first()
     if not ek_row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="E-Kit not found")
+    if ek_row[0] is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="E-Kit is not assigned to a facility",
+        )
     fac_id = UUID(str(ek_row[0]))
     await _require_ekits_enabled(db, fac_id)
 

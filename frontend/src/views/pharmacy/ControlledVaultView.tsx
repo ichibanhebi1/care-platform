@@ -74,6 +74,8 @@ export const ControlledVaultView: React.FC = () => {
     residents,
     getApiClientContext,
     pushToast,
+    setActiveWorkspace,
+    setSelectedResidentId,
   } = useSymphony();
   const { profile, isPlatformStaff, isInPlatformRootOrg, facilityId: liveFacilityId } = useLiveAuth();
 
@@ -340,6 +342,13 @@ export const ControlledVaultView: React.FC = () => {
     setRecWitnessEmail('');
     setRecWitnessPin('');
     setReceiveOpen(true);
+  };
+
+  const openResidentChart = (residentId: string | null | undefined, residentName: string | null | undefined) => {
+    if (!residentId) return;
+    setSelectedResidentId(residentId);
+    setActiveWorkspace('ehr');
+    pushToast({ title: 'Opening Chart', detail: residentName ?? 'Resident', tone: 'indigo' });
   };
 
   const handleCreateEkit = async (e: React.FormEvent) => {
@@ -782,7 +791,7 @@ export const ControlledVaultView: React.FC = () => {
                           )}
                         </div>
                       ) : (
-                        <div className="font-semibold text-[var(--text-primary)]">
+                        <div className="font-semibold text-[var(--text-primary)] cursor-pointer" onClick={() => openResidentChart(card.resident_id, card.resident_name)}>
                           {card.resident_name || 'Assigned Resident'}
                         </div>
                       )}
@@ -809,7 +818,7 @@ export const ControlledVaultView: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono text-[11px] text-[var(--text-secondary)]">
-                      <div>{card.rx_number || '—'}</div>
+                      <div className="cursor-pointer" onClick={() => openResidentChart(card.resident_id, card.resident_name)}>{card.rx_number || '—'}</div>
                       <div className="text-[10px] text-[var(--text-muted)]">
                         {[card.lot_number, card.expires_on ? `Exp ${card.expires_on}` : null]
                           .filter(Boolean)

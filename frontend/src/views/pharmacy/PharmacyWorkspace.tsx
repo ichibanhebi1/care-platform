@@ -21,6 +21,7 @@ import {
   createCycleFillBatch,
   createInventoryItem,
   fetchCycleFillBatches,
+  fetchControlledCards,
   fetchDiscrepancySummary,
   fetchDiversionSummary,
   fetchInterfaceMessages,
@@ -31,6 +32,7 @@ import {
   isRoleAuthorizedForDiversion,
   SymphonyApiError,
   type CycleFillBatchRead,
+  type ControlledCardRead,
   type DiscrepancySummary,
   type FacilityInventoryRead,
   type InventoryReorderAlert,
@@ -105,6 +107,7 @@ export const PharmacyWorkspace: React.FC = () => {
   const [inventory, setInventory] = useState<FacilityInventoryRead[]>([]);
   const [reorderAlerts, setReorderAlerts] = useState<InventoryReorderAlert[]>([]);
   const [batches, setBatches] = useState<CycleFillBatchRead[]>([]);
+  const [cards, setCards] = useState<ControlledCardRead[]>([]);
   const [shiftCounts, setShiftCounts] = useState<NarcoticShiftCountRead[]>([]);
   const [wasteEvents, setWasteEvents] = useState<NarcoticWasteEventRead[]>([]);
   const [discrepancySummary, setDiscrepancySummary] = useState<DiscrepancySummary | null>(null);
@@ -141,7 +144,7 @@ export const PharmacyWorkspace: React.FC = () => {
     setLoading(true);
     try {
       const ctx = getApiClientContext();
-      const [invRes, alertRes, batchRes, countRes, wasteRes, discRes, ifmRes] = await Promise.all([
+      const [invRes, alertRes, batchRes, countRes, wasteRes, discRes, ifmRes, cardsRes] = await Promise.all([
         fetchInventory(undefined, ctx),
         fetchReorderAlerts(ctx),
         fetchCycleFillBatches(ctx),
@@ -149,6 +152,7 @@ export const PharmacyWorkspace: React.FC = () => {
         fetchNarcoticWasteEvents(ctx),
         fetchDiscrepancySummary(ctx),
         fetchInterfaceMessages(undefined, ctx),
+        fetchControlledCards({ facility_id: activeCommunity.id }, ctx),
       ]);
       setInventory(invRes.data);
       setReorderAlerts(alertRes.data);
@@ -157,6 +161,7 @@ export const PharmacyWorkspace: React.FC = () => {
       setWasteEvents(wasteRes.data);
       setDiscrepancySummary(discRes.data);
       setInterfaceCount(ifmRes.data.length);
+      setCards(cardsRes.data);
       setApiSource(invRes.source);
 
       if (canViewDiversion) {
@@ -174,7 +179,7 @@ export const PharmacyWorkspace: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [getApiClientContext, canViewDiversion]);
+  }, [getApiClientContext, canViewDiversion, activeCommunity, fetchControlledCards]);
 
   useEffect(() => {
     void loadAll();
@@ -314,19 +319,19 @@ export const PharmacyWorkspace: React.FC = () => {
                 ? [
                     {
                       id: 'controlled-vault' as const,
-                      label: `C-II Narcotics Vault (${discrepancySummary?.unresolved_count ?? 0})`,
+                      label: `C-II Narcotics Vault (${cards.length})`,
                       icon: ShieldAlert,
+                    },
+                    {
+                      id: 'diversion',
+                      label:
+                        diversionAlertCount !== null
+                          ? `Diversion Analytics (${diversionAlertCount})`
+                          : 'Diversion Analytics',
+                      icon: Radar,
                     },
                   ]
                 : []),
-              {
-                id: 'diversion',
-                label:
-                  diversionAlertCount !== null
-                    ? `Diversion Analytics (${diversionAlertCount})`
-                    : 'Diversion Analytics',
-                icon: Radar,
-              },
               {
                 id: 'interfaces',
                 label: `Interfaces (HL7 / NCPDP) (${interfaceCount})`,
@@ -341,7 +346,7 @@ export const PharmacyWorkspace: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setSubTab(tab.id)}
+                onClick={() => setSubTab(tab.id as PharmacySubTab)}
                 style={
                   active
                     ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
@@ -414,7 +419,6 @@ export const PharmacyWorkspace: React.FC = () => {
             <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs gap-1">
               {[
                 { id: 'all', label: 'All Storage' },
-                { id: 'narcotic_safe', label: 'Narcotic Safe' },
               ].map((loc) => (
                 <button
                   key={loc.id}
@@ -479,7 +483,6 @@ export const PharmacyWorkspace: React.FC = () => {
                 className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-[var(--text-primary)]"
               >
                 <option value="med_cart_a">Med Cart A</option>
-                <option value="narcotic_safe">Narcotic Safe</option>
                 <option value="emergency_kit">Emergency Kit</option>
               </select>
               <input

@@ -387,7 +387,14 @@ export const ResidentChartView: React.FC = () => {
   const rpPhone = liveResident?.responsible_party?.phone ? String(liveResident.responsible_party.phone) : null;
 
   return (
-    <div className="h-full overflow-y-auto bg-[var(--bg-canvas)]">
+    <LyricErrorBoundary
+      fallback={
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-[var(--text-muted)]">
+          Unable to render Assessments &amp; Notes for this resident.
+        </div>
+      }
+    >
+      <div className="h-full overflow-y-auto bg-[var(--bg-canvas)]">
       <div className="mx-auto max-w-6xl space-y-5 p-5 sm:p-6">
         {/* Top Breadcrumb + Searchable Resident Switcher + Quiet Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -406,7 +413,7 @@ export const ResidentChartView: React.FC = () => {
               onChange={(nextId) => {
                 if (nextId) setSelectedResidentId(nextId);
               }}
-              options={scopedResidents.map((r) => ({
+              options={(scopedResidents ?? []).map((r) => ({
                 id: r.id,
                 label: r.displayName,
                 sublabel: `${r.room} · ${r.id}`,
@@ -1162,5 +1169,6 @@ export const ResidentChartView: React.FC = () => {
         </ModalErrorBoundary>
       )}
     </div>
+    </LyricErrorBoundary>
   );
 };
