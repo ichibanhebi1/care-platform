@@ -37,6 +37,7 @@ import {
   formatVitalsHoldRule,
   linkAndAcceptInboundOrder,
   recordEmarAdministration,
+  rejectInboundOrder,
   resolveOrderNdc,
   softUnlinkRelatedMedication,
   updateEmarOrderSchedule,
@@ -120,6 +121,14 @@ function formatShortDate(iso?: string | null): string {
 }
 
 const LYRIC_PROMPT_WRAPPER_RE = /^(?:parse\s+this\s+sig\s+into\s+a\s+structured\s+order\s*:\s*)/i;
+
+const REJECT_REASONS: Array<{ value: string; label: string }> = [
+  { value: 'Wrong Resident', label: 'Wrong Resident' },
+  { value: 'Duplicate Order', label: 'Duplicate Order' },
+  { value: 'Discontinued by MD', label: 'Discontinued by MD' },
+  { value: 'Incorrect Dose/Sig', label: 'Incorrect Dose/Sig' },
+  { value: 'Other', label: 'Other' },
+];
 
 function stripLyricPromptWrapper(text?: string | null): string {
   if (!text) return '';
@@ -1108,7 +1117,7 @@ const MultiPartTq1Builder: React.FC<MultiPartTq1BuilderProps> = ({ parts, onChan
                   <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
                     {eh.fieldFrequency}
                   </label>
-                  <div className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-xs text-white">
+                  <div className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]">
                   {computeScheduleSummary(part).label}
                 </div>
                 </div>
@@ -2916,6 +2925,7 @@ export interface LinkAndAcceptDrawerProps {
   onClose: () => void;
   onAdmitResident: () => void;
   onAccepted: (order: MedicationOrderRead) => void;
+  onRejected?: () => void;
 }
 
 export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
@@ -2927,6 +2937,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
   onClose,
   onAdmitResident,
   onAccepted,
+  onRejected,
 }) => {
   const { getApiClientContext, pushToast, t } = useSymphony();
   const eh = t.emarHub;
@@ -3032,6 +3043,34 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isStat, setIsStat] = useState<boolean>(false);
+  // Reject Order dialog state
+  const [rejectOpen, setRejectOpen] = useState<boolean>(false);
+  const [rejectReason, setRejectReason] = useState<string>('');
+  const [rejectNote, setRejectNote] = useState<string>('');
+  const [rejecting, setRejecting] = useState<boolean>(false);
+
+  const handleRejectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectReason) return;
+    setRejecting(true);
+    try {
+      await rejectInboundOrder(inbound.id, rejectReason, getApiClientContext());
+      pushToast({
+        title: 'Order Rejected',
+        detail: `Inbound order moved to Rejected (${rejectReason}).`,
+        tone: 'matcha',
+      });
+      setRejectOpen(false);
+      setRejectReason('');
+      setRejectNote('');
+      onClose();
+      onRejected?.();
+    } catch (err) {
+      setErrorMsg(formatFriendlyApiError(err, 'Unable to reject order.'));
+    } finally {
+      setRejecting(false);
+    }
+  };
 
   // RxNorm + openFDA autocomplete state
   const [rxnormResults, setRxnormResults] = useState<Array<{rxcui: string; name: string; tty: string}>>([]);
@@ -3750,7 +3789,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
             </div>
             {/* Searchable Resident Combobox */}
             {isMatched && matchedResident && !showResidentCombobox ? (
-              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
+              <div className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
                 <ResidentAvatar
                   residentId={matchedResident!.id}
                   name={`${matchedResident.first_name} ${matchedResident.last_name}`}
@@ -3758,7 +3797,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                   size="md"
                 />
                 <div className="min-w-0 text-xs">
-                  <div className="font-semibold text-white truncate">
+                  <div className="font-semibold text-[var(--text-primary)] truncate">
                     {formatResidentOptionLabel(matchedResident!)}
                   </div>
                   <div className="text-[10.5px] text-[var(--text-muted)]">
@@ -3832,7 +3871,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                   const current = residents.find((r) => r.id === residentId);
                   if (!current) return null;
                   return (
-                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
+                    <div className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
                       <ResidentAvatar
                         residentId={current.id}
                         name={`${current.first_name} ${current.last_name}`}
@@ -3840,7 +3879,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                         size="md"
                       />
                       <div className="min-w-0 text-xs">
-                        <div className="font-semibold text-white truncate">
+                        <div className="font-semibold text-[var(--text-primary)] truncate">
                           {formatResidentOptionLabel(current)}
                         </div>
                         <div className="text-[10.5px] text-indigo-200/80">
@@ -4080,7 +4119,19 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
             </div>
           </div>
 
-          {/* Unlimited Multi-Part Schedule / Titration Builder */}
+          <div>
+            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+              {eh.fieldInstructions}
+            </label>
+            <textarea
+              rows={2}
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none resize-none"
+            />
+          </div>
+
+{/* Unlimited Multi-Part Schedule / Titration Builder */}
           <MultiPartTq1Builder parts={orderParts} onChange={setOrderParts} />
 
           {/* Sliding Scale Ranges Table — shown when any part is sliding_scale */}
@@ -4193,17 +4244,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
           )}
 
 
-          <div>
-            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-              {eh.fieldInstructions}
-            </label>
-            <textarea
-              rows={2}
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none resize-none"
-            />
-          </div>
+          
 
           {/* Collapsed Technical / HL7 Details */}
           <details className="rounded-xl border border-white/[0.07] bg-white/[0.015] px-3.5 py-2.5 text-[11px] text-[var(--text-muted)]">
@@ -4462,11 +4503,22 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
               </span>
             </div>
           </div>
-          <div className="border-t border-white/10 bg-[#0B0F17]/40 px-6 py-4 shrink-0 flex items-center justify-end gap-2">
+          <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 px-6 py-4 shrink-0 flex items-center justify-end gap-2">
+            {(inbound.status === 'unmatched' || inbound.status === 'pending_review') && (
+              <button
+                type="button"
+                onClick={() => setRejectOpen(true)}
+                disabled={submitting}
+                className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20 hover:text-rose-100 transition cursor-pointer disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" />
+                Reject Order
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-white cursor-pointer"
+              className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               {eh.cancelBtn}
             </button>
@@ -4487,6 +4539,89 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
       </div>
     </div>
     </LyricErrorBoundary>
+    {rejectOpen && (
+      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div className="fixed inset-0" aria-hidden="true" onClick={() => setRejectOpen(false)} />
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="relative z-10 w-full max-w-md flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl"
+        >
+          <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5 shrink-0">
+            <div className="space-y-1">
+              <div className="font-semibold text-[var(--text-primary)]">Reject Order</div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Select a reason and confirm to move this inbound order out of Receive Meds.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRejectOpen(false)}
+              className="rounded-lg border border-white/10 bg-white/[0.03] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <form onSubmit={handleRejectSubmit} className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] uppercase">
+                Rejection Reason <span className="text-[var(--accent-danger)]">*</span>
+              </label>
+              <div className="grid grid-cols-1 gap-1.5">
+                {REJECT_REASONS.map((r) => (
+                  <button
+                    key={r.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={rejectReason === r.value}
+                    onClick={() => setRejectReason(r.value)}
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                      rejectReason === r.value
+                        ? 'border-rose-500 bg-rose-500/10 text-rose-200'
+                        : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <input type="radio" checked={rejectReason === r.value} readOnly className="shrink-0 text-rose-600" />
+                    <span>{r.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            {rejectReason === 'Other' && (
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Optional Note
+                </label>
+                <textarea
+                  rows={2}
+                  value={rejectNote}
+                  onChange={(e) => setRejectNote(e.target.value)}
+                  placeholder="Additional context…"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                />
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRejectOpen(false)}
+                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!rejectReason || rejecting}
+                className="rounded-xl border border-rose-500 bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 transition cursor-pointer disabled:opacity-50"
+              >
+                {rejecting ? 'Rejecting…' : 'Reject Order'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    )}
     {customVitalsOpen && (
       <CustomVitalsModal
         open={customVitalsOpen}

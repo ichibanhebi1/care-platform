@@ -34,6 +34,33 @@ PLATFORM_ENV_KEYS = (
 ENV_LLM_KEY_CONFIGURED = any(bool(k) for k in PLATFORM_ENV_KEYS)
 
 
+async def platform_default_has_live_key(db: AsyncSession) -> bool:
+    'True if the seeded Symphony Orchestrator (SYM-00000) Platform Default row holds a decrypted non-local encrypted API key.'
+    try:
+        org_res = await db.execute(
+            text(
+                'SELECT id FROM core_org.organizations WHERE corp_code = \'SYM-00000\' OR id = \'00000000-0000-0000-0000-000000000001\'::uuid LIMIT 1'
+            )
+        )
+        org_row = org_res.first()
+        if not org_row or not org_row[0]:
+            return False
+        plat_res = await db.execute(
+            text(
+                'SELECT api_key_encrypted, provider FROM core_settings.org_ai_settings WHERE org_id = :oid AND facility_id IS NULL LIMIT 1'
+            ),
+            {'oid': str(org_row[0])},
+        )
+        prow = plat_res.first()
+        if not prow:
+            return False
+        provider = str(prow[1] or 'local')
+        if provider == 'local':
+            return False
+        return has_encrypted_key(prow[0])
+    except Exception:
+        return False
+
 def make_ctx(org_id, facility_id=None, user_id=None, role="org_admin"):
     user_id = user_id or uuid4()
     now = datetime.now(timezone.utc)
@@ -147,10 +174,12 @@ async def test_default_flags_are_disabled_and_no_live_key(db):
         await set_session_gucs(db, org_id=org_id, facility_id=fac_id, user_id=user_id)
 
         resolved = await resolve_facility_ai_config(db, org_id, fac_id)
+        platform_key = await platform_default_has_live_key(db)
+        expected_live_key = bool(ENV_LLM_KEY_CONFIGURED or platform_key)
         assert resolved["advanced_governance_enabled"] is False
         assert resolved["enable_mcp_console"] is False
         assert resolved["enable_skill_certifications"] is False
-        assert resolved["has_live_llm_key"] == ENV_LLM_KEY_CONFIGURED
+        assert resolved["has_live_llm_key"] == expected_live_key
 
         # GET /api/v1/settings/ai surfaces the same defaults through the schema.
         ctx = make_ctx(org_id, fac_id, user_id)
@@ -158,7 +187,7 @@ async def test_default_flags_are_disabled_and_no_live_key(db):
         assert read.advanced_governance_enabled is False
         assert read.enable_mcp_console is False
         assert read.enable_skill_certifications is False
-        assert read.has_live_llm_key == ENV_LLM_KEY_CONFIGURED
+        assert read.has_live_llm_key == expected_live_key
         assert read.has_api_key is False
     finally:
         await cleanup(db, org_id, fac_id, user_id)
@@ -225,11 +254,14 @@ async def test_has_live_llm_key_accuracy(db):
         await set_session_gucs(db, org_id=org_id, facility_id=fac_id, user_id=user_id)
         ctx = make_ctx(org_id, fac_id, user_id)
 
+        platform_key = await platform_default_has_live_key(db)
+        expected_live_key = bool(ENV_LLM_KEY_CONFIGURED or platform_key)
+
         # Local provider, no key -> offline.
         read = await put_ai_org_defaults(
             OrgAISettingsUpdate(provider="local", is_enabled=True), db, ctx
         )
-        assert read.has_live_llm_key == ENV_LLM_KEY_CONFIGURED
+        assert read.has_live_llm_key == expected_live_key
 
         # Local provider WITH an encrypted key -> still offline (key is non-local only).
         encrypted = encrypt_api_key("sk-live-nvidia-test-key-0123456789abcdef")
@@ -242,7 +274,7 @@ async def test_has_live_llm_key_accuracy(db):
         await db.commit()
         read = await get_ai_settings(facility_id=fac_id, db=db, ctx=ctx)
         assert read.has_api_key is True
-        assert read.has_live_llm_key == ENV_LLM_KEY_CONFIGURED  # local never counts
+        assert read.has_live_llm_key == expected_live_key  # local never counts
 
         # Non-local provider with encrypted key -> live.
         await db.execute(
@@ -265,7 +297,7 @@ async def test_has_live_llm_key_accuracy(db):
         )
         await db.commit()
         read = await get_ai_settings(facility_id=fac_id, db=db, ctx=ctx)
-        assert read.has_live_llm_key == ENV_LLM_KEY_CONFIGURED
+        assert read.has_live_llm_key == expected_live_key
         # Key material never surfaces.
         assert not hasattr(read, "api_key") or getattr(read, "api_key", None) is None
     finally:

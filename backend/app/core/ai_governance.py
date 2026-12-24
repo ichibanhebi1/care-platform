@@ -325,11 +325,11 @@ async def resolve_facility_ai_config(
             else False
         ),
         # Honest degradation: live only when a platform env LLM key is configured,
-        # or the org's own org/facility row holds a decrypted non-local key. The
-        # platform-default row (SYM-00000) falls back provider/model/creds but never
-        # makes a fresh org look "live" on its own. Never exposes key material.
+        # the org's own org/facility row holds a decrypted non-local key, OR a valid
+        # Platform Default (Symphony Orchestrator SYM-00000) encrypted key exists and
+        # is being inherited (cred_row). Never exposes key material.
         "has_live_llm_key": _platform_llm_key_configured()
-        or _has_nonlocal_encrypted_key(effective_row),
+        or _has_nonlocal_encrypted_key(cred_row),
     }
 
 

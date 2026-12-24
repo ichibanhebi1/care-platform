@@ -3,7 +3,6 @@ import { OrderCardFooterTabs } from './OrderCardFooterTabs';
 import { EmarReportsPanel } from './EmarReportsPanel';
 import { SearchableResidentCombobox } from '../../components/SearchableResidentCombobox';
 import { OrderDetailModal } from './OrderDetailModal';
-import { MedCooldownButton } from './MedCooldownButton';
 import {
   Activity,
   AlertTriangle,
@@ -35,7 +34,6 @@ import {
   formatFriendlyApiError,
   formatVitalsHoldRule,
   ingestReceiveMedOrder,
-  recordEmarAdministration,
   recordEmarPrnFollowup,
   releaseMedCart,
   dedupeTimes,
@@ -76,7 +74,8 @@ type EmarOrderFilter =
   | 'controlled'
   | 'held'
   | 'prn_followup'
-  | 'related';
+  | 'related'
+  | 'discontinued';
 
 type EmarSortMode = 'due_time' | 'room_wing' | 'resident_name';
 
@@ -90,6 +89,7 @@ const VALID_ORDER_FILTERS = new Set<EmarOrderFilter>([
   'held',
   'prn_followup',
   'related',
+  'discontinued',
 ]);
 
 const VALID_SORT_MODES = new Set<EmarSortMode>(['due_time', 'room_wing', 'resident_name']);
@@ -155,6 +155,28 @@ function resolvePartLifecycle(part: MedicationOrderPartRead): 'active' | 'upcomi
   if (part.status === 'upcoming') return 'upcoming';
   if (part.start_date && part.start_date > today) return 'upcoming';
   return 'active';
+}
+
+function isDiscontinuedOrder(order: MarBoardOrder): boolean {
+  if (order.status === 'discontinued') return true;
+  const parts = order.parts ?? [];
+  return parts.length > 0 && parts.every((p) => p.status === 'discontinued');
+}
+
+export function medicationStatusBadge(order: MarBoardOrder): { label: string; cls: string } | null {
+  const today = new Date().toISOString().slice(0, 10);
+  const sevenDaysLater = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const expiring = (order.parts ?? []).some(
+    (p) =>
+      p.end_date &&
+      p.end_date >= today &&
+      p.end_date <= sevenDaysLater &&
+      (p.status === 'active' || p.status === 'upcoming')
+  );
+  if (expiring) {
+    return { label: 'Expiring Soon', cls: 'border-amber-500/35 bg-amber-500/15 text-amber-300' };
+  }
+  return null;
 }
 
 function resolveOverallDateSpan(order: MarBoardOrder): { start: string | null; end: string | null } {
@@ -349,7 +371,6 @@ export const EmarWorkspace: React.FC = () => {
     Record<string, MedAdministrationRead>
   >({});
   const [shiftWindow, setShiftWindow] = useState<string>('all');
-  const [administeringKey, setAdministeringKey] = useState<string | null>(null);
 
   const configuredShifts = useMemo(
     () =>
@@ -465,55 +486,6 @@ export const EmarWorkspace: React.FC = () => {
   useEffect(() => {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
-
-  const handleQuickAdminister = useCallback(
-    async (
-      order: MarBoardOrder,
-      part: MedicationOrderPartRead | null | undefined,
-      rowKey: string,
-      override?: { cooldown_override: boolean; cooldown_override_reason: string }
-    ) => {
-      setAdministeringKey(rowKey);
-      try {
-        const res = await recordEmarAdministration(
-          {
-            order_id: order.order_id,
-            order_part_id: part?.id ?? null,
-            med_cart_id: selectedMedCartId ?? order.med_cart_id ?? null,
-            status: 'given',
-            dose_given: part?.dose ?? order.dosage,
-            administered_by: liveProfile?.id ?? activeStaff.id ?? '00000000-0000-0000-0000-000000000000',
-            administered_by_name: liveProfile?.full_name ?? activeStaff.name ?? 'Clinician',
-            ...(override
-              ? {
-                  cooldown_override: override.cooldown_override,
-                  cooldown_override_reason: override.cooldown_override_reason,
-                }
-              : {}),
-          },
-          getApiClientContext()
-        );
-        setSessionPartAdmins((prev) => ({ ...prev, [rowKey]: res.data }));
-        pushToast({
-          title: override
-            ? `Administered with Early Override: ${order.medication_name}`
-            : `Administered: ${order.medication_name}`,
-          detail: `${part?.dose ?? order.dosage}${override ? ` · ${override.cooldown_override_reason}` : ''}`,
-          tone: override ? 'amber' : 'matcha',
-        });
-        void loadWorkspaceData();
-      } catch (err) {
-        pushToast({
-          title: 'Administration blocked',
-          detail: formatFriendlyApiError(err, 'Unable to record administration.'),
-          tone: 'coral',
-        });
-      } finally {
-        setAdministeringKey(null);
-      }
-    },
-    [activeStaff.id, activeStaff.name, getApiClientContext, liveProfile?.full_name, liveProfile?.id, loadWorkspaceData, pushToast]
-  );
 
   const residentMap = useMemo(() => {
     const map = new Map<string, ResidentRead>();
@@ -679,6 +651,7 @@ export const EmarWorkspace: React.FC = () => {
         if (!hasPendingForOrder) return false;
       }
       if (orderFilter === 'related' && !linkedOrderIds.has(o.order_id)) return false;
+      if (orderFilter === 'discontinued' && !isDiscontinuedOrder(o)) return false;
       if (shiftWindow !== 'all') {
         const allTimes = [
           ...(o.schedules ?? []),
@@ -1418,6 +1391,7 @@ export const EmarWorkspace: React.FC = () => {
                     { id: 'held', label: eh.filterHeld },
                     { id: 'prn_followup', label: eh.kpiPrnFollowups },
                     { id: 'related', label: 'Related' },
+                    { id: 'discontinued', label: 'Discontinued' },
                   ] as const
                 ).map((pill) => (
                   <button
@@ -1860,6 +1834,12 @@ export const EmarWorkspace: React.FC = () => {
                                   Related
                                 </span>
                               )}
+                              {medicationStatusBadge(order) && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  {medicationStatusBadge(order)!.label}
+                                </span>
+                              )}
                             </div>
 
                             {(overallDates.start || overallDates.end) && (
@@ -2030,14 +2010,6 @@ export const EmarWorkspace: React.FC = () => {
 
                                     {/* Per-Part Status & Administer Action */}
                                     <div className="flex shrink-0 flex-wrap items-center gap-2.5 sm:justify-end">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleOpenScheduleEditor(order, orderResidentName)}
-                                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:border-[var(--border-subtle)] hover:text-[var(--text-primary)] transition cursor-pointer"
-                                      >
-                                        <Clock className="h-3.5 w-3.5" />
-                                        {eh.editScheduleBtn}
-                                      </button>
                                       {latestBadge && (
                                         <div className="text-right">
                                           <span
@@ -2069,57 +2041,9 @@ export const EmarWorkspace: React.FC = () => {
                                       ) : row.partType === 'prn' ||
                                         row.part?.due_bucket === 'due_now' ||
                                         row.part?.due_bucket === 'overdue' ? (
-                                        <MedCooldownButton
-                                          label={
-                                            administeringKey === row.key
-                                              ? 'Saving…'
-                                              : row.partType === 'prn'
-                                                ? 'Give PRN'
-                                                : 'Give Dose'
-                                          }
-                                          cooldownActive={Boolean(
-                                            row.part?.cooldown_active ?? order.cooldown_active
-                                          )}
-                                          nextEligibleAt={
-                                            row.part?.next_eligible_at ?? order.next_eligible_at
-                                          }
-                                          cooldownTotalSeconds={
-                                            row.part?.cooldown_total_seconds ??
-                                            order.cooldown_total_seconds ??
-                                            0
-                                          }
-                                          cooldownRemainingSeconds={
-                                            row.part?.cooldown_remaining_seconds ??
-                                            order.cooldown_remaining_seconds ??
-                                            0
-                                          }
-                                          lastGivenAt={
-                                            row.part?.last_given_at ?? order.last_given_at
-                                          }
-                                          lastGivenBy={
-                                            row.part?.last_given_by ?? order.last_given_by
-                                          }
-                                          dosesGiven24h={
-                                            row.part?.doses_given_24h ?? order.doses_given_24h ?? 0
-                                          }
-                                          maxDosesPer24h={
-                                            row.part?.max_doses_per_24h ?? order.max_doses_per_24h
-                                          }
-                                          cooldownReason={
-                                            row.part?.cooldown_reason ?? order.cooldown_reason
-                                          }
-                                          callerRole={liveProfile?.active_role ?? ''}
-                                          disabled={administeringKey === row.key}
-                                          onAdminister={() =>
-                                            void handleQuickAdminister(order, row.part, row.key)
-                                          }
-                                          onEarlyOverride={(reason) =>
-                                            void handleQuickAdminister(order, row.part, row.key, {
-                                              cooldown_override: true,
-                                              cooldown_override_reason: reason,
-                                            })
-                                          }
-                                        />
+                                        <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
+                                          Administer on Med Pass Today
+                                        </span>
                                       ) : (
                                         <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
                                           Scheduled · Pass in Today
@@ -2564,6 +2488,10 @@ export const EmarWorkspace: React.FC = () => {
                 detail: `${createdOrder.medication_name} ${createdOrder.strength}`,
                 tone: 'matcha',
               });
+              void loadWorkspaceData();
+            }}
+            onRejected={() => {
+              setLinkingInbound(null);
               void loadWorkspaceData();
             }}
           />

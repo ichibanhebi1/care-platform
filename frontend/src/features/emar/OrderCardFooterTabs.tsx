@@ -138,16 +138,16 @@ export const OrderCardFooterTabs: React.FC<OrderCardFooterTabsProps> = ({ orderI
       </div>
 
       {activeTab && (
-        <div className="rounded-xl border border-white/10 bg-[#0D1320] p-3 text-[11px] space-y-2">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-primary)] p-3 text-[11px] space-y-2">
           {loading ? (
-            <div className="flex items-center gap-1.5 text-slate-400">
+            <div className="flex items-center gap-1.5 text-[var(--text-secondary)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…
             </div>
           ) : error ? (
             <div className="text-rose-300">{error}</div>
           ) : activeTab === 'admin_history' ? (
             !adminRows || adminRows.length === 0 ? (
-              <div className="text-slate-400">No administrations recorded for this order yet.</div>
+              <div className="text-[var(--text-secondary)]">No administrations recorded for this order yet.</div>
             ) : (
               <div className="space-y-1.5 max-h-56 overflow-y-auto">
                 {adminRows.map((r) => (
@@ -172,14 +172,14 @@ export const OrderCardFooterTabs: React.FC<OrderCardFooterTabsProps> = ({ orderI
                           <span className="rounded bg-amber-500/15 px-1 py-px text-[9px] text-amber-200">Late</span>
                         )}
                         <span className="font-medium text-white">{r.administered_by_name || 'Clinician'}</span>
-                        {r.dose_given && <span className="text-slate-400">· {r.dose_given}</span>}
+                        {r.dose_given && <span className="text-[var(--text-secondary)]">· {r.dose_given}</span>}
                       </div>
                       {r.prn_followup_note && (
                         <div className="text-[10.5px] text-sky-200/90">PRN Follow-up: {r.prn_followup_note}</div>
                       )}
                       {r.notes && <div className="text-[10.5px] text-slate-300">{r.notes}</div>}
                     </div>
-                    <div className="font-mono text-[10px] text-slate-400 shrink-0">
+                    <div className="font-mono text-[10px] text-[var(--text-secondary)] shrink-0">
                       {r.administered_at ? new Date(r.administered_at).toLocaleString() : '—'}
                     </div>
                   </div>
@@ -188,7 +188,7 @@ export const OrderCardFooterTabs: React.FC<OrderCardFooterTabsProps> = ({ orderI
             )
           ) : activeTab === 'change_log' ? (
             !changeRows || changeRows.length === 0 ? (
-              <div className="text-slate-400">No change audit entries recorded for this order yet.</div>
+              <div className="text-[var(--text-secondary)]">No change audit entries recorded for this order yet.</div>
             ) : (
               <div className="space-y-1.5 max-h-56 overflow-y-auto">
                 {changeRows.map((c) => (
@@ -202,7 +202,7 @@ export const OrderCardFooterTabs: React.FC<OrderCardFooterTabsProps> = ({ orderI
                       </span>{' '}
                       <span className="text-slate-300">· {c.actor_role || 'system'}</span>
                     </div>
-                    <div className="font-mono text-[10px] text-slate-400">
+                    <div className="font-mono text-[10px] text-[var(--text-secondary)]">
                       {c.created_at ? new Date(c.created_at).toLocaleString() : '—'}
                     </div>
                   </div>
@@ -239,7 +239,7 @@ export const OrderCardFooterTabs: React.FC<OrderCardFooterTabsProps> = ({ orderI
                     )}
                   </div>
                   {rawOpen && (
-                    <pre className="max-h-48 overflow-auto rounded-lg border border-white/10 bg-black/50 p-2.5 font-mono text-[10px] leading-relaxed text-emerald-200 whitespace-pre-wrap break-all">
+                    <pre className="max-h-48 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-2.5 font-mono text-[10px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-all">
                       {techDetails.raw_message}
                     </pre>
                   )}

@@ -573,8 +573,10 @@ export const AiDrawer: React.FC = () => {
               <div className="font-semibold text-[var(--text-primary)] truncate">
                 {activeByoaiProvider.vendor}
               </div>
-              <div className="font-mono text-[9.5px] text-[var(--accent-warm)] truncate">
-                {tierMeta.shortBadge}
+              <div className="flex items-center gap-1 font-mono text-[9.5px] truncate">
+                <span className="text-[var(--accent-warm)]">{tierMeta.shortBadge}</span>
+                <span className="text-[var(--text-muted)] opacity-80">·</span>
+                <span className="text-[var(--text-secondary)] truncate">{activeByoaiProvider.model}</span>
               </div>
             </div>
             <button

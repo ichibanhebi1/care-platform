@@ -55,7 +55,7 @@ export const SearchableResidentCombobox: React.FC<SearchableResidentComboboxProp
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full min-w-[200px] items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-left text-xs text-white hover:border-indigo-400/50 cursor-pointer"
+        className="flex w-full min-w-[200px] items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-left text-xs text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
       >
         <span className="truncate">
           {selected ? `${selected.label}${selected.sublabel ? ` (${selected.sublabel})` : ''}` : allLabel}
@@ -77,27 +77,27 @@ export const SearchableResidentCombobox: React.FC<SearchableResidentComboboxProp
                   setQuery('');
                 }
               }}
-              className="rounded p-0.5 text-slate-400 hover:text-white"
+              className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               aria-label="Clear resident filter"
             >
               <X className="h-3 w-3" />
             </span>
           )}
-          <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+          <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
         </div>
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-40 mt-1 w-72 rounded-xl border border-white/15 bg-[#0F1522] p-1.5 shadow-2xl">
+        <div className="absolute left-0 top-full z-40 mt-1 w-72 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5 shadow-2xl">
           <div className="relative mb-1.5">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
             <input
               type="text"
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={placeholder}
-              className="w-full rounded-lg border border-white/10 bg-[#151D2E] pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] pl-8 pr-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
           </div>
           <div className="max-h-60 overflow-y-auto space-y-0.5 text-xs">
@@ -110,14 +110,16 @@ export const SearchableResidentCombobox: React.FC<SearchableResidentComboboxProp
                   setOpen(false);
                 }}
                 className={`w-full rounded-lg px-2.5 py-1.5 text-left cursor-pointer ${
-                  !value ? 'bg-indigo-500/20 text-indigo-200 font-semibold' : 'text-slate-300 hover:bg-white/5'
+                  !value
+                    ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-input)]/50 hover:text-[var(--text-primary)]'
                 }`}
               >
                 {allLabel}
               </button>
             )}
             {filtered.length === 0 ? (
-              <div className="px-2.5 py-3 text-center text-[11px] text-slate-500">
+              <div className="px-2.5 py-3 text-center text-[11px] text-[var(--text-muted)]">
                 No matching residents
               </div>
             ) : (
@@ -132,13 +134,13 @@ export const SearchableResidentCombobox: React.FC<SearchableResidentComboboxProp
                   }}
                   className={`w-full rounded-lg px-2.5 py-1.5 text-left cursor-pointer ${
                     value === o.id
-                      ? 'bg-indigo-500/20 text-indigo-100 font-semibold'
-                      : 'text-slate-200 hover:bg-white/5'
+                      ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] font-semibold'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-input)]/50'
                   }`}
                 >
                   <div className="truncate">{o.label}</div>
                   {o.sublabel && (
-                    <div className="font-mono text-[10px] text-slate-400 truncate">{o.sublabel}</div>
+                    <div className="font-mono text-[10px] text-[var(--text-muted)] truncate">{o.sublabel}</div>
                   )}
                 </button>
               ))

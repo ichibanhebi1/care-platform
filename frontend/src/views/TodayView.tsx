@@ -745,7 +745,7 @@ const ClinicalTodayView: React.FC = () => {
                 className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                   selectedShiftCode === 'ALL'
                     ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
-                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 All Shifts
@@ -790,7 +790,7 @@ const ClinicalTodayView: React.FC = () => {
                         ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
                         : isActiveNow
                           ? 'border-emerald-400/40 bg-emerald-500/[0.08] text-emerald-100 hover:border-emerald-400/60'
-                          : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                          : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {isActiveNow && (
@@ -835,7 +835,7 @@ const ClinicalTodayView: React.FC = () => {
                   className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                     isActive
                       ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                      : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {label}
@@ -857,7 +857,7 @@ const ClinicalTodayView: React.FC = () => {
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                 medCart === 'ALL'
                   ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                  : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                  : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <span>{t.medPass.allCarts}</span>
@@ -877,7 +877,7 @@ const ClinicalTodayView: React.FC = () => {
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                   medCart === cart.id
                     ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-white'
+                    : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <span>{cart.label}</span>

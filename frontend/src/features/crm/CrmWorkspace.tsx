@@ -82,6 +82,9 @@ const STAGE_COLOR: Record<string, string> = {
   lost: 'var(--accent-danger)',
 };
 
+// UUID guard: facility_id must never be sent as a non-UUID slug / empty string.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const formatDate = (value: string | null) =>
   value == null ? '—' : new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
@@ -162,14 +165,23 @@ export const CrmWorkspace: React.FC = () => {
   const handleNewInquirySubmit = useCallback(
     async (form: Record<string, string>) => {
       const ctx = getApiClientContext();
+      const facilityId = ctx.facilityId;
+      if (!facilityId || !UUID_RE.test(facilityId)) {
+        pushToast({
+          title: 'Unable to create inquiry',
+          detail: 'No active facility context — cannot resolve a valid facility.',
+          tone: 'coral',
+        });
+        return;
+      }
       const referralSource =
         form.referral_source_id && referralSources.some((r) => r.id === form.referral_source_id)
           ? form.referral_source_id
-          : undefined;
+          : null;
       try {
         await createProspect(
           {
-            facility_id: ctx.facilityId ?? '',
+            facility_id: facilityId,
             first_name: form.first_name,
             last_name: form.last_name,
             preferred_name: form.preferred_name || undefined,

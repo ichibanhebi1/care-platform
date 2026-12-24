@@ -42,6 +42,7 @@ import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
 import { formatClinicalDate, formatClinicalTime } from '../../i18n';
 import { OrderCardFooterTabs } from '../emar/OrderCardFooterTabs';
+import { medicationStatusBadge } from '../emar/EmarWorkspace';
 import { ResidentPulseAndRadar } from './ResidentPulseAndRadar';
 import { AdministerMedModal, ModalErrorBoundary } from '../emar/EmarModals';
 
@@ -138,6 +139,17 @@ export const ResidentChartView: React.FC = () => {
   const [pendingOrders, setPendingOrders] = useState<InboundPharmacyOrderRead[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [adminTarget, setAdminTarget] = useState<MarBoardOrder | null>(null);
+
+  // Medications sub-tab (Active vs Discontinued) within the Resident Chart
+  const [medSubTab, setMedSubTab] = useState<'active' | 'discontinued'>('active');
+
+  const isChartOrderDiscontinued = (o: MarBoardOrder): boolean => {
+    if (o.status === 'discontinued') return true;
+    const parts = o.parts ?? [];
+    return parts.length > 0 && parts.every((p) => p.status === 'discontinued');
+  };
+  const activeOrders = useMemo(() => liveOrders.filter((o) => !isChartOrderDiscontinued(o)), [liveOrders]);
+  const discontinuedOrders = useMemo(() => liveOrders.filter((o) => isChartOrderDiscontinued(o)), [liveOrders]);
 
   // Vitals inline composer state
   const [bpSys, setBpSys] = useState('');
@@ -820,18 +832,47 @@ export const ResidentChartView: React.FC = () => {
         )}
 
         {/* TAB 3: Medications (eMAR) — Active + Pending Review Orders */}
-        {tab === 'medications' && (
+                {tab === 'medications' && (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Active Medications ({liveOrders.length})
+                  Active Medications ({activeOrders.length})
                 </h2>
+                {discontinuedOrders.length > 0 && (
+                  <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
+                    {discontinuedOrders.length} Discontinued
+                  </span>
+                )}
                 {pendingOrders.length > 0 && (
                   <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
                     {pendingOrders.length} Pending Review
                   </span>
                 )}
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setMedSubTab('active')}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                      medSubTab === 'active'
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Active
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMedSubTab('discontinued')}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                      medSubTab === 'discontinued'
+                        ? 'border-rose-500 bg-rose-500/15 text-rose-200'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Discontinued
+                  </button>
+                </div>
               </div>
               <button
                 type="button"
@@ -841,6 +882,8 @@ export const ResidentChartView: React.FC = () => {
                 Open Full eMAR &amp; Monthly MAR →
               </button>
             </div>
+
+            {/* Pending Review Orders */}
             {pendingOrders.length > 0 && (
               <div className="rounded-2xl border border-amber-400/30 bg-amber-500/[0.06] p-4 space-y-2">
                 <div className="text-xs font-semibold text-amber-200">
@@ -876,16 +919,18 @@ export const ResidentChartView: React.FC = () => {
                 </div>
               </div>
             )}
+
+            {/* Active / Discontinued list */}
             {loadingOrders ? (
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
                 <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" /> Loading resident medications…
               </div>
-            ) : liveOrders.length === 0 ? (
+            ) : medSubTab === 'discontinued' && discontinuedOrders.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
-                No active or pending medication orders recorded for {displayName}.
+                No discontinued medication orders recorded for {displayName}.
               </div>
             ) : (
-              liveOrders.map((ord) => (
+              (medSubTab === 'discontinued' ? discontinuedOrders : activeOrders).map((ord) => (
                 <div
                   key={ord.order_id}
                   className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-2"
@@ -898,6 +943,12 @@ export const ResidentChartView: React.FC = () => {
                         <span className="rounded bg-white/10 px-1.5 py-px font-mono text-[10px] uppercase text-slate-300">
                           {ord.status}
                         </span>
+                        {medicationStatusBadge(ord) && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200 ml-1">
+                            <AlertTriangle className="h-3 w-3" />
+                            {medicationStatusBadge(ord)!.label}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-[var(--text-secondary)]">
                         {ord.route} · {ord.frequency}
@@ -920,6 +971,7 @@ export const ResidentChartView: React.FC = () => {
             )}
           </div>
         )}
+
 
         {/* TAB 4: Vitals & PRN Follow-Ups */}
         {tab === 'vitals' && (

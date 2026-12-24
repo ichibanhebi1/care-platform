@@ -1639,6 +1639,41 @@ export async function linkAndAcceptInboundOrder(
   }
 }
 
+export async function rejectInboundOrder(
+  inboundId: string,
+  reason: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; status: string; reason: string | null; rejected_by: string | null; rejected_at: string | null }>> {
+  try {
+    if (!ctx?.authToken) throw new SymphonyApiError(0, 'Offline preview', 'NETWORK');
+    const data = await requestEmarJson<any>(
+      `/api/v1/emar/receive-meds/${encodeURIComponent(inboundId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (isOfflineFallback(err, ctx)) {
+      const inbound = FALLBACK_INBOUND.find((o) => o.id === inboundId);
+      if (!inbound) {
+        throw new SymphonyApiError(404, 'Inbound pharmacy order not found.');
+      }
+      const nowIso = new Date().toISOString();
+      FALLBACK_INBOUND = FALLBACK_INBOUND.map((o) =>
+        o.id === inboundId ? { ...o, status: 'rejected', reviewed_at: nowIso } : o
+      );
+      return {
+        data: { id: inboundId, status: 'rejected', reason, rejected_by: null, rejected_at: nowIso },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
 export async function createEmarOrder(
   payload: CreateMedicationOrder,
   ctx?: ApiClientContext
