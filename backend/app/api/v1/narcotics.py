@@ -64,7 +64,7 @@ async def _verify_witness(
 ) -> User:
     """Verify witness: active, clinical role, same facility, valid PIN (Argon2id)."""
     result = await db.execute(
-        select(User).join(UserFacilityRole).where(
+        select(User).join(UserFacilityRole, User.id == UserFacilityRole.user_id).where(
             User.id == witness_id,
             User.is_active == True,  # noqa: E712
             UserFacilityRole.facility_id == facility_id,
@@ -122,7 +122,7 @@ async def _verify_same_facility_role(
 ) -> None:
     """Verify a user holds an active UserFacilityRole at the given facility."""
     result = await db.execute(
-        select(User).join(UserFacilityRole).where(
+        select(User).join(UserFacilityRole, User.id == UserFacilityRole.user_id).where(
             User.id == user_id,
             User.is_active == True,  # noqa: E712
             UserFacilityRole.facility_id == facility_id,

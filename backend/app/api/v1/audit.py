@@ -60,7 +60,7 @@ async def _verify_same_facility_role(
     from backend.app.models import User, UserFacilityRole
 
     result = await db.execute(
-        select(User).join(UserFacilityRole).where(
+        select(User).join(UserFacilityRole, User.id == UserFacilityRole.user_id).where(
             User.id == user_id,
             User.is_active == True,  # noqa: E712
             UserFacilityRole.facility_id == facility_id,
