@@ -318,6 +318,18 @@ def _toward_black(hex_color: str, step: float = 0.06) -> str:
     return _rgb_to_hex(int(nr * 255), int(ng * 255), int(nb * 255))
 
 
+def _mix_hex(base: str, toward: str, amount: float) -> str:
+    """Blend `amount` of `toward` into `base` (0 = base, 1 = toward)."""
+    br, bg, bb = _hex_to_rgb(base)
+    tr, tg, tb = _hex_to_rgb(toward)
+    a = _clamp(amount, 0.0, 1.0)
+    return _rgb_to_hex(
+        int(round(br + (tr - br) * a)),
+        int(round(bg + (tg - bg) * a)),
+        int(round(bb + (tb - bb) * a)),
+    )
+
+
 # ---------------------------------------------------------------------------
 # WCAG clamper
 # ---------------------------------------------------------------------------
@@ -596,7 +608,7 @@ def _base_tokens_for_mode(
         border_avatar = "#334155"
         text_avatar = "#F8FAFC"
 
-    grain_dot = "rgba(28, 25, 23, 0.03)" if mode == "light" else "rgba(248, 250, 252, 0.035)"
+    grain_dot = "rgba(28, 25, 23, 0.10)" if mode == "light" else "rgba(248, 250, 252, 0.035)"
 
     return {
         "bgCanvas": canvas,
@@ -605,7 +617,8 @@ def _base_tokens_for_mode(
         "bgSubtle": subtle,
         "bgInput": input_bg,
         "borderSubtle": border,
-        "borderStrong": "#AFA391" if mode == "light" else "#384B6E",
+        "borderStrong": _toward_black(border, 0.16) if mode == "light" else "#384B6E",
+        "divider": _mix_hex(surface, text_primary, 0.16) if mode == "light" else _mix_hex(surface, "#F8FAFC", 0.14),
         "borderEmerald": border_emerald,
         "borderAmber": border_amber,
         "borderRose": border_rose,
@@ -1140,6 +1153,27 @@ async def compose_theme_detailed(
 
     # Border on surface
     tokens["borderSubtle"] = clamp_for_contrast(tokens["borderSubtle"], bg_surface, WCAG_UI)
+    tokens["borderStrong"] = clamp_for_contrast(
+        tokens.get("borderStrong") or _toward_black(tokens["borderSubtle"], 0.16),
+        bg_surface,
+        WCAG_UI,
+    )
+
+    # Light themes must never inherit invisible dark-mode hairlines or a
+    # white-on-white dot grid: derive crisp dividers and a dark-tinted grain
+    # dot from the card surface + ink so custom light themes stay legible.
+    ink = tokens.get("textPrimary", "#1C1917")
+    if mode == "light":
+        r, g, b = _hex_to_rgb(ink)
+        tokens["grainDot"] = f"rgba({r}, {g}, {b}, 0.10)"
+        tokens["divider"] = clamp_for_contrast(
+            tokens.get("divider") or _mix_hex(bg_surface, ink, 0.16),
+            bg_surface,
+            1.5,
+        )
+    else:
+        if not tokens.get("divider"):
+            tokens["divider"] = _mix_hex(bg_surface, "#F8FAFC", 0.14)
 
     # Rebuild contrast report after clamping (pass canvas for tint resolution)
     report = build_contrast_report(tokens, mode, wcag_level, bg_canvas=bg_canvas)

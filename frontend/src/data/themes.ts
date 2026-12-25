@@ -1,3 +1,5 @@
+import { contrastRatio, relativeLuminance } from '../utils/contrast';
+
 export interface SymphonyThemeTokens {
   // Surfaces
   bgCanvas: string;
@@ -546,9 +548,147 @@ export function synthesizeThemeFromPrompt(prompt: string): SymphonyTheme {
   };
 }
 
+export type ResolvedThemeTokens = SymphonyThemeTokens & { divider: string };
+
+// Minimum contrast ratios (against the card surface) for derived hairlines.
+const MIN_BORDER_SUBTLE = 2.0;
+const MIN_BORDER_STRONG = 3.0;
+const MIN_DIVIDER = 1.5;
+const MIN_GRAIN_ALPHA = 0.06;
+
+function isHexColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(value.trim());
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const raw = hex.replace('#', '').trim();
+  const full = raw.length === 3 ? raw.split('').map((c) => c + c).join('') : raw;
+  return [
+    parseInt(full.slice(0, 2), 16),
+    parseInt(full.slice(2, 4), 16),
+    parseInt(full.slice(4, 6), 16),
+  ];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const to = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${to(r)}${to(g)}${to(b)}`.toUpperCase();
+}
+
+/** Mix `amount` of `toward` into `base` (0 = base, 1 = toward). */
+function mixHex(base: string, toward: string, amount: number): string {
+  const [br, bg, bb] = hexToRgb(base);
+  const [tr, tg, tb] = hexToRgb(toward);
+  const a = Math.max(0, Math.min(1, amount));
+  return rgbToHex(br + (tr - br) * a, bg + (tg - bg) * a, bb + (tb - bb) * a);
+}
+
+/** Darken (light bg) or lighten (dark bg) `color` until it clears `minRatio` vs `bg`. */
+function ensureContrast(color: string, bg: string, toward: string, minRatio: number): string {
+  if (isHexColor(color) && contrastRatio(color, bg) >= minRatio) return color;
+  const start = isHexColor(color) ? color : mixHex(bg, toward, 0.1);
+  if (contrastRatio(start, bg) >= minRatio) return start;
+  let current = start;
+  for (let i = 1; i <= 40; i += 1) {
+    current = mixHex(start, toward, i / 40);
+    if (contrastRatio(current, bg) >= minRatio) return current;
+  }
+  return toward;
+}
+
+function parseRgba(value: string | undefined): { rgb: string; alpha: number } | null {
+  if (typeof value !== 'string') return null;
+  const m = value.trim().match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9.]+))?\s*\)$/i);
+  if (!m) return null;
+  const r = Math.min(255, Number(m[1]));
+  const g = Math.min(255, Number(m[2]));
+  const b = Math.min(255, Number(m[3]));
+  return { rgb: rgbToHex(r, g, b), alpha: m[4] === undefined ? 1 : Number(m[4]) };
+}
+
+/**
+ * Resolve a theme's tokens into renderable CSS variables.
+ *
+ * Custom / AI-composed light themes regularly came back with near-white
+ * `borderSubtle` / `borderStrong` values (or a dark theme's leftover tokens),
+ * which made card borders, inner list outlines and row dividers vanish on
+ * light surfaces, and a ~3% white `grainDot` that erased the background dot
+ * grid. Light themes now always derive crisp, WCAG-aware hairlines, dividers
+ * and a dark-tinted dot grid from the card surface and ink; dark themes keep
+ * their authored values and only fill missing tokens from the built-in base.
+ */
+export function resolveThemeTokens(theme: SymphonyTheme): ResolvedThemeTokens {
+  const mode: 'light' | 'dark' = theme.mode === 'light' ? 'light' : 'dark';
+  const baseTheme = BUILT_IN_THEMES.find(
+    (t) => t.id === (mode === 'light' ? 'washi-zen-light' : 'twilight-sanctuary')
+  );
+  const base = (baseTheme ?? BUILT_IN_THEMES[0]).tokens;
+  const raw = (theme.tokens ?? {}) as Partial<SymphonyThemeTokens> & { divider?: string };
+
+  // Keep authored values, fall back to the built-in base for missing/empty ones.
+  const merged = { ...base } as SymphonyThemeTokens & { divider?: string };
+  (Object.keys(merged) as Array<keyof SymphonyThemeTokens>).forEach((key) => {
+    const v = raw[key];
+    if (typeof v === 'string' && v.trim() !== '') merged[key] = v;
+  });
+  if (typeof raw.divider === 'string' && raw.divider.trim() !== '') {
+    merged.divider = raw.divider;
+  }
+
+  const surface = isHexColor(merged.bgCard) ? merged.bgCard : base.bgCard;
+  const canvas = isHexColor(merged.bgCanvas) ? merged.bgCanvas : base.bgCanvas;
+  const ink = isHexColor(merged.textPrimary) ? merged.textPrimary : mode === 'light' ? '#1C1917' : '#F8FAFC';
+
+  if (mode === 'light') {
+    // Hairline card / input borders that stay visible on light surfaces.
+    merged.borderSubtle = ensureContrast(
+      isHexColor(merged.borderSubtle) ? merged.borderSubtle : mixHex(surface, ink, 0.14),
+      surface,
+      ink,
+      MIN_BORDER_SUBTLE
+    );
+    merged.borderStrong = ensureContrast(
+      isHexColor(merged.borderStrong) ? merged.borderStrong : mixHex(surface, ink, 0.26),
+      surface,
+      ink,
+      MIN_BORDER_STRONG
+    );
+    // Row dividers: visible hairline, slightly softer than border-subtle.
+    merged.divider = ensureContrast(
+      isHexColor(merged.divider) ? merged.divider : mixHex(surface, ink, 0.12),
+      surface,
+      ink,
+      MIN_DIVIDER
+    );
+    // Dark-tinted dot grid (white/near-white dots are invisible on light canvas).
+    const parsedDot = parseRgba(merged.grainDot);
+    const dotIsLight = !parsedDot || relativeLuminance(parsedDot.rgb) >= relativeLuminance(canvas);
+    if (dotIsLight || parsedDot.alpha < MIN_GRAIN_ALPHA) {
+      const [r, g, b] = hexToRgb(ink);
+      merged.grainDot = `rgba(${r}, ${g}, ${b}, 0.10)`;
+    }
+  } else {
+    // Dark themes: fill gaps, keep the authored dot tint, never a dark dot on dark canvas.
+    if (!merged.divider) merged.divider = mixedDivider(surface, '#F8FAFC');
+    const parsedDot = parseRgba(merged.grainDot);
+    if (parsedDot && relativeLuminance(parsedDot.rgb) <= relativeLuminance(canvas)) {
+      merged.grainDot = 'rgba(248, 250, 252, 0.06)';
+    }
+  }
+
+  return {
+    ...merged,
+    divider: merged.divider ?? mixedDivider(surface, mode === 'light' ? ink : '#F8FAFC'),
+  };
+}
+
+function mixedDivider(surface: string, toward: string): string {
+  return isHexColor(surface) ? mixHex(surface, toward, 0.14) : toward;
+}
+
 export function applyThemeToDocument(theme: SymphonyTheme) {
   const root = document.documentElement;
-  const t = theme.tokens;
+  const t = resolveThemeTokens(theme);
   root.style.setProperty('--bg-canvas', t.bgCanvas);
   root.style.setProperty('--bg-elevated', t.bgElevated);
   root.style.setProperty('--bg-card', t.bgCard);
@@ -579,5 +719,6 @@ export function applyThemeToDocument(theme: SymphonyTheme) {
   root.style.setProperty('--border-avatar-circle', t.borderAvatarCircle);
   root.style.setProperty('--text-avatar-badge', t.textAvatarBadge);
   root.style.setProperty('--grain-dot', t.grainDot);
+  root.style.setProperty('--divider', t.divider);
   root.setAttribute('data-theme-mode', theme.mode);
 }
