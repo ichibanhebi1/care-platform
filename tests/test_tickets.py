@@ -122,6 +122,14 @@ async def _seed_org_facility_user(db: AsyncSession):
         ),
         {"id": user_id, "org": org_id, "email": f"maint+{user_id.hex[:8]}@tickets.test"},
     )
+    await db.execute(
+        text(
+            "INSERT INTO core_auth.user_facility_roles "
+            "(id, user_id, facility_id, role, granted_by, is_active, created_at, updated_at) "
+            "VALUES (:id, :uid, :fac, 'maintenance', :uid, TRUE, now(), now())"
+        ),
+        {"id": uuid4(), "uid": user_id, "fac": fac_id},
+    )
     await db.commit()
     return org_id, fac_id, user_id
 
@@ -270,5 +278,94 @@ async def test_ticket_create_list_update_and_tenant_isolation(db):
             )
             assert support_list.status_code == 200
             assert [t["id"] for t in support_list.json()] == [support_body["id"]]
+    finally:
+        await _cleanup(db, orgs, users, facs)
+
+
+@pytest.mark.asyncio
+async def test_ticket_status_transitions_and_assignee_scope_validation(db):
+    org_a, fac_a, user_a = await _seed_org_facility_user(db)
+    org_b, fac_b, user_b = await _seed_org_facility_user(db)
+    unassigned_user = uuid4()
+    await db.execute(
+        text(
+            "INSERT INTO core_auth.users (id, org_id, email, password_hash, full_name, "
+            "is_active, is_platform_staff, created_at, updated_at) "
+            "VALUES (:id, :org, :email, '$2a$10$dummy', 'Unassigned Org User', TRUE, FALSE, now(), now())"
+        ),
+        {"id": unassigned_user, "org": org_a, "email": f"unassigned+{unassigned_user.hex[:8]}@tickets.test"},
+    )
+    await db.commit()
+    orgs = [org_a, org_b]
+    facs = [fac_a, fac_b]
+    users = [user_a, user_b, unassigned_user]
+    ticket_id = None
+    try:
+        ctx_a = make_ctx(
+            org_id=org_a,
+            facility_id=fac_a,
+            user_id=user_a,
+            role="org_admin",
+            permissions=["work_orders.*"],
+        )
+        async with asgi_client(db, ctx_a) as client:
+            created = await client.post(
+                "/api/v1/tickets",
+                json={
+                    "facility_id": str(fac_a),
+                    "target_module": "property",
+                    "title": "Ticket transition test",
+                },
+            )
+            assert created.status_code == 201, created.text
+            ticket_id = created.json()["id"]
+
+            # Same-org active assignee with facility role is allowed.
+            ok_assign = await client.patch(
+                f"/api/v1/tickets/{ticket_id}",
+                json={"assigned_to": str(user_a)},
+            )
+            assert ok_assign.status_code == 200, ok_assign.text
+
+            # Cross-org assignee is rejected.
+            cross_org = await client.patch(
+                f"/api/v1/tickets/{ticket_id}",
+                json={"assigned_to": str(user_b)},
+            )
+            assert cross_org.status_code == 403, cross_org.text
+
+            # Same-org user without an active role at the ticket facility is rejected.
+            no_facility = await client.patch(
+                f"/api/v1/tickets/{ticket_id}",
+                json={"assigned_to": str(unassigned_user)},
+            )
+            assert no_facility.status_code == 403, no_facility.text
+
+            in_progress = await client.patch(
+                f"/api/v1/tickets/{ticket_id}", json={"status": "in_progress"}
+            )
+            assert in_progress.status_code == 200, in_progress.text
+            resolved = await client.patch(
+                f"/api/v1/tickets/{ticket_id}", json={"status": "resolved"}
+            )
+            assert resolved.status_code == 200, resolved.text
+
+            # Resolved tickets cannot silently cycle back to open.
+            silent_reopen = await client.patch(
+                f"/api/v1/tickets/{ticket_id}", json={"status": "open"}
+            )
+            assert silent_reopen.status_code == 409, silent_reopen.text
+            still_resolved = await client.get(
+                "/api/v1/tickets", params={"facility_id": str(fac_a)}
+            )
+            assert still_resolved.status_code == 200
+            assert still_resolved.json()[0]["status"] == "resolved"
+
+            reopened = await client.patch(
+                f"/api/v1/tickets/{ticket_id}",
+                json={"status": "open", "reopen": True},
+            )
+            assert reopened.status_code == 200, reopened.text
+            assert reopened.json()["status"] == "open"
     finally:
         await _cleanup(db, orgs, users, facs)

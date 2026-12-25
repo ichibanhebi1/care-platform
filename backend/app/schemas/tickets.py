@@ -30,6 +30,11 @@ class TicketUpdate(BaseModel):
     priority: Optional[TicketPriority] = None
     title: Optional[str] = Field(default=None, min_length=1, max_length=240)
     description: Optional[str] = Field(default=None, max_length=4000)
+    # Explicit reopen flag: resolved tickets cannot silently cycle back to open.
+    reopen: bool = Field(
+        default=False,
+        description="Explicitly reopen a resolved ticket when changing status.",
+    )
 
 
 class TicketRead(BaseModel):

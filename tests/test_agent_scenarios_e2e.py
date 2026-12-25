@@ -263,6 +263,23 @@ async def seed_facility(
     return fac_id
 
 
+async def seed_facility_witness_policy(
+    db: AsyncSession,
+    org_id: UUID,
+    facility_id: UUID,
+    policy: str,
+) -> None:
+    await db.execute(
+        text(
+            "INSERT INTO core_emar.clinical_pass_policies "
+            "(org_id, facility_id, controlled_admin_witness_policy) "
+            "VALUES (:org, :fac, :policy)"
+        ),
+        {"org": org_id, "fac": facility_id, "policy": policy},
+    )
+    await db.commit()
+
+
 async def seed_user(
     scratch: _Scratch,
     db: AsyncSession,
@@ -1049,6 +1066,8 @@ async def test_controlled_substance_witness_policy_and_waste_always_witnessed(db
     fac_strict = await seed_facility(
         scratch, db, org_id, name="Witness On Facility", require_witness=True
     )
+    await seed_facility_witness_policy(db, org_id, fac_default, "none")
+    await seed_facility_witness_policy(db, org_id, fac_strict, "all_controlled")
     clinician = await seed_user(scratch, db, org_id, full_name="Synthetic Clinician RN")
     witness = await seed_user(scratch, db, org_id, full_name="Synthetic Witness RN", pin=WITNESS_PIN)
     admin = await seed_user(scratch, db, org_id, role="org_admin", full_name="Synthetic Admin")
@@ -1242,6 +1261,7 @@ async def test_prepass_vitals_and_hold_rule_enforcement(db, scratch):
     overridden with a clinical reason."""
     org_id = await seed_org(scratch, db, "Vitals Hold Org")
     fac_id = await seed_facility(scratch, db, org_id)
+    await seed_facility_witness_policy(db, org_id, fac_id, "none")
     clinician = await seed_user(scratch, db, org_id, full_name="Synthetic Clinician RN")
     admin = await seed_user(scratch, db, org_id, role="org_admin", full_name="Synthetic Admin")
     await seed_facility_role(db, user_id=clinician, facility_id=fac_id, role="rn", granted_by=admin)

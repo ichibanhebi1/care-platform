@@ -40,6 +40,8 @@ export interface TicketUpdateInput {
   priority?: TicketPriority;
   title?: string;
   description?: string;
+  /** Explicit reopen flag when moving a resolved ticket back to open/in_progress. */
+  reopen?: boolean;
 }
 
 export interface TicketListFilters {

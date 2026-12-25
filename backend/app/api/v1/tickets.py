@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.rbac import AuthContext, require_any_permission
 from backend.app.db.session import apply_audit_context, get_db
 from backend.app.models.core_audit import LedgerEntry
+from backend.app.models.core_auth import User, UserFacilityRole
 from backend.app.models.core_org import Facility
 from backend.app.models.ops import OpsTicket
 from backend.app.schemas.tickets import (
@@ -34,6 +35,14 @@ TICKET_PERMISSIONS = ["work_orders.*", "work_orders.read", "work_orders.create",
 
 PLATFORM_ROLES = {"platform_super_admin", "platform_impl", "platform_support"}
 ORG_WIDE_ROLES = {"super_admin", "org_admin", "platform_super_admin", "platform_impl", "platform_support"}
+
+# Allowed status transitions. Resolved tickets are terminal unless the caller
+# explicitly sets reopen=True (prevents the UI's old Resolved -> Open cycle).
+ALLOWED_TICKET_TRANSITIONS = {
+    "open": {"in_progress", "resolved"},
+    "in_progress": {"open", "resolved"},
+    "resolved": set(),
+}
 
 
 def _ctx_val(ctx, key: str, default=None):
@@ -95,6 +104,49 @@ def _ticket_audit_values(ticket: OpsTicket) -> dict:
         "title": ticket.title,
         "assigned_to": str(ticket.assigned_to) if ticket.assigned_to else None,
     }
+
+
+async def _validate_ticket_assignee(
+    db: AsyncSession,
+    *,
+    ticket: OpsTicket,
+    assignee_id: UUID,
+) -> None:
+    """Ensure assigned_to is an active user in the ticket's org (and facility)."""
+    res = await db.execute(select(User).where(User.id == assignee_id))
+    assignee = res.scalar_one_or_none()
+    if assignee is None or not bool(getattr(assignee, "is_active", False)):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Assignee not found or inactive",
+        )
+
+    platform_assignee = bool(getattr(assignee, "is_platform_staff", False))
+    same_org = str(assignee.org_id) == str(ticket.org_id)
+    if not same_org and not (ticket.target_module == "platform_support" and platform_assignee):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Assignee must belong to the same organization",
+        )
+
+    if (
+        ticket.facility_id is not None
+        and not (ticket.target_module == "platform_support" and platform_assignee)
+    ):
+        role_res = await db.execute(
+            select(UserFacilityRole.id)
+            .where(
+                UserFacilityRole.user_id == assignee_id,
+                UserFacilityRole.facility_id == ticket.facility_id,
+                UserFacilityRole.is_active == True,  # noqa: E712
+            )
+            .limit(1)
+        )
+        if role_res.first() is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Assignee must be assigned to the ticket facility",
+            )
 
 
 @router.get("", response_model=List[TicketRead], status_code=status.HTTP_200_OK)
@@ -265,6 +317,7 @@ async def update_ticket(
     ctx_facility = _ctx_val(ctx, "facility_id")
 
     updates = payload.model_dump(exclude_unset=True)
+    reopen = bool(updates.pop("reopen", False))
     if not updates:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No ticket updates provided")
 
@@ -295,11 +348,33 @@ async def update_ticket(
         before = _ticket_audit_values(ticket)
         changed: dict = {}
         if "status" in updates and updates["status"] is not None:
+            new_status = updates["status"]
+            if new_status != ticket.status:
+                allowed = ALLOWED_TICKET_TRANSITIONS.get(ticket.status, set())
+                if new_status not in allowed:
+                    can_reopen = (
+                        ticket.status == "resolved"
+                        and reopen
+                        and new_status in ("open", "in_progress")
+                    )
+                    if not can_reopen:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail=(
+                                f"Cannot transition ticket from '{ticket.status}' to "
+                                f"'{new_status}' without an explicit reopen."
+                            ),
+                        )
+        assignee_id = updates.get("assigned_to") if "assigned_to" in updates else None
+        if "assigned_to" in updates and assignee_id is not None:
+            await _validate_ticket_assignee(db, ticket=ticket, assignee_id=assignee_id)
+
+        if "status" in updates and updates["status"] is not None:
             ticket.status = updates["status"]
             changed["status"] = updates["status"]
         if "assigned_to" in updates:
-            ticket.assigned_to = updates["assigned_to"]
-            changed["assigned_to"] = str(updates["assigned_to"]) if updates["assigned_to"] else None
+            ticket.assigned_to = assignee_id
+            changed["assigned_to"] = str(assignee_id) if assignee_id else None
         if "priority" in updates and updates["priority"] is not None:
             ticket.priority = updates["priority"]
             changed["priority"] = updates["priority"]
