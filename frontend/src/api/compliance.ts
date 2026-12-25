@@ -1,4 +1,5 @@
 import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regulatoryClient';
+import { isPreviewModeEnabled } from '../utils/previewMode';
 
 // ============================================================================
 // Step 9A/9B: State-Indexed Regulatory Change Log & Compliance Attestation API
@@ -171,6 +172,7 @@ async function requestComplianceJson<T>(
 }
 
 function isOfflineFallback(err: unknown, ctx?: ApiClientContext): boolean {
+  if (!isPreviewModeEnabled()) return false;
   if (!ctx?.authToken) return true;
   if (err instanceof SymphonyApiError) {
     return err.code === 'NETWORK';

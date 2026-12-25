@@ -1,4 +1,5 @@
 import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regulatoryClient';
+import { isPreviewModeEnabled } from '../utils/previewMode';
 
 // ============================================================================
 // Step 8D-A: Symphony Platform Console, SOX Support Access, Security Policies
@@ -544,7 +545,7 @@ export async function fetchPlatformOrganizations(
     );
     return { data: onlyCustomerOrgs(data), source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       return { data: onlyCustomerOrgs([...fallbackOrgs]), source: 'fallback' };
     }
     throw err;
@@ -563,7 +564,7 @@ export async function createPlatformOrganization(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       const created: PlatformOrganizationRead = {
         id: `org-${Date.now()}`,
         name: payload.name,
@@ -595,7 +596,7 @@ export async function fetchPlatformStaff(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       return { data: [...fallbackPlatformStaff], source: 'fallback' };
     }
     throw err;
@@ -614,7 +615,7 @@ export async function createPlatformStaff(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       const created: PlatformStaffRead = {
         id: `pstaff-${Date.now()}`,
         email: payload.email,
@@ -652,7 +653,7 @@ export async function updatePlatformStaff(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       let updated: PlatformStaffRead | null = null;
       fallbackPlatformStaff = fallbackPlatformStaff.map((s) => {
         if (s.id === userId) {
@@ -684,7 +685,7 @@ export async function exitPlatformOrganization(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       return {
         data: {
           access_token: ctx?.authToken ?? 'fallback-root-token',
@@ -718,7 +719,7 @@ export async function updatePlatformStaffScopes(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       let updated: PlatformStaffRead | null = null;
       fallbackPlatformStaff = fallbackPlatformStaff.map((s) => {
         if (s.id === userId) {
@@ -749,7 +750,7 @@ export async function fetchSupportAccessRequests(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       return { data: [...fallbackSupportRequests], source: 'fallback' };
     }
     throw err;
@@ -768,7 +769,7 @@ export async function createSupportAccessRequest(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       const org = fallbackOrgs.find((o) => o.id === payload.target_org_id);
       const created: SupportAccessRequestRead = {
         id: `sar-${Date.now()}`,
@@ -804,7 +805,7 @@ export async function reviewSupportAccessRequest(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       let updated: SupportAccessRequestRead | null = null;
       fallbackSupportRequests = fallbackSupportRequests.map((r) => {
         if (r.id === requestId) {
@@ -853,7 +854,7 @@ export async function patchOrganizationSoxGate(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       let maxDays = payload.sox_max_grant_days ?? 180;
       fallbackOrgs = fallbackOrgs.map((o) => {
         if (o.id === orgId) {
@@ -890,7 +891,7 @@ export async function fetchPlatformTodaySummary(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       return {
         data: {
           root_org_id: '00000000-0000-0000-0000-000000000001',
@@ -920,7 +921,7 @@ export async function enterPlatformOrganization(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       return {
         data: {
           access_token: ctx?.authToken ?? 'preview-token',
@@ -977,7 +978,7 @@ export async function fetchSecurityPolicy(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404)) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404))) {
       const existing = fallbackSecurityPolicies[effectiveOrgId] ?? fallbackSecurityPolicies[WILLOW_ORG_ID];
       return { data: { ...existing, org_id: effectiveOrgId }, source: 'fallback' };
     }
@@ -1019,7 +1020,7 @@ export async function updateSecurityPolicy(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404)) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404))) {
       const base = fallbackSecurityPolicies[effectiveOrgId] ?? fallbackSecurityPolicies[WILLOW_ORG_ID];
       const updated: SecurityPolicyRead = {
         ...base,
@@ -1056,7 +1057,7 @@ export async function fetchOrgUsersWithGeo(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404)) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken || (err instanceof SymphonyApiError && err.status === 404))) {
       let matched = fallbackOrgUsers.filter((u) => u.org_id === effectiveOrgId && !u.is_platform_staff);
       if (opts?.facilityId && !opts?.includeOrgWide) {
         matched = matched.filter((u) => u.facility_ids.includes(opts.facilityId!));
@@ -1301,9 +1302,10 @@ export async function updateOrgUserGeoAndFacilities(
     return { data, source: 'live' };
   } catch (err) {
     if (
-      isNetworkUnavailable(err) ||
-      !ctx?.authToken ||
-      (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405))
+      isPreviewModeEnabled() &&
+      (isNetworkUnavailable(err) ||
+        !ctx?.authToken ||
+        (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405)))
     ) {
       let updated: UserWithGeo | null = null;
       fallbackOrgUsers = fallbackOrgUsers.map((u) => {
@@ -1364,9 +1366,10 @@ export async function updateStaffProfile(
     return { data, source: 'live' };
   } catch (err) {
     if (
-      isNetworkUnavailable(err) ||
-      !ctx?.authToken ||
-      (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405))
+      isPreviewModeEnabled() &&
+      (isNetworkUnavailable(err) ||
+        !ctx?.authToken ||
+        (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405)))
     ) {
       let updated: UserWithGeo | null = null;
       fallbackOrgUsers = fallbackOrgUsers.map((u) => {
@@ -1429,9 +1432,10 @@ export async function resetStaffPassword(
     return { data, source: 'live' };
   } catch (err) {
     if (
-      isNetworkUnavailable(err) ||
-      !ctx?.authToken ||
-      (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405))
+      isPreviewModeEnabled() &&
+      (isNetworkUnavailable(err) ||
+        !ctx?.authToken ||
+        (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405)))
     ) {
       return {
         data: {
@@ -1461,9 +1465,10 @@ export async function updateStaffAccountStatus(
     return { data, source: 'live' };
   } catch (err) {
     if (
-      isNetworkUnavailable(err) ||
-      !ctx?.authToken ||
-      (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405))
+      isPreviewModeEnabled() &&
+      (isNetworkUnavailable(err) ||
+        !ctx?.authToken ||
+        (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405)))
     ) {
       let updated: UserWithGeo | null = null;
       fallbackOrgUsers = fallbackOrgUsers.map((u) => {
@@ -1817,7 +1822,7 @@ export async function fetchFacilityStationsCarts(
     );
     return { data, source: 'live' };
   } catch (err) {
-    if (isNetworkUnavailable(err) || !ctx?.authToken) {
+    if (isPreviewModeEnabled() && (isNetworkUnavailable(err) || !ctx?.authToken)) {
       return {
         data: {
           facility_id: facilityId ?? WILLOW_FAC_ID,

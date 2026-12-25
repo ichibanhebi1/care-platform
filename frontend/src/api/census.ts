@@ -1,4 +1,5 @@
 import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regulatoryClient';
+import { isPreviewModeEnabled } from '../utils/previewMode';
 
 // ============================================================================
 // Step 8A Multi-Mode Property, Census & Conditional ADT Types
@@ -957,13 +958,23 @@ async function requestLiveJson<T>(
       ...init,
       headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
     });
-  } catch {
-    return null;
+  } catch (err) {
+    if (isPreviewModeEnabled()) return null;
+    throw err instanceof SymphonyApiError
+      ? err
+      : new SymphonyApiError(
+          0,
+          err instanceof Error ? err.message : 'Backend API unreachable.',
+          'NETWORK'
+        );
   }
 
   const contentType = res.headers.get('content-type') ?? '';
   if (!contentType.includes('application/json')) {
-    if (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504) {
+    if (
+      isPreviewModeEnabled() &&
+      (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504)
+    ) {
       return null;
     }
   }
@@ -1682,8 +1693,19 @@ export async function uploadResidentPhoto(
       return { data, source: 'live' };
     } catch (err) {
       if (err instanceof SymphonyApiError) throw err;
-      // network error -> fall through to offline preview
+      // Network error: only explicit preview builds may fall through to mock data.
+      if (!isPreviewModeEnabled()) {
+        throw new SymphonyApiError(
+          0,
+          err instanceof Error ? err.message : 'Backend API unreachable.',
+          'NETWORK'
+        );
+      }
     }
+  }
+
+  if (!isPreviewModeEnabled()) {
+    throw new SymphonyApiError(401, 'Authentication required to upload resident photo.');
   }
 
   const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -1715,7 +1737,9 @@ export async function fetchResidentPhotoBlobUrl(
   residentId: string,
   ctx?: Pick<ApiClientContext, 'baseUrl' | 'authToken'>
 ): Promise<{ url: string; isObjectUrl: boolean } | null> {
-  const fallbackLocal = FALLBACK_PHOTO_DATA_URLS.get(residentId);
+  const fallbackLocal = isPreviewModeEnabled()
+    ? FALLBACK_PHOTO_DATA_URLS.get(residentId)
+    : undefined;
   const base = ctx?.baseUrl ?? DEFAULT_API_BASE;
   if (ctx?.authToken) {
     try {

@@ -1,4 +1,5 @@
 import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regulatoryClient';
+import { isPreviewModeEnabled } from '../utils/previewMode';
 
 // ============================================================================
 // Step 8E-A: Conversational Mode-Aware Lyric Co-Pilot API
@@ -209,6 +210,7 @@ async function requestLyricJson<T>(
 }
 
 function isNetworkOrNoAuth(err: unknown, ctx?: ApiClientContext): boolean {
+  if (!isPreviewModeEnabled()) return false;
   if (!ctx?.authToken) return true;
   if (err instanceof SymphonyApiError) {
     return err.code === 'NETWORK' || err.status === 404;
@@ -524,6 +526,7 @@ export async function askLyric(
     }
     // Surface the real provider error instead of a generic dead-end message,
     // while still never dead-ending on "Unable to reach Lyric".
+    if (!isPreviewModeEnabled()) throw err;
     const detail =
       err instanceof SymphonyApiError
         ? err.detail
@@ -699,6 +702,9 @@ export async function fetchAISettings(
     ctx
   );
   if (live !== null) return { data: live, source: 'live' };
+  if (!isPreviewModeEnabled()) {
+    throw new SymphonyApiError(0, 'Backend API unreachable.', 'NETWORK');
+  }
   return {
     data: {
       id: '',
@@ -784,6 +790,9 @@ export async function fetchAIUsageAttribution(
     ctx
   );
   if (live !== null) return { data: live, source: 'live' };
+  if (!isPreviewModeEnabled()) {
+    throw new SymphonyApiError(0, 'Backend API unreachable.', 'NETWORK');
+  }
   return {
     data: {
       org_id: '',
@@ -821,6 +830,9 @@ export async function testAISettingsConnection(
     ctx
   );
   if (live !== null) return { data: live, source: 'live' };
+  if (!isPreviewModeEnabled()) {
+    throw new SymphonyApiError(0, 'Backend API unreachable.', 'NETWORK');
+  }
   return {
     data: {
       success: false,
@@ -900,6 +912,9 @@ export async function parseOrder(
     ctx
   );
   if (live !== null) return { data: live, source: 'live' };
+  if (!isPreviewModeEnabled()) {
+    throw new SymphonyApiError(0, 'Backend API unreachable.', 'NETWORK');
+  }
   return {
     data: {
       medication: null,

@@ -1,5 +1,6 @@
 import { SymphonyApiError, type ApiClientContext, type ApiResult } from './regulatoryClient';
 import { safeRandomUUID } from '../utils/uuid';
+import { isPreviewModeEnabled } from '../utils/previewMode';
 
 // ============================================================================
 // Step 10A/10B: eMAR Pass, Receive Meds HL7 Intake Queue, PID-3 Resident Linking,
@@ -478,6 +479,7 @@ async function requestEmarJson<T>(
 }
 
 function isOfflineFallback(err: unknown, ctx?: ApiClientContext): boolean {
+  if (!isPreviewModeEnabled()) return false;
   if (!ctx?.authToken) return true;
   if (err instanceof SymphonyApiError) {
     return err.code === 'NETWORK';
