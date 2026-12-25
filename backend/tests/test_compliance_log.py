@@ -1,10 +1,16 @@
 # backend/tests/test_compliance_log.py
 # Step 9A: State-Indexed Regulatory Change Log & Compliance Attestation tests
 
+import os
+
 import httpx
 from datetime import date, timedelta
 
 BASE_URL = "http://172.28.0.1:8400/api/v1"
+
+# Dev DON persona password comes from gitignored dev config (env var),
+# never hardcoded in source. Fails loudly if the env var is not set.
+DEV_DON_PASSWORD = os.environ["DEV_DON_PASSWORD"]
 
 WILLOWBROOK_FAC = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 RIVERSTONE_FAC = "cccccccc-cccc-cccc-cccc-cccccccccccc"
@@ -32,7 +38,7 @@ def _auth_headers(email: str, password: str, facility_id: str) -> dict:
 # =============================================================================
 def test_compliance_summary_willowbrook():
     """Willowbrook compliance summary shows correct counts."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.get(f"{BASE_URL}/compliance/summary", headers=headers)
     assert resp.status_code == 200, f"Summary failed: {resp.status_code} {resp.text}"
@@ -70,7 +76,7 @@ def test_compliance_summary_include_all():
 # =============================================================================
 def test_list_regulations_willowbrook():
     """Willowbrook user lists clinical regulations."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.get(f"{BASE_URL}/compliance/regulations", headers=headers)
     assert resp.status_code == 200, f"Regulations failed: {resp.status_code} {resp.text}"
@@ -96,7 +102,7 @@ def test_list_regulations_riverstone_residential():
 
 def test_list_regulations_filter_by_jurisdiction():
     """Filter regulations by jurisdiction_code."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.get(f"{BASE_URL}/compliance/regulations?jurisdiction_code=ID", headers=headers)
     assert resp.status_code == 200
@@ -111,7 +117,7 @@ def test_list_regulations_filter_by_jurisdiction():
 
 def test_list_regulations_filter_by_domain_scope():
     """Filter regulations by domain_scope."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.get(f"{BASE_URL}/compliance/regulations?domain_scope=clinical", headers=headers)
     assert resp.status_code == 200
@@ -126,7 +132,7 @@ def test_list_regulations_filter_by_domain_scope():
 
 def test_list_regulations_nested_attestations():
     """Regulations include nested attestations."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.get(f"{BASE_URL}/compliance/regulations", headers=headers)
     assert resp.status_code == 200
@@ -143,7 +149,7 @@ def test_list_regulations_nested_attestations():
 # =============================================================================
 def test_create_regulation():
     """Create a new regulatory change entry."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     future_date = (date.today() + timedelta(days=60)).isoformat()
     due_date = (date.today() + timedelta(days=45)).isoformat()
@@ -192,7 +198,7 @@ def test_create_regulation():
 # =============================================================================
 def test_update_regulation_status():
     """Update a regulation's status to action_required."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     reg_id = None
     try:
@@ -243,7 +249,7 @@ def test_update_regulation_status():
 # =============================================================================
 def test_attest_regulation():
     """Sign off an attestation for a regulatory change."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     reg_id = None
     try:

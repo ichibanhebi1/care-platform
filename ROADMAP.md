@@ -52,7 +52,7 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 
 ### Drift Guardian Remediations (Compliance & Security Hygiene)
 - [x] Attach `core_audit.fn_audit_row_change()` trigger to `core_settings.org_ai_settings` and audit migrations `019`–`026` for complete audit trigger coverage
-- [ ] Remove hardcoded dev persona credentials from source and tests (`auth.py`, `LiveAuthSignInCard.tsx`, `test_platform_and_geo.py`)
+- [x] Remove hardcoded dev persona credentials from source and tests (`auth.py`, `LiveAuthSignInCard.tsx`, `test_platform_and_geo.py`)
 - [ ] Keep `passkey-login` strictly dev-gated (enforce WebAuthn / Passkey verification in non-dev environments)
 - [ ] Add automated CI checks for audit trigger coverage on new tables, credential hygiene, and `core_*` / `mod_*` import boundaries
 
