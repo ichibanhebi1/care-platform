@@ -2,6 +2,8 @@
 # Symphony (care-platform) - Platform Console, SOX Support Access Requests (Step 8D-A)
 
 import logging
+import secrets
+import string
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from uuid import UUID, uuid4
@@ -28,7 +30,7 @@ from backend.app.core.security import (
     create_refresh_token,
     decode_token,
 )
-from backend.app.models import User, Organization, Facility, SecurityPolicy
+from backend.app.models import User, Organization, Facility, SecurityPolicy, UserFacilityRole
 from backend.app.models.core_auth import Session as AuthSession
 from backend.app.models.core_audit import LedgerEntry
 from backend.app.schemas.platform import (
@@ -49,6 +51,10 @@ from backend.app.schemas.platform import (
     SecurityPolicyUpdate,
     UserWithGeo,
     UserGeoPolicy,
+    StaffProfileUpdate,
+    StaffPasswordResetResponse,
+    StaffStatusUpdate,
+    UserSecurityUpdate,
 )
 
 router = APIRouter(prefix="/api/v1/platform", tags=["platform"])
@@ -1925,21 +1931,22 @@ async def list_users_with_geo(
         primary_role = next((str(row[1]) for row in ufr_rows if row and len(row) > 1 and row[1]), None)
 
         # Strict per-property isolation: when scoped to a FAC ID (unless Corp Admin opted into org-wide),
-        # only include users actively assigned to that exact FAC ID.
-        # Org-wide admins must still see unassigned/orphaned users (no active
-        # UserFacilityRole) in the org so they can be assigned instead of being
-        # silently hidden while re-provisioning the same email returns 409.
+        # only include users actively assigned to that exact FAC ID. Corporate Portfolio Admins
+        # without a role at the selected facility stay hidden until "Include org-wide staff" is ON.
         if not is_root_org and effective_facility_id is not None and not include_org_wide:
-            if facility_ids:
-                if effective_facility_id not in facility_ids:
-                    continue
-            elif not is_corp_or_platform:
+            if effective_facility_id not in facility_ids:
                 continue
 
         user_list.append(UserWithGeo(
             id=u.id,
             email=u.email,
             full_name=u.full_name,
+            phone=getattr(u, "phone", None),
+            title_credential=getattr(u, "title_credential", None),
+            address=getattr(u, "address", None),
+            emergency_contact_name=getattr(u, "emergency_contact_name", None),
+            emergency_contact_relationship=getattr(u, "emergency_contact_relationship", None),
+            emergency_contact_phone=getattr(u, "emergency_contact_phone", None),
             is_active=u.is_active,
             is_platform_staff=u.is_platform_staff,
             platform_role=u.platform_role,
@@ -1968,3 +1975,534 @@ async def list_users_with_geo(
             webauthn_enrolled=False,
         ))
     return user_list
+
+
+# ---------------------------------------------------------------------------
+# Staff & Roles — Edit Staff Member drawer backend
+# ---------------------------------------------------------------------------
+_STAFF_ROLE_ALIASES = {
+    "corp": "org_admin",
+    "corp_admin": "org_admin",
+    "admin": "facility_admin",
+    "executive_director": "facility_admin",
+    "don": "director_nursing",
+    "qma": "med_aide",
+    "med_tech": "med_aide",
+    "cna": "cna",
+    "cpt": "pharmacy_tech",
+    "cph": "pharmacy_tech",
+    "prop": "maintenance",
+    "vend": "maintenance",
+    "bill": "billing",
+}
+_STAFF_VALID_ROLE_KEYS = {
+    "super_admin", "org_admin", "facility_admin", "director_nursing", "rn",
+    "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver",
+    "pharmacy_tech", "billing", "maintenance", "family", "resident",
+    "platform_super_admin",
+}
+_PRIVILEGED_STAFF_ROLES = {
+    "super_admin", "org_admin", "facility_admin", "director_nursing",
+    "rph", "md", "do", "np", "pa",
+}
+
+
+def _normalize_staff_role_key(raw: str | None) -> str | None:
+    if raw is None or not str(raw).strip():
+        return None
+    candidate = str(raw).strip().lower()
+    candidate = _STAFF_ROLE_ALIASES.get(candidate, candidate)
+    if candidate not in _STAFF_VALID_ROLE_KEYS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported role '{raw}' for staff assignment.",
+        )
+    return candidate
+
+
+def _assert_can_manage_staff(ctx: AuthContext, target_org_id: UUID) -> None:
+    if ctx.user.is_platform_staff and ctx.user.platform_role in ("platform_super_admin", "super_admin"):
+        return
+    if str(ctx.org_id) != str(target_org_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to manage staff for this organization",
+        )
+    if str(ctx.role or "").lower() not in (
+        "super_admin", "org_admin", "corp_admin", "facility_admin", "director_nursing",
+        "platform_super_admin",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator role required to manage staff",
+        )
+
+
+async def _load_managed_staff_user(db: AsyncSession, user_id: UUID, ctx: AuthContext) -> User:
+    user_res = await db.execute(select(User).where(User.id == user_id))
+    user = user_res.scalar_one_or_none()
+    if not user or getattr(user, "is_platform_staff", False):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff user not found")
+    _assert_can_manage_staff(ctx, user.org_id)
+    return user
+
+
+async def _active_ufr_rows(db: AsyncSession, user_id: UUID):
+    res = await db.execute(
+        text(
+            """
+            SELECT facility_id, role
+            FROM core_auth.user_facility_roles
+            WHERE user_id = :uid AND is_active
+            ORDER BY granted_at ASC NULLS LAST
+            """
+        ),
+        {"uid": user_id},
+    )
+    return res.all()
+
+
+def _user_geo_from_row(u: User, facility_ids: list[UUID], primary_role: str | None) -> UserWithGeo:
+    return UserWithGeo(
+        id=u.id,
+        email=u.email,
+        full_name=u.full_name,
+        phone=getattr(u, "phone", None),
+        title_credential=getattr(u, "title_credential", None),
+        address=getattr(u, "address", None),
+        emergency_contact_name=getattr(u, "emergency_contact_name", None),
+        emergency_contact_relationship=getattr(u, "emergency_contact_relationship", None),
+        emergency_contact_phone=getattr(u, "emergency_contact_phone", None),
+        is_active=u.is_active,
+        is_platform_staff=u.is_platform_staff,
+        platform_role=u.platform_role,
+        org_id=u.org_id,
+        facility_id=facility_ids[0] if facility_ids else None,
+        facility_ids=facility_ids,
+        assigned_facilities=facility_ids,
+        role=primary_role,
+        geo_policy=UserGeoPolicy(
+            geo_restriction_enabled=bool(getattr(u, "geo_restriction_enabled", False) or False),
+            geo_enforcement_mode=getattr(u, "geo_enforcement_mode", None) or "enforce",
+            geo_allowed_countries=list(getattr(u, "geo_allowed_countries", None) or []),
+            geo_allowed_states=list(getattr(u, "geo_allowed_states", None) or []),
+            geo_allowed_cidrs=list(getattr(u, "geo_allowed_cidrs", None) or []),
+            geo_allow_private_lan=(
+                True
+                if getattr(u, "geo_allow_private_lan", None) is None
+                else bool(u.geo_allow_private_lan)
+            ),
+        ),
+        password_expires_at=getattr(u, "password_expires_at", None),
+        force_password_change=bool(getattr(u, "force_password_change", False)),
+        must_change_password=bool(getattr(u, "force_password_change", False)),
+        has_password=bool(getattr(u, "password_hash", None)),
+        has_shift_pin=bool(getattr(u, "pin_hash", None)),
+        webauthn_enrolled=False,
+    )
+
+
+async def _build_user_geo(db: AsyncSession, user: User) -> UserWithGeo:
+    ufr_rows = await _active_ufr_rows(db, user.id)
+    facility_ids = [UUID(str(row[0])) for row in ufr_rows if row and row[0] is not None]
+    primary_role = next((str(row[1]) for row in ufr_rows if row and len(row) > 1 and row[1]), None)
+    return _user_geo_from_row(user, facility_ids, primary_role)
+
+
+def _generate_temp_staff_password() -> str:
+    alphabet_upper = string.ascii_uppercase
+    alphabet_lower = string.ascii_lowercase
+    alphabet_digits = string.digits
+    symbols = "!@#$%^&*"
+    core_chars = (
+        [secrets.choice(alphabet_upper) for _ in range(2)]
+        + [secrets.choice(alphabet_lower) for _ in range(6)]
+        + [secrets.choice(alphabet_digits) for _ in range(3)]
+        + [secrets.choice(symbols) for _ in range(2)]
+    )
+    secrets.SystemRandom().shuffle(core_chars)
+    return "".join(core_chars)
+
+
+async def _sync_user_facility_roles(
+    db: AsyncSession,
+    *,
+    target_user: User,
+    target_org_id: UUID,
+    facility_ids: list[UUID] | None,
+    role_key: str | None,
+    actor_id: UUID,
+) -> None:
+    """Reconcile active user_facility_roles rows for profile/scope edits."""
+    existing_res = await db.execute(
+        select(UserFacilityRole).where(
+            UserFacilityRole.user_id == target_user.id,
+            UserFacilityRole.is_active == True,  # noqa: E712
+        )
+    )
+    existing_rows = list(existing_res.scalars().all())
+    normalized_role = _normalize_staff_role_key(role_key) if role_key is not None else None
+
+    if facility_ids is None:
+        # Role-only change: update every active assignment's role.
+        if normalized_role:
+            for row in existing_rows:
+                old_role = str(row.role)
+                if old_role != normalized_role:
+                    if (
+                        str(target_user.id) == str(actor_id)
+                        and normalized_role in _PRIVILEGED_STAFF_ROLES
+                    ):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="SOX segregation of duties: cannot change your own privileged role.",
+                        )
+                    row.role = normalized_role
+                    row.granted_by = actor_id
+                    row.updated_at = datetime.now(timezone.utc)
+            await db.flush()
+        return
+
+    desired = list(dict.fromkeys(facility_ids))
+    if desired:
+        fac_res = await db.execute(
+            select(Facility.id).where(
+                Facility.id.in_(desired),
+                Facility.org_id == target_org_id,
+                Facility.is_active == True,  # noqa: E712
+            )
+        )
+        valid_facs = {UUID(str(row[0])) for row in fac_res.all()}
+        if len(valid_facs) != len(desired):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="One or more facility_ids do not belong to the staff member's organization.",
+            )
+
+    desired_set = set(desired)
+    existing_by_fac = {UUID(str(row.facility_id)): row for row in existing_rows}
+
+    # Deactivate assignments removed from scope first (partial unique index on active rows).
+    for row in existing_rows:
+        if UUID(str(row.facility_id)) not in desired_set:
+            row.is_active = False
+            row.updated_at = datetime.now(timezone.utc)
+    await db.flush()
+
+    fallback_role = normalized_role or (
+        str(existing_rows[0].role) if existing_rows else "rn"
+    )
+    for fid in desired:
+        row = existing_by_fac.get(fid)
+        if row is not None:
+            if str(row.role) != fallback_role:
+                if (
+                    str(target_user.id) == str(actor_id)
+                    and fallback_role in _PRIVILEGED_STAFF_ROLES
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="SOX segregation of duties: cannot change your own privileged role.",
+                    )
+                row.role = fallback_role
+                row.granted_by = actor_id
+                row.updated_at = datetime.now(timezone.utc)
+            row.is_active = True
+        else:
+            if (
+                str(target_user.id) == str(actor_id)
+                and fallback_role in _PRIVILEGED_STAFF_ROLES
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="SOX segregation of duties: an admin cannot grant themselves a privileged role.",
+                )
+            db.add(
+                UserFacilityRole(
+                    user_id=target_user.id,
+                    facility_id=fid,
+                    role=fallback_role,
+                    granted_by=actor_id,
+                    is_active=True,
+                )
+            )
+    await db.flush()
+
+
+_PROFILE_FIELDS = (
+    "full_name",
+    "title_credential",
+    "phone",
+    "address",
+    "emergency_contact_name",
+    "emergency_contact_relationship",
+    "emergency_contact_phone",
+)
+
+
+@router.patch("/users/{user_id}/profile", response_model=UserWithGeo)
+async def update_staff_profile(
+    user_id: UUID,
+    payload: StaffProfileUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Edit a staff member's profile/contact info, role, and community scope."""
+    target_user = await _load_managed_staff_user(db, user_id, ctx)
+    target_org_id = target_user.org_id
+    fields_set = payload.model_fields_set
+    old_values = {f: getattr(target_user, f, None) for f in _PROFILE_FIELDS}
+    old_ufr_rows = await _active_ufr_rows(db, target_user.id)
+    old_values["role"] = old_ufr_rows[0][1] if old_ufr_rows else None
+    old_values["facility_ids"] = sorted(str(r[0]) for r in old_ufr_rows if r and r[0])
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id) if ctx.session_id else None,
+        org_id=str(target_org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        for field in _PROFILE_FIELDS:
+            if field in fields_set:
+                raw = getattr(payload, field)
+                if field == "full_name":
+                    if raw is None or not str(raw).strip():
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Full name cannot be blank.",
+                        )
+                    setattr(target_user, field, str(raw).strip())
+                else:
+                    cleaned = raw.strip() if isinstance(raw, str) else raw
+                    setattr(target_user, field, cleaned if cleaned not in ("", None) else None)
+
+        if "role_key" in fields_set or "facility_ids" in fields_set:
+            await _sync_user_facility_roles(
+                db,
+                target_user=target_user,
+                target_org_id=target_org_id,
+                facility_ids=payload.facility_ids if "facility_ids" in fields_set else None,
+                role_key=payload.role_key if "role_key" in fields_set else None,
+                actor_id=UUID(str(ctx.user_id)),
+            )
+
+        target_user.updated_at = datetime.now(timezone.utc)
+        await db.flush()
+        ufr_rows = await _active_ufr_rows(db, target_user.id)
+        new_values = {f: getattr(target_user, f, None) for f in _PROFILE_FIELDS}
+        new_values["role"] = ufr_rows[0][1] if ufr_rows else None
+        new_values["facility_ids"] = sorted(str(r[0]) for r in ufr_rows if r and r[0])
+        db.add(
+            LedgerEntry(
+                event_type="staff_profile_updated",
+                actor_id=UUID(str(ctx.user_id)),
+                actor_role=ctx.role,
+                session_id=UUID(str(ctx.session_id)) if ctx.session_id else None,
+                org_id=target_org_id,
+                facility_id=UUID(str(ctx.facility_id)) if ctx.facility_id else None,
+                source_channel=ctx.source_channel,
+                table_name="core_auth.users",
+                record_id=target_user.id,
+                operation="UPDATE",
+                old_values=old_values,
+                new_values=new_values,
+            )
+        )
+        await db.commit()
+        await db.refresh(target_user)
+
+    return await _build_user_geo(db, target_user)
+
+
+@router.put("/users/{user_id}/security", response_model=UserWithGeo)
+async def update_user_security(
+    user_id: UUID,
+    payload: UserSecurityUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Update per-user multi-property assignments and geo-security policy."""
+    target_user = await _load_managed_staff_user(db, user_id, ctx)
+    target_org_id = target_user.org_id
+    old_ufr_rows = await _active_ufr_rows(db, target_user.id)
+    old_values = {
+        "facility_ids": sorted(str(r[0]) for r in old_ufr_rows if r and r[0]),
+        "geo_restriction_enabled": bool(getattr(target_user, "geo_restriction_enabled", False)),
+        "geo_enforcement_mode": getattr(target_user, "geo_enforcement_mode", None) or "enforce",
+    }
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id) if ctx.session_id else None,
+        org_id=str(target_org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        await _sync_user_facility_roles(
+            db,
+            target_user=target_user,
+            target_org_id=target_org_id,
+            facility_ids=list(payload.facility_ids or []),
+            role_key=None,
+            actor_id=UUID(str(ctx.user_id)),
+        )
+        if payload.geo_policy is not None:
+            gp = payload.geo_policy
+            target_user.geo_restriction_enabled = bool(gp.geo_restriction_enabled)
+            target_user.geo_enforcement_mode = (
+                gp.geo_enforcement_mode if gp.geo_enforcement_mode in ("enforce", "audit_only") else "enforce"
+            )
+            target_user.geo_allowed_countries = list(gp.geo_allowed_countries or ["US"])
+            target_user.geo_allowed_states = list(gp.geo_allowed_states or [])
+            target_user.geo_allowed_cidrs = list(gp.geo_allowed_cidrs or [])
+            target_user.geo_allow_private_lan = bool(gp.geo_allow_private_lan)
+        target_user.updated_at = datetime.now(timezone.utc)
+        await db.flush()
+        ufr_rows = await _active_ufr_rows(db, target_user.id)
+        new_values = {
+            "facility_ids": sorted(str(r[0]) for r in ufr_rows if r and r[0]),
+            "geo_restriction_enabled": bool(getattr(target_user, "geo_restriction_enabled", False)),
+            "geo_enforcement_mode": getattr(target_user, "geo_enforcement_mode", None) or "enforce",
+        }
+        db.add(
+            LedgerEntry(
+                event_type="staff_security_updated",
+                actor_id=UUID(str(ctx.user_id)),
+                actor_role=ctx.role,
+                session_id=UUID(str(ctx.session_id)) if ctx.session_id else None,
+                org_id=target_org_id,
+                facility_id=UUID(str(ctx.facility_id)) if ctx.facility_id else None,
+                source_channel=ctx.source_channel,
+                table_name="core_auth.users",
+                record_id=target_user.id,
+                operation="UPDATE",
+                old_values=old_values,
+                new_values=new_values,
+            )
+        )
+        await db.commit()
+        await db.refresh(target_user)
+
+    return await _build_user_geo(db, target_user)
+
+
+@router.post("/users/{user_id}/reset-password", response_model=StaffPasswordResetResponse)
+async def reset_staff_password(
+    user_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Issue a one-time temporary password and force rotation at next login."""
+    target_user = await _load_managed_staff_user(db, user_id, ctx)
+    target_org_id = target_user.org_id
+    temp_password = _generate_temp_staff_password()
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id) if ctx.session_id else None,
+        org_id=str(target_org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        target_user.password_hash = hash_password(temp_password)
+        target_user.force_password_change = True
+        target_user.password_changed_at = datetime.now(timezone.utc)
+        target_user.updated_at = datetime.now(timezone.utc)
+        await db.execute(
+            text("DELETE FROM core_auth.sessions WHERE user_id = :uid"),
+            {"uid": target_user.id},
+        )
+        await db.execute(
+            text("DELETE FROM core_auth.active_shift_sessions WHERE user_id = :uid"),
+            {"uid": target_user.id},
+        )
+        db.add(
+            LedgerEntry(
+                event_type="staff_password_reset",
+                actor_id=UUID(str(ctx.user_id)),
+                actor_role=ctx.role,
+                session_id=UUID(str(ctx.session_id)) if ctx.session_id else None,
+                org_id=target_org_id,
+                facility_id=UUID(str(ctx.facility_id)) if ctx.facility_id else None,
+                source_channel=ctx.source_channel,
+                table_name="core_auth.users",
+                record_id=target_user.id,
+                operation="UPDATE",
+                old_values={"password_rotated": False},
+                new_values={"password_rotated": True, "must_change_password": True},
+            )
+        )
+        await db.commit()
+
+    return StaffPasswordResetResponse(
+        id=target_user.id,
+        email=target_user.email,
+        temporary_password=temp_password,
+        must_change_password=True,
+    )
+
+
+@router.patch("/users/{user_id}/status", response_model=UserWithGeo)
+async def update_staff_status(
+    user_id: UUID,
+    payload: StaffStatusUpdate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    """Deactivate or reactivate a staff account without deleting audit/eMAR history."""
+    target_user = await _load_managed_staff_user(db, user_id, ctx)
+    if not payload.is_active and str(target_user.id) == str(ctx.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot deactivate your own account.",
+        )
+    target_org_id = target_user.org_id
+    old_status = bool(target_user.is_active)
+
+    async with apply_audit_context(
+        db,
+        actor_id=str(ctx.user_id),
+        actor_role=ctx.role,
+        session_id=str(ctx.session_id) if ctx.session_id else None,
+        org_id=str(target_org_id),
+        facility_id=str(ctx.facility_id) if ctx.facility_id else None,
+        source_channel=ctx.source_channel,
+    ):
+        target_user.is_active = bool(payload.is_active)
+        target_user.updated_at = datetime.now(timezone.utc)
+        if not payload.is_active:
+            await db.execute(
+                text("DELETE FROM core_auth.sessions WHERE user_id = :uid"),
+                {"uid": target_user.id},
+            )
+            await db.execute(
+                text("DELETE FROM core_auth.active_shift_sessions WHERE user_id = :uid"),
+                {"uid": target_user.id},
+            )
+        db.add(
+            LedgerEntry(
+                event_type="staff_account_deactivated" if not payload.is_active else "staff_account_reactivated",
+                actor_id=UUID(str(ctx.user_id)),
+                actor_role=ctx.role,
+                session_id=UUID(str(ctx.session_id)) if ctx.session_id else None,
+                org_id=target_org_id,
+                facility_id=UUID(str(ctx.facility_id)) if ctx.facility_id else None,
+                source_channel=ctx.source_channel,
+                table_name="core_auth.users",
+                record_id=target_user.id,
+                operation="UPDATE",
+                old_values={"is_active": old_status},
+                new_values={"is_active": bool(payload.is_active)},
+            )
+        )
+        await db.commit()
+        await db.refresh(target_user)
+
+    return await _build_user_geo(db, target_user)

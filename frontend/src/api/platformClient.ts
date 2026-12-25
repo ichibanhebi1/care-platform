@@ -241,6 +241,12 @@ export interface UserWithGeo {
   id: string;
   email: string;
   full_name: string;
+  phone?: string | null;
+  title_credential?: string | null;
+  address?: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_relationship?: string | null;
+  emergency_contact_phone?: string | null;
   is_active: boolean;
   is_platform_staff: boolean;
   platform_role?: string | null;
@@ -1325,6 +1331,150 @@ export async function updateOrgUserGeoAndFacilities(
           password_expires_at: null,
           force_password_change: false,
         };
+      }
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export interface StaffProfileUpdatePayload {
+  full_name?: string;
+  title_credential?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_relationship?: string | null;
+  emergency_contact_phone?: string | null;
+  role_key?: string | null;
+  facility_ids?: string[];
+}
+
+export async function updateStaffProfile(
+  userId: string,
+  payload: StaffProfileUpdatePayload,
+  ctx?: ApiClientContext
+): Promise<ApiResult<UserWithGeo>> {
+  try {
+    const data = await requestPlatformJson<UserWithGeo>(
+      `/api/v1/platform/users/${encodeURIComponent(userId)}/profile`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (
+      isNetworkUnavailable(err) ||
+      !ctx?.authToken ||
+      (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405))
+    ) {
+      let updated: UserWithGeo | null = null;
+      fallbackOrgUsers = fallbackOrgUsers.map((u) => {
+        if (u.id === userId) {
+          updated = {
+            ...u,
+            ...payload,
+            role: payload.role_key !== undefined ? payload.role_key : u.role,
+            facility_ids: payload.facility_ids !== undefined ? [...payload.facility_ids] : u.facility_ids,
+          } as UserWithGeo;
+          return updated;
+        }
+        return u;
+      });
+      if (!updated) {
+        updated = {
+          id: userId,
+          email: 'staff@symphony.test',
+          full_name: payload.full_name || 'Updated Staff Member',
+          is_active: true,
+          is_platform_staff: false,
+          platform_role: null,
+          org_id: WILLOW_ORG_ID,
+          facility_ids: [...(payload.facility_ids ?? [])],
+          role: payload.role_key ?? null,
+          geo_policy: {
+            geo_restriction_enabled: false,
+            geo_enforcement_mode: 'enforce',
+            geo_allowed_countries: ['US'],
+            geo_allowed_states: [],
+            geo_allowed_cidrs: [],
+            geo_allow_private_lan: true,
+          },
+          password_expires_at: null,
+          force_password_change: false,
+          ...payload,
+        };
+      }
+      return { data: updated, source: 'fallback' };
+    }
+    throw err;
+  }
+}
+
+export async function resetStaffPassword(
+  userId: string,
+  ctx?: ApiClientContext
+): Promise<ApiResult<{ id: string; email: string; temporary_password: string; must_change_password: boolean }>> {
+  try {
+    const data = await requestPlatformJson<{
+      id: string;
+      email: string;
+      temporary_password: string;
+      must_change_password: boolean;
+    }>(
+      `/api/v1/platform/users/${encodeURIComponent(userId)}/reset-password`,
+      { method: 'POST' },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (
+      isNetworkUnavailable(err) ||
+      !ctx?.authToken ||
+      (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405))
+    ) {
+      return {
+        data: {
+          id: userId,
+          email: fallbackOrgUsers.find((u) => u.id === userId)?.email ?? 'staff@symphony.test',
+          temporary_password: 'Offline-Reset-Not-Available',
+          must_change_password: true,
+        },
+        source: 'fallback',
+      };
+    }
+    throw err;
+  }
+}
+
+export async function updateStaffAccountStatus(
+  userId: string,
+  isActive: boolean,
+  ctx?: ApiClientContext
+): Promise<ApiResult<UserWithGeo>> {
+  try {
+    const data = await requestPlatformJson<UserWithGeo>(
+      `/api/v1/platform/users/${encodeURIComponent(userId)}/status`,
+      { method: 'PATCH', body: JSON.stringify({ is_active: isActive }) },
+      ctx
+    );
+    return { data, source: 'live' };
+  } catch (err) {
+    if (
+      isNetworkUnavailable(err) ||
+      !ctx?.authToken ||
+      (err instanceof SymphonyApiError && (err.status === 404 || err.status === 405))
+    ) {
+      let updated: UserWithGeo | null = null;
+      fallbackOrgUsers = fallbackOrgUsers.map((u) => {
+        if (u.id === userId) {
+          updated = { ...u, is_active: isActive };
+          return updated;
+        }
+        return u;
+      });
+      if (!updated) {
+        return { data: null as unknown as UserWithGeo, source: 'fallback' };
       }
       return { data: updated, source: 'fallback' };
     }

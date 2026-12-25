@@ -185,10 +185,10 @@ async def test_customer_facility_staff_excludes_other_facilities_and_platform_st
 
 
 @pytest.mark.asyncio
-async def test_org_wide_staff_search_includes_unassigned_orphaned_users():
-    """Org-wide admins must see unassigned/orphaned users (no facility role) so
-    they can be managed instead of being hidden while re-provisioning hits 409."""
-    orphan = _make_user(uuid4(), CORP_ID, "charles.xavier@starkindustries.com", "Charles Xavier", False, None)
+async def test_org_wide_staff_search_excludes_unassigned_until_checkbox_on():
+    """Facility-scoped staff view strictly shows active roles at that facility;
+    unassigned/corporate users appear only when include_org_wide is ON."""
+    orphan = _make_user(uuid4(), CORP_ID, "tony@starkindustries.com", "Tony Stark", False, None)
     rn_fac1 = _make_user(uuid4(), CORP_ID, "rn1@willowbrook.test", "Nurse Fac One", False, None)
     rn_fac2 = _make_user(uuid4(), CORP_ID, "rn2@willowbrook.test", "Nurse Fac Two", False, None)
 
@@ -201,7 +201,7 @@ async def test_org_wide_staff_search_includes_unassigned_orphaned_users():
         source_channel="web",
         user=SimpleNamespace(id=CORP_ADMIN_ID, is_platform_staff=False, platform_role=None),
     )
-    db = FakeSession(
+    db_strict = FakeSession(
         execute_rows=[
             ["senior_living"],
             [orphan, rn_fac1, rn_fac2],
@@ -210,13 +210,28 @@ async def test_org_wide_staff_search_includes_unassigned_orphaned_users():
             [(FAC_2_ID,)],     # rn_fac2
         ]
     )
-    users = await list_users_with_geo(
-        CORP_ID, facility_id=FAC_1_ID, include_org_wide=False, db=db, ctx=ctx
+    strict_users = await list_users_with_geo(
+        CORP_ID, facility_id=FAC_1_ID, include_org_wide=False, db=db_strict, ctx=ctx
     )
-    emails = {u.email for u in users}
-    assert "charles.xavier@starkindustries.com" in emails
-    assert "rn1@willowbrook.test" in emails
-    assert "rn2@willowbrook.test" not in emails
+    assert {u.email for u in strict_users} == {"rn1@willowbrook.test"}
+
+    db_wide = FakeSession(
+        execute_rows=[
+            ["senior_living"],
+            [orphan, rn_fac1, rn_fac2],
+            [],
+            [(FAC_1_ID,)],
+            [(FAC_2_ID,)],
+        ]
+    )
+    wide_users = await list_users_with_geo(
+        CORP_ID, facility_id=FAC_1_ID, include_org_wide=True, db=db_wide, ctx=ctx
+    )
+    assert {u.email for u in wide_users} == {
+        "tony@starkindustries.com",
+        "rn1@willowbrook.test",
+        "rn2@willowbrook.test",
+    }
 
 
 # ---------------------------------------------------------------------------

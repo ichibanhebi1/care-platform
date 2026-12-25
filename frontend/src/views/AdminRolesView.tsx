@@ -21,6 +21,7 @@ import {
   RotateCcw,
   Save,
   Scale,
+  Pencil,
   Settings,
   Shield,
   ShieldAlert,
@@ -40,11 +41,15 @@ import {
   fetchSecurityPolicy,
   formatFriendlyApiError,
   provisionOrgStaffUser,
+  resetStaffPassword,
   updateFacilitySettings,
   updateOrgUserGeoAndFacilities,
+  updateStaffAccountStatus,
+  updateStaffProfile,
   type FacilitySettingsRead,
   type OrgAISettingsRead,
   type SecurityPolicyRead,
+  type StaffProfileUpdatePayload,
   type UserGeoPolicy,
   type UserWithGeo,
 } from '../api';
@@ -80,6 +85,7 @@ import { ShiftsPassWindowsTab } from './admin/ShiftsPassWindowsTab';
 import { StationsMedCartsTab } from './admin/StationsMedCartsTab';
 import { ClinicalLibrariesTab } from './admin/ClinicalLibrariesTab';
 import { JoinCorporationCard } from '../features/platform/CorpAffiliationPanel';
+import { StaffProfileDrawer } from './admin/StaffProfileDrawer';
 
 type PrimaryAdminTab =
   | 'user-settings'
@@ -111,6 +117,63 @@ function resolveCanonicalAdminRole(
   if (id === 'role-med-tech' || code === 'qma') return 'med_tech';
   return code;
 }
+
+const LIVE_STAFF_ROLE_LABELS: Record<string, string> = {
+  org_admin: 'Corporate Portfolio Admin',
+  facility_admin: 'Executive Director',
+  director_nursing: 'Director of Nursing',
+  rn: 'Registered Nurse',
+  lpn: 'Licensed Practical Nurse',
+  np: 'Nurse Practitioner',
+  pa: 'Physician Assistant',
+  md: 'Physician',
+  do: 'Physician',
+  rph: 'Pharmacist',
+  cna: 'Certified Nursing Assistant',
+  med_aide: 'Medication Aide',
+  caregiver: 'Caregiver',
+  pharmacy_tech: 'Pharmacy Technician',
+  billing: 'Billing Specialist',
+  maintenance: 'Facilities / Maintenance',
+};
+
+const LIVE_ROLE_TO_SHORTCODE: Record<string, string> = {
+  org_admin: 'corp',
+  facility_admin: 'admin',
+  director_nursing: 'don',
+  rn: 'rn',
+  lpn: 'rn',
+  np: 'rn',
+  pa: 'rn',
+  md: 'rn',
+  do: 'rn',
+  rph: 'rn',
+  cna: 'cna',
+  med_aide: 'qma',
+  caregiver: 'cna',
+  pharmacy_tech: 'cpht',
+  billing: 'bill',
+  maintenance: 'prop',
+};
+
+function formatLiveStaffRole(roleKey: string | null | undefined, roles: RoleDefinition[]): string {
+  const key = roleKey || 'org_admin';
+  const shortCode = LIVE_ROLE_TO_SHORTCODE[key];
+  const matched = shortCode
+    ? roles.find((r) => r.shortCode.toLowerCase() === shortCode)
+    : undefined;
+  if (matched) return `${matched.name} (${matched.shortCode})`;
+  return LIVE_STAFF_ROLE_LABELS[key] ?? key.replace(/_/g, ' ');
+}
+
+const DEFAULT_STAFF_GEO: UserGeoPolicy = {
+  geo_restriction_enabled: false,
+  geo_enforcement_mode: 'enforce',
+  geo_allowed_countries: ['US'],
+  geo_allowed_states: [],
+  geo_allowed_cidrs: [],
+  geo_allow_private_lan: true,
+};
 
 const WORKSPACE_LABELS: Array<{ id: WorkspaceId; label: string }> = [
   { id: 'today', label: 'Today Hub' },
@@ -613,6 +676,7 @@ export const AdminRolesView: React.FC = () => {
   const [editStatesText, setEditStatesText] = useState('');
   const [editCidrsText, setEditCidrsText] = useState('');
   const [savingUserGeo, setSavingUserGeo] = useState(false);
+  const [staffDrawerUser, setStaffDrawerUser] = useState<UserWithGeo | null>(null);
 
   const isCorpAdminLevel =
     isPlatformStaff ||
@@ -624,6 +688,7 @@ export const AdminRolesView: React.FC = () => {
       assignedProperties.length === 0
   );
   const activeScopedFacilityId = activeProperty?.id ?? null;
+  const isOrgLevelStaffView = activePropertyId === 'all' || !activeProperty;
 
   const refreshCustomerStaff = useCallback(async () => {
     if (isInPlatformRootOrg) return;
@@ -770,6 +835,40 @@ export const AdminRolesView: React.FC = () => {
     } finally {
       setSavingUserGeo(false);
     }
+  };
+
+  const handleSaveStaffProfile = async (payload: StaffProfileUpdatePayload) => {
+    if (!staffDrawerUser) return;
+    await updateStaffProfile(staffDrawerUser.id, payload, getApiClientContext());
+    pushToast({
+      title: 'Staff Profile Updated',
+      detail: `${payload.full_name || staffDrawerUser.full_name} · ${staffDrawerUser.email}`,
+      tone: 'matcha',
+    });
+    setStaffDrawerUser(null);
+    await refreshCustomerStaff();
+  };
+
+  const handleResetStaffPassword = async () => {
+    if (!staffDrawerUser) throw new Error('No staff member selected.');
+    const res = await resetStaffPassword(staffDrawerUser.id, getApiClientContext());
+    pushToast({
+      title: 'Password Reset Issued',
+      detail: `${res.data.email} · temporary password must be changed at next login`,
+      tone: 'matcha',
+    });
+    return { temporary_password: res.data.temporary_password, email: res.data.email };
+  };
+
+  const handleToggleStaffActive = async (nextActive: boolean) => {
+    if (!staffDrawerUser) throw new Error('No staff member selected.');
+    await updateStaffAccountStatus(staffDrawerUser.id, nextActive, getApiClientContext());
+    pushToast({
+      title: nextActive ? 'Staff Account Reactivated' : 'Staff Account Deactivated',
+      detail: `${staffDrawerUser.email}${nextActive ? ' can sign in again.' : ' is blocked from sign-in; history is preserved.'}`,
+      tone: nextActive ? 'matcha' : 'coral',
+    });
+    await refreshCustomerStaff();
   };
 
   // AI Theme Studio state
@@ -1592,10 +1691,10 @@ export const AdminRolesView: React.FC = () => {
                   </>
                 ) : (
                   <>
-                    active — scoped strictly to{' '}
+                    active — {isOrgLevelStaffView ? 'corporate / org-wide view showing' : 'scoped strictly to'}{' '}
                     <strong className="text-[var(--text-primary)]">
-                      {includeOrgWideStaff && isCorpAdminLevel
-                        ? 'all communities in this corporation'
+                      {isOrgLevelStaffView || (includeOrgWideStaff && isCorpAdminLevel)
+                        ? 'All Communities · CORP'
                         : activeProperty?.fac_code
                           ? `${activeProperty.name} (${activeProperty.fac_code})`
                           : activeProperty?.name ?? 'current community'}
@@ -1604,7 +1703,7 @@ export const AdminRolesView: React.FC = () => {
                   </>
                 )}
               </span>
-              {isCorpAdminLevel && !isZeroFacilityCorp && (
+              {isCorpAdminLevel && !isZeroFacilityCorp && !isOrgLevelStaffView && (
                 <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] cursor-pointer">
                   <input
                     type="checkbox"
@@ -1972,10 +2071,10 @@ export const AdminRolesView: React.FC = () => {
               <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <tr>
                   <th className="px-4 py-3">Staff Member</th>
-                  <th className="px-4 py-3">Floor / Station Scope</th>
+                  <th className="px-4 py-3">Community / Station Scope</th>
                   <th className="px-4 py-3">Assigned Role</th>
                   <th className="px-4 py-3">MFA Posture</th>
-                  <th className="px-4 py-3 text-right">Preview Session</th>
+                  <th className="px-4 py-3 text-right">Session &amp; Edit</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -2009,18 +2108,58 @@ export const AdminRolesView: React.FC = () => {
                             hasShiftPin: Boolean(u.has_shift_pin),
                             assignedFacilityIds: u.facility_ids,
                             geoPolicy: u.geo_policy,
+                            liveUser: u,
+                            isActive: u.is_active,
+                            titleCredential: u.title_credential ?? '',
+                            isLiveRow: true,
                           };
                         })
                       : staffAccounts.filter(
                           (m) =>
                             !m.email.toLowerCase().endsWith('@symphony.io') &&
                             !m.email.toLowerCase().endsWith('@symphony.ai')
-                        ).map((m) => ({
-                          ...m,
-                          liveRoleKey: roles.find((r) => r.id === m.roleId)?.shortCode ?? 'RN',
-                          hasPassword: true,
-                          hasShiftPin: Boolean(m.pinCode),
-                        }));
+                        ).map((m) => {
+                          const mockRoleKey = resolveCanonicalAdminRole(
+                            undefined,
+                            roles.find((r) => r.id === m.roleId) ?? roles[0]
+                          );
+                          const mockLiveUser: UserWithGeo = {
+                            id: m.id,
+                            email: m.email,
+                            full_name: m.name,
+                            phone: null,
+                            title_credential: m.credential,
+                            address: null,
+                            emergency_contact_name: null,
+                            emergency_contact_relationship: null,
+                            emergency_contact_phone: null,
+                            is_active: true,
+                            is_platform_staff: false,
+                            platform_role: null,
+                            org_id: liveOrgId ?? liveProfile?.org_id ?? '',
+                            facility_id: m.assignedFacilityIds?.[0] ?? null,
+                            facility_ids: m.assignedFacilityIds ?? [],
+                            assigned_facilities: m.assignedFacilityIds ?? [],
+                            role: mockRoleKey === 'med_tech' ? 'med_aide' : mockRoleKey,
+                            geo_policy: m.geoPolicy ?? DEFAULT_STAFF_GEO,
+                            password_expires_at: null,
+                            force_password_change: false,
+                            must_change_password: false,
+                            has_password: true,
+                            has_shift_pin: Boolean(m.pinCode),
+                            webauthn_enrolled: Boolean(m.passkeyEnrolled),
+                          };
+                          return {
+                            ...m,
+                            liveRoleKey: roles.find((r) => r.id === m.roleId)?.shortCode ?? 'RN',
+                            hasPassword: true,
+                            hasShiftPin: Boolean(m.pinCode),
+                            liveUser: mockLiveUser,
+                            isActive: true,
+                            titleCredential: m.credential,
+                            isLiveRow: false,
+                          };
+                        });
                   if (displayedStaff.length === 0) {
                     return (
                       <tr>
@@ -2045,10 +2184,20 @@ export const AdminRolesView: React.FC = () => {
                   const effectiveGeo = secEntry?.geo_policy ?? s.geoPolicy;
                   const effectiveFacs = secEntry?.facility_ids ?? s.assignedFacilityIds ?? [];
                   const isEditingThisUser = editingStaffKey === s.id;
+                  const communityLabels = effectiveFacs.map((id) => {
+                    const prop = assignedProperties.find((p) => p.id === id);
+                    return prop
+                      ? `${prop.name}${prop.fac_code ? ` (${prop.fac_code})` : ''}`
+                      : `Community ${id.slice(0, 8)}`;
+                  });
 
                   return (
                     <React.Fragment key={s.id}>
-                      <tr className="hover:bg-[var(--bg-subtle)]/50">
+                      <tr
+                        onClick={() => setStaffDrawerUser(s.liveUser)}
+                        title="Click to edit staff member"
+                        className="cursor-pointer hover:bg-[var(--bg-subtle)]/50"
+                      >
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2.5">
                             <div
@@ -2071,6 +2220,11 @@ export const AdminRolesView: React.FC = () => {
                                     You
                                   </span>
                                 )}
+                                {!s.isActive && (
+                                  <span className="inline-flex items-center rounded-full border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)]">
+                                    Deactivated
+                                  </span>
+                                )}
                                 {effectiveGeo?.geo_restriction_enabled && (
                                   <span
                                     className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
@@ -2089,44 +2243,74 @@ export const AdminRolesView: React.FC = () => {
                                 )}
                               </div>
                               <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                                {s.id} · {s.department} · {s.email}
+                                {s.titleCredential ? `${s.titleCredential} · ` : ''}{s.department} · {s.email}
                               </div>
                             </div>
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <select
-                            disabled={!canEditUsers}
-                            value={s.floorStationIds[0] ?? 'all'}
-                            onChange={(e) =>
-                              updateStaffFloorScope(
-                                s.id,
-                                e.target.value === 'all' ? [] : [e.target.value]
-                              )
-                            }
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)] disabled:opacity-60"
-                          >
-                            <option value="all">All Floors</option>
-                            {activeCommunity.floorStations.map((fs) => (
-                              <option key={fs.id} value={fs.id}>
-                                {fs.floor}
-                              </option>
-                            ))}
-                          </select>
+                          {s.isLiveRow ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {communityLabels.length > 0 ? (
+                                communityLabels.map((label) => (
+                                  <span
+                                    key={label}
+                                    title={label}
+                                    className="inline-flex max-w-[240px] items-center gap-1 truncate rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)]"
+                                  >
+                                    <Building2 className="h-3 w-3 shrink-0 text-[var(--accent-primary)]" />
+                                    <span className="truncate">{label}</span>
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)]/30 bg-[var(--accent-primary-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)]">
+                                  <Building2 className="h-3 w-3" />
+                                  All Communities · CORP
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <select
+                              onClick={(e) => e.stopPropagation()}
+                              disabled={!canEditUsers}
+                              value={s.floorStationIds[0] ?? 'all'}
+                              onChange={(e) =>
+                                updateStaffFloorScope(
+                                  s.id,
+                                  e.target.value === 'all' ? [] : [e.target.value]
+                                )
+                              }
+                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)] disabled:opacity-60"
+                            >
+                              <option value="all">All Floors</option>
+                              {activeCommunity.floorStations.map((fs) => (
+                                <option key={fs.id} value={fs.id}>
+                                  {fs.floor}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </td>
                         <td className="px-4 py-3">
-                          <select
-                            disabled={!canEditUsers || isSelf}
-                            value={s.roleId}
-                            onChange={(e) => updateStaffRole(s.id, e.target.value)}
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-60"
-                          >
-                            {roles.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {r.name} ({r.shortCode})
-                              </option>
-                            ))}
-                          </select>
+                          {s.isLiveRow ? (
+                            <span className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)]">
+                              {formatLiveStaffRole(s.liveRoleKey, roles)}
+                            </span>
+                          ) : (
+                            <select
+                              onClick={(e) => e.stopPropagation()}
+                              disabled={!canEditUsers || isSelf}
+                              value={s.roleId}
+                              onChange={(e) => updateStaffRole(s.id, e.target.value)}
+                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-60"
+                            >
+                              {roles.map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.name} ({r.shortCode})
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -2159,7 +2343,20 @@ export const AdminRolesView: React.FC = () => {
                           </div>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1.5"
+                          >
+                            {canEditUsers && (
+                              <button
+                                type="button"
+                                onClick={() => setStaffDrawerUser(s.liveUser)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Edit
+                              </button>
+                            )}
                             {canEditUsers && (
                               <button
                                 type="button"
@@ -2401,6 +2598,33 @@ export const AdminRolesView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* STAFF PROFILE SLIDE-OVER DRAWER */}
+      <StaffProfileDrawer
+        open={Boolean(staffDrawerUser)}
+        staff={staffDrawerUser}
+        roles={roles}
+        properties={assignedProperties.map((p) => ({
+          id: p.id,
+          name: p.name,
+          fac_code: p.fac_code,
+        }))}
+        isSelf={Boolean(
+          staffDrawerUser &&
+            (staffDrawerUser.id === activeStaff.id ||
+              (staffDrawerUser.email &&
+                activeStaff.email &&
+                staffDrawerUser.email.toLowerCase() === activeStaff.email.toLowerCase()) ||
+              (staffDrawerUser.email &&
+                liveProfile?.email &&
+                staffDrawerUser.email.toLowerCase() === liveProfile.email.toLowerCase()))
+        )}
+        canEdit={canEditUsers}
+        onClose={() => setStaffDrawerUser(null)}
+        onSave={handleSaveStaffProfile}
+        onResetPassword={handleResetStaffPassword}
+        onToggleActive={handleToggleStaffActive}
+      />
 
       {/* SUB-TAB: Facility Settings Inner Switcher */}
       {activePrimaryTab === 'facility-settings' && (
