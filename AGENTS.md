@@ -5,6 +5,8 @@ This document encodes **strict, non-negotiable rules** for all agents (Hermes, G
 > **Product Roadmap:** See [`ROADMAP.md`](./ROADMAP.md) for Symphony's phased delivery plan, current Phase 1 milestones, Drift Guardian remediations, and architectural roadmap.
 >
 > **Organizing Principles:** Before editing, review [`docs/ARCHITECTURE_PRINCIPLES.md`](./docs/ARCHITECTURE_PRINCIPLES.md) and complete the five PR checks (Single Home, Dan-Gate, Poka-yoke, Ma/Kanso, Audit-Safe).
+>
+> **UI Design Principles:** Before any `frontend/src/**` change, review [`docs/UI_DESIGN_PRINCIPLES.md`](./docs/UI_DESIGN_PRINCIPLES.md) (High-Density UI spec, non-collapsible safety floor, and 6-item pre-ship UI QA rubric).
 
 ---
 
