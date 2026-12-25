@@ -12,6 +12,7 @@ import {
   fetchRegulatoryUpdates,
   fetchStateRulebooks,
   fetchTickets,
+  formatFriendlyApiError,
   runWatchdogsNow,
   updateTicketRequest,
   type AdoptUpdateRequest,
@@ -793,6 +794,31 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     staffAccounts,
   ]);
 
+  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let added = false;
+    setToasts((prev) => {
+      const duplicate = prev.some(
+        (item) =>
+          item.title === toast.title &&
+          (item.detail ?? '') === (toast.detail ?? '') &&
+          item.tone === toast.tone
+      );
+      if (duplicate) return prev;
+      added = true;
+      return [...prev.slice(-3), { ...toast, id }];
+    });
+    window.setTimeout(() => {
+      if (added) {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }
+    }, 4500);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
   // Persistent unified tickets: load from /api/v1/tickets in live sessions;
   // offline/demo sessions keep the synthetic INITIAL_TICKETS seed.
   const refreshTickets = useCallback(async () => {
@@ -801,21 +827,35 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setTickets(INITIAL_TICKETS);
       return;
     }
+    const facilityScopeId =
+      activePropertyIdState === 'all'
+        ? undefined
+        : activePropertyIdState || liveFacilityId || undefined;
     try {
-      const rows = await fetchTickets({ authToken: token });
+      const rows = await fetchTickets(
+        { authToken: token },
+        facilityScopeId ? { facility_id: facilityScopeId } : undefined
+      );
       setTickets(rows.map(mapTicketRead));
-    } catch {
-      setTickets([]);
+    } catch (err) {
+      pushToast({
+        title: 'Unable to load tickets',
+        detail: formatFriendlyApiError(err, 'Tickets could not be loaded.'),
+        tone: 'coral',
+      });
+      throw err;
     }
-  }, []);
+  }, [activePropertyIdState, liveFacilityId, pushToast]);
 
   useEffect(() => {
     if (!liveAccessToken) {
       setTickets(INITIAL_TICKETS);
       return;
     }
-    void refreshTickets();
-  }, [liveAccessToken, liveOrgId, liveFacilityId, refreshTickets]);
+    void refreshTickets().catch(() => {
+      // refreshTickets already surfaced the error; keep last known tickets.
+    });
+  }, [liveAccessToken, liveOrgId, liveFacilityId, activePropertyIdState, refreshTickets]);
 
   const setActivePropertyId = useCallback(
     (nextId: string) => {
@@ -1302,31 +1342,6 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, 1000);
     return () => window.clearInterval(id);
   }, [isClockedIn, isOnBreak]);
-
-  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    let added = false;
-    setToasts((prev) => {
-      const duplicate = prev.some(
-        (item) =>
-          item.title === toast.title &&
-          (item.detail ?? '') === (toast.detail ?? '') &&
-          item.tone === toast.tone
-      );
-      if (duplicate) return prev;
-      added = true;
-      return [...prev.slice(-3), { ...toast, id }];
-    });
-    window.setTimeout(() => {
-      if (added) {
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      }
-    }, 4500);
-  }, []);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
 
   const appendAudit = useCallback(
     (eventType: AuditLedgerEntry['eventType'], summary: string, pqcSigned = false) => {
@@ -2753,15 +2768,27 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const advanceTicketStatus = useCallback(
     async (ticketId: string) => {
+      const current = tickets.find((tk) => tk.id === ticketId);
+      if (!current) return;
+      if (current.status === 'Resolved') {
+        pushToast({
+          title: 'Ticket already resolved',
+          detail: 'Resolved tickets require an explicit reopen action before changing status.',
+          tone: 'amber',
+        });
+        return;
+      }
       if (liveAccessToken) {
-        const current = tickets.find((tk) => tk.id === ticketId);
-        if (!current?.backendId) return;
+        if (!current.backendId) {
+          pushToast({
+            title: 'Unable to update ticket',
+            detail: 'This ticket is not synced to the backend.',
+            tone: 'coral',
+          });
+          return;
+        }
         const nextStatus: 'open' | 'in_progress' | 'resolved' =
-          current.status === 'Open'
-            ? 'in_progress'
-            : current.status === 'In Progress'
-              ? 'resolved'
-              : 'open';
+          current.status === 'Open' ? 'in_progress' : 'resolved';
         try {
           const updated = await updateTicketRequest(
             current.backendId,
@@ -2787,7 +2814,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ? 'In Progress'
               : tk.status === 'In Progress'
                 ? 'Resolved'
-                : 'Open';
+                : 'Resolved';
           return { ...tk, status: nextStatus };
         })
       );

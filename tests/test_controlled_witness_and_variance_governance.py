@@ -349,7 +349,7 @@ async def test_valid_jwt_decodes():
 @pytest.mark.asyncio
 async def test_witness_policy_off_no_witness_for_c2_routine():
     order = _order(is_controlled=True, dea_schedule="C-II")
-    db = FakeSession(execute_results=[[order], [(False, False)]])
+    db = FakeSession(execute_results=[[order], [(False, False, "none")]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",
@@ -364,7 +364,7 @@ async def test_witness_policy_off_no_witness_for_c2_routine():
 @pytest.mark.asyncio
 async def test_witness_policy_c2_only_requires_witness_for_c2():
     order = _order(is_controlled=True, dea_schedule="C-II")
-    db = FakeSession(execute_results=[[order], [(False, True)]])
+    db = FakeSession(execute_results=[[order], [(False, False, "c2_only")]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",
@@ -381,7 +381,7 @@ async def test_witness_policy_c2_only_requires_witness_for_c2():
 @pytest.mark.asyncio
 async def test_witness_policy_c2_only_no_witness_for_c3():
     order = _order(is_controlled=True, dea_schedule="C-III")
-    db = FakeSession(execute_results=[[order], [(False, False)]])
+    db = FakeSession(execute_results=[[order], [(False, False, "c2_only")]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",
@@ -396,7 +396,7 @@ async def test_witness_policy_c2_only_no_witness_for_c3():
 @pytest.mark.asyncio
 async def test_witness_policy_all_controlled_requires_witness_for_c3():
     order = _order(is_controlled=True, dea_schedule="C-III")
-    db = FakeSession(execute_results=[[order], [(False, True)]])
+    db = FakeSession(execute_results=[[order], [(False, False, "all_controlled")]])
     data = AdministerMedication(
         medication_order_id=ORDER_ID,
         dose_given="10 mg",
@@ -407,6 +407,24 @@ async def test_witness_policy_all_controlled_requires_witness_for_c3():
     with pytest.raises(HTTPException) as exc:
         await administer_medication(data, db, _ctx(role="rn"))
     assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_legacy_facility_witness_flag_raises_canonical_policy_to_all_controlled():
+    """Transition guard: facility boolean true is stricter than canonical c2_only."""
+    order = _order(is_controlled=True, dea_schedule="C-III")
+    db = FakeSession(execute_results=[[order], [(False, True, "c2_only")]])
+    data = AdministerMedication(
+        medication_order_id=ORDER_ID,
+        dose_given="10 mg",
+        status="given",
+        administered_by=CLINICIAN_ID,
+        administered_by_name="SYNTH RN",
+    )
+    with pytest.raises(HTTPException) as exc:
+        await administer_medication(data, db, _ctx(role="rn"))
+    assert exc.value.status_code == 400
+    assert "witness co-sign" in exc.value.detail.lower()
 
 
 # ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_, and_, text, cast, String
+from sqlalchemy import select, func, or_, and_, text, cast, String, table, column, case
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta, timezone, date
@@ -446,8 +446,11 @@ def _is_dea_controlled(schedule: Optional[str]) -> bool:
 
 
 def _is_c2(schedule: Optional[str]) -> bool:
-    """True only for schedule C-II (exact, accepts 'C-II' form)."""
-    return str(schedule or "").strip().upper() == "C-II"
+    """True only for schedule C-II (accepts 'C-II' or 'II' form)."""
+    s = str(schedule or "").strip().upper()
+    if s.startswith("C"):
+        s = s[1:].lstrip("-")
+    return s == "II"
 
 
 _METRIC_LABELS: dict[str, str] = {
@@ -590,19 +593,79 @@ def _missing_required_vital_labels(
     return labels
 
 
-def _parse_clinical_witness_row(row: Any) -> tuple[bool, bool]:
-    """Parse a (clinical_enabled, require_witness_controlled_admin) row or mock value."""
+_WITNESS_POLICY_ORDER = {"none": 0, "c2_only": 1, "all_controlled": 2}
+
+
+def _normalize_witness_policy(raw: Any) -> str:
+    """Normalize the canonical controlled_admin_witness_policy value."""
+    value = str(raw or "").strip().lower().replace("-", "_")
+    if value in _WITNESS_POLICY_ORDER:
+        return value
+    return "c2_only"
+
+
+def _effective_witness_policy(policy_raw: Any, facility_requires_witness: bool) -> str:
+    """Stricter effective rule during transition from the legacy facility boolean.
+
+    Canonical policy lives on core_emar.clinical_pass_policies. The legacy
+    core_org.facilities.require_witness_controlled_admin boolean is treated as
+    'all_controlled' when true, so it can only make the rule stricter.
+    """
+    policy = _normalize_witness_policy(policy_raw)
+    if (
+        facility_requires_witness
+        and _WITNESS_POLICY_ORDER[policy] < _WITNESS_POLICY_ORDER["all_controlled"]
+    ):
+        return "all_controlled"
+    return policy
+
+
+def _witness_required_for_schedule(policy: str, schedule: Any) -> bool:
+    if policy == "all_controlled":
+        return True
+    if policy == "c2_only":
+        return _is_c2(schedule)
+    return False
+
+
+def _clinical_pass_policy_subquery(org_id: UUID, facility_id: UUID):
+    """Correlated scalar subquery: facility override, else org default."""
+    policy_table = table(
+        "clinical_pass_policies",
+        column("org_id"),
+        column("facility_id"),
+        column("controlled_admin_witness_policy", String),
+        schema="core_emar",
+    )
+    return (
+        select(policy_table.c.controlled_admin_witness_policy)
+        .where(
+            policy_table.c.org_id == org_id,
+            or_(policy_table.c.facility_id == facility_id, policy_table.c.facility_id.is_(None)),
+        )
+        .order_by(case((policy_table.c.facility_id == facility_id, 0), else_=1))
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def _parse_clinical_witness_row(row: Any) -> tuple[bool, bool, str]:
+    """Parse (clinical_enabled, require_witness_controlled_admin, policy) row or mock value."""
     if row is None:
-        return False, False
+        return False, False, "c2_only"
     try:
         clinical_enabled = bool(row[0])
-        try:
-            requires_witness = bool(row[1])
-        except (IndexError, KeyError, TypeError):
-            requires_witness = False
-        return clinical_enabled, requires_witness
     except (IndexError, KeyError, TypeError):
-        return bool(row), False
+        return bool(row), False, "c2_only"
+    try:
+        requires_witness = bool(row[1])
+    except (IndexError, KeyError, TypeError):
+        requires_witness = False
+    try:
+        policy_raw = row[2]
+    except (IndexError, KeyError, TypeError):
+        policy_raw = "c2_only"
+    return clinical_enabled, requires_witness, _normalize_witness_policy(policy_raw)
 
 
 async def _load_active_vital_def_maps(
@@ -653,7 +716,7 @@ async def _resolve_controlled_witness_policy(
         )
         row = res.first()
         if row and row[0]:
-            return str(row[0])
+            return _normalize_witness_policy(row[0])
     except Exception:
         pass
     return "c2_only"
@@ -710,10 +773,20 @@ async def administer_medication(
             select(
                 Facility.require_second_person_review_manual_orders,
                 Facility.require_witness_controlled_admin,
+                _clinical_pass_policy_subquery(org_id, facility_id).label(
+                    "controlled_admin_witness_policy"
+                ),
             ).where(Facility.id == facility_id)
         )
         fac_row = fac_result.first() if hasattr(fac_result, "first") else fac_result.scalar_one_or_none()
-        require_second_person, facility_requires_witness = _parse_clinical_witness_row(fac_row)
+        (
+            require_second_person,
+            facility_requires_witness,
+            witness_policy_raw,
+        ) = _parse_clinical_witness_row(fac_row)
+        effective_witness_policy = _effective_witness_policy(
+            witness_policy_raw, facility_requires_witness
+        )
 
         order_source = str(getattr(order, "order_source", "") or "").strip().lower()
         is_manual_order = order_source in ("manual_entry", "manual")
@@ -763,15 +836,18 @@ async def administer_medication(
         witness_name_in = (getattr(admin_data, "witness_name", None) or "").strip() or None
         waste_disposal = bool(waste_qty_text) and (waste_qty is None or waste_qty > 0)
 
-        # Controlled witness policy:
+        # Controlled witness policy (canonical policy + transition guard):
         #   - waste/disposal ALWAYS requires a distinct witness
-        #   - routine controlled administration requires a witness only when
-        #     require_witness_controlled_admin is enabled for the facility
+        #   - routine controlled administration uses the stricter effective rule
+        #     from clinical_pass_policies.controlled_admin_witness_policy and the
+        #     legacy facility require_witness_controlled_admin boolean
         witness_required = False
         if is_controlled_med:
             if waste_disposal:
                 witness_required = True
-            elif facility_requires_witness and admin_status in ("given", "late"):
+            elif admin_status in ("given", "late") and _witness_required_for_schedule(
+                effective_witness_policy, effective_schedule
+            ):
                 witness_required = True
 
         witnessed_by = None
@@ -3550,15 +3626,27 @@ async def record_administration(
     """
     user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
     facility_id = UUID(facility_id_raw)
+    org_id = UUID(org_id_raw)
 
     # Verify facility is clinical and read controlled-admin witness policy.
     fac_result = await db.execute(
-        select(Facility.clinical_enabled, Facility.require_witness_controlled_admin).where(
-            Facility.id == facility_id
-        )
+        select(
+            Facility.clinical_enabled,
+            Facility.require_witness_controlled_admin,
+            _clinical_pass_policy_subquery(org_id, facility_id).label(
+                "controlled_admin_witness_policy"
+            ),
+        ).where(Facility.id == facility_id)
     )
     fac_row = fac_result.first() if hasattr(fac_result, "first") else fac_result.scalar_one_or_none()
-    clinical_enabled, facility_requires_witness_controlled_admin = _parse_clinical_witness_row(fac_row)
+    (
+        clinical_enabled,
+        facility_requires_witness_controlled_admin,
+        witness_policy_raw,
+    ) = _parse_clinical_witness_row(fac_row)
+    effective_witness_policy = _effective_witness_policy(
+        witness_policy_raw, facility_requires_witness_controlled_admin
+    )
     if not clinical_enabled:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -3873,8 +3961,8 @@ async def record_administration(
                     )
 
         # Controlled-substance witness / co-sign & PIN verification (SoD: distinct licensed witness).
-        # Waste/disposal ALWAYS requires a witness; routine controlled administration requires
-        # a witness only when require_witness_controlled_admin is enabled for the facility.
+        # Waste/disposal ALWAYS requires a witness; routine controlled administration uses the
+        # stricter effective rule from the canonical pass policy + legacy facility boolean.
         waste_quantity_clean = (admin_data.waste_quantity or "").strip()
         is_controlled_order = bool(
             getattr(order, "is_controlled", False)
@@ -3884,7 +3972,9 @@ async def record_administration(
         if is_controlled_order:
             if waste_quantity_clean:
                 requires_witness = True
-            elif effective_status in ("given", "late") and facility_requires_witness_controlled_admin:
+            elif effective_status in ("given", "late") and _witness_required_for_schedule(
+                effective_witness_policy, getattr(order, "dea_schedule", None)
+            ):
                 requires_witness = True
         witnessed_at: Optional[datetime] = None
         resolved_witness_user_id: Optional[UUID] = None
