@@ -5,7 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import Boolean, CHAR, DateTime, ForeignKey, Index, Text, func, text
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB, ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB, ARRAY, ENUM as PG_ENUM
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base
@@ -93,9 +93,30 @@ class UserFacilityRole(Base):
         ForeignKey("facilities.id", ondelete="CASCADE"),
         nullable=False,
     )
-    role: Mapped[str] = mapped_column(Text, nullable=False)
+    role: Mapped[str] = mapped_column(
+        PG_ENUM(
+            "super_admin", "org_admin", "facility_admin", "director_nursing",
+            "rn", "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide",
+            "caregiver", "pharmacy_tech", "billing", "maintenance", "family",
+            "resident", "platform_super_admin",
+            name="role_key",
+            create_type=False,
+        ),
+        nullable=False,
+    )
+    granted_by: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=func.now()
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now())
 
-    user: Mapped["User"] = relationship(lazy="joined")
+    user: Mapped["User"] = relationship(lazy="joined", foreign_keys=[user_id])

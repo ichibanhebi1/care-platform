@@ -2039,11 +2039,32 @@ async def receive_meds(
     fields. Enforces that any inbound order with resident_id IS NULL always has
     status = 'unmatched' (never 'pending_review').
     """
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id_raw = ctx.get("user_id")
+    org_id_raw = ctx.get("org_id")
+    if not user_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="user_id missing from request context",
+        )
+    if not org_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="org_id missing from request context",
+        )
     org_id = UUID(org_id_raw)
+    facility_id_raw = ctx.get("facility_id")
 
-    # Determine target facility with fallback to org's clinical facilities
-    target_facility_id = facility_id or UUID(facility_id_raw)
+    # Determine target facility: explicit param first, then session facility.
+    # Zero-facility sessions (brand-new org / just-created first property) pass
+    # facility_id explicitly, so a missing session facility_id is not a 403.
+    target_facility_id = facility_id or (
+        UUID(str(facility_id_raw)) if facility_id_raw else None
+    )
+    if target_facility_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="facility_id is required",
+        )
 
     fac_result = await db.execute(
         select(Facility.clinical_enabled).where(Facility.id == target_facility_id)

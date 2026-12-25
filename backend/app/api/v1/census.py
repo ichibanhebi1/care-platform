@@ -293,11 +293,17 @@ async def list_wings_with_beds(
     ctx: dict = require_any_role(CENSUS_READ_ROLES),
 ):
     """Nested buildings/wings -> units/beds with occupying resident summary."""
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id_raw, org_id_raw = _require_org_ctx(ctx)
+    facility_id_raw = ctx.get("facility_id")
     user_id = UUID(user_id_raw)
     org_id = UUID(org_id_raw)
     role = ctx.get("role", "")
-    target_facility = facility_id or UUID(facility_id_raw)
+    target_facility = facility_id or (UUID(str(facility_id_raw)) if facility_id_raw else None)
+    if target_facility is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="facility_id is required",
+        )
 
     # Enforce facility-scoped access
     await _check_facility_access(db, user_id, org_id, role, target_facility)
@@ -506,7 +512,8 @@ async def list_residents(
     for org_admin / platform_super_admin / assigned staff so the Link & Review
     resident picker is never empty.
     """
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id_raw, org_id_raw = _require_org_ctx(ctx)
+    facility_id_raw = ctx.get("facility_id")
     user_id = UUID(user_id_raw)
     org_id = UUID(org_id_raw)
     role = ctx.get("role", "")
@@ -515,9 +522,12 @@ async def list_residents(
     if facility_id is None:
         if role in ("org_admin", "platform_super_admin", "super_admin"):
             target_facility = None  # org-wide query
-        else:
+        elif facility_id_raw:
             # Facility-scoped roles: default to the user's active facility
-            target_facility = UUID(facility_id_raw)
+            target_facility = UUID(str(facility_id_raw))
+        else:
+            # Zero-facility session with no explicit facility target: nothing to list.
+            return []
     else:
         target_facility = facility_id
 
@@ -780,11 +790,17 @@ async def census_summary(
     ctx: dict = require_any_role(CENSUS_READ_ROLES),
 ):
     """Returns clinical_enabled, total/occupied/available beds, occupancy %, isolation/fall-risk counts, LOA count."""
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id_raw, org_id_raw = _require_org_ctx(ctx)
+    facility_id_raw = ctx.get("facility_id")
     user_id = UUID(user_id_raw)
     org_id = UUID(org_id_raw)
     role = ctx.get("role", "")
-    target_facility = facility_id or UUID(facility_id_raw)
+    target_facility = facility_id or (UUID(str(facility_id_raw)) if facility_id_raw else None)
+    if target_facility is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="facility_id is required",
+        )
 
     # Enforce facility-scoped access
     await _check_facility_access(db, user_id, org_id, role, target_facility)

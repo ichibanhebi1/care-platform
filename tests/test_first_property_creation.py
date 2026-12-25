@@ -186,3 +186,145 @@ async def test_create_first_property_in_brand_new_org_without_facility_context(d
         ):
             await db.execute(text(sql), {"o": org_id})
         await db.commit()
+
+
+async def _seed_empty_org(db):
+    org_id = uuid4()
+    user_id = uuid4()
+    await db.execute(
+        text(
+            "INSERT INTO core_org.organizations (id, name, org_type, is_corporation, "
+            "created_at, updated_at) VALUES (:id, :name, 'senior_living', FALSE, now(), now())"
+        ),
+        {"id": org_id, "name": f"Walkthrough Org {uuid4().hex[:6]}"},
+    )
+    await db.execute(
+        text(
+            "INSERT INTO core_auth.users (id, org_id, email, password_hash, full_name, "
+            "is_active, is_platform_staff, created_at, updated_at) VALUES "
+            "(:id, :org, :email, '$2a$10$dummy', 'Walkthrough Admin', TRUE, FALSE, now(), now())"
+        ),
+        {"id": user_id, "org": org_id, "email": f"walk+{uuid4().hex[:8]}@neworg.test"},
+    )
+    await db.commit()
+    return org_id, user_id
+
+
+async def _cleanup_org(db, org_id):
+    await db.rollback()
+    for sql in (
+        "DELETE FROM core_auth.user_facility_roles WHERE user_id IN (SELECT id FROM core_auth.users WHERE org_id = :o)",
+        "DELETE FROM core_auth.sessions WHERE user_id IN (SELECT id FROM core_auth.users WHERE org_id = :o)",
+        "DELETE FROM core_census.beds WHERE facility_id IN (SELECT id FROM core_org.facilities WHERE org_id = :o)",
+        "DELETE FROM core_census.wings WHERE facility_id IN (SELECT id FROM core_org.facilities WHERE org_id = :o)",
+        "DELETE FROM core_org.facilities WHERE org_id = :o",
+        "DELETE FROM core_auth.users WHERE org_id = :o",
+        "DELETE FROM core_org.organizations WHERE id = :o",
+    ):
+        await db.execute(text(sql), {"o": org_id})
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_provision_staff_on_new_facility_returns_201_not_500(db):
+    """Provisioning a staff account ('ADMIN' role) on a newly created facility
+    must return 201 (previously 500: UserFacilityRole(granted_by=...) invalid
+    kwarg, plus frontend 'admin' short code vs role_key enum)."""
+    org_id, admin_id = await _seed_empty_org(db)
+    ctx = make_ctx(org_id, admin_id, "org_admin")
+    try:
+        async with asgi_client(db, ctx) as client:
+            fac_res = await client.post(
+                "/api/v1/census/properties",
+                json={"name": "Provisioning Facility", "property_type": "assisted_living",
+                      "clinical_enabled": True},
+            )
+            assert fac_res.status_code == 201, fac_res.text
+            fac_id = fac_res.json()["id"]
+
+            email = f"charles.xavier+{uuid4().hex[:6]}@neworg.test"
+            resp = await client.post(
+                "/api/v1/admin/users",
+                json={
+                    "email": email,
+                    "full_name": "Charles Xavier",
+                    "initial_password": "Str0ng!Passw0rd",
+                    "must_change_password": True,
+                    "default_role": "admin",
+                    "org_id": str(org_id),
+                    "facility_ids": [fac_id],
+                    "mfa_enabled": False,
+                },
+            )
+            assert resp.status_code == 201, resp.text
+            body = resp.json()
+            assert body["role"] == "facility_admin"  # ADMIN -> Executive Director
+            assert body["facility_ids"] == [fac_id]
+
+            ufr = (
+                await db.execute(
+                    text(
+                        "SELECT role, facility_id, granted_by, is_active FROM core_auth.user_facility_roles "
+                        "WHERE user_id = :u AND facility_id = :f"
+                    ),
+                    {"u": UUID(body["id"]), "f": UUID(fac_id)},
+                )
+            ).mappings().first()
+            assert ufr is not None
+            assert ufr["role"] == "facility_admin"
+            assert str(ufr["granted_by"]) == str(admin_id)
+            assert ufr["is_active"] is True
+
+            # Unsupported role is a clean 400 (never an unhandled 500).
+            bad = await client.post(
+                "/api/v1/admin/users",
+                json={
+                    "email": f"badrole+{uuid4().hex[:6]}@neworg.test",
+                    "full_name": "Bad Role User",
+                    "initial_password": "Str0ng!Passw0rd",
+                    "default_role": "banana",
+                    "org_id": str(org_id),
+                    "facility_ids": [fac_id],
+                },
+            )
+            assert bad.status_code == 400, bad.text
+    finally:
+        await _cleanup_org(db, org_id)
+
+
+@pytest.mark.asyncio
+async def test_unit_board_endpoints_with_zero_facility_context(db):
+    """After creating/selecting the first property in a zero-facility org, the
+    Residents / Unit Board calls (wings, residents, summary, receive-meds) accept
+    the explicit facility_id query param and never 403 on missing session facility."""
+    org_id, admin_id = await _seed_empty_org(db)
+    ctx = make_ctx(org_id, admin_id, "org_admin")  # facility_id=None in token
+    try:
+        async with asgi_client(db, ctx) as client:
+            fac_res = await client.post(
+                "/api/v1/census/properties",
+                json={"name": "Board Facility", "property_type": "assisted_living",
+                      "clinical_enabled": True},
+            )
+            assert fac_res.status_code == 201, fac_res.text
+            fac_id = fac_res.json()["id"]
+
+            wings = await client.get(f"/api/v1/census/wings?facility_id={fac_id}")
+            assert wings.status_code == 200, wings.text
+            assert wings.json() == []
+
+            residents = await client.get(f"/api/v1/census/residents?facility_id={fac_id}")
+            assert residents.status_code == 200, residents.text
+            assert residents.json() == []
+
+            summary = await client.get(f"/api/v1/census/summary?facility_id={fac_id}")
+            assert summary.status_code == 200, summary.text
+            sdata = summary.json()
+            assert sdata["clinical_enabled"] is True
+            assert sdata["total_units"] == 0
+
+            queue = await client.get(f"/api/v1/emar/receive-meds?facility_id={fac_id}")
+            assert queue.status_code == 200, queue.text
+            assert queue.json() == []
+    finally:
+        await _cleanup_org(db, org_id)
