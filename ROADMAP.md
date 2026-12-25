@@ -182,6 +182,13 @@ Zero-rewrite of migrations `001`–`044`: purely additive `core_ai.*` tables, `c
 - `046` (applied): Symphony MCP server contract (`Describe`/`Connect`/`Identify`/`Permit`), agent-named session routing, shared-canvas pairing primitives, and the `crm-move-in` agent identity.
 - `047_hipaa_privacy_shield.sql`: Two-Layer HIPAA Privacy Shield — `ai_deployment_mode`, `hipaa_strict_mode`, `phi_minimization_enabled`, `zdr_attestation_confirmed`, `baa_provider_attestations`, `allow_synthetic_sandbox_keys` on `core_settings.org_ai_settings`; new `core_ai.phi_shield_events` audit/telemetry ledger (route decisions + redacted-entity counts only, never raw PHI) with RLS and `core_audit.fn_audit_row_change()` trigger.
 
+### JHU & Harvard Chan Governance Additions (Planned)
+
+- [ ] **Clinical Validity Metrics (`AgenticGovernanceTab`)** [Pillar 4, 6] — Precision / recall / alert-fatigue / action-rate view built from `agent_trace_grades` and Resident Radar verdicts (moving beyond raw trace logs so DONs can see real clinical validity).
+- [ ] **R.O.A.D. Rollout & Change-Management Playbook** [Pillar 1, 8] — Pilot-to-portfolio 3-step checklist (*Shadow Mode → Staged Co-Pilot → Active Radar*) in onboarding/admin docs + starter `SKILL.md` defining shift accountability and training.
+- [ ] **Automation-Bias Guardrails & Live Skill-Check** [Pillar 7, 8] — Track blind-accept streaks / sub-2-second approvals on `pairing_events` and surface a quiet nudge or DON visibility metric when rubber-stamping spikes.
+- [ ] **Comorbidity & Multi-Signal Correlation (`radar_scan`)** [Pillar 6] — Cross-link med-class changes + vitals drift + recent incident/fall notes into cited multi-factor Resident Radar hypotheses.
+
 ---
 
 ## Phase 2 — Unified Move-In / Move-Out Engine
