@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Archive,
   Building2,
   Check,
   CheckCircle2,
@@ -30,8 +29,6 @@ import {
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
 import {
-  AddPropertyModal,
-  ArchivePropertyModal,
   DischargeMoveOutModal,
   MoveInAdmitModal,
   TransferModal,
@@ -68,28 +65,20 @@ export const CensusWorkspace: React.FC = () => {
     activePropertyId,
     setActivePropertyId,
     activeProperty,
-    registerCreatedProperty,
-    unregisterArchivedProperty,
     openResidentChart,
-    refreshAssignedProperties,
     censusTargetResidentId,
     setCensusTargetResidentId,
     t,
   } = useSymphony();
-  const { profile: liveProfile, isPlatformSuperAdmin } = useLiveAuth();
+  const { profile: liveProfile } = useLiveAuth();
 
   const canonicalRole = useMemo(
     () => resolveNormalizedRole(liveProfile?.active_role, activeRole.shortCode),
     [liveProfile?.active_role, activeRole.shortCode]
   );
 
-  // Strict RBAC: + Add Property restricted strictly to org_admin and platform_super_admin (hidden from director_nursing)
-  const canAddProperty =
-    ['org_admin', 'super_admin', 'platform_super_admin'].includes(canonicalRole) ||
-    isPlatformSuperAdmin;
-  const canArchiveProperty =
-    ['facility_admin', 'org_admin', 'super_admin', 'platform_super_admin'].includes(canonicalRole) ||
-    isPlatformSuperAdmin;
+  // Property lifecycle actions (Add Property / Archive Property) live strictly
+  // at the Corporate / Org level under Admin & Security → Communities & Properties.
   const canMarkReady = [
     'maintenance',
     'director_nursing',
@@ -124,7 +113,6 @@ export const CensusWorkspace: React.FC = () => {
   // Guided modals
   const [, setSelectedOccupant] = useState<ResidentRead | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [addPropertyOpen, setAddPropertyOpen] = useState(false);
 
   // Command Palette: deep-link directly to the full-canvas Resident Chart
   useEffect(() => {
@@ -148,7 +136,6 @@ export const CensusWorkspace: React.FC = () => {
       setCopiedId((curr) => (curr === value ? null : curr));
     }, 1800);
   };
-  const [archivePropertyOpen, setArchivePropertyOpen] = useState(false);
   const [admitModalBed, setAdmitModalBed] = useState<BedRead | null>(null);
   const [admitModalOpen, setAdmitModalOpen] = useState(false);
   const [turnBed, setTurnBed] = useState<BedRead | null>(null);
@@ -435,18 +422,6 @@ export const CensusWorkspace: React.FC = () => {
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
 
-          {canArchiveProperty && activeProperty && (
-            <button
-              type="button"
-              onClick={() => setArchivePropertyOpen(true)}
-              title={t.censusHud.archivePropertyBtn}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-400/40 hover:text-rose-200 cursor-pointer"
-            >
-              <Archive className="h-3.5 w-3.5" />
-              <span>{t.censusHud.archivePropertyBtn}</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => {
@@ -458,17 +433,6 @@ export const CensusWorkspace: React.FC = () => {
             <Plus className="h-3.5 w-3.5" />
             {clinicalEnabled ? t.medPass.admitResidentBtn : t.medPass.moveInTenantBtn}
           </button>
-
-          {canAddProperty && (
-            <button
-              type="button"
-              onClick={() => setAddPropertyOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t.censusHud.addPropertyBtn}
-            </button>
-          )}
         </div>
       </header>
 
@@ -990,38 +954,6 @@ export const CensusWorkspace: React.FC = () => {
       )}
 
       {/* 30-Second Guided Modals */}
-      <AddPropertyModal
-        open={addPropertyOpen}
-        onClose={() => setAddPropertyOpen(false)}
-        onCreated={(prop) => {
-          // Immediately reflect the 201 in local state, the global facility
-          // list (property switcher / Admin views) and re-sync from the API.
-          setProperties((prev) =>
-            prev.some((p) => p.id === prop.id) ? prev : [...prev, prop]
-          );
-          setSelectedPropertyId(prop.id);
-          registerCreatedProperty(prop);
-          setUnitStatusFilter('all');
-          void refreshAssignedProperties();
-        }}
-      />
-
-      <ArchivePropertyModal
-        open={archivePropertyOpen}
-        property={activeProperty}
-        onClose={() => setArchivePropertyOpen(false)}
-        onArchived={(archivedId) => {
-          setProperties((prev) => {
-            const next = prev.filter((p) => p.id !== archivedId);
-            setSelectedPropertyId(next[0]?.id ?? '');
-            return next;
-          });
-          unregisterArchivedProperty(archivedId);
-          setSelectedOccupant(null);
-          setUnitStatusFilter('all');
-        }}
-      />
-
       <MoveInAdmitModal
         open={admitModalOpen}
         facilityId={selectedPropertyId}
