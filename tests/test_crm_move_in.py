@@ -88,75 +88,90 @@ async def db():
 
 @pytest.fixture
 async def scratch(db):
+    """Seed scratch state for a test, then delete it in FK-safe order.
+
+    Cleanup deletes child rows first, then facilities, then organizations (an
+    org cannot be deleted while one of its facilities still exists), and rolls
+    back + re-raises on any failure so teardown errors are never hidden or
+    left in an aborted transaction.
+    """
     s = _Scratch()
     yield s
     try:
         await db.rollback()
     except Exception:
-        pass
-    await db.execute(text("SET row_security = off;"))
-    for org_id in list(s.orgs):
-        for table in (
-            "core_crm.prospect_activities",
-            "core_crm.unit_holds",
-            "core_crm.move_in_checklists",
-            "core_crm.prospects",
-            "core_crm.referral_sources",
-            "core_ai.pairing_events",
-            "core_ai.pairing_sessions",
-            "core_ai.agent_identities",
-        ):
-            try:
-                await db.execute(text(f"DELETE FROM {table} WHERE org_id = :o"), {"o": org_id})
-            except Exception:
-                try:
-                    await db.execute(text("ROLLBACK"))
-                except Exception:
-                    pass
-        try:
-            await db.execute(text("DELETE FROM core_census.residents WHERE org_id = :o"), {"o": org_id})
-        except Exception:
-            pass
-        try:
-            await db.execute(text("DELETE FROM core_auth.users WHERE org_id = :o"), {"o": org_id})
-        except Exception:
-            pass
-        try:
-            await db.execute(text("DELETE FROM core_org.organizations WHERE id = :o"), {"o": org_id})
-        except Exception:
-            pass
-    for fid in list(s.facilities):
-        try:
-            await db.execute(text("DELETE FROM core_census.residents WHERE facility_id = :f"), {"f": fid})
-        except Exception:
-            pass
-        try:
-            await db.execute(text("DELETE FROM core_census.beds WHERE facility_id = :f"), {"f": fid})
-        except Exception:
-            pass
-        try:
-            await db.execute(text("DELETE FROM core_census.wings WHERE facility_id = :f"), {"f": fid})
-        except Exception:
-            pass
-        try:
-            await db.execute(text("DELETE FROM core_org.nursing_stations WHERE facility_id = :f"), {"f": fid})
-        except Exception:
-            pass
-        try:
-            await db.execute(text("DELETE FROM core_org.med_carts WHERE facility_id = :f"), {"f": fid})
-        except Exception:
-            pass
-        try:
-            await db.execute(text("DELETE FROM core_org.facilities WHERE id = :f"), {"f": fid})
-        except Exception:
-            pass
-    try:
-        await db.commit()
-    except Exception:
         try:
             await db.execute(text("ROLLBACK"))
         except Exception:
             pass
+
+    await db.execute(text("SET row_security = off;"))
+    try:
+        for org_id in list(s.orgs):
+            # Child rows that reference users/facilities/prospects/pairing.
+            for table in (
+                "core_crm.prospect_activities",
+                "core_crm.unit_holds",
+                "core_crm.move_in_checklists",
+                "core_crm.prospects",
+                "core_crm.referral_sources",
+                "core_ai.pairing_events",
+                "core_ai.pairing_sessions",
+                "core_ai.agent_identities",
+            ):
+                await db.execute(text(f"DELETE FROM {table} WHERE org_id = :o"), {"o": org_id})
+            await db.execute(
+                text(
+                    "DELETE FROM core_auth.user_facility_roles "
+                    "WHERE user_id IN (SELECT id FROM core_auth.users WHERE org_id = :o)"
+                ),
+                {"o": org_id},
+            )
+            await db.execute(
+                text("DELETE FROM core_auth.active_shift_sessions WHERE org_id = :o"),
+                {"o": org_id},
+            )
+            await db.execute(
+                text(
+                    "DELETE FROM core_auth.sessions "
+                    "WHERE user_id IN (SELECT id FROM core_auth.users WHERE org_id = :o)"
+                ),
+                {"o": org_id},
+            )
+            await db.execute(
+                text("DELETE FROM core_census.residents WHERE org_id = :o"), {"o": org_id}
+            )
+            await db.execute(text("DELETE FROM core_auth.users WHERE org_id = :o"), {"o": org_id})
+
+        for fid in list(s.facilities):
+            # Beds reference wings, so delete beds first; then facilities.
+            await db.execute(
+                text("DELETE FROM core_census.beds WHERE facility_id = :f"), {"f": fid}
+            )
+            await db.execute(
+                text("DELETE FROM core_census.wings WHERE facility_id = :f"), {"f": fid}
+            )
+            await db.execute(
+                text("DELETE FROM core_org.nursing_stations WHERE facility_id = :f"), {"f": fid}
+            )
+            await db.execute(
+                text("DELETE FROM core_org.med_carts WHERE facility_id = :f"), {"f": fid}
+            )
+            await db.execute(
+                text("DELETE FROM core_auth.user_facility_roles WHERE facility_id = :f"), {"f": fid}
+            )
+            await db.execute(text("DELETE FROM core_org.facilities WHERE id = :f"), {"f": fid})
+
+        # Organizations last: all dependent facilities/children are gone.
+        for org_id in list(s.orgs):
+            await db.execute(
+                text("DELETE FROM core_org.organizations WHERE id = :o"), {"o": org_id}
+            )
+
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
 
 
 async def seed_org(scratch, db, name="Crm Test Org"):
