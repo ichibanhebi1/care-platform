@@ -3,7 +3,7 @@
 
 from datetime import datetime, timezone
 from typing import List, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 import os
 import pathlib
 
@@ -78,6 +78,22 @@ def _require_ctx_fields(ctx: dict) -> tuple[str, str, str]:
     if not facility_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="facility_id missing from request context")
     return user_id, org_id, facility_id
+
+
+def _require_org_ctx(ctx: dict) -> tuple[str, str]:
+    """Require user_id + org_id only (no pre-existing facility_id).
+
+    Org-level operations such as creating the first property/facility in a
+    brand-new organization authorize at the org/platform level; no facility_id
+    exists in the request context until the first property is created.
+    """
+    user_id = ctx.get("user_id")
+    org_id = ctx.get("org_id")
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user_id missing from request context")
+    if not org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="org_id missing from request context")
+    return user_id, org_id
 
 
 async def _get_accessible_facility_ids(
@@ -177,7 +193,8 @@ async def list_properties(
     ctx: dict = require_any_role(CENSUS_READ_ROLES),
 ):
     """List org properties including property_type and clinical_enabled."""
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    user_id_raw, org_id_raw = _require_org_ctx(ctx)
+    facility_id_raw = ctx.get("facility_id") or ""
     user_id = UUID(user_id_raw)
     org_id = UUID(org_id_raw)
     role = ctx.get("role", "")
@@ -211,7 +228,10 @@ async def create_property(
     ctx: dict = require_any_role(PROPERTY_CREATE_ROLES),
 ):
     """Create a new property (clinical or residential-only) with optional initial wing/beds."""
-    user_id_raw, org_id_raw, facility_id_raw = _require_ctx_fields(ctx)
+    # Authorize at the org/platform level: a brand-new org (or zero-facility
+    # corp) has no facility_id in its session context yet, so do not require one.
+    user_id_raw, org_id_raw = _require_org_ctx(ctx)
+    new_facility_id = uuid4()
 
     async with apply_audit_context(
         db,
@@ -219,10 +239,11 @@ async def create_property(
         actor_role=ctx.get("role"),
         session_id=ctx.get("session_id"),
         org_id=org_id_raw,
-        facility_id=facility_id_raw,
+        facility_id=str(new_facility_id),
         source_channel=ctx.get("source_channel", "api"),
     ):
         new_prop = Facility(
+            id=new_facility_id,
             org_id=UUID(org_id_raw),
             name=prop.name,
             license_number=prop.license_number,
