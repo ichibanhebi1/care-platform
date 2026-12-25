@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from backend.app.api.v1.settings import (
+    get_ai_settings,
     put_ai_facility_override,
     put_ai_org_defaults,
     put_ai_settings,

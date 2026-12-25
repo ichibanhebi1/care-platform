@@ -8,7 +8,7 @@ import json
 import hashlib
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select, func, and_, or_, text
+from sqlalchemy import select, func, and_, or_, text, cast, Text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.rbac import require_any_role
@@ -324,8 +324,16 @@ async def verify_audit_chain(
         if role not in ("org_admin", "super_admin", "platform_super_admin") and facility_id is not None:
             await _verify_same_facility_role(db, UUID(user_id_raw), facility_id)
 
-        # Fetch ledger entries chronologically (oldest first for chain walk)
-        query = select(LedgerEntry).where(LedgerEntry.org_id == UUID(org_id_raw))
+        # Fetch ledger entries chronologically (oldest first for chain walk).
+        # Select old_values/new_values as Postgres-canonical jsonb::TEXT so the
+        # Python hash input matches fn_compute_ledger_hash() byte-for-byte.
+        # (JSONB -> Python dict -> json.dumps drifts on numerics: jsonb '0.000000'
+        # renders as Python '0.0', causing false chain-break reports.)
+        query = select(
+            LedgerEntry,
+            cast(LedgerEntry.old_values, Text).label("old_values_text"),
+            cast(LedgerEntry.new_values, Text).label("new_values_text"),
+        ).where(LedgerEntry.org_id == UUID(org_id_raw))
         if role not in ("org_admin", "super_admin", "platform_super_admin") and facility_id is not None:
             query = query.where(LedgerEntry.facility_id == facility_id)
 
@@ -335,7 +343,8 @@ async def verify_audit_chain(
             .offset(offset)
             .limit(limit)
         )
-        entries = result.scalars().all()
+        rows = result.all()
+        entries = [row[0] for row in rows]
 
         if not entries:
             return AuditVerifyChainResponse(
@@ -352,7 +361,8 @@ async def verify_audit_chain(
         # Preserve None values (don't convert to {}) so _verify_hash_chain can
         # skip them, matching PostgreSQL concat_ws NULL-skipping behavior.
         entry_dicts = []
-        for e in entries:
+        for row in rows:
+            e = row[0]
             entry_dicts.append({
                 "id": e.id,
                 "event_id": e.event_id,
@@ -367,8 +377,8 @@ async def verify_audit_chain(
                 "table_name": e.table_name,
                 "record_id": e.record_id,
                 "created_at": e.created_at.isoformat() if e.created_at else "",
-                "new_values": e.new_values,
-                "old_values": e.old_values,
+                "new_values": row.new_values_text,
+                "old_values": row.old_values_text,
                 "reason_code": e.reason_code,
                 "approver_id": e.approver_id,
                 "self_hash": e.self_hash,

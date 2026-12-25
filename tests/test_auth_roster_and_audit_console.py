@@ -3,6 +3,9 @@
 
 from datetime import datetime, timedelta, timezone, date
 from uuid import UUID, uuid4
+import json
+
+from collections import namedtuple
 
 import pytest
 
@@ -87,6 +90,20 @@ class _Row:
     """Simple object with attribute access for tuple rows."""
     def __init__(self, **kwargs):
         self.__dict__.update(kwargs)
+
+
+def _ledger_rows(entries):
+    """Mirror the (LedgerEntry, old_values::text, new_values::text) row shape
+    returned by verify_audit_chain's canonical-jsonb select."""
+    LedgerRow = namedtuple("LedgerRow", ["e", "old_values_text", "new_values_text"])
+    return [
+        LedgerRow(
+            e=e,
+            old_values_text=json.dumps(e.old_values) if e.old_values is not None else None,
+            new_values_text=json.dumps(e.new_values) if e.new_values is not None else None,
+        )
+        for e in entries
+    ]
 
 
 class FakeSession:
@@ -593,7 +610,7 @@ async def test_verify_chain_valid():
     # Queue: apply_audit_context SET LOCAL [], role check [[user]], entries [entries],
     #   apply_audit_context RESET LOCAL []
     user_don = _user(DON_ID, "director_nursing", FACILITY_ID_A)
-    db = FakeSession(execute_rows=[[], [user_don], entries, []])
+    db = FakeSession(execute_rows=[[], [user_don], _ledger_rows(entries), []])
     result = await verify_audit_chain(limit=1000, offset=0, db=db, ctx=ctx)
     assert result.is_valid is True
     assert result.entries_checked == 3
@@ -656,7 +673,7 @@ async def test_verify_chain_tampered():
     # Queue: apply_audit_context SET LOCAL [], role check [[user]], entries [entries],
     #   apply_audit_context RESET LOCAL []
     user_don = _user(DON_ID, "director_nursing", FACILITY_ID_A)
-    db = FakeSession(execute_rows=[[], [user_don], entries, []])
+    db = FakeSession(execute_rows=[[], [user_don], _ledger_rows(entries), []])
     result = await verify_audit_chain(limit=1000, offset=0, db=db, ctx=ctx)
     assert result.is_valid is False
     assert result.broken_event_id is not None
