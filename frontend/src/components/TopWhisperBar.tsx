@@ -390,9 +390,11 @@ export const TopWhisperBar: React.FC = () => {
       defaultModule:
         activeWorkspace === 'pharmacy'
           ? 'pharmacy'
-          : activeWorkspace === 'billing'
-            ? 'billing'
-            : 'property',
+          : activeWorkspace === 'platform' && isPlatformStaff
+            ? 'platform_support'
+            : activeWorkspace === 'billing'
+              ? 'billing'
+              : 'property',
       linkedResidentId: contextualResident?.id,
       linkedRoom: contextualResident?.room,
       linkedMedName: contextualResident?.medications.find((m) => m.status === 'due-now')?.name,

@@ -3,6 +3,7 @@ import {
   adoptRegulatoryUpdate,
   appendFallbackOrderAudit,
   createControlledOverride,
+  createTicketRequest,
   fetchFacilityShifts,
   fetchFacilityStationsCarts,
   fetchPlatformCommunities,
@@ -10,7 +11,9 @@ import {
   fetchProperties,
   fetchRegulatoryUpdates,
   fetchStateRulebooks,
+  fetchTickets,
   runWatchdogsNow,
+  updateTicketRequest,
   type AdoptUpdateRequest,
   type ApiClientContext,
   type ControlledOverrideCreate,
@@ -22,6 +25,7 @@ import {
   type RegulatoryUpdateRead,
   type RulebookRead,
   type StandaloneCommunityRead,
+  type TicketRead,
   type UserProfileRead,
   type WatchdogRunResponse,
 } from '../api';
@@ -100,6 +104,34 @@ export interface TicketModalContext {
   linkedRoom?: string;
   linkedMedName?: string;
   prefillTitle?: string;
+}
+
+function formatTicketTimestamp(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function mapTicketRead(t: TicketRead): CrossModuleTicket {
+  const statusMap: Record<TicketRead['status'], CrossModuleTicket['status']> = {
+    open: 'Open',
+    in_progress: 'In Progress',
+    resolved: 'Resolved',
+  };
+  return {
+    id: t.ticket_code,
+    backendId: t.id,
+    title: t.title,
+    description: t.description,
+    targetModule: t.target_module,
+    priority: t.priority,
+    status: statusMap[t.status] ?? 'Open',
+    linkedResidentId: t.linked_entity_type === 'resident' ? t.linked_entity_id ?? undefined : undefined,
+    linkedRoom: t.linked_entity_type === 'room' ? t.linked_entity_id ?? undefined : undefined,
+    linkedMedName: t.linked_entity_type === 'medication' ? t.linked_entity_id ?? undefined : undefined,
+    createdBy: t.created_by_name || 'Staff',
+    createdAt: formatTicketTimestamp(t.created_at),
+  };
 }
 
 export interface ToastMessage {
@@ -325,6 +357,7 @@ interface SymphonyContextValue {
   triageItems: TriageItem[];
   stagingItems: AiStagingItem[];
   tickets: CrossModuleTicket[];
+  refreshTickets: () => Promise<void>;
   billingProposals: BillingRateProposal[];
   auditLedger: AuditLedgerEntry[];
   toasts: ToastMessage[];
@@ -369,8 +402,8 @@ interface SymphonyContextValue {
   rejectStagingItem: (stagingId: string, reason: string) => void;
   createTicket: (
     ticket: Omit<CrossModuleTicket, 'id' | 'status' | 'createdBy' | 'createdAt'>
-  ) => void;
-  advanceTicketStatus: (ticketId: string) => void;
+  ) => Promise<void>;
+  advanceTicketStatus: (ticketId: string) => Promise<void>;
   updateResidentCareLevel: (residentId: string, newLevel: CareLevel) => void;
   decideBillingProposal: (proposalId: string, decision: 'Approved' | 'Deferred') => void;
   logReportExport: (format: string, pqcSigned: boolean, rowCount: number) => void;
@@ -758,6 +791,30 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     roles,
     staffAccounts,
   ]);
+
+  // Persistent unified tickets: load from /api/v1/tickets in live sessions;
+  // offline/demo sessions keep the synthetic INITIAL_TICKETS seed.
+  const refreshTickets = useCallback(async () => {
+    const token = getLiveAccessToken();
+    if (!token) {
+      setTickets(INITIAL_TICKETS);
+      return;
+    }
+    try {
+      const rows = await fetchTickets({ authToken: token });
+      setTickets(rows.map(mapTicketRead));
+    } catch {
+      setTickets([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!liveAccessToken) {
+      setTickets(INITIAL_TICKETS);
+      return;
+    }
+    void refreshTickets();
+  }, [liveAccessToken, liveOrgId, liveFacilityId, refreshTickets]);
 
   const setActivePropertyId = useCallback(
     (nextId: string) => {
@@ -2607,7 +2664,50 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const createTicket = useCallback(
-    (ticket: Omit<CrossModuleTicket, 'id' | 'status' | 'createdBy' | 'createdAt'>) => {
+    async (ticket: Omit<CrossModuleTicket, 'id' | 'status' | 'createdBy' | 'createdAt'>) => {
+      if (liveAccessToken) {
+        const targetModule: 'property' | 'pharmacy' | 'platform_support' =
+          ticket.targetModule === 'pharmacy'
+            ? 'pharmacy'
+            : ticket.targetModule === 'platform_support'
+              ? 'platform_support'
+              : 'property';
+        let linkedEntityType: string | undefined;
+        let linkedEntityId: string | undefined;
+        if (ticket.linkedResidentId) {
+          linkedEntityType = 'resident';
+          linkedEntityId = ticket.linkedResidentId;
+        } else if (ticket.linkedMedName) {
+          linkedEntityType = 'medication';
+          linkedEntityId = ticket.linkedMedName;
+        } else if (ticket.linkedRoom) {
+          linkedEntityType = 'room';
+          linkedEntityId = ticket.linkedRoom;
+        }
+        const createdRow = await createTicketRequest(
+          {
+            target_module: targetModule,
+            title: ticket.title,
+            description: ticket.description,
+            priority: ticket.priority,
+            linked_entity_type: linkedEntityType ?? null,
+            linked_entity_id: linkedEntityId ?? null,
+          },
+          { authToken: liveAccessToken }
+        );
+        const created = mapTicketRead(createdRow);
+        setTickets((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
+        pushToast({
+          title: `Ticket ${created.id} dispatched to ${ticket.targetModule.toUpperCase()}`,
+          detail: ticket.linkedResidentId
+            ? `Linked to ${ticket.linkedResidentId}${ticket.linkedRoom ? ` · ${ticket.linkedRoom}` : ''}`
+            : ticket.title,
+          tone: 'indigo',
+        });
+        return;
+      }
+
+      // Offline/demo mode: keep the local synthetic ticket store.
       const nextId = `TKT-${412 + tickets.length}`;
       const created: CrossModuleTicket = {
         ...ticket,
@@ -2629,23 +2729,52 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         tone: 'indigo',
       });
     },
-    [activeStaff.name, appendAudit, pushToast, tickets.length]
+    [activeStaff.name, appendAudit, liveAccessToken, pushToast, tickets.length]
   );
 
-  const advanceTicketStatus = useCallback((ticketId: string) => {
-    setTickets((prev) =>
-      prev.map((tk) => {
-        if (tk.id !== ticketId) return tk;
-        const nextStatus: CrossModuleTicket['status'] =
-          tk.status === 'Open'
-            ? 'In Progress'
-            : tk.status === 'In Progress'
-              ? 'Resolved'
-              : 'Open';
-        return { ...tk, status: nextStatus };
-      })
-    );
-  }, []);
+  const advanceTicketStatus = useCallback(
+    async (ticketId: string) => {
+      if (liveAccessToken) {
+        const current = tickets.find((tk) => tk.id === ticketId);
+        if (!current?.backendId) return;
+        const nextStatus: 'open' | 'in_progress' | 'resolved' =
+          current.status === 'Open'
+            ? 'in_progress'
+            : current.status === 'In Progress'
+              ? 'resolved'
+              : 'open';
+        try {
+          const updated = await updateTicketRequest(
+            current.backendId,
+            { status: nextStatus },
+            { authToken: liveAccessToken }
+          );
+          const mapped = mapTicketRead(updated);
+          setTickets((prev) => prev.map((tk) => (tk.id === ticketId ? mapped : tk)));
+        } catch {
+          pushToast({
+            title: 'Unable to update ticket',
+            detail: 'The ticket status could not be saved. Please try again.',
+            tone: 'coral',
+          });
+        }
+        return;
+      }
+      setTickets((prev) =>
+        prev.map((tk) => {
+          if (tk.id !== ticketId) return tk;
+          const nextStatus: CrossModuleTicket['status'] =
+            tk.status === 'Open'
+              ? 'In Progress'
+              : tk.status === 'In Progress'
+                ? 'Resolved'
+                : 'Open';
+          return { ...tk, status: nextStatus };
+        })
+      );
+    },
+    [liveAccessToken, pushToast, tickets]
+  );
 
   const updateResidentCareLevel = useCallback(
     (residentId: string, newLevel: CareLevel) => {
@@ -3032,6 +3161,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     triageItems,
     stagingItems,
     tickets,
+    refreshTickets,
     billingProposals,
     auditLedger,
     toasts,
