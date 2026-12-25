@@ -36,6 +36,7 @@ Discard before organizing; audit by **category**, never page-by-page. Follow the
 
 - **Ma (negative space):** preserve deliberate whitespace between resident identity, orders, allergies, and alerts; check 100% zoom and tablet widths.
 - **Kanso (simplicity):** remove ornamental chrome, duplicate labels, and non-actionable widgets. Every pixel on an eMAR/census card must support safe verification or a decision.
+- **High-Density UI spec:** concrete density rules (90/10 neutral-semantic, 44×44px touch targets, ≤2 badges/row, 4.5:1 contrast, 3-zone layout, hairline dividers, non-auto-dismissing errors, keyboard/barcode paths, non-collapsible safety floor) and the 6-item pre-ship UI QA rubric live in [`UI_DESIGN_PRINCIPLES.md`](./UI_DESIGN_PRINCIPLES.md). Run the rubric for every `frontend/src/**` change.
 
 ## 6. Kaizen & Oosouji — continuous + scheduled reset
 
