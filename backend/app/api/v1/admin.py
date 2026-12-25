@@ -26,6 +26,46 @@ from backend.app.schemas.admin import (
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
+# Frontend role-matrix presets use workspace short codes (CORP/ADMIN/RN/QMA/...)
+# while core_auth.user_facility_roles.role is the `role_key` enum. Normalize the
+# preset short codes (and common aliases) to a valid role_key before insert.
+_ROLE_KEY_ALIASES = {
+    "corp": "org_admin",              # Corporate Portfolio Admin -> org-wide admin
+    "corp_admin": "org_admin",
+    "admin": "facility_admin",        # Executive Director -> single-community admin
+    "executive_director": "facility_admin",
+    "don": "director_nursing",
+    "qma": "med_aide",
+    "med_tech": "med_aide",
+    "cna": "cna",
+    "cpt": "pharmacy_tech",
+    "cph": "pharmacy_tech",
+    "prop": "maintenance",
+    "vend": "maintenance",
+    "bill": "billing",
+}
+_VALID_ROLE_KEYS = {
+    "super_admin", "org_admin", "facility_admin", "director_nursing", "rn",
+    "lpn", "np", "pa", "md", "do", "rph", "cna", "med_aide", "caregiver",
+    "pharmacy_tech", "billing", "maintenance", "family", "resident",
+    "platform_super_admin",
+}
+
+
+def _normalize_role_key(raw: str | None, has_facilities: bool) -> str:
+    default = "org_admin" if not has_facilities else "rn"
+    if not raw:
+        return default
+    candidate = raw.strip().lower()
+    if candidate in _ROLE_KEY_ALIASES:
+        return _ROLE_KEY_ALIASES[candidate]
+    if candidate in _VALID_ROLE_KEYS:
+        return candidate
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=f"Unsupported role '{raw}' for staff assignment.",
+    )
+
 
 @router.post("/roles", response_model=dict)
 async def create_role(
@@ -174,7 +214,7 @@ async def create_user(
     password_hash = hash_password(raw_password)
     new_user_id = uuid4()
     primary_fac_id = requested_fac_ids[0] if requested_fac_ids else None
-    role_key = (user_data.default_role or ("org_admin" if not requested_fac_ids else "rn")).strip().lower()
+    role_key = _normalize_role_key(user_data.default_role, bool(requested_fac_ids))
 
     async with apply_audit_context(
         db,
