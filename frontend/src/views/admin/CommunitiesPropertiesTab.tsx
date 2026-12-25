@@ -206,14 +206,16 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
         },
         getApiClientContext()
       );
-      setFacilities((prev) => [...prev, res.data]);
+      setFacilities((prev) =>
+        prev.some((f) => f.id === res.data.id) ? prev : [...prev, res.data]
+      );
       setName('');
       setAddressLine1('');
       setCity('');
       setStateCode('');
       setZipCode('');
       setShowAddForm(false);
-      void refreshAssignedProperties();
+      await refreshAssignedProperties();
       onFacilityCreated?.(res.data);
       pushToast({
         title: `Created ${res.data.name}`,

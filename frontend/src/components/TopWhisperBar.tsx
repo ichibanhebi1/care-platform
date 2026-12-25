@@ -97,6 +97,7 @@ export const TopWhisperBar: React.FC = () => {
     isActivePropertyClinical,
     setActivePropertyId,
     refreshAssignedProperties,
+    propertiesRevision,
     platformOrganizations,
     refreshPlatformOrganizations,
     standaloneCommunities,
@@ -132,6 +133,15 @@ export const TopWhisperBar: React.FC = () => {
   const [corpFacilitiesCache, setCorpFacilitiesCache] = useState<Record<string, OrgFacilityRead[]>>({});
   const [facStationsCache, setFacStationsCache] = useState<Record<string, FacilityStationsCartsResponse>>({});
   const [loadingExpandId, setLoadingExpandId] = useState<string | null>(null);
+
+  // Whenever the org's facility list changes (property created / archived /
+  // refreshed), drop the cached CORP → facilities lists so a newly created
+  // property shows up in the switcher immediately without a page reload.
+  useEffect(() => {
+    if (propertiesRevision === 0) return;
+    setCorpFacilitiesCache({});
+    setFacStationsCache({});
+  }, [propertiesRevision]);
   const barRef = useRef<HTMLDivElement>(null);
   const switcherSearchRef = useRef<HTMLInputElement>(null);
 
@@ -329,7 +339,10 @@ export const TopWhisperBar: React.FC = () => {
     ? `${activeCorpRecord.name}${activeCorpRecord.corp_code ? ` · ${activeCorpRecord.corp_code}` : ''}`
     : enteredOrgName || 'Organization (0 Properties)';
 
-  const activeCorpDisplayName = activeCorpRecord?.name ?? enteredOrgName ?? activeCommunity.name;
+  const activeCorpDisplayName =
+    activeCorpRecord?.name ??
+    enteredOrgName ??
+    (isLiveAuthenticated ? 'Organization' : activeCommunity.name);
 
   const topPropertyLabel =
     isInPlatformRootOrg || activeWorkspace === 'platform'
@@ -444,7 +457,7 @@ export const TopWhisperBar: React.FC = () => {
             const hiddenStandaloneCount = Math.max(0, filteredStandalone.length - visibleStandalone.length);
 
             const showAssignedPropertiesSection =
-              !isInPlatformRootOrg && isActiveOrgCorporation && assignedProperties.length >= 2;
+              !isInPlatformRootOrg && isActiveOrgCorporation && assignedProperties.length >= 1;
             const filteredProps = q
               ? assignedProperties.filter((prop) => {
                   const hay = `${prop.name} ${prop.city ?? ''} ${prop.state ?? ''} ${prop.property_type}`.toLowerCase();

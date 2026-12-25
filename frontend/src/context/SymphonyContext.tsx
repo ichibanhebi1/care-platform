@@ -150,6 +150,9 @@ interface SymphonyContextValue {
   // Global Live Assigned Properties (/api/v1/census/properties) & Mode Adaptation
   assignedProperties: PropertyRead[];
   propertiesLoading: boolean;
+  // Monotonic counter bumped whenever the org's facility list changes
+  // (create / archive / refresh) so switcher caches can invalidate instantly.
+  propertiesRevision: number;
   activePropertyId: string; // 'all' or PropertyRead.id
   activeProperty: PropertyRead | null;
   isAllPropertiesPortfolioMode: boolean;
@@ -508,6 +511,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Real assigned properties from /api/v1/census/properties
   const [assignedProperties, setAssignedProperties] = useState<PropertyRead[]>([]);
+  const [propertiesRevision, setPropertiesRevision] = useState(0);
   const [propertiesLoading, setPropertiesLoading] = useState<boolean>(false);
   const [activePropertyIdState, setActivePropertyIdState] = useState<string>(() =>
     readStoredPropertyId()
@@ -807,6 +811,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ? res.data.filter((p) => !p.org_id || p.org_id === liveOrgId)
           : res.data;
       setAssignedProperties(list);
+      setPropertiesRevision((n) => n + 1);
       setActivePropertyIdState((prev) => {
         if (list.length === 0) {
           writeStoredPropertyId('');
@@ -838,9 +843,11 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
     setActivePropertyIdState(prop.id);
     writeStoredPropertyId(prop.id);
+    setPropertiesRevision((n) => n + 1);
   }, []);
 
   const unregisterArchivedProperty = useCallback((propertyId: string) => {
+    setPropertiesRevision((n) => n + 1);
     setAssignedProperties((prev) => {
       const next = prev.filter((p) => p.id !== propertyId);
       setActivePropertyIdState((curr) => {
@@ -1585,12 +1592,12 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }));
     appendAudit(
       'CORPORATE_TEMPLATE_SYNC',
-      `Synced Welltower shared templates (care levels, RBAC presets, safety guards) across ${communities.length} communities`,
+      `Synced corporate shared templates (care levels, RBAC presets, safety guards) across ${communities.length} communities`,
       true
     );
     pushToast({
       title: 'Corporate templates synced across portfolio',
-      detail: `Applied to Willowbrook (ID), Cedar Ridge (OH), and Harborview (WA).`,
+      detail: `Applied across ${communities.length} configured communit${communities.length === 1 ? 'y' : 'ies'}.`,
       tone: 'matcha',
     });
   }, [appendAudit, communities.length, pushToast]);
@@ -2885,6 +2892,7 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setActiveFloorStationId,
     assignedProperties,
     propertiesLoading,
+    propertiesRevision,
     activePropertyId: activePropertyIdState,
     activeProperty,
     isAllPropertiesPortfolioMode,
