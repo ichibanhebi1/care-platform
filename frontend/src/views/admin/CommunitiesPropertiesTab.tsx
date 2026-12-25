@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Archive,
   ArrowRightLeft,
   Building2,
   Link2,
@@ -12,7 +13,6 @@ import {
 } from 'lucide-react';
 import {
   assignFacilityToCorp,
-  createOrgFacility,
   detachFacilityToStandalone,
   fetchFacilityPharmacies,
   fetchOrgFacilities,
@@ -23,7 +23,9 @@ import {
   type FacilityPharmacyLinkRead,
   type OrgFacilityRead,
   type PlatformOrganizationRead,
+  type PropertyRead,
 } from '../../api';
+import { AddPropertyModal, ArchivePropertyModal } from '../../features/census/CensusActionModals';
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../../features/auth/LiveAuthContext';
 import { InviteCommunityPanel } from '../../features/platform/CorpAffiliationPanel';
@@ -35,14 +37,28 @@ interface CommunitiesPropertiesTabProps {
   onFacilityCreated?: (fac: OrgFacilityRead) => void;
 }
 
-const PROPERTY_TYPES = [
-  { value: 'assisted_living', label: 'Assisted Living (Clinical + Property)', clinical: true },
-  { value: 'memory_care', label: 'Memory Care (Clinical + Property)', clinical: true },
-  { value: 'skilled_nursing', label: 'Skilled Nursing / SNF (Clinical)', clinical: true },
-  { value: 'ccrc', label: 'CCRC Campus (Clinical + Property)', clinical: true },
-  { value: 'independent_living', label: 'Independent Living (Residential)', clinical: false },
-  { value: 'multifamily', label: 'Multifamily Apartments (Residential)', clinical: false },
-];
+
+function facilityToPropertyRead(fac: OrgFacilityRead): PropertyRead {
+  return {
+    id: fac.id,
+    org_id: fac.org_id,
+    name: fac.name,
+    fac_code: fac.fac_code ?? null,
+    property_type: fac.property_type,
+    clinical_enabled: fac.clinical_enabled,
+    address_line1: fac.address_line1 ?? null,
+    address_line2: null,
+    city: fac.city ?? null,
+    state: fac.state ?? null,
+    postal_code: fac.zip_code ?? null,
+    phone: fac.phone ?? null,
+    email: fac.email ?? null,
+    timezone: fac.timezone || 'America/Denver',
+    is_active: fac.is_active,
+    created_at: fac.created_at ?? '',
+    updated_at: fac.created_at ?? '',
+  };
+}
 
 export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> = ({
   orgId,
@@ -69,15 +85,8 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [name, setName] = useState('');
-  const [propertyType, setPropertyType] = useState('assisted_living');
-  const [addressLine1, setAddressLine1] = useState('');
-  const [city, setCity] = useState('');
-  const [stateCode, setStateCode] = useState('');
-  const [zipCode, setZipCode] = useState('');
-  const [facilityTimezone, setFacilityTimezone] = useState('America/Denver');
-  const [creating, setCreating] = useState(false);
+  const [addPropertyOpen, setAddPropertyOpen] = useState(false);
+  const [archivePropertyFac, setArchivePropertyFac] = useState<OrgFacilityRead | null>(null);
 
   // Per-facility pharmacy linking state
   const [managingPharmFac, setManagingPharmFac] = useState<OrgFacilityRead | null>(null);
@@ -185,54 +194,6 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
     void loadFacilities();
   }, [loadFacilities]);
 
-  const handleCreateFacility = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    setCreating(true);
-    try {
-      const derivedClinical =
-        PROPERTY_TYPES.find((p) => p.value === propertyType)?.clinical ?? true;
-      const res = await createOrgFacility(
-        orgId,
-        {
-          name: name.trim(),
-          property_type: propertyType,
-          clinical_enabled: derivedClinical,
-          address_line1: addressLine1.trim() || null,
-          city: city.trim() || null,
-          state: stateCode.trim().toUpperCase() || null,
-          zip_code: zipCode.trim() || null,
-          timezone: facilityTimezone,
-        },
-        getApiClientContext()
-      );
-      setFacilities((prev) =>
-        prev.some((f) => f.id === res.data.id) ? prev : [...prev, res.data]
-      );
-      setName('');
-      setAddressLine1('');
-      setCity('');
-      setStateCode('');
-      setZipCode('');
-      setShowAddForm(false);
-      await refreshAssignedProperties();
-      onFacilityCreated?.(res.data);
-      pushToast({
-        title: `Created ${res.data.name}`,
-        detail: `${res.data.fac_code ?? 'FAC ID assigned'} · Ready for wings, rooms, and staff`,
-        tone: 'matcha',
-      });
-    } catch (err) {
-      pushToast({
-        title: 'Unable to add community / property',
-        detail: formatFriendlyApiError(err, 'Creation failed.'),
-        tone: 'coral',
-      });
-    } finally {
-      setCreating(false);
-    }
-  };
-
   const openPharmacyManager = async (fac: OrgFacilityRead) => {
     setManagingPharmFac(fac);
     setLoadingPharm(true);
@@ -333,157 +294,20 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowAddForm((v) => !v)}
-          style={{ backgroundColor: 'var(--accent-primary)' }}
-          className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Community / Property
-        </button>
+        {canTransferOrDetach && (
+          <button
+            type="button"
+            onClick={() => setAddPropertyOpen(true)}
+            style={{ backgroundColor: 'var(--accent-primary)' }}
+            className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Property
+          </button>
+        )}
       </div>
 
       <InviteCommunityPanel onTransferred={() => void loadFacilities()} />
-
-      {showAddForm && (
-        <form
-          onSubmit={(e) => void handleCreateFacility(e)}
-          className="rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-card)] p-4 space-y-3"
-        >
-          <div className="flex items-center justify-between">
-            <div className="text-xs font-semibold text-[var(--text-primary)]">
-              New Community / Property (Auto-generates FAC ID)
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowAddForm(false)}
-              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                Community / Property Name
-              </label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Welltower Boise West"
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                Property Type
-              </label>
-              <select
-                value={propertyType}
-                onChange={(e) => setPropertyType(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
-              >
-                {PROPERTY_TYPES.map((pt) => (
-                  <option key={pt.value} value={pt.value}>
-                    {pt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                Street Address
-              </label>
-              <input
-                type="text"
-                value={addressLine1}
-                onChange={(e) => setAddressLine1(e.target.value)}
-                placeholder="1200 Maple Ave"
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                  City
-                </label>
-                <input
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="Boise"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                  State
-                </label>
-                <input
-                  type="text"
-                  maxLength={2}
-                  value={stateCode}
-                  onChange={(e) => setStateCode(e.target.value)}
-                  placeholder="ID"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                ZIP Code
-              </label>
-              <input
-                type="text"
-                value={zipCode}
-                onChange={(e) => setZipCode(e.target.value)}
-                placeholder="83702"
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                Timezone (IANA)
-              </label>
-              <select
-                value={facilityTimezone}
-                onChange={(e) => setFacilityTimezone(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
-              >
-                <option value="America/Boise">America/Boise (MT)</option>
-                <option value="America/Denver">America/Denver (MT)</option>
-                <option value="America/Los_Angeles">America/Los_Angeles (PT)</option>
-                <option value="America/Phoenix">America/Phoenix (MST)</option>
-                <option value="America/Chicago">America/Chicago (CT)</option>
-                <option value="America/New_York">America/New_York (ET)</option>
-                <option value="America/Anchorage">America/Anchorage (AKT)</option>
-                <option value="Pacific/Honolulu">Pacific/Honolulu (HST)</option>
-              </select>
-            </div>
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAddForm(false)}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={creating}
-              style={{ backgroundColor: 'var(--accent-success)' }}
-              className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60 cursor-pointer"
-            >
-              {creating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Create Property
-            </button>
-          </div>
-        </form>
-      )}
 
       {error && (
         <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
@@ -513,7 +337,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
             ) : facilities.length === 0 ? (
               <tr>
                 <td colSpan={5} className="px-4 py-8 text-center text-[var(--text-muted)]">
-                  No communities or properties added yet. Click <strong>Add Community / Property</strong> to create the first FAC ID.
+                  No communities or properties added yet. Click <strong>Add Property</strong> to create the first FAC ID.
                 </td>
               </tr>
             ) : (
@@ -619,6 +443,17 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
                         >
                           <ArrowRightLeft className="h-3 w-3" />
                           Transfer Corp
+                        </button>
+                      )}
+                      {canTransferOrDetach && (
+                        <button
+                          type="button"
+                          onClick={() => setArchivePropertyFac(fac)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                          title="Archive Property"
+                        >
+                          <Archive className="h-3 w-3" />
+                          Archive Property
                         </button>
                       )}
                       {canTransferOrDetach && (
@@ -895,6 +730,65 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
           </form>
         </div>
       )}
+      {/* Add Property Modal (resident toolbar removed; lifecycle lives at corp/org level) */}
+      <AddPropertyModal
+        open={addPropertyOpen}
+        onClose={() => setAddPropertyOpen(false)}
+        onCreated={(prop) => {
+          setFacilities((prev) =>
+            prev.some((f) => f.id === prop.id)
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    id: prop.id,
+                    org_id: prop.org_id,
+                    name: prop.name,
+                    fac_code: prop.fac_code,
+                    property_type: prop.property_type,
+                    clinical_enabled: prop.clinical_enabled,
+                    address_line1: prop.address_line1,
+                    city: prop.city,
+                    state: prop.state,
+                    zip_code: prop.postal_code,
+                    phone: prop.phone,
+                    email: prop.email,
+                    timezone: prop.timezone,
+                    is_active: prop.is_active,
+                    created_at: prop.created_at,
+                  },
+                ]
+          );
+          onFacilityCreated?.({
+            id: prop.id,
+            org_id: prop.org_id,
+            name: prop.name,
+            fac_code: prop.fac_code,
+            property_type: prop.property_type,
+            clinical_enabled: prop.clinical_enabled,
+            address_line1: prop.address_line1,
+            city: prop.city,
+            state: prop.state,
+            zip_code: prop.postal_code,
+            phone: prop.phone,
+            email: prop.email,
+            timezone: prop.timezone,
+            is_active: prop.is_active,
+            created_at: prop.created_at,
+          });
+          void refreshAssignedProperties();
+        }}
+      />
+
+      <ArchivePropertyModal
+        open={Boolean(archivePropertyFac)}
+        property={archivePropertyFac ? facilityToPropertyRead(archivePropertyFac) : null}
+        onClose={() => setArchivePropertyFac(null)}
+        onArchived={(archivedId) => {
+          setFacilities((prev) => prev.filter((f) => f.id !== archivedId));
+          void refreshAssignedProperties();
+        }}
+      />
     </div>
   );
 };
