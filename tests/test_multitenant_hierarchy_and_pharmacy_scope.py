@@ -184,6 +184,41 @@ async def test_customer_facility_staff_excludes_other_facilities_and_platform_st
     assert all(not u.is_platform_staff for u in users)
 
 
+@pytest.mark.asyncio
+async def test_org_wide_staff_search_includes_unassigned_orphaned_users():
+    """Org-wide admins must see unassigned/orphaned users (no facility role) so
+    they can be managed instead of being hidden while re-provisioning hits 409."""
+    orphan = _make_user(uuid4(), CORP_ID, "charles.xavier@starkindustries.com", "Charles Xavier", False, None)
+    rn_fac1 = _make_user(uuid4(), CORP_ID, "rn1@willowbrook.test", "Nurse Fac One", False, None)
+    rn_fac2 = _make_user(uuid4(), CORP_ID, "rn2@willowbrook.test", "Nurse Fac Two", False, None)
+
+    ctx = SimpleNamespace(
+        user_id=CORP_ADMIN_ID,
+        org_id=CORP_ID,
+        facility_id=FAC_1_ID,
+        role="org_admin",
+        session_id=uuid4(),
+        source_channel="web",
+        user=SimpleNamespace(id=CORP_ADMIN_ID, is_platform_staff=False, platform_role=None),
+    )
+    db = FakeSession(
+        execute_rows=[
+            ["senior_living"],
+            [orphan, rn_fac1, rn_fac2],
+            [],                # orphan has no UserFacilityRole rows
+            [(FAC_1_ID,)],     # rn_fac1
+            [(FAC_2_ID,)],     # rn_fac2
+        ]
+    )
+    users = await list_users_with_geo(
+        CORP_ID, facility_id=FAC_1_ID, include_org_wide=False, db=db, ctx=ctx
+    )
+    emails = {u.email for u in users}
+    assert "charles.xavier@starkindustries.com" in emails
+    assert "rn1@willowbrook.test" in emails
+    assert "rn2@willowbrook.test" not in emails
+
+
 # ---------------------------------------------------------------------------
 # 2. Multi-Property Creation: Symphony Staff & Corp Admin Allowed; Community Admin 403
 # ---------------------------------------------------------------------------
