@@ -3,6 +3,8 @@
 This document encodes **strict, non-negotiable rules** for all agents (Hermes, Google Antigravity, human contributors) working on `care-platform`. Violations are regressions.
 
 > **Product Roadmap:** See [`ROADMAP.md`](./ROADMAP.md) for Symphony's phased delivery plan, current Phase 1 milestones, Drift Guardian remediations, and architectural roadmap.
+>
+> **Organizing Principles:** Before editing, review [`docs/ARCHITECTURE_PRINCIPLES.md`](./docs/ARCHITECTURE_PRINCIPLES.md) and complete the five PR checks (Single Home, Dan-Gate, Poka-yoke, Ma/Kanso, Audit-Safe).
 
 ---
 
