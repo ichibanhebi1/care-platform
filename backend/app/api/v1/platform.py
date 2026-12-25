@@ -1926,8 +1926,14 @@ async def list_users_with_geo(
 
         # Strict per-property isolation: when scoped to a FAC ID (unless Corp Admin opted into org-wide),
         # only include users actively assigned to that exact FAC ID.
+        # Org-wide admins must still see unassigned/orphaned users (no active
+        # UserFacilityRole) in the org so they can be assigned instead of being
+        # silently hidden while re-provisioning the same email returns 409.
         if not is_root_org and effective_facility_id is not None and not include_org_wide:
-            if effective_facility_id not in facility_ids:
+            if facility_ids:
+                if effective_facility_id not in facility_ids:
+                    continue
+            elif not is_corp_or_platform:
                 continue
 
         user_list.append(UserWithGeo(
