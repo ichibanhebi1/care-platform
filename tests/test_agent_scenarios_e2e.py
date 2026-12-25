@@ -2706,3 +2706,151 @@ async def test_live_llm_structured_order_draft_smoke(db, scratch):
     assert await count_rows(db, "core_emar.medication_orders", org_id) == 0
     assert await count_rows(db, "core_emar.med_administrations", org_id) == 0
     await verify_ledger_chain_for_org(db, org_id)
+
+
+# ===========================================================================
+# Governance guardrails — cross-facility agent runs & witness facility scope
+# ===========================================================================
+
+
+@pytest.mark.asyncio
+async def test_agent_runs_endpoint_blocks_cross_facility_caller(db, scratch):
+    """POST /api/v1/agentic/runs with a facility_id outside the caller's active
+    assignments (same org) must 403 before any run row or provenance is
+    created, and must record the denial in the audit ledger."""
+    org_id = await seed_org(scratch, db, "REST Cross-Facility Org")
+    fac_a = await seed_facility(scratch, db, org_id, name="REST Fac A")
+    fac_b = await seed_facility(scratch, db, org_id, name="REST Fac B")
+    admin = await seed_user(scratch, db, org_id, role="org_admin", full_name="REST Admin")
+    rn = await seed_user(scratch, db, org_id, full_name="REST RN")
+    await seed_facility_role(db, user_id=rn, facility_id=fac_a, role="rn", granted_by=admin)
+    agents = await ensure_builtin_agents(db, org_id)
+    # A valid grant exists at facility B (for the RN) — denial must come from
+    # caller facility scope, not from a missing grant.
+    await seed_grant(
+        db, org_id, fac_b, agents["radar-surveillance"], rn, allowed_actions=["vitals.read"]
+    )
+    await _set_session_gucs(db, org_id=org_id, facility_id=fac_a, user_id=rn, role="rn")
+    ctx = make_ctx(org_id, fac_a, rn, "rn")
+
+    async with asgi_client(db, ctx) as client:
+        r = await client.post(
+            "/api/v1/agentic/runs",
+            json={
+                "workflow_type": "order_review",
+                "agent_keys": ["radar-surveillance"],
+                "facility_id": str(fac_b),
+                "input_summary": {},
+            },
+        )
+        assert r.status_code == 403, r.text
+        assert "not assigned to facility" in r.json()["detail"].lower()
+
+    runs_at_b = await count_rows(db, "core_ai.agent_runs", org_id)
+    rows_b = (
+        await db.execute(
+            text("SELECT count(*) FROM core_ai.agent_runs WHERE org_id = :o AND facility_id = :f"),
+            {"o": org_id, "f": fac_b},
+        )
+    ).scalar_one()
+    assert int(rows_b) == 0 and runs_at_b == 0
+
+    ledger = await fetch_ledger_rows(db, org_id, table_name="agent_policy_gateway")
+    nvs = [as_dict(row["new_values"]) for row in ledger]
+    assert any(
+        nv.get("reason") == "facility_scope_mismatch" and nv.get("action") == "agent.run"
+        for nv in nvs
+    ), ledger
+    await verify_ledger_chain_for_org(db, org_id)
+
+
+@pytest.mark.asyncio
+async def test_witness_must_be_active_clinician_assigned_to_same_facility(db, scratch):
+    """Witness co-sign gate: a user with a clinical role at a DIFFERENT facility
+    (same org) or an inactive assignment can never witness a controlled
+    administration. Denied attempts write no administration row or ledger
+    entry; a valid same-facility active witness still succeeds."""
+    org_id = await seed_org(scratch, db, "Witness Facility Scope Org")
+    fac_a = await seed_facility(scratch, db, org_id, name="Witness Fac A", require_witness=True)
+    fac_b = await seed_facility(scratch, db, org_id, name="Witness Fac B")
+    clinician = await seed_user(scratch, db, org_id, full_name="Witness Clinician RN")
+    other_fac_witness = await seed_user(
+        scratch, db, org_id, full_name="Other Facility Witness RN", pin=WITNESS_PIN
+    )
+    inactive_witness = await seed_user(
+        scratch, db, org_id, full_name="Inactive Witness RN", pin=WITNESS_PIN
+    )
+    local_witness = await seed_user(
+        scratch, db, org_id, full_name="Local Witness RN", pin=WITNESS_PIN
+    )
+    admin = await seed_user(scratch, db, org_id, role="org_admin", full_name="Witness Admin")
+    await seed_facility_role(db, user_id=clinician, facility_id=fac_a, role="rn", granted_by=admin)
+    await seed_facility_role(db, user_id=other_fac_witness, facility_id=fac_b, role="rn", granted_by=admin)
+    await seed_facility_role(db, user_id=inactive_witness, facility_id=fac_a, role="rn", granted_by=admin)
+    await seed_facility_role(db, user_id=local_witness, facility_id=fac_a, role="rn", granted_by=admin)
+    await db.execute(
+        text(
+            "UPDATE core_auth.user_facility_roles SET is_active = FALSE "
+            "WHERE user_id = :u AND facility_id = :f"
+        ),
+        {"u": inactive_witness, "f": fac_a},
+    )
+    await db.commit()
+
+    resident = await seed_resident(scratch, db, org_id, fac_a)
+    order_id = await seed_order(
+        scratch, db, org_id, fac_a, resident,
+        created_by=clinician, reviewed_by=clinician, order_source="manual_entry",
+        medication_name="Synthetic Oxycodone IR", is_controlled=True, dea_schedule="C-II",
+    )
+    ctx = make_ctx(org_id, fac_a, clinician, "rn")
+    async with asgi_client(db, ctx) as client:
+        # Clinical role only at a different facility -> rejected.
+        r = await client.post(
+            "/api/v1/emar/administer",
+            json=admin_payload(
+                order_id, dose_given="5 mg",
+                witness_id=str(other_fac_witness), witness_pin=WITNESS_PIN,
+            ),
+        )
+        assert r.status_code == 403, r.text
+        assert "witness must be an active clinical staff member assigned to this facility" in r.json()["detail"].lower()
+
+        # Assignment present but inactive -> rejected.
+        r = await client.post(
+            "/api/v1/emar/administer",
+            json=admin_payload(
+                order_id, dose_given="5 mg",
+                witness_id=str(inactive_witness), witness_pin=WITNESS_PIN,
+            ),
+        )
+        assert r.status_code == 403, r.text
+        assert "witness must be an active clinical staff member assigned to this facility" in r.json()["detail"].lower()
+
+        assert await count_rows(db, "core_emar.med_administrations", org_id) == 0
+        denied_ledger = await fetch_ledger_rows(
+            db, org_id, table_name="core_emar.med_administrations"
+        )
+        assert denied_ledger == []
+
+        # Valid active same-facility witness -> 200, stamped, audited.
+        r = await client.post(
+            "/api/v1/emar/administer",
+            json=admin_payload(
+                order_id, dose_given="5 mg",
+                witness_id=str(local_witness), witness_pin=WITNESS_PIN,
+                witness_name="Local Witness RN",
+            ),
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["witnessed_by"] == str(local_witness)
+
+    assert await count_rows(db, "core_emar.med_administrations", org_id) == 1
+    c2_rows = await fetch_ledger_rows(
+        db, org_id, table_name="core_emar.med_administrations",
+        event_type="medication_administered_c2",
+    )
+    assert len(c2_rows) == 1
+    assert as_dict(c2_rows[0]["new_values"]).get("witnessed_by") == str(local_witness)
+    await verify_ledger_chain_for_org(db, org_id)

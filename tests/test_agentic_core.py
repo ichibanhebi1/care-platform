@@ -206,6 +206,19 @@ async def scratch(db: AsyncSession):
                     await db.execute(text("ROLLBACK"))
                 except Exception:
                     pass
+        try:
+            await db.execute(
+                text(
+                    "DELETE FROM core_auth.user_facility_roles "
+                    "WHERE user_id IN (SELECT id FROM core_auth.users WHERE org_id = :o)"
+                ),
+                {"o": org_id},
+            )
+        except Exception:
+            try:
+                await db.execute(text("ROLLBACK"))
+            except Exception:
+                pass
         for uid in list(s.users):
             try:
                 await db.execute(
@@ -411,6 +424,20 @@ async def seed_grant(
     )
     await db.commit()
     return grant_id
+
+
+async def seed_facility_role(
+    db: AsyncSession, *, user_id: UUID, facility_id: UUID, role: str, granted_by: UUID
+) -> None:
+    await db.execute(
+        text(
+            "INSERT INTO core_auth.user_facility_roles ("
+            "id, user_id, facility_id, role, granted_by, is_active, granted_at, created_at, updated_at"
+            ") VALUES (:id, :uid, :fac, :role, :by, TRUE, now(), now(), now())"
+        ),
+        {"id": uuid4(), "uid": user_id, "fac": facility_id, "role": role, "by": granted_by},
+    )
+    await db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -986,3 +1013,128 @@ async def start_agent_run_stub(db, org_id, facility_id, agent_identity_id, user_
     await db.commit()
     res = await db.execute(text("SELECT * FROM core_ai.agent_runs WHERE id = :id"), {"id": run_id})
     return dict(res.mappings().first())
+
+
+# ---------------------------------------------------------------------------
+# Cross-facility caller scoping at the Policy & Provenance Gateway
+# ---------------------------------------------------------------------------
+
+
+async def _latest_gateway_denial(db: AsyncSession, org_id: UUID) -> dict:
+    res = await db.execute(
+        text(
+            "SELECT event_type, table_name, new_values FROM core_audit.ledger "
+            "WHERE org_id = :o AND table_name = 'agent_policy_gateway' "
+            "ORDER BY id DESC LIMIT 1"
+        ),
+        {"o": org_id},
+    )
+    row = res.mappings().first()
+    assert row is not None, "expected an agent_policy_gateway denial ledger row"
+    nv = row["new_values"]
+    if not isinstance(nv, dict):
+        import json
+
+        nv = json.loads(nv)
+    return {"event_type": row["event_type"], "table_name": row["table_name"], **nv}
+
+
+@pytest.mark.asyncio
+async def test_gateway_blocks_cross_facility_caller_without_assignment(db, scratch):
+    """A facility-scoped RN cannot use a grant in another facility of the same
+    org by passing an arbitrary facility_id: the gateway must 403, record the
+    denial in the audit ledger, and never stamp agent provenance."""
+    org_id = await seed_org(scratch, db, "Cross-Facility Deny Org")
+    fac_a = await seed_facility(scratch, db, org_id)
+    fac_b = await seed_facility(scratch, db, org_id)
+    admin_id = await seed_user(scratch, db, org_id, role="org_admin")
+    rn_id = await seed_user(scratch, db, org_id)
+    # RN is assigned to facility A only.
+    await seed_facility_role(db, user_id=rn_id, facility_id=fac_a, role="rn", granted_by=admin_id)
+    agents = await ensure_builtin_agents(db, org_id)
+    await seed_grant(
+        db, org_id, fac_b, agents["radar-surveillance"], rn_id,
+        allowed_actions=["vitals.read", "residents.read"],
+    )
+    await set_session_gucs(db, org_id=org_id, facility_id=fac_a, user_id=rn_id, role="rn")
+    ctx = make_ctx(org_id, fac_a, rn_id, "rn")
+
+    with pytest.raises(HTTPException) as exc:
+        await require_agent_action(
+            ctx, db, agent_key="radar-surveillance", action="vitals.read", facility_id=fac_b
+        )
+    assert exc.value.status_code == 403
+    assert "not assigned to facility" in (exc.value.detail or "").lower()
+    await db.commit()
+
+    denial = await _latest_gateway_denial(db, org_id)
+    assert denial["event_type"] == "agent_policy_denied"
+    assert denial["reason"] == "facility_scope_mismatch"
+    assert denial["action"] == "vitals.read"
+    assert denial["agent_key"] == "radar-surveillance"
+    assert str(denial["facility_id"]) == str(fac_b)
+
+    # Provenance GUCs must not be stamped for a denied call.
+    prow = (
+        await db.execute(
+            text("SELECT current_setting('app.acting_agent_id', TRUE) AS a")
+        )
+    ).mappings().first()
+    assert (prow["a"] or "") == ""
+
+
+@pytest.mark.asyncio
+async def test_gateway_allows_org_admin_and_assigned_role_across_facilities(db, scratch):
+    """Org-wide admins may act in any facility of their org, and a clinician
+    with an active assignment at the target facility may too (no over-blocking)."""
+    org_id = await seed_org(scratch, db, "Cross-Facility Allow Org")
+    fac_a = await seed_facility(scratch, db, org_id)
+    fac_b = await seed_facility(scratch, db, org_id)
+    admin_id = await seed_user(scratch, db, org_id, role="org_admin")
+    rn_id = await seed_user(scratch, db, org_id)
+    await seed_facility_role(db, user_id=rn_id, facility_id=fac_a, role="rn", granted_by=admin_id)
+    await seed_facility_role(db, user_id=rn_id, facility_id=fac_b, role="rn", granted_by=admin_id)
+    agents = await ensure_builtin_agents(db, org_id)
+    await seed_grant(
+        db, org_id, fac_b, agents["radar-surveillance"], rn_id,
+        allowed_actions=["vitals.read"],
+    )
+
+    # Org admin whose session facility is A can act at B.
+    await set_session_gucs(db, org_id=org_id, facility_id=fac_a, user_id=admin_id, role="org_admin")
+    agent = await require_agent_action(
+        make_ctx(org_id, fac_a, admin_id, "org_admin"), db,
+        agent_key="radar-surveillance", action="vitals.read", facility_id=fac_b,
+    )
+    assert agent["agent_key"] == "radar-surveillance"
+
+    # RN with an active assignment at B (even though session facility is A) can act at B.
+    await set_session_gucs(db, org_id=org_id, facility_id=fac_a, user_id=rn_id, role="rn")
+    agent = await require_agent_action(
+        make_ctx(org_id, fac_a, rn_id, "rn"), db,
+        agent_key="radar-surveillance", action="vitals.read", facility_id=fac_b,
+    )
+    assert agent["agent_key"] == "radar-surveillance"
+
+
+@pytest.mark.asyncio
+async def test_gateway_no_valid_grant_denial_is_audited(db, scratch):
+    """Missing/expired grants are denied AND leave a reason-tagged audit row."""
+    org_id = await seed_org(scratch, db, "No Grant Ledger Org")
+    fac_id = await seed_facility(scratch, db, org_id)
+    user_id = await seed_user(scratch, db, org_id, role="org_admin")
+    await ensure_builtin_agents(db, org_id)
+    await set_session_gucs(db, org_id=org_id, facility_id=fac_id, user_id=user_id, role="org_admin")
+    ctx = make_ctx(org_id, fac_id, user_id, "org_admin")
+
+    with pytest.raises(HTTPException) as exc:
+        await require_agent_action(
+            ctx, db, agent_key="radar-surveillance", action="vitals.read", facility_id=fac_id
+        )
+    assert exc.value.status_code == 403
+    assert "no valid" in (exc.value.detail or "").lower()
+    await db.commit()
+
+    denial = await _latest_gateway_denial(db, org_id)
+    assert denial["reason"] == "no_valid_grant"
+    assert denial["action"] == "vitals.read"
