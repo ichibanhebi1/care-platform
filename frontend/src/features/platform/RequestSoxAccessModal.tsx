@@ -126,7 +126,7 @@ export const RequestSoxAccessModal: React.FC<RequestSoxAccessModalProps> = ({
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-5"
+        className="w-full max-w-lg rounded-2xl border border-white/10 bg-[var(--bg-card)] p-6 shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -183,7 +183,7 @@ export const RequestSoxAccessModal: React.FC<RequestSoxAccessModalProps> = ({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder={t.platformHud.soxReasonPlaceholder}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
             />
           </div>
 
@@ -208,7 +208,7 @@ export const RequestSoxAccessModal: React.FC<RequestSoxAccessModalProps> = ({
                     className={`rounded-xl border px-3 py-2 text-xs font-medium transition cursor-pointer ${
                       active
                         ? 'border-indigo-400 bg-indigo-500/20 text-white'
-                        : 'border-white/10 bg-[#0B0F17] text-slate-300 hover:border-white/25 hover:text-white'
+                        : 'border-white/10 bg-[var(--bg-input)] text-slate-300 hover:border-white/25 hover:text-white'
                     }`}
                   >
                     {t.platformHud[preset.labelKey]}

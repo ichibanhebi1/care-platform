@@ -911,7 +911,7 @@ function SchedulePicker({ part, onChange }: SchedulePickerProps) {
           {localSpecificDates.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {localSpecificDates.map((ds, i) => (
-                <div key={i} className="rounded-lg border border-white/10 bg-[#121826] px-2 py-1 text-[10px] text-white flex items-center gap-1">
+                <div key={i} className="rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] text-white flex items-center gap-1">
                   {ds}
                   <button
                     type="button"
@@ -1396,7 +1396,7 @@ export const MedNdcDeaMicroBadges: React.FC<MedNdcDeaMicroBadgesProps> = ({
           NDC {ndcInfo.formatted}
           <span
             role="tooltip"
-            className="pointer-events-none invisible opacity-0 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 transition-opacity duration-150 absolute left-0 top-full z-40 mt-1.5 w-60 rounded-xl border border-white/15 bg-[#0F1523] p-3 text-left shadow-2xl"
+            className="pointer-events-none invisible opacity-0 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 transition-opacity duration-150 absolute left-0 top-full z-40 mt-1.5 w-60 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 text-left shadow-2xl"
           >
             <span className="block text-[10px] font-semibold uppercase tracking-wider text-indigo-300 mb-1.5">
               {eh.ndcTooltipTitle}
@@ -1436,7 +1436,7 @@ export const MedNdcDeaMicroBadges: React.FC<MedNdcDeaMicroBadgesProps> = ({
           DEA {deaSchedule ?? 'C-II'}
           <span
             role="tooltip"
-            className="pointer-events-none invisible opacity-0 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 transition-opacity duration-150 absolute left-0 top-full z-40 mt-1.5 w-60 rounded-xl border border-rose-500/30 bg-[#0F1523] p-3 text-left font-sans font-normal shadow-2xl"
+            className="pointer-events-none invisible opacity-0 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 transition-opacity duration-150 absolute left-0 top-full z-40 mt-1.5 w-60 rounded-xl border border-[var(--accent-danger)]/35 bg-[var(--bg-card)] p-3 text-left font-sans font-normal shadow-2xl"
           >
             <span className="block text-[10px] font-semibold uppercase tracking-wider text-rose-300 mb-1">
               {eh.deaTooltipTitle} · {deaSchedule ?? 'C-II'}
@@ -1501,7 +1501,7 @@ export class ModalErrorBoundary extends React.Component<
     if (this.state.error) {
       return createPortal(
         <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#0F1522] p-5 text-xs text-slate-200 shadow-2xl space-y-3">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[var(--bg-card)] p-5 text-xs text-slate-200 shadow-2xl space-y-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-rose-200">
               <AlertTriangle className="h-4 w-4 text-rose-400" />
               {this.props.title ?? 'Unable to open medication modal'}
@@ -2567,7 +2567,7 @@ function RelatedMedicationPicker({
   const resolveMedName = (o: MarBoardOrder) => o.medication_name || 'Unknown medication';
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-[#0B0F17]/60 p-3 space-y-2.5">
+    <div className="rounded-2xl border border-white/10 bg-[var(--bg-input)]/60 p-3 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <label className="text-[10px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
           Related Medications
@@ -2598,7 +2598,7 @@ function RelatedMedicationPicker({
                   type="radio"
                   checked={checked}
                   onChange={() => onSelect(checked ? null : o.order_id)}
-                  className="rounded border-white/20 text-indigo-400 bg-[#0B0F17]"
+                  className="rounded border-white/20 text-indigo-400 bg-[var(--bg-input)]"
                 />
                 <span className="text-xs font-medium text-white truncate">{resolveMedName(o)}</span>
                 <span className="text-[9px] font-mono text-[var(--text-muted)] truncate">· {o.rx_number ?? '—'}</span>
@@ -2612,7 +2612,7 @@ function RelatedMedicationPicker({
                   value={relationshipLabel}
                   onChange={(e) => onLabelChange((e.target.value as RelationshipLabel))}
                   disabled={!checked}
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer disabled:opacity-50"
+                  className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] text-white cursor-pointer disabled:opacity-50"
                 >
                   {RELATIONSHIP_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -2629,7 +2629,7 @@ function RelatedMedicationPicker({
                   onChange={(e) => onNoteChange(e.target.value)}
                   disabled={!checked}
                   placeholder="e.g. = 5 mg total"
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white disabled:opacity-50"
+                  className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] text-white disabled:opacity-50"
                 />
               </div>
             </div>
@@ -2715,7 +2715,7 @@ function VitalRequirementsEditor({
             type="checkbox"
             checked={requireVitalsEnabled}
             onChange={(e) => setRequireVitalsEnabled(e.target.checked)}
-            className="rounded border-white/10 bg-[#0B0F17] text-blue-600 focus:ring-blue-500 focus:ring-1"
+            className="rounded border-white/10 bg-[var(--bg-input)] text-blue-600 focus:ring-blue-500 focus:ring-1"
           />
           <label className="text-xs font-semibold text-white cursor-pointer">Require Vitals</label>
           <span className="text-[9px] text-[var(--text-muted)]">
@@ -2753,7 +2753,7 @@ function VitalRequirementsEditor({
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleRequireVital(d.id)}
-                      className="rounded border-white/20 bg-[#0B0F17] text-blue-600 focus:ring-blue-500 focus:ring-1 mt-0.5"
+                      className="rounded border-white/20 bg-[var(--bg-input)] text-blue-600 focus:ring-blue-500 focus:ring-1 mt-0.5"
                     />
                     <div>
                       <div className="text-white font-medium">{d.name}</div>
@@ -2804,7 +2804,7 @@ function VitalRequirementsEditor({
             type="checkbox"
             checked={enableHoldRule}
             onChange={(e) => setEnableHoldRule(e.target.checked)}
-            className="rounded border-white/10 bg-[#0B0F17] text-amber-600 focus:ring-amber-500 focus:ring-1"
+            className="rounded border-white/10 bg-[var(--bg-input)] text-amber-600 focus:ring-amber-500 focus:ring-1"
           />
           <label className="text-xs font-semibold text-white cursor-pointer">Enforce Vitals Hold Rule</label>
           <span className="text-[9px] text-[var(--text-muted)]">hold when any threshold is breached</span>
@@ -2816,7 +2816,7 @@ function VitalRequirementsEditor({
               <select
                 value={holdMatch}
                 onChange={(e) => setHoldMatch(e.target.value as 'any' | 'all')}
-                className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer"
+                className="rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] text-white cursor-pointer"
               >
                 <option value="any">ANY (hold if any rule breached)</option>
                 <option value="all">ALL (hold only if every rule breached)</option>
@@ -2835,7 +2835,7 @@ function VitalRequirementsEditor({
                       next[idx] = { ...next[idx], metric: e.target.value };
                       setHoldRules(next);
                     }}
-                    className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer"
+                    className="rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] text-white cursor-pointer"
                   >
                     {numericDefs.map(vitalOption)}
                   </select>
@@ -2846,7 +2846,7 @@ function VitalRequirementsEditor({
                       next[idx] = { ...next[idx], operator: e.target.value as '<' | '>' | '<=' | '>=' };
                       setHoldRules(next);
                     }}
-                    className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] font-mono text-white cursor-pointer"
+                    className="rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] font-mono text-white cursor-pointer"
                   >
                     <option value="<">&lt;</option>
                     <option value="<=">&lt;=</option>
@@ -2861,7 +2861,7 @@ function VitalRequirementsEditor({
                       next[idx] = { ...next[idx], threshold: Number(e.target.value) };
                       setHoldRules(next);
                     }}
-                    className="rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] tabular-nums text-white"
+                    className="rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] tabular-nums text-white"
                     placeholder="0"
                   />
                   <button
@@ -2997,15 +2997,15 @@ function CustomVitalsModal({
             </div>
             <div>
               <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Name *</label>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Oxygen Flow" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white focus:border-indigo-400 focus:outline-none" required />
+              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Oxygen Flow" className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-[10px] text-white focus:border-indigo-400 focus:outline-none" required />
             </div>
             <div>
               <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Unit</label>
-              <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. L/min" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white focus:border-indigo-400 focus:outline-none" />
+              <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. L/min" className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-[10px] text-white focus:border-indigo-400 focus:outline-none" />
             </div>
             <div>
               <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Input type</label>
-              <select value={inputType} onChange={(e) => setInputType(e.target.value as any)} className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white focus:border-indigo-400 focus:outline-none">
+              <select value={inputType} onChange={(e) => setInputType(e.target.value as any)} className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-[10px] text-white focus:border-indigo-400 focus:outline-none">
                 <option value="numeric">Numeric</option>
                 <option value="boolean">Boolean</option>
                 <option value="text">Text</option>
@@ -3016,11 +3016,11 @@ function CustomVitalsModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Normal range low</label>
-              <input type="number" value={rangeLow} onChange={(e) => setRangeLow(e.target.value)} placeholder="optional" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white tabular-nums focus:border-indigo-400 focus:outline-none" />
+              <input type="number" value={rangeLow} onChange={(e) => setRangeLow(e.target.value)} placeholder="optional" className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-[10px] text-white tabular-nums focus:border-indigo-400 focus:outline-none" />
             </div>
             <div>
               <label className="block text-[9px] font-medium text-[var(--text-secondary)] mb-1">Normal range high</label>
-              <input type="number" value={rangeHigh} onChange={(e) => setRangeHigh(e.target.value)} placeholder="optional" className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 text-[10px] text-white tabular-nums focus:border-indigo-400 focus:outline-none" />
+              <input type="number" value={rangeHigh} onChange={(e) => setRangeHigh(e.target.value)} placeholder="optional" className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-[10px] text-white tabular-nums focus:border-indigo-400 focus:outline-none" />
             </div>
           </div>
           <button type="submit" disabled={submitting} className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-[10px] font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer">
@@ -3975,11 +3975,11 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                       }, 120);
                     }}
                     placeholder={eh.chooseResidentOption}
-                    className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-xl border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
                   />
                   {residentComboboxOpen && (
                     <div
-                      className="absolute z-[60] w-full mt-1 rounded-xl border border-white/20 bg-[#0B0F17] shadow-2xl max-h-48 overflow-y-auto"
+                      className="absolute z-[60] w-full mt-1 rounded-xl border border-white/20 bg-[var(--bg-input)] shadow-2xl max-h-48 overflow-y-auto"
                     >
                       {filteredResidents().map((r) => (
                         <button
@@ -4145,7 +4145,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                   <div className="absolute right-3 top-3 h-4 w-4 animate-spin rounded-full border-2 border-indigo-400/50 border-t-transparent" />
                 )}
                 {rxnormResults.length > 0 && (
-                  <div className="absolute z-20 w-full mt-1 rounded-xl border border-white/10 bg-[#0B0F17] shadow-xl max-h-48 overflow-y-auto">
+                  <div className="absolute z-20 w-full mt-1 rounded-xl border border-white/10 bg-[var(--bg-input)] shadow-xl max-h-48 overflow-y-auto">
                     {rxnormResults.map((r) => (
                       <div
                         key={r.rxcui}
@@ -4242,7 +4242,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 value={rxNumber}
                 onChange={(e) => setRxNumber(e.target.value)}
                 placeholder="RX-440812"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
               />
             </div>
             <div>
@@ -4280,10 +4280,10 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
               <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
                 Sliding Scale Ranges
               </label>
-              <div className="rounded-xl border border-white/10 bg-[#0B0F17] overflow-hidden">
+              <div className="rounded-xl border border-white/10 bg-[var(--bg-input)] overflow-hidden">
                 <table className="w-full text-[10px]">
                   <thead>
-                    <tr className="border-b border-white/10 bg-[#121826]/50">
+                    <tr className="border-b border-white/10 bg-[var(--bg-input)]/50">
                       <th className="px-3 py-2 text-left font-semibold text-[var(--text-secondary)]">
                         Min BG
                       </th>
@@ -4372,7 +4372,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 <button
                   type="button"
                   onClick={addSlidingScaleRange}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121826] px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/[0.05] cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[var(--bg-input)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/[0.05] cursor-pointer"
                 >
                   <span className="text-[10px]">+</span> Add Range
                 </button>
@@ -4433,7 +4433,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                   type="checkbox"
                   checked={lyricReviewed}
                   onChange={(e) => setLyricReviewed(e.target.checked)}
-                  className="rounded border-white/20 bg-[#0B0F17] mt-0.5"
+                  className="rounded border-white/20 bg-[var(--bg-input)] mt-0.5"
                 />
                 <span>
                   I have verified the medication, dose, schedule, hold parameters,
@@ -4462,7 +4462,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                       .catch(() => {});
                   }
                 }}
-                className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+                className="rounded border-white/10 bg-[var(--bg-input)] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
               />
               <label className="text-[11px] font-semibold text-white cursor-pointer select-none">
                 Link related medication
@@ -4509,7 +4509,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                           medicationName: e.target.value,
                         })}
                       placeholder="e.g. Oxycodone IR"
-                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -4523,7 +4523,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                           strength: e.target.value,
                         })}
                       placeholder="e.g. 5 mg"
-                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -4537,7 +4537,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                           dosage: e.target.value,
                         })}
                       placeholder="e.g. 1 tablet"
-                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -4550,7 +4550,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                           ...(companionStaged ?? emptyCompanionDraft()),
                           route: e.target.value,
                         })}
-                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -4564,7 +4564,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                         ...(companionStaged ?? emptyCompanionDraft()),
                         frequency: e.target.value,
                       })}
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                   />
                 </div>
                 <label className="flex items-center gap-2 text-xs font-medium text-white cursor-pointer mt-1">
@@ -4579,7 +4579,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                         setCompanionStaged(null);
                       }
                     }}
-                    className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+                    className="rounded border-white/10 bg-[var(--bg-input)] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
                   />
                   Create companion order and link as <span className="font-semibold">{mRelationshipLabel}</span>
                 </label>
@@ -4589,7 +4589,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                     <select
                       value={mRelationshipLabel}
                       onChange={(e) => setMRelationshipLabel(e.target.value as RelationshipLabel)}
-                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer"
+                      className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] text-white cursor-pointer"
                     >
                       {RELATIONSHIP_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -4603,7 +4603,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                       value={mRelationshipNote}
                       onChange={(e) => setMRelationshipNote(e.target.value)}
                       placeholder="e.g. = 5 mg total"
-                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white"
+                      className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] text-white"
                     />
                   </div>
                 </div>
@@ -4633,7 +4633,7 @@ export const LinkAndAcceptDrawer: React.FC<LinkAndAcceptDrawerProps> = ({
                 type="checkbox"
                 checked={isStat}
                 onChange={(e) => setIsStat(e.target.checked)}
-                className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+                className="rounded border-white/10 bg-[var(--bg-input)] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
               />
               <label className="text-[11px] font-semibold text-white cursor-pointer select-none">
                 STAT — urgent dose
@@ -4934,7 +4934,7 @@ export const QuickAdmitModal: React.FC<QuickAdmitModalProps> = ({
                   setDateOfBirth(v);
                 }}
                 placeholder="MM/DD/YYYY"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
               />
               <span className="text-[9px] text-[var(--text-muted)] mt-0.5 block">MM/DD/YYYY</span>
             </div>
@@ -5660,7 +5660,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                     tone: 'indigo',
                   });
                 }}
-                className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
               >
                 <option value="">Select a clinical order template…</option>
                 {orderTemplates.map((tpl) => (
@@ -5692,7 +5692,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                     setLiberalAfterMin(null);
                   }
                 }}
-                className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
               >
                 <option value="standard">
                   Standard (±{passPolicy?.timing_windows?.standard?.after_min ?? 60}m Facility Grace)
@@ -5726,7 +5726,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                   value={prnMaxFrequency}
                   onChange={(e) => setPrnMaxFrequency(e.target.value)}
                   placeholder="e.g., q6h max 3000 mg/24h"
-                  className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-xl border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
               <div>
@@ -5746,7 +5746,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                   value={prnReasonForAdmin}
                   onChange={(e) => setPrnReasonForAdmin(e.target.value)}
                   placeholder="e.g., Mild pain (1–5/10) or fever >= 100.4°F"
-                  className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-xl border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
             </div>
@@ -5823,7 +5823,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
             value={lyricSigInput}
             onChange={(e) => setLyricSigInput(e.target.value)}
             placeholder={eh.lyricFreeTextPlaceholder}
-            className="w-full rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-amber-400 focus:outline-none"
+            className="w-full rounded-xl border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-amber-400 focus:outline-none"
           />
         </div>
 
@@ -5849,7 +5849,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
               {manualResidentComboboxOpen && (
-                <div className="absolute z-10 w-full mt-1 rounded-xl border border-white/20 bg-[#121826] shadow-xl max-h-48 overflow-y-auto">
+                <div className="absolute z-10 w-full mt-1 rounded-xl border border-white/20 bg-[var(--bg-input)] shadow-xl max-h-48 overflow-y-auto">
                   {filteredResidentsManual().map((r) => {
                     const label =
                       r.preferred_name &&
@@ -5894,7 +5894,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 value={rxNumber}
                 onChange={(e) => setRxNumber(e.target.value)}
                 placeholder="RX-440920"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
               />
             </div>
           </div>
@@ -5952,7 +5952,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 value={ndc}
                 onChange={(e) => setNdc(e.target.value)}
                 placeholder="00054-0018-25"
-                className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
               />
             </div>
             <div>
@@ -6025,7 +6025,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                         )
                       }
                       aria-label="BG Low"
-                      className="col-span-3 rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-xs tabular-nums text-white"
+                      className="col-span-3 rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-xs tabular-nums text-white"
                     />
                     <input
                       type="number"
@@ -6038,7 +6038,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                         )
                       }
                       aria-label="BG High"
-                      className="col-span-3 rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-xs tabular-nums text-white"
+                      className="col-span-3 rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-xs tabular-nums text-white"
                     />
                     <input
                       type="number"
@@ -6051,7 +6051,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                         )
                       }
                       aria-label="Units"
-                      className="col-span-3 rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-xs tabular-nums text-white"
+                      className="col-span-3 rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-xs tabular-nums text-white"
                     />
                     <button
                       type="button"
@@ -6098,7 +6098,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                       })
                     }
                     placeholder="e.g. Oxycodone IR"
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -6115,7 +6115,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                       })
                     }
                     placeholder="e.g. 5 mg"
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -6132,7 +6132,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                       })
                     }
                     placeholder="e.g. 1 tablet"
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -6148,7 +6148,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                         route: e.target.value,
                       })
                     }
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
                   />
                 </div>
               </div>
@@ -6165,7 +6165,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                       frequency: e.target.value,
                     })
                   }
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none"
                 />
               </div>
               <label className="flex items-center gap-2 text-xs font-medium text-white cursor-pointer mt-1">
@@ -6180,7 +6180,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                       setCompanionStaged(null);
                     }
                   }}
-                  className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+                  className="rounded border-white/10 bg-[var(--bg-input)] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
                 />
                 Create companion order and link as <span className="font-semibold">{mRelationshipLabel}</span>
               </label>
@@ -6192,7 +6192,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                   <select
                     value={mRelationshipLabel}
                     onChange={(e) => setMRelationshipLabel(e.target.value as RelationshipLabel)}
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white cursor-pointer"
+                    className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] text-white cursor-pointer"
                   >
                     {RELATIONSHIP_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -6208,7 +6208,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                     value={mRelationshipNote}
                     onChange={(e) => setMRelationshipNote(e.target.value)}
                     placeholder="e.g. = 5 mg total"
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1 text-[10px] text-white"
+                    className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2 py-1 text-[10px] text-white"
                   />
                 </div>
               </div>
@@ -6229,7 +6229,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                   type="checkbox"
                   checked={isControlled}
                   onChange={(e) => setIsControlled(e.target.checked)}
-                  className="rounded border-white/20 bg-[#0B0F17]"
+                  className="rounded border-white/20 bg-[var(--bg-input)]"
                 />
                 {eh.controlledSubstanceToggle}
               </label>
@@ -6237,7 +6237,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                 <select
                   value={deaSchedule}
                   onChange={(e) => setDeaSchedule(e.target.value)}
-                  className="w-full rounded-lg border border-rose-500/30 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-rose-200"
+                  className="w-full rounded-lg border border-rose-500/30 bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-rose-200"
                 >
                   <option value="C-II">DEA Schedule II (C-II)</option>
                   <option value="C-III">DEA Schedule III (C-III)</option>
@@ -6291,7 +6291,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                   type="checkbox"
                   checked={lyricReviewed}
                   onChange={(e) => setLyricReviewed(e.target.checked)}
-                  className="rounded border-white/20 bg-[#0B0F17] mt-0.5"
+                  className="rounded border-white/20 bg-[var(--bg-input)] mt-0.5"
                 />
                 <span>
                   I have verified the medication, dose, schedule, hold parameters,
@@ -6327,7 +6327,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
                       .catch(() => {});
                   }
                 }}
-                className="rounded border-white/10 bg-[#0B0F17] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
+                className="rounded border-white/10 bg-[var(--bg-input)] text-indigo-600 focus:ring-indigo-500 focus:ring-1"
               />
               <label className="text-[11px] font-semibold text-white cursor-pointer select-none">
                 Link related medication
@@ -6351,7 +6351,7 @@ export const ManualOrderModal: React.FC<ManualOrderModalProps> = ({
             )}
 
             {/* Unified Safety & Vitals Guardrails */}
-            <div className="w-full space-y-2 rounded-xl border border-white/10 bg-[#0B0F17]/70 p-3">
+            <div className="w-full space-y-2 rounded-xl border border-white/10 bg-[var(--bg-input)]/70 p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-200/90">
                 Safety &amp; Vitals Guardrails
               </div>
@@ -6677,7 +6677,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
                   }}
                   placeholder={eh.scheduleTimePlaceholder}
                   maxLength={5}
-                  className="rounded-lg border border-white/10 bg-[#0B0F17] pl-2.5 pr-8 py-1.5 text-xs font-mono text-white focus:border-indigo-400 focus:outline-none w-20"
+                  className="rounded-lg border border-white/10 bg-[var(--bg-input)] pl-2.5 pr-8 py-1.5 text-xs font-mono text-white focus:border-indigo-400 focus:outline-none w-20"
                 />
                 <button
                   type="button"
@@ -6768,7 +6768,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
                 placeholder="e.g., 240 for q4h"
                 value={minIntervalMinutes}
                 onChange={(e) => setMinIntervalMinutes(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
               />
             </div>
             <div>
@@ -6781,7 +6781,7 @@ export const OrderScheduleModal: React.FC<OrderScheduleModalProps> = ({
                 placeholder="e.g., 4"
                 value={maxDosesPer24h}
                 onChange={(e) => setMaxDosesPer24h(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#121826] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
               />
             </div>
           </div>

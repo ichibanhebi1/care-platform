@@ -107,7 +107,7 @@ export const TurnChecklistModal: React.FC<TurnChecklistModalProps> = ({
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md space-y-5 rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl"
+        className="w-full max-w-md space-y-5 rounded-2xl border border-white/10 bg-[var(--bg-card)] p-6 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -143,7 +143,7 @@ export const TurnChecklistModal: React.FC<TurnChecklistModalProps> = ({
         <ul className="space-y-2">
           {items.map((item, idx) => (
             <li key={`${item.item}-${idx}`}>
-              <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-4 py-3 text-xs text-slate-100">
+              <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-[var(--bg-input)]/70 px-4 py-3 text-xs text-slate-100">
                 <input
                   type="checkbox"
                   checked={item.done}

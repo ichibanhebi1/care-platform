@@ -28,6 +28,8 @@
   --accent-danger: #F43F5E;
   --accent-danger-soft: rgba(244, 63, 94, 0.16);
   --grain-dot: rgba(248, 250, 252, 0.035);
+  --divider: rgba(148, 163, 184, 0.22);
+  --bg-scrim: rgba(2, 6, 23, 0.65);
 }
 
 /* Twilight Sanctuary override — forces login screen to dark theme tokens
@@ -63,6 +65,8 @@
   --border-avatar-circle: #334155;
   --text-avatar-badge: #F8FAFC;
   --grain-dot: rgba(248, 250, 252, 0.035);
+  --divider: rgba(148, 163, 184, 0.22);
+  --bg-scrim: rgba(2, 6, 23, 0.65);
 }
 
 @layer base {
@@ -234,10 +238,20 @@
   animation: sanctuaryCardBreath 7s ease-in-out infinite;
 }
 
-/* Subtle texture dot pattern */
+/* Subtle texture dot pattern — uses the theme-derived --grain-dot token
+   (dark-tinted ink on light themes, soft white on dark themes). */
 .sanctuary-grain {
-  background-image: radial-gradient(var(--grain-dot) 1px, transparent 0);
+  background-image: radial-gradient(var(--grain-dot, rgba(148, 163, 184, 0.12)) 1px, transparent 0);
   background-size: 22px 22px;
+}
+
+/* Safety net: a custom light theme that still carries a white/dark-theme
+   grain token must keep a visible dark-tinted dot grid. */
+[data-theme-mode="light"] .sanctuary-grain {
+  background-image: radial-gradient(
+    var(--grain-dot, rgba(28, 25, 23, 0.10)) 1px,
+    transparent 0
+  );
 }
 
 /* Thinking overlay: faster glow/orbit. */
@@ -585,6 +599,33 @@
 [data-theme-mode="light"] .text-rose-300,
 [data-theme-mode="light"] .text-rose-400 {
   color: var(--accent-danger) !important;
+}
+
+/* Hardcoded dark-mode hairlines & row dividers cannot vanish on light surfaces.
+   Any component still using `border-white/10` / `divide-white/[0.06]` gets the
+   theme-derived hairline + divider tokens instead of transparent white. */
+[data-theme-mode="light"] [class*="border-white/"] {
+  border-color: var(--border-subtle) !important;
+}
+[data-theme-mode="light"] [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--divider) !important;
+}
+
+/* Hardcoded dark modal / drawer panels must never render dark-on-dark in light
+   or custom light themes: force theme surfaces so pale text remapped by the
+   safety net above stays legible. Components should still migrate to tokens. */
+[data-theme-mode="light"] [class*="bg-[#0F1522]"],
+[data-theme-mode="light"] [class*="bg-[#0B0F17]"]:not(input):not(select):not(textarea),
+[data-theme-mode="light"] [class*="bg-[#121826]"]:not(input):not(select):not(textarea),
+[data-theme-mode="light"] [class*="bg-[#151D2E]"]:not(input):not(select):not(textarea) {
+  background-color: var(--bg-card) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-primary);
+}
+
+/* Light-mode modal/drawer backdrop: softer ink scrim instead of pure black. */
+[data-theme-mode="light"] {
+  --bg-scrim: rgba(28, 25, 23, 0.45);
 }
 
 /* Hardcoded dark inputs can never survive light mode — force semantic theme vars */

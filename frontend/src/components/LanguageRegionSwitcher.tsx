@@ -49,7 +49,7 @@ export const LanguageRegionSwitcher: React.FC<Props> = ({ variant = 'themed' }) 
         <div
           className={`absolute right-0 z-50 mt-2 w-72 rounded-xl border p-2 shadow-2xl ${
             isSanctuary
-              ? 'border-white/15 bg-[#121933]/98 text-stone-100 backdrop-blur-xl'
+              ? 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/98 text-[var(--text-primary)] backdrop-blur-xl'
               : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)]'
           }`}
         >

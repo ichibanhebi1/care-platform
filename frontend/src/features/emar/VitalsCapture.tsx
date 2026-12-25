@@ -237,7 +237,7 @@ export function VitalsCapture({
             return (
               <div
                 key={`${def.id}-bp`}
-                className="rounded-lg border border-white/10 bg-[#121826] p-2.5"
+                className="rounded-lg border border-white/10 bg-[var(--bg-input)] p-2.5"
               >
                 <label className="block text-[10px] font-medium text-[var(--text-secondary)] mb-1.5 flex items-center gap-1.5">
                   <span className="font-semibold text-white">Blood Pressure (BP)</span>
@@ -256,7 +256,7 @@ export function VitalsCapture({
                       value={values[def.id] ?? ''}
                       onChange={(e) => handleChange(def.id, e.target.value)}
                       placeholder="120"
-                      className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                   {dbp && (
@@ -270,7 +270,7 @@ export function VitalsCapture({
                         value={values[dbp.id] ?? ''}
                         onChange={(e) => handleChange(dbp.id, e.target.value)}
                         placeholder="80"
-                        className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                        className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
                       />
                     </div>
                   )}
@@ -281,7 +281,7 @@ export function VitalsCapture({
           return (
             <div
               key={def.id}
-              className="rounded-lg border border-white/10 bg-[#121826] p-2.5"
+              className="rounded-lg border border-white/10 bg-[var(--bg-input)] p-2.5"
             >
               <label className="block text-[10px] font-medium text-[var(--text-secondary)] mb-1.5 flex items-center justify-between gap-1.5">
                 <span className="font-semibold text-white">{def.name}</span>
@@ -295,7 +295,7 @@ export function VitalsCapture({
                 value={values[def.id] ?? ''}
                 onChange={(e) => handleChange(def.id, e.target.value)}
                 placeholder={def.input_type === 'numeric' ? '0' : 'Enter value'}
-                className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
               />
             </div>
           );

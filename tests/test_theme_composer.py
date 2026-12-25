@@ -125,6 +125,42 @@ async def test_compose_light_returns_valid_tokens_and_passes_aa():
 
 
 @pytest.mark.asyncio
+async def test_compose_light_derives_visible_hairlines_dividers_and_dark_dot_grid():
+    """Custom light themes must carry crisp, WCAG-visible hairlines/dividers and
+    a dark-tinted background dot grid instead of invisible white-on-white tokens."""
+    result = await compose_theme(
+        prompt="Sakura pastel light studio with soft blush paper",
+        base_mode="light",
+        accessibility_target="aa",
+        circadian_hint=None,
+        db=None,
+        org_id=None,
+        facility_id=None,
+    )
+    assert result["mode"] == "light"
+    tokens = result["tokens"]
+    card = tokens["bgCard"]
+
+    # Hairline borders clear the WCAG 3:1 UI threshold against the card surface.
+    assert contrast_ratio(tokens["borderSubtle"], card) >= 3.0
+    assert contrast_ratio(tokens["borderStrong"], card) >= 3.0
+    # Row dividers are present and visible (>= 1.5:1) but softer than borders.
+    assert "divider" in tokens
+    assert contrast_ratio(tokens["divider"], card) >= 1.5
+    assert contrast_ratio(tokens["divider"], card) <= contrast_ratio(
+        tokens["borderSubtle"], card
+    )
+    # Dot grid is a dark-tinted ink at >= 8% alpha (never white on a light canvas).
+    dot = tokens["grainDot"]
+    assert dot.startswith("rgba(")
+    rgb_part, alpha_part = dot.removeprefix("rgba(").removesuffix(")").rsplit(",", 1)
+    r, g, b = [int(float(x)) for x in rgb_part.split(",")]
+    alpha = float(alpha_part)
+    assert alpha >= 0.08
+    assert 0.2126 * r + 0.7152 * g + 0.0722 * b < 128  # dark ink dots
+
+
+@pytest.mark.asyncio
 async def test_compose_dark_returns_valid_tokens_and_passes_aa():
     result = await compose_theme(
         prompt="Low-glare warm amber 2 AM night shift",

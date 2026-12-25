@@ -1128,7 +1128,7 @@ export const ControlledVaultView: React.FC = () => {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handlePullEkitDose(e)}
-            className="w-full max-w-md rounded-2xl border border-emerald-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-3.5"
+            className="w-full max-w-md rounded-2xl border border-emerald-400/35 bg-[var(--bg-card)] p-5 shadow-2xl space-y-3.5"
           >
             <div className="flex items-start justify-between">
               <div>
@@ -1149,7 +1149,7 @@ export const ControlledVaultView: React.FC = () => {
                   required
                   value={pullCardId}
                   onChange={(e) => setPullCardId(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 >
                   <option value="">Select active card…</option>
                   {cards
@@ -1167,7 +1167,7 @@ export const ControlledVaultView: React.FC = () => {
                   required
                   value={pullResidentId}
                   onChange={(e) => setPullResidentId(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 >
                   <option value="">Select resident…</option>
                   {residents.map((r) => (
@@ -1187,7 +1187,7 @@ export const ControlledVaultView: React.FC = () => {
                     required
                     value={pullQty}
                     onChange={(e) => setPullQty(e.target.value)}
-                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                   />
                 </div>
                 <div>
@@ -1198,7 +1198,7 @@ export const ControlledVaultView: React.FC = () => {
                     value={pullNewSeal}
                     onChange={(e) => setPullNewSeal(e.target.value)}
                     placeholder="SEAL-NEW-01"
-                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                   />
                 </div>
               </div>
@@ -1211,7 +1211,7 @@ export const ControlledVaultView: React.FC = () => {
                     value={pullWitnessEmail}
                     onChange={(e) => setPullWitnessEmail(e.target.value)}
                     placeholder="witness@community.org"
-                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                   />
                 </div>
                 <div>
@@ -1222,7 +1222,7 @@ export const ControlledVaultView: React.FC = () => {
                     value={pullWitnessPin}
                     onChange={(e) => setPullWitnessPin(e.target.value)}
                     placeholder="4–6 digits"
-                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                   />
                 </div>
               </div>
@@ -1233,7 +1233,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={pullNotes}
                   onChange={(e) => setPullNotes(e.target.value)}
                   placeholder="Clinical reason or pharmacy restock ticket…"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
             </div>
@@ -1265,7 +1265,7 @@ export const ControlledVaultView: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="h-full w-full max-w-lg overflow-y-auto border-l border-white/15 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+            className="h-full w-full max-w-lg overflow-y-auto border-l border-white/15 bg-[var(--bg-card)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between border-b border-white/10 pb-3">
               <div>
@@ -1296,7 +1296,7 @@ export const ControlledVaultView: React.FC = () => {
                 {ekitLogEntries.map((entry) => (
                   <div
                     key={entry.id}
-                    className="rounded-xl border border-white/10 bg-[#151D2E] p-3 space-y-1.5 text-xs"
+                    className="rounded-xl border border-white/10 bg-[var(--bg-input)] p-3 space-y-1.5 text-xs"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
@@ -1353,7 +1353,7 @@ export const ControlledVaultView: React.FC = () => {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleReplaceSeal(e)}
-            className="w-full max-w-md rounded-2xl border border-amber-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-amber-400/35 bg-[var(--bg-card)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between">
               <div>
@@ -1382,7 +1382,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={newSealNumber}
                   onChange={(e) => setNewSealNumber(e.target.value)}
                   placeholder="e.g., SEAL-591024"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                 />
               </div>
               <div>
@@ -1392,7 +1392,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={sealReason}
                   onChange={(e) => setSealReason(e.target.value)}
                   placeholder="e.g., Restocked after STAT pain dose"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
             </div>
@@ -1425,7 +1425,7 @@ export const ControlledVaultView: React.FC = () => {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleReceiveSubmit(e)}
-            className="w-full max-w-lg rounded-2xl border border-emerald-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-lg rounded-2xl border border-emerald-400/35 bg-[var(--bg-card)] p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between">
               <div>
@@ -1450,7 +1450,7 @@ export const ControlledVaultView: React.FC = () => {
                   required
                   value={recCartId}
                   onChange={(e) => setRecCartId(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 >
                   {allCarts.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -1464,7 +1464,7 @@ export const ControlledVaultView: React.FC = () => {
                 <select
                   value={recSchedule}
                   onChange={(e) => setRecSchedule(e.target.value as DeaSchedule)}
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 >
                   <option value="II">Schedule II (C-II)</option>
                   <option value="III">Schedule III (C-III)</option>
@@ -1507,7 +1507,7 @@ export const ControlledVaultView: React.FC = () => {
                     required
                     value={recEkitId}
                     onChange={(e) => setRecEkitId(e.target.value)}
-                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                   >
                     <option value="">Select active E-Kit…</option>
                     {ekits.map((ek) => (
@@ -1525,7 +1525,7 @@ export const ControlledVaultView: React.FC = () => {
                     required
                     value={recResidentId}
                     onChange={(e) => setRecResidentId(e.target.value)}
-                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                   >
                     <option value="">Select resident…</option>
                     {residents.map((r) => (
@@ -1545,7 +1545,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={recMedName}
                   onChange={(e) => setRecMedName(e.target.value)}
                   placeholder="e.g., Oxycodone HCl"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
               <div>
@@ -1555,7 +1555,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={recStrength}
                   onChange={(e) => setRecStrength(e.target.value)}
                   placeholder="e.g., 5 mg"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
               <div>
@@ -1567,7 +1567,7 @@ export const ControlledVaultView: React.FC = () => {
                   required
                   value={recQty}
                   onChange={(e) => setRecQty(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
               <div>
@@ -1577,7 +1577,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={recUnit}
                   onChange={(e) => setRecUnit(e.target.value)}
                   placeholder="tablet, mL, patch"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
               <div>
@@ -1587,7 +1587,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={recRx}
                   onChange={(e) => setRecRx(e.target.value)}
                   placeholder="RX-C2-..."
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                 />
               </div>
               <div>
@@ -1598,13 +1598,13 @@ export const ControlledVaultView: React.FC = () => {
                     value={recLot}
                     onChange={(e) => setRecLot(e.target.value)}
                     placeholder="Lot #"
-                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-2 py-2 font-mono text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-2 py-2 font-mono text-xs text-white"
                   />
                   <input
                     type="date"
                     value={recExp}
                     onChange={(e) => setRecExp(e.target.value)}
-                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-2 py-2 text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-2 py-2 text-xs text-white"
                   />
                 </div>
               </div>
@@ -1622,7 +1622,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={recWitnessEmail}
                   onChange={(e) => setRecWitnessEmail(e.target.value)}
                   placeholder="Witness email"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
                 <input
                   type="password"
@@ -1631,7 +1631,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={recWitnessPin}
                   onChange={(e) => setRecWitnessPin(e.target.value)}
                   placeholder="Witness 4–6 digit Shift PIN"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                 />
               </div>
             </div>
@@ -1666,7 +1666,7 @@ export const ControlledVaultView: React.FC = () => {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleWasteSubmit(e)}
-            className="w-full max-w-md rounded-2xl border border-amber-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-amber-400/35 bg-[var(--bg-card)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between">
               <div>
@@ -1697,7 +1697,7 @@ export const ControlledVaultView: React.FC = () => {
                   required
                   value={wasteQty}
                   onChange={(e) => setWasteQty(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
               <div>
@@ -1708,7 +1708,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={wasteReason}
                   onChange={(e) => setWasteReason(e.target.value)}
                   placeholder="e.g., Partial dose wasted, dropped tablet, resident refused"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1718,7 +1718,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={wasteWitnessEmail}
                   onChange={(e) => setWasteWitnessEmail(e.target.value)}
                   placeholder="Witness email"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
                 <input
                   type="password"
@@ -1727,7 +1727,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={wasteWitnessPin}
                   onChange={(e) => setWasteWitnessPin(e.target.value)}
                   placeholder="Witness Shift PIN"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                 />
               </div>
             </div>
@@ -1761,7 +1761,7 @@ export const ControlledVaultView: React.FC = () => {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleShiftCountSubmit(e)}
-            className="flex h-full w-full max-w-xl flex-col border-l border-white/10 bg-[#0F1522] shadow-2xl"
+            className="flex h-full w-full max-w-xl flex-col border-l border-white/10 bg-[var(--bg-card)] shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
               <div>
@@ -1787,7 +1787,7 @@ export const ControlledVaultView: React.FC = () => {
                   required
                   value={shiftLabel}
                   onChange={(e) => setShiftLabel(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
 
@@ -1829,7 +1829,7 @@ export const ControlledVaultView: React.FC = () => {
                           onChange={(e) =>
                             setCountedMap((prev) => ({ ...prev, [card.id]: e.target.value }))
                           }
-                          className="w-24 rounded-lg border border-white/15 bg-[#151D2E] px-2.5 py-1.5 text-right font-mono text-xs text-white"
+                          className="w-24 rounded-lg border border-white/15 bg-[var(--bg-input)] px-2.5 py-1.5 text-right font-mono text-xs text-white"
                         />
                         {isMismatch ? (
                           <span className="rounded-full bg-rose-500/25 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-200">
@@ -1848,7 +1848,7 @@ export const ControlledVaultView: React.FC = () => {
                           setCountNoteMap((prev) => ({ ...prev, [card.id]: e.target.value }))
                         }
                         placeholder="Discrepancy note (optional)…"
-                        className="w-full rounded-lg border border-rose-400/30 bg-[#151D2E] px-2.5 py-1.5 text-[11px] text-white"
+                        className="w-full rounded-lg border border-rose-400/30 bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-white"
                       />
                     )}
                   </div>
@@ -1856,7 +1856,7 @@ export const ControlledVaultView: React.FC = () => {
               })}
             </div>
 
-            <div className="border-t border-white/10 bg-[#0B101B] p-4 space-y-3">
+            <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-3">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-amber-200 flex items-center gap-1.5">
                   <KeyRound className="h-3.5 w-3.5" />
@@ -1875,7 +1875,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={shiftWitnessEmail}
                   onChange={(e) => setShiftWitnessEmail(e.target.value)}
                   placeholder="Incoming nurse email"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
                 <input
                   type="password"
@@ -1884,7 +1884,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={shiftWitnessPin}
                   onChange={(e) => setShiftWitnessPin(e.target.value)}
                   placeholder="Witness Shift PIN"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                 />
               </div>
               <div className="flex justify-end gap-2">
@@ -1923,7 +1923,7 @@ export const ControlledVaultView: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-full max-w-lg flex-col border-l border-white/10 bg-[#0F1522] shadow-2xl"
+            className="flex h-full w-full max-w-lg flex-col border-l border-white/10 bg-[var(--bg-card)] shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
               <div>
@@ -1993,7 +1993,7 @@ export const ControlledVaultView: React.FC = () => {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleResolveSubmit(e)}
-            className="w-full max-w-md rounded-2xl border border-rose-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-rose-400/35 bg-[var(--bg-card)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between">
               <div>
@@ -2022,7 +2022,7 @@ export const ControlledVaultView: React.FC = () => {
                   value={resNote}
                   onChange={(e) => setResNote(e.target.value)}
                   placeholder="Document root cause, chart audit findings, and corrective action…"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                 />
               </div>
               <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
@@ -2044,7 +2044,7 @@ export const ControlledVaultView: React.FC = () => {
                     value={resAdjustedQty}
                     onChange={(e) => setResAdjustedQty(e.target.value)}
                     placeholder="New live balance"
-                    className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                   />
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <input
@@ -2053,7 +2053,7 @@ export const ControlledVaultView: React.FC = () => {
                       value={resWitnessEmail}
                       onChange={(e) => setResWitnessEmail(e.target.value)}
                       placeholder="Witness email"
-                      className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                      className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white"
                     />
                     <input
                       type="password"
@@ -2062,7 +2062,7 @@ export const ControlledVaultView: React.FC = () => {
                       value={resWitnessPin}
                       onChange={(e) => setResWitnessPin(e.target.value)}
                       placeholder="Witness Shift PIN"
-                      className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 font-mono text-xs text-white"
+                      className="w-full rounded-lg border border-white/15 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white"
                     />
                   </div>
                 </div>

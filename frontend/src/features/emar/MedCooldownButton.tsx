@@ -208,7 +208,7 @@ export const MedCooldownButton: React.FC<MedCooldownButtonProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[var(--bg-card)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -239,7 +239,7 @@ export const MedCooldownButton: React.FC<MedCooldownButtonProps> = ({
                 value={overrideReason}
                 onChange={(e) => setOverrideReason(e.target.value)}
                 placeholder="e.g., Breakthrough pain; Dr. Patel approved early dose at 14:15"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] p-3 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] p-3 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
               />
             </div>
 

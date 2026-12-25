@@ -135,7 +135,7 @@ export const PlatformTodayHub: React.FC = () => {
           <button
             type="button"
             onClick={() => void loadSummary()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -213,7 +213,7 @@ export const PlatformTodayHub: React.FC = () => {
                     nowMs={nowMs}
                   />
                   <div className="min-w-0">
-                    <div className="font-semibold text-white truncate">
+                    <div className="font-semibold text-[var(--text-primary)] truncate">
                       SOX Support Access Expiring · {grant.target_org_name ?? 'Customer Organization'}
                     </div>
                     <div className="font-mono text-[11px] text-indigo-200">
@@ -291,9 +291,9 @@ export const PlatformTodayHub: React.FC = () => {
       </div>
 
       {/* Zero-Facility Orgs Needing Onboarding */}
-      <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 space-y-3">
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
             <Building2 className="h-4 w-4 text-indigo-400" />
             Organizations Needing First Facility Onboarding
           </h2>
@@ -306,11 +306,11 @@ export const PlatformTodayHub: React.FC = () => {
             All active customer organizations have at least one active facility configured.
           </p>
         ) : (
-          <div className="divide-y divide-white/[0.06] rounded-xl border border-white/10">
+          <div className="divide-y divide-[var(--divider)] rounded-xl border border-[var(--border-subtle)]">
             {summary?.zero_facility_orgs.map((org) => (
               <div key={org.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
                 <div>
-                  <div className="font-semibold text-white">{org.name}</div>
+                  <div className="font-semibold text-[var(--text-primary)]">{org.name}</div>
                   <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
                     {org.account_number ?? 'SYM-ORG'} · {org.org_type}
                   </div>
@@ -319,7 +319,7 @@ export const PlatformTodayHub: React.FC = () => {
                   type="button"
                   disabled={enteringId === org.id}
                   onClick={() => void handleEnterZeroFacilityOrg(org)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
                   {enteringId === org.id ? 'Entering…' : 'Enter & Onboard'}
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -335,10 +335,10 @@ export const PlatformTodayHub: React.FC = () => {
         <button
           type="button"
           onClick={() => openAdminTab('security-policies')}
-          className="flex items-center justify-between rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 text-left hover:border-indigo-400/40 transition cursor-pointer"
+          className="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 text-left hover:border-[var(--accent-primary)] transition cursor-pointer"
         >
           <div className="space-y-0.5">
-            <div className="text-xs font-semibold text-white">
+            <div className="text-xs font-semibold text-[var(--text-primary)]">
               Root Org Security &amp; Access Policies
             </div>
             <div className="text-[11px] text-[var(--text-secondary)]">
@@ -351,10 +351,10 @@ export const PlatformTodayHub: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveWorkspace('platform')}
-          className="flex items-center justify-between rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 text-left hover:border-indigo-400/40 transition cursor-pointer"
+          className="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 text-left hover:border-[var(--accent-primary)] transition cursor-pointer"
         >
           <div className="space-y-0.5">
-            <div className="text-xs font-semibold text-white">
+            <div className="text-xs font-semibold text-[var(--text-primary)]">
               Symphony Teams &amp; Customer Scopes
             </div>
             <div className="text-[11px] text-[var(--text-secondary)]">

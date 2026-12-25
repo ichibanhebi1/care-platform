@@ -225,7 +225,7 @@ export const ShiftLockOverlay: React.FC = () => {
         <form
           onClick={(e) => e.stopPropagation()}
           onSubmit={(e) => void handleSavePinSubmit(e)}
-          className="w-full max-w-md rounded-2xl border border-indigo-400/30 bg-[#0F1522] p-6 shadow-2xl space-y-4"
+          className="w-full max-w-md rounded-2xl border border-indigo-400/30 bg-[var(--bg-card)] p-6 shadow-2xl space-y-4"
         >
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -255,7 +255,7 @@ export const ShiftLockOverlay: React.FC = () => {
                 value={setupPin}
                 onChange={(e) => setSetupPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="••••"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-sm tracking-widest text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-sm tracking-widest text-slate-100"
               />
             </div>
             <div>
@@ -268,7 +268,7 @@ export const ShiftLockOverlay: React.FC = () => {
                 value={setupPinConfirm}
                 onChange={(e) => setSetupPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="••••"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-sm tracking-widest text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-sm tracking-widest text-slate-100"
               />
             </div>
           </div>
@@ -326,7 +326,7 @@ export const ShiftLockOverlay: React.FC = () => {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-[#0B0F17]/97 text-slate-100 backdrop-blur-xl">
+    <div className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-[var(--bg-input)]/97 text-slate-100 backdrop-blur-xl">
       {/* Subtle Twilight Atmosphere */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         <div className="absolute -left-24 top-0 h-96 w-96 rounded-full bg-indigo-500/10 blur-3xl" />
@@ -381,7 +381,7 @@ export const ShiftLockOverlay: React.FC = () => {
             type="button"
             onClick={() => void loadRoster()}
             disabled={rosterLoading}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#121826] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[var(--bg-input)] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${rosterLoading ? 'animate-spin' : ''}`} />
             {t.authLive.refreshRosterBtn}
@@ -414,7 +414,7 @@ export const ShiftLockOverlay: React.FC = () => {
               return (
                 <div
                   key={group.id}
-                  className={`flex flex-col rounded-2xl border ${group.border} bg-[#121826]/90 p-4 shadow-xl`}
+                  className={`flex flex-col rounded-2xl border ${group.border} bg-[var(--bg-input)]/90 p-4 shadow-xl`}
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
                     <div className={`flex items-center gap-2 text-sm font-semibold ${group.accent}`}>
@@ -439,7 +439,7 @@ export const ShiftLockOverlay: React.FC = () => {
                         return (
                           <div
                             key={entry.id}
-                            className="rounded-xl border border-slate-800/90 bg-[#0B0F17]/80 p-3 space-y-1.5"
+                            className="rounded-xl border border-slate-800/90 bg-[var(--bg-input)]/80 p-3 space-y-1.5"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
@@ -490,7 +490,7 @@ export const ShiftLockOverlay: React.FC = () => {
 
         {/* Right Panel: Argon2id Shift PIN Unlock Pad + Passkey Unlock */}
         <aside className="lg:col-span-4">
-          <div className="rounded-2xl border border-slate-700/80 bg-[#121826]/95 p-5 shadow-2xl space-y-4">
+          <div className="rounded-2xl border border-slate-700/80 bg-[var(--bg-input)]/95 p-5 shadow-2xl space-y-4">
             <div className="border-b border-slate-800 pb-3.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-indigo-300">
                 <ShieldCheck className="h-4 w-4" />
@@ -529,7 +529,7 @@ export const ShiftLockOverlay: React.FC = () => {
                   setPinError(null);
                 }}
                 placeholder={t.authLive.pinInputPlaceholder}
-                className="w-full rounded-xl border border-slate-700 bg-[#0B0F17] px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-100 placeholder:tracking-normal placeholder:text-xs placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-slate-700 bg-[var(--bg-input)] px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-100 placeholder:tracking-normal placeholder:text-xs placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
               />
 
               {/* Tactile Numeric Keypad */}
@@ -542,7 +542,7 @@ export const ShiftLockOverlay: React.FC = () => {
                       setPin((prev) => (prev.length < 10 ? prev + digit : prev));
                       setPinError(null);
                     }}
-                    className="rounded-xl border border-slate-800 bg-[#0B0F17] py-3 font-mono text-base font-semibold text-slate-100 transition hover:border-indigo-400/60 hover:bg-indigo-500/10 cursor-pointer"
+                    className="rounded-xl border border-slate-800 bg-[var(--bg-input)] py-3 font-mono text-base font-semibold text-slate-100 transition hover:border-indigo-400/60 hover:bg-indigo-500/10 cursor-pointer"
                   >
                     {digit}
                   </button>
@@ -553,7 +553,7 @@ export const ShiftLockOverlay: React.FC = () => {
                     setPin('');
                     setPinError(null);
                   }}
-                  className="rounded-xl border border-slate-800 bg-[#0B0F17] py-3 text-xs font-semibold text-slate-400 hover:border-slate-600 hover:text-slate-200 cursor-pointer"
+                  className="rounded-xl border border-slate-800 bg-[var(--bg-input)] py-3 text-xs font-semibold text-slate-400 hover:border-slate-600 hover:text-slate-200 cursor-pointer"
                 >
                   {t.authLive.clearPinBtn}
                 </button>
@@ -563,7 +563,7 @@ export const ShiftLockOverlay: React.FC = () => {
                     setPin((prev) => (prev.length < 10 ? prev + '0' : prev));
                     setPinError(null);
                   }}
-                  className="rounded-xl border border-slate-800 bg-[#0B0F17] py-3 font-mono text-base font-semibold text-slate-100 transition hover:border-indigo-400/60 hover:bg-indigo-500/10 cursor-pointer"
+                  className="rounded-xl border border-slate-800 bg-[var(--bg-input)] py-3 font-mono text-base font-semibold text-slate-100 transition hover:border-indigo-400/60 hover:bg-indigo-500/10 cursor-pointer"
                 >
                   0
                 </button>
@@ -571,7 +571,7 @@ export const ShiftLockOverlay: React.FC = () => {
                   type="button"
                   onClick={() => setPin((prev) => prev.slice(0, -1))}
                   aria-label="Backspace"
-                  className="flex items-center justify-center rounded-xl border border-slate-800 bg-[#0B0F17] py-3 text-slate-300 hover:border-slate-600 hover:text-white cursor-pointer"
+                  className="flex items-center justify-center rounded-xl border border-slate-800 bg-[var(--bg-input)] py-3 text-slate-300 hover:border-slate-600 hover:text-white cursor-pointer"
                 >
                   <Delete className="h-4 w-4" />
                 </button>
@@ -593,7 +593,7 @@ export const ShiftLockOverlay: React.FC = () => {
                 type="button"
                 disabled={passkeyBusy}
                 onClick={() => void handlePasskeyUnlock()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-[#0B0F17] px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:border-indigo-400/60 hover:text-white disabled:opacity-50 cursor-pointer"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-[var(--bg-input)] px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:border-indigo-400/60 hover:text-white disabled:opacity-50 cursor-pointer"
               >
                 <Fingerprint className="h-4 w-4 text-indigo-400" />
                 {t.authLive.passkeyUnlockBtn}

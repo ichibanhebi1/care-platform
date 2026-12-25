@@ -297,43 +297,43 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-5"
+        className="w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-indigo-500/15 text-indigo-300">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]">
               <Building2 className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-serif text-xl text-slate-50">{t.censusHud.addPropertyTitle}</h2>
-              <p className="text-xs text-slate-400">{t.censusHud.addPropertySubtitle}</p>
+              <h2 className="font-serif text-xl text-[var(--text-primary)]">{t.censusHud.addPropertyTitle}</h2>
+              <p className="text-xs text-[var(--text-secondary)]">{t.censusHud.addPropertySubtitle}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] p-3 text-xs text-[var(--accent-danger)]">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--accent-danger)]" />
             <span>{error}</span>
           </div>
         )}
 
         <div className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t.censusHud.propertyNameLabel}
             </label>
             <input
@@ -342,12 +342,12 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g., Meadowbrook Residence or Oakwood Flats"
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t.censusHud.propertyTypeLabel}
             </label>
             <select
@@ -358,7 +358,7 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
                 const opt = PROPERTY_TYPE_OPTIONS.find((o) => o.value === next);
                 if (opt) setClinicalEnabled(opt.clinicalDefault);
               }}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2.5 text-xs text-slate-100 focus:border-indigo-400 focus:outline-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             >
               {PROPERTY_TYPE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -371,18 +371,18 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
           {/* Street Address + Live Autocomplete */}
           <div className="relative">
             <div className="mb-1.5 flex items-center justify-between">
-              <label className="block text-xs font-medium text-slate-300">
+              <label className="block text-xs font-medium text-[var(--text-secondary)]">
                 {t.censusHud.streetAddressLabel}
               </label>
               {loadingSuggestions && (
-                <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-400">
+                <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-secondary)]">
                   <Loader2 className="h-3 w-3 animate-spin text-indigo-300" />
                   {t.censusHud.searchingAddresses}
                 </span>
               )}
             </div>
             <div className="relative">
-              <MapPin className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+              <MapPin className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
               <input
                 type="text"
                 value={addressLine1}
@@ -395,14 +395,14 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
                 }}
                 placeholder={t.censusHud.streetAddressPlaceholder}
                 autoComplete="off"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] py-2.5 pl-9 pr-3.5 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] py-2.5 pl-9 pr-3.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
 
             {showSuggestions && suggestions.length > 0 && (
               <div
                 role="listbox"
-                className="absolute left-0 right-0 top-full z-20 mt-1.5 max-h-52 overflow-y-auto rounded-xl border border-white/10 bg-[#0B0F17] p-1 shadow-2xl"
+                className="absolute left-0 right-0 top-full z-20 mt-1.5 max-h-52 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-1 shadow-2xl"
               >
                 {suggestions.map((s, idx) => (
                   <button
@@ -412,14 +412,14 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
                       e.preventDefault();
                       handleSelectSuggestion(s);
                     }}
-                    className="flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left text-xs text-slate-200 transition hover:bg-indigo-500/15 hover:text-white cursor-pointer"
+                    className="flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left text-xs text-[var(--text-primary)] transition hover:bg-[var(--accent-primary-soft)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-300" />
                     <div className="min-w-0">
-                      <div className="truncate font-medium text-slate-100">
+                      <div className="truncate font-medium text-[var(--text-primary)]">
                         {s.address_line1 || s.label}
                       </div>
-                      <div className="truncate text-[11px] text-slate-400">
+                      <div className="truncate text-[11px] text-[var(--text-secondary)]">
                         {[s.city, s.state, s.postal_code].filter(Boolean).join(', ') || s.label}
                       </div>
                     </div>
@@ -431,7 +431,7 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
 
           <div className="grid grid-cols-12 gap-3">
             <div className="col-span-5">
-              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 {t.censusHud.cityLabel}
               </label>
               <input
@@ -439,11 +439,11 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 placeholder="Boise"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
             <div className="col-span-3">
-              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 {t.censusHud.stateLabel}
               </label>
               <input
@@ -458,11 +458,11 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
                   }
                 }}
                 placeholder="ID"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs uppercase text-slate-100 focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs uppercase text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
             <div className="col-span-4">
-              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 {t.censusHud.postalCodeLabel}
               </label>
               <input
@@ -470,19 +470,19 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
                 value={postalCode}
                 onChange={(e) => setPostalCode(e.target.value)}
                 placeholder="83702"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 tabular-nums focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] tabular-nums focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t.censusHud.timezoneLabel}
             </label>
             <select
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-indigo-400 focus:outline-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             >
               <option value="America/New_York">Eastern (America/New_York)</option>
               <option value="America/Chicago">Central (America/Chicago)</option>
@@ -499,14 +499,14 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
           >
             {t.common.cancel}
           </button>
           <button
             type="submit"
             disabled={submitting || !name.trim()}
-            className="rounded-xl bg-indigo-500 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-50 cursor-pointer"
+            className="rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             {submitting ? t.common.loading : t.censusHud.createPropertyBtn}
           </button>
@@ -602,22 +602,22 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-5"
+        className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-500/15 text-emerald-300">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--accent-success)]/35 bg-[var(--accent-success-soft)] text-[var(--accent-success)]">
               <UserPlus className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-serif text-xl text-slate-50">{title}</h2>
-              <p className="text-xs text-slate-400">
+              <h2 className="font-serif text-xl text-[var(--text-primary)]">{title}</h2>
+              <p className="text-xs text-[var(--text-secondary)]">
                 {clinicalEnabled
                   ? t.censusHud.admitSubtitle
                   : t.censusHud.moveInSubtitle}
@@ -627,29 +627,29 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] p-3 text-xs text-[var(--accent-danger)]">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--accent-danger)]" />
             <span>{error}</span>
           </div>
         )}
 
         <div className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {clinicalEnabled ? t.censusHud.selectResidentLabel : t.censusHud.selectTenantLabel}
             </label>
             <select
               required
               value={residentId}
               onChange={(e) => setResidentId(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2.5 text-xs text-slate-100"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
             >
               {unassignedOccupants.length === 0 ? (
                 <option value="">{t.censusHud.noUnassignedOccupants}</option>
@@ -664,14 +664,14 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {clinicalEnabled ? t.censusHud.targetBedLabel : t.censusHud.targetUnitLabel}
             </label>
             <select
               required
               value={bedId}
               onChange={(e) => setBedId(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2.5 text-xs text-slate-100"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
             >
               {availableBeds.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -683,49 +683,49 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                 {clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel}{' '}
-                <span className="font-normal text-slate-500">({t.common.optional})</span>
+                <span className="font-normal text-[var(--text-muted)]">({t.common.optional})</span>
               </label>
               <input
                 type="text"
                 value={customMrn}
                 onChange={(e) => setCustomMrn(e.target.value)}
                 placeholder={clinicalEnabled ? 'RES-10001' : 'TEN-10001'}
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
-              <p className="mt-1 text-[10.5px] text-slate-500">{t.censusHud.autoGeneratedHint}</p>
+              <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">{t.censusHud.autoGeneratedHint}</p>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                 {t.censusHud.accountNumberLabel}{' '}
-                <span className="font-normal text-slate-500">({t.common.optional})</span>
+                <span className="font-normal text-[var(--text-muted)]">({t.common.optional})</span>
               </label>
               <input
                 type="text"
                 value={customAccountNumber}
                 onChange={(e) => setCustomAccountNumber(e.target.value)}
                 placeholder="ACCT-100001"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
-              <p className="mt-1 text-[10.5px] text-slate-500">{t.censusHud.autoGeneratedHint}</p>
+              <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">{t.censusHud.autoGeneratedHint}</p>
             </div>
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t.censusHud.reasonLabel}
             </label>
             <input
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2.5 text-xs text-slate-100"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t.censusHud.notesLabel}
             </label>
             <textarea
@@ -733,7 +733,7 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={t.censusHud.notesPlaceholder}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2 text-xs text-slate-100"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2 text-xs text-[var(--text-primary)]"
             />
           </div>
         </div>
@@ -742,14 +742,14 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
           >
             {t.common.cancel}
           </button>
           <button
             type="submit"
             disabled={submitting || !residentId || !bedId}
-            className="rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+            className="rounded-xl bg-[var(--accent-success)] px-5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             {submitting ? t.common.loading : title}
           </button>
@@ -835,13 +835,13 @@ export const TransferModal: React.FC<TransferModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-5"
+        className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -849,8 +849,8 @@ export const TransferModal: React.FC<TransferModalProps> = ({
               <ArrowRightLeft className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-serif text-xl text-slate-50">{title}</h2>
-              <p className="text-xs text-slate-400">
+              <h2 className="font-serif text-xl text-[var(--text-primary)]">{title}</h2>
+              <p className="text-xs text-[var(--text-secondary)]">
                 {occupant.first_name} {occupant.last_name} ·{' '}
                 {currentBed ? formatUnitLabel(currentBed) : 'Unassigned'}
               </p>
@@ -859,29 +859,29 @@ export const TransferModal: React.FC<TransferModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] p-3 text-xs text-[var(--accent-danger)]">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--accent-danger)]" />
             <span>{error}</span>
           </div>
         )}
 
         <div className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {clinicalEnabled ? t.censusHud.targetBedLabel : t.censusHud.targetUnitLabel}
             </label>
             <select
               required
               value={toBedId}
               onChange={(e) => setToBedId(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2.5 text-xs text-slate-100"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
             >
               {availableBeds.length === 0 ? (
                 <option value="">{t.censusHud.noAvailableUnits}</option>
@@ -896,19 +896,19 @@ export const TransferModal: React.FC<TransferModalProps> = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t.censusHud.reasonLabel}
             </label>
             <input
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2.5 text-xs text-slate-100"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t.censusHud.notesLabel}
             </label>
             <textarea
@@ -916,7 +916,7 @@ export const TransferModal: React.FC<TransferModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={t.censusHud.notesPlaceholder}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2 text-xs text-slate-100"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2 text-xs text-[var(--text-primary)]"
             />
           </div>
         </div>
@@ -925,14 +925,14 @@ export const TransferModal: React.FC<TransferModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
           >
             {t.common.cancel}
           </button>
           <button
             type="submit"
             disabled={submitting || !toBedId}
-            className="rounded-xl bg-indigo-500 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-50 cursor-pointer"
+            className="rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             {submitting ? t.common.loading : title}
           </button>
@@ -1027,22 +1027,22 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-5"
+        className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-400/20 bg-amber-500/15 text-amber-300">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--accent-warm)]/35 bg-[var(--accent-warm-soft)] text-[var(--accent-warm)]">
               <LogOut className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-serif text-xl text-slate-50">{title}</h2>
-              <p className="text-xs text-slate-400">
+              <h2 className="font-serif text-xl text-[var(--text-primary)]">{title}</h2>
+              <p className="text-xs text-[var(--text-secondary)]">
                 {occupant.first_name} {occupant.last_name} ({occupant.mrn})
               </p>
             </div>
@@ -1050,27 +1050,27 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] p-3 text-xs text-[var(--accent-danger)]">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--accent-danger)]" />
             <span>{error}</span>
           </div>
         )}
 
         <div className="space-y-4">
           {clinicalEnabled && (
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-4 py-3 cursor-pointer">
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-3 cursor-pointer">
               <div>
-                <div className="text-xs font-medium text-slate-100">
+                <div className="text-xs font-medium text-[var(--text-primary)]">
                   {t.censusHud.hospitalLoaToggle}
                 </div>
-                <div className="text-[11px] text-slate-400">
+                <div className="text-[11px] text-[var(--text-secondary)]">
                   {t.censusHud.hospitalLoaHint}
                 </div>
               </div>
@@ -1081,41 +1081,41 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
                   setHospitalOrLoa(e.target.checked);
                   setDiscontinueOrders(!e.target.checked);
                 }}
-                className="h-4 w-4 accent-amber-500"
+                className="h-4 w-4 accent-[var(--accent-warm)]"
               />
             </label>
           )}
 
           {clinicalEnabled && (
-            <div className="space-y-2 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] px-4 py-3">
-              <div className="flex items-start gap-2 text-[11px] text-amber-100">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <div className="space-y-2 rounded-xl border border-[var(--accent-warm)]/35 bg-[var(--accent-warm-soft)] px-4 py-3">
+              <div className="flex items-start gap-2 text-[11px] text-[var(--accent-warm)]">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-warm)]" />
                 <span>{t.medPass.dischargeActiveMedsWarning}</span>
               </div>
               <label className="flex cursor-pointer items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-medium text-slate-100">
+                  <div className="text-xs font-medium text-[var(--text-primary)]">
                     {t.medPass.discontinueOrdersToggle}
                   </div>
-                  <div className="text-[11px] text-slate-400">{t.medPass.discontinueOrdersHint}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">{t.medPass.discontinueOrdersHint}</div>
                 </div>
                 <input
                   type="checkbox"
                   checked={discontinueOrders}
                   disabled={hospitalOrLoa}
                   onChange={(e) => setDiscontinueOrders(e.target.checked)}
-                  className="h-4 w-4 accent-amber-500"
+                  className="h-4 w-4 accent-[var(--accent-warm)]"
                 />
               </label>
             </div>
           )}
 
-          <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0B0F17]/70 px-4 py-3 cursor-pointer">
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-3 cursor-pointer">
             <div>
-              <div className="text-xs font-medium text-slate-100">
+              <div className="text-xs font-medium text-[var(--text-primary)]">
                 {t.censusHud.makeReadyTurnToggle}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-[var(--text-secondary)]">
                 {t.censusHud.makeReadyTurnHint}
               </div>
             </div>
@@ -1123,24 +1123,24 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
               type="checkbox"
               checked={requireMakeReady}
               onChange={(e) => setRequireMakeReady(e.target.checked)}
-              className="h-4 w-4 accent-amber-500"
+              className="h-4 w-4 accent-[var(--accent-warm)]"
             />
           </label>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t.censusHud.reasonLabel}
             </label>
             <input
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2.5 text-xs text-slate-100"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t.censusHud.notesLabel}
             </label>
             <textarea
@@ -1148,7 +1148,7 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={t.censusHud.notesPlaceholder}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3.5 py-2 text-xs text-slate-100"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2 text-xs text-[var(--text-primary)]"
             />
           </div>
         </div>
@@ -1157,14 +1157,14 @@ export const DischargeMoveOutModal: React.FC<DischargeMoveOutModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
           >
             {t.common.cancel}
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className="rounded-xl bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
+            className="rounded-xl bg-[var(--accent-warm)] px-5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             {submitting ? t.common.loading : title}
           </button>
@@ -1234,46 +1234,46 @@ export const ArchivePropertyModal: React.FC<ArchivePropertyModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-5"
+        className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-500/25 bg-rose-500/10 text-rose-300">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]">
               <Archive className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-serif text-xl text-slate-50">
+              <h2 className="font-serif text-xl text-[var(--text-primary)]">
                 {t.censusHud.archivePropertyTitle}
               </h2>
-              <p className="text-xs text-slate-400">{t.censusHud.archivePropertySubtitle}</p>
+              <p className="text-xs text-[var(--text-secondary)]">{t.censusHud.archivePropertySubtitle}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#0B0F17]/75 p-4 space-y-1">
-          <div className="text-sm font-semibold text-slate-100">{property.name}</div>
-          {addressSummary && <div className="text-xs text-slate-400">{addressSummary}</div>}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-1">
+          <div className="text-sm font-semibold text-[var(--text-primary)]">{property.name}</div>
+          {addressSummary && <div className="text-xs text-[var(--text-secondary)]">{addressSummary}</div>}
         </div>
 
-        <p className="text-xs leading-relaxed text-slate-300">
+        <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
           {t.censusHud.archivePropertyConfirmMsg}
         </p>
 
         {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] p-3 text-xs text-[var(--accent-danger)]">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--accent-danger)]" />
             <span>{error}</span>
           </div>
         )}
@@ -1282,7 +1282,7 @@ export const ArchivePropertyModal: React.FC<ArchivePropertyModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
           >
             {t.common.cancel}
           </button>
@@ -1290,7 +1290,7 @@ export const ArchivePropertyModal: React.FC<ArchivePropertyModalProps> = ({
             type="button"
             disabled={submitting}
             onClick={() => void handleConfirm()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-danger)] bg-[var(--accent-danger)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             <Archive className="h-3.5 w-3.5" />
             {submitting ? t.common.loading : t.censusHud.archivePropertyConfirmBtn}

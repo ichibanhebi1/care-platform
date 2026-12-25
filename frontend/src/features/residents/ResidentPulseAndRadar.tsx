@@ -428,7 +428,7 @@ export const ResidentPulseAndRadar: React.FC<ResidentPulseAndRadarProps> = ({ re
                         Evidence Citations ({hyp.evidence_refs.length})
                       </button>
                       {evidenceOpen && (
-                        <div className="mt-1.5 space-y-1 rounded-lg border border-white/10 bg-[#0B0F17] p-2 font-mono text-[10px] text-[var(--text-secondary)]">
+                        <div className="mt-1.5 space-y-1 rounded-lg border border-white/10 bg-[var(--bg-input)] p-2 font-mono text-[10px] text-[var(--text-secondary)]">
                           {hyp.evidence_refs.map((ev, idx) => (
                             <div key={idx} className="break-words">
                               • {typeof ev === 'string' ? ev : JSON.stringify(ev)}
@@ -458,7 +458,7 @@ export const ResidentPulseAndRadar: React.FC<ResidentPulseAndRadarProps> = ({ re
                           setVerdictNotes((prev) => ({ ...prev, [hyp.id]: e.target.value }))
                         }
                         placeholder="Optional nurse note (trains Radar continual learning)…"
-                        className="w-full rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-[11px] text-white placeholder:text-[var(--text-muted)]"
+                        className="w-full rounded-lg border border-white/10 bg-[var(--bg-input)] px-2.5 py-1 text-[11px] text-white placeholder:text-[var(--text-muted)]"
                       />
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button

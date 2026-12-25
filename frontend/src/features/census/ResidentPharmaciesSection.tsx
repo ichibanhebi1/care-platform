@@ -167,7 +167,7 @@ export const ResidentPharmaciesSection: React.FC<ResidentPharmaciesSectionProps>
           <select
             value={selectedPharmacyOrgId}
             onChange={(e) => setSelectedPharmacyOrgId(e.target.value)}
-            className="min-w-[180px] flex-1 rounded-lg border border-white/10 bg-[#0F1522] px-2.5 py-1.5 text-xs text-slate-100"
+            className="min-w-[180px] flex-1 rounded-lg border border-white/10 bg-[var(--bg-card)] px-2.5 py-1.5 text-xs text-slate-100"
           >
             <option value="">Assign facility pharmacy…</option>
             {unassignedOptions.map((fp) => (
