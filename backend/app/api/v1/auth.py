@@ -1368,7 +1368,16 @@ async def passkey_login(
     without password verification. Intended for development / synthetic
     preview mode where the frontend has already established identity via
     WebAuthn or a lock-screen gesture.
+
+    Fail closed outside APP_ENV=development: production and staging must never
+    mint a credential-free session, even if the route is reachable.
     """
+    if settings.APP_ENV != "development":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Passkey dev sign-in is only available in development preview environments.",
+        )
+
     email = body.get("email")
     if not email:
         raise HTTPException(status_code=400, detail="email is required")

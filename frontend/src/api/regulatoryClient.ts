@@ -12,6 +12,7 @@ import {
   deepMergeJson,
   fallbackRegulatoryState,
 } from './regulatoryMockStore';
+import { isPreviewModeEnabled } from '../utils/previewMode';
 
 export type {
   AdoptUpdateRequest,
@@ -150,15 +151,25 @@ async function requestLiveJson<T>(
       ...init,
       headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
     });
-  } catch {
-    // Backend unreachable in standalone preview mode -> signal caller to use fallback
-    return null;
+  } catch (err) {
+    // Backend unreachable: only explicit preview builds may fall back to mock data.
+    if (isPreviewModeEnabled()) return null;
+    throw err instanceof SymphonyApiError
+      ? err
+      : new SymphonyApiError(
+          0,
+          err instanceof Error ? err.message : 'Backend API unreachable.',
+          'NETWORK'
+        );
   }
 
   const contentType = res.headers.get('content-type') ?? '';
   // When running standalone Vite dev server without a FastAPI proxy, `/api/v1/*` returns 404 text/html
   if (!contentType.includes('application/json')) {
-    if (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504) {
+    if (
+      isPreviewModeEnabled() &&
+      (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504)
+    ) {
       return null;
     }
   }

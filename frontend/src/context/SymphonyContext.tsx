@@ -74,6 +74,7 @@ import {
   type LocaleCode,
   type TranslationDict,
 } from '../i18n';
+import { isPreviewModeEnabled } from '../utils/previewMode';
 import type {
   AdminSubTab,
   AiStagingItem,
@@ -1446,6 +1447,16 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const targetRole = roles.find((r) => r.id === target.roleId) ?? roles[0];
       const paused = pausedSessions[target.id];
 
+      // Dev passkey sign-in is preview-only. Production/staging must use live auth.
+      if (!isPreviewModeEnabled()) {
+        pushToast({
+          title: 'Preview sign-in unavailable',
+          detail: 'Dev passkey sign-in is disabled in this environment. Use live sign-in.',
+          tone: 'amber',
+        });
+        return;
+      }
+
       setActiveStaffId(target.id);
       setActiveFloorStationId('all');
       if (!target.isCorporateAdmin && target.assignedCommunityId !== activeCommunityId) {
@@ -1490,6 +1501,14 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           });
           // Load the user profile so RBAC/pinned data is available immediately.
           await refreshMe();
+        } else if (loginRes.status === 403 || loginRes.status === 404) {
+          pushToast({
+            title: 'Preview sign-in disabled',
+            detail: 'This server does not allow dev passkey sign-in. Use live sign-in.',
+            tone: 'amber',
+          });
+          setIsAuthenticated(false);
+          return;
         } else {
           pushToast({
             title: 'Session token issue',

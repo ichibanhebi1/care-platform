@@ -9,6 +9,11 @@ WORKDIR /app/frontend
 ARG VITE_DEV_LOGIN_PREFILL="false"
 ENV VITE_DEV_LOGIN_PREFILL=${VITE_DEV_LOGIN_PREFILL}
 
+# Explicit preview-mode gate for mock/offline fallbacks. Production/staging
+# builds keep this false so API failures surface as errors instead of mock data.
+ARG VITE_PREVIEW_MODE="false"
+ENV VITE_PREVIEW_MODE=${VITE_PREVIEW_MODE}
+
 # Copy dependency manifests and install
 COPY frontend/package*.json ./
 RUN npm ci

@@ -66,6 +66,8 @@ services:
       dockerfile: frontend/Dockerfile
       args:
         VITE_DEV_LOGIN_PREFILL: "true"
+        # Explicit preview mode: enables dev passkey sign-in + mock/offline fallbacks
+        VITE_PREVIEW_MODE: "true"
         # Dev seeded persona passwords — interpolated from gitignored .env.dev / .env
         VITE_DEV_DON_PASSWORD: ${VITE_DEV_DON_PASSWORD}
         VITE_DEV_RPH_PASSWORD: ${VITE_DEV_RPH_PASSWORD}

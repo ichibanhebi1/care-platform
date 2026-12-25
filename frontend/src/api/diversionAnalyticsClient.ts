@@ -3,6 +3,7 @@ import {
   type ApiClientContext,
   type ApiResult,
 } from './regulatoryClient';
+import { isPreviewModeEnabled } from '../utils/previewMode';
 import {
   buildFallbackAnomalies,
   buildFallbackSummary,
@@ -77,13 +78,23 @@ async function requestLiveJson<T>(
       ...init,
       headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
     });
-  } catch {
-    return null;
+  } catch (err) {
+    if (isPreviewModeEnabled()) return null;
+    throw err instanceof SymphonyApiError
+      ? err
+      : new SymphonyApiError(
+          0,
+          err instanceof Error ? err.message : 'Backend API unreachable.',
+          'NETWORK'
+        );
   }
 
   const contentType = res.headers.get('content-type') ?? '';
   if (!contentType.includes('application/json')) {
-    if (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504) {
+    if (
+      isPreviewModeEnabled() &&
+      (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504)
+    ) {
       return null;
     }
   }
