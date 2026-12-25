@@ -21,6 +21,7 @@ from .clinical_emar import (
 )
 from .core_org import Organization, Facility, Building, StateRulebook, SecurityPolicy
 from .core_settings import OrgAISettings
+from .ops import OpsTicket
 from .compliance import RegulatoryChange, RegulatoryAttestation
 from .census import Wing, Bed, OccupancyEvent
 from .emar import PharmacyResidentLink, InboundPharmacyOrder, EmarMedicationOrder, MedAdministration, MedicationOrderPart, RelatedMedication, VitalDefinition, VitalReading
@@ -59,6 +60,8 @@ __all__ = [
     "Building",
     "StateRulebook",
     "SecurityPolicy",
+    # core_ops
+    "OpsTicket",
     # core_compliance
     "RegulatoryChange",
     "RegulatoryAttestation",

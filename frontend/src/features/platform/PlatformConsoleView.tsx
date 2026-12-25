@@ -100,6 +100,10 @@ export const PlatformConsoleView: React.FC = () => {
     refreshAssignedProperties,
     refreshPlatformOrganizations,
     refreshStandaloneCommunities,
+    refreshTickets,
+    tickets,
+    advanceTicketStatus,
+    openTicketModal,
     pushToast,
     t,
   } = useSymphony();
@@ -111,7 +115,7 @@ export const PlatformConsoleView: React.FC = () => {
     applyEnteredOrgSession,
   } = useLiveAuth();
 
-  const [activeTab, setActiveTab] = useState<'orgs' | 'communities' | 'team'>('orgs');
+  const [activeTab, setActiveTab] = useState<'orgs' | 'communities' | 'support' | 'team'>('orgs');
   const [orgs, setOrgs] = useState<PlatformOrganizationRead[]>([]);
   const [standaloneCommunities, setStandaloneCommunities] = useState<StandaloneCommunityRead[]>([]);
   const [staff, setStaff] = useState<PlatformStaffRead[]>([]);
@@ -163,6 +167,15 @@ export const PlatformConsoleView: React.FC = () => {
       );
     });
   }, [orgs, orgFilter, orgSearch]);
+
+  const supportTickets = useMemo(
+    () => tickets.filter((tk) => tk.targetModule === 'platform_support'),
+    [tickets]
+  );
+  const openSupportCount = useMemo(
+    () => supportTickets.filter((tk) => tk.status !== 'Resolved').length,
+    [supportTickets]
+  );
 
   const orgPageCount = Math.max(1, Math.ceil(filteredOrgs.length / ORG_PAGE_SIZE));
   const safeOrgPage = Math.min(orgPage, orgPageCount);
@@ -224,6 +237,12 @@ export const PlatformConsoleView: React.FC = () => {
         console.warn('Failed to load standalone communities:', formatFriendlyApiError(e));
       }
 
+      try {
+        await refreshTickets();
+      } catch (e) {
+        console.warn('Failed to load support cases:', formatFriendlyApiError(e));
+      }
+
       if (isPlatformSuperAdmin) {
         try {
           const staffRes = await fetchPlatformStaff(ctx);
@@ -243,7 +262,7 @@ export const PlatformConsoleView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [getApiClientContext, isPlatformStaff, isPlatformSuperAdmin]);
+  }, [getApiClientContext, isPlatformStaff, isPlatformSuperAdmin, refreshTickets]);
 
   useEffect(() => {
     void loadAll();
@@ -426,6 +445,23 @@ export const PlatformConsoleView: React.FC = () => {
                 {standaloneCommunities.length}
               </span>
             </button>
+            {isPlatformStaff && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('support')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-medium transition cursor-pointer ${
+                  activeTab === 'support'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Support Cases
+                <span className="rounded bg-white/10 px-1.5 py-px font-mono text-[10px]">
+                  {openSupportCount}
+                </span>
+              </button>
+            )}
             {isPlatformSuperAdmin && (
               <button
                 type="button"
@@ -471,6 +507,17 @@ export const PlatformConsoleView: React.FC = () => {
             >
               <Plus className="h-3.5 w-3.5" />
               Add Standalone Community
+            </button>
+          )}
+
+          {isPlatformStaff && activeTab === 'support' && (
+            <button
+              type="button"
+              onClick={() => openTicketModal({ defaultModule: 'platform_support' })}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Support Case
             </button>
           )}
 
@@ -843,7 +890,71 @@ export const PlatformConsoleView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: Symphony Team & Corp Scopes */}
+      {/* TAB 3: Platform Support Cases */}
+      {activeTab === 'support' && isPlatformStaff && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-xl text-[var(--text-primary)]">Support Cases</h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Persistent platform_support cases from the universal + Ticket flow.
+                </p>
+              </div>
+              <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[11px] text-slate-300">
+                {openSupportCount} open · {supportTickets.length} total
+              </span>
+            </div>
+          </div>
+
+          {supportTickets.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-[var(--bg-card)] p-8 text-center text-xs text-slate-500">
+              No support cases yet. Use <strong>New Support Case</strong> or the top-bar{' '}
+              <strong>+ Ticket</strong> button.
+            </div>
+          ) : (
+            <div className="divide-y divide-white/[0.06] rounded-2xl border border-white/10 bg-[var(--bg-card)]">
+              {supportTickets.map((tk) => (
+                <div
+                  key={tk.id}
+                  className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-indigo-300">
+                        {tk.id}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-100">{tk.title}</span>
+                      <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-400">
+                        {tk.priority}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11.5px] text-slate-400">{tk.description}</p>
+                    <div className="mt-1 text-[10.5px] text-slate-500">
+                      Raised by {tk.createdBy} at {tk.createdAt}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void advanceTicketStatus(tk.id)}
+                    className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                      tk.status === 'Resolved'
+                        ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300'
+                        : tk.status === 'In Progress'
+                          ? 'border-indigo-400/30 bg-indigo-500/15 text-indigo-300'
+                          : 'border-amber-400/30 bg-amber-500/15 text-amber-300'
+                    }`}
+                  >
+                    {tk.status}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: Symphony Team & Corp Scopes */}
       {activeTab === 'team' && isPlatformSuperAdmin && (
         <div className="space-y-4">
           {staff.map((member) => {

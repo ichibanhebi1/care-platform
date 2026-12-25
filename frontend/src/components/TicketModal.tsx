@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link2, Plus, X } from 'lucide-react';
+import { formatFriendlyApiError } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
+import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import type { CrossModuleTicket } from '../types';
 
 export const TicketModal: React.FC = () => {
   const { ticketModal, closeTicketModal, residents, createTicket, featureFlags } = useSymphony();
+  const { isLiveAuthenticated, isPlatformStaff } = useLiveAuth();
 
   const [targetModule, setTargetModule] = useState<CrossModuleTicket['targetModule']>('property');
   const [priority, setPriority] = useState<CrossModuleTicket['priority']>('Priority');
@@ -13,6 +16,8 @@ export const TicketModal: React.FC = () => {
   const [linkedMedName, setLinkedMedName] = useState<string>('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     if (ticketModal.isOpen) {
@@ -32,6 +37,8 @@ export const TicketModal: React.FC = () => {
       setLinkedMedName(ticketModal.linkedMedName ?? '');
       setTitle(ticketModal.prefillTitle ?? '');
       setDescription('');
+      setSubmitError(null);
+      setSubmitting(false);
     }
   }, [ticketModal, featureFlags.ENABLE_BILLING, featureFlags.ENABLE_PHARMACY, featureFlags.ENABLE_PROPERTY]);
 
@@ -45,19 +52,27 @@ export const TicketModal: React.FC = () => {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
-    createTicket({
-      title: title.trim(),
-      description: description.trim() || 'Submitted via Symphony universal + Ticket workflow.',
-      targetModule,
-      priority,
-      linkedResidentId: linkedResidentId || undefined,
-      linkedRoom: linkedRoom || undefined,
-      linkedMedName: linkedMedName || undefined,
-    });
-    closeTicketModal();
+    if (!title.trim() || submitting) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await createTicket({
+        title: title.trim(),
+        description: description.trim() || 'Submitted via Symphony universal + Ticket workflow.',
+        targetModule,
+        priority,
+        linkedResidentId: linkedResidentId || undefined,
+        linkedRoom: linkedRoom || undefined,
+        linkedMedName: linkedMedName || undefined,
+      });
+      closeTicketModal();
+    } catch (err) {
+      setSubmitError(formatFriendlyApiError(err, 'Unable to dispatch ticket.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -88,6 +103,11 @@ export const TicketModal: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          {submitError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+              {submitError}
+            </div>
+          )}
           {(linkedResidentId || linkedRoom || linkedMedName) && (
             <div
               style={{
@@ -134,10 +154,13 @@ export const TicketModal: React.FC = () => {
                 {featureFlags.ENABLE_PHARMACY && (
                   <option value="pharmacy">Pharmacy / Dispensing</option>
                 )}
-                {featureFlags.ENABLE_EHR && (
+                {isPlatformStaff && (
+                  <option value="platform_support">Platform Support › Operator Console</option>
+                )}
+                {!isLiveAuthenticated && featureFlags.ENABLE_EHR && (
                   <option value="ehr">EHR › Clinical Nursing</option>
                 )}
-                {featureFlags.ENABLE_BILLING && (
+                {!isLiveAuthenticated && featureFlags.ENABLE_BILLING && (
                   <option value="billing">Billing / Revenue Office</option>
                 )}
               </select>
@@ -227,11 +250,12 @@ export const TicketModal: React.FC = () => {
             </button>
             <button
               type="submit"
+              disabled={submitting}
               style={{ backgroundColor: 'var(--accent-primary)' }}
-              className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-50 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
-              Dispatch Ticket
+              {submitting ? 'Dispatching…' : 'Dispatch Ticket'}
             </button>
           </div>
         </form>

@@ -267,9 +267,11 @@ export interface AiStagingItem {
 
 export interface CrossModuleTicket {
   id: string;
+  /** UUID of the persisted core_ops.tickets row when sourced from the live API. */
+  backendId?: string;
   title: string;
   description: string;
-  targetModule: 'property' | 'pharmacy' | 'ehr' | 'billing';
+  targetModule: 'property' | 'pharmacy' | 'ehr' | 'billing' | 'platform_support';
   priority: 'Routine' | 'Priority' | 'Urgent';
   status: 'Open' | 'In Progress' | 'Resolved';
   linkedResidentId?: string;

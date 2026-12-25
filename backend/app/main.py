@@ -35,6 +35,7 @@ from backend.app.api.v1.agentic import router as agentic_router
 from backend.app.api.v1.mcp import mcp_admin_router, mcp_root_router
 from backend.app.api.v1.pairing import router as pairing_router
 from backend.app.api.v1.crm import router as crm_router
+from backend.app.api.v1.tickets import router as tickets_router
 
 
 @asynccontextmanager
@@ -80,6 +81,7 @@ app.include_router(mcp_root_router)
 app.include_router(mcp_admin_router)
 app.include_router(pairing_router)
 app.include_router(crm_router)
+app.include_router(tickets_router)
 
 
 @app.get("/api/v1/healthz", tags=["health"])
