@@ -1005,16 +1005,16 @@ export const EmarWorkspace: React.FC = () => {
     }
   };
 
-  const partBadgeStyle = (partType: string): string => {
+  const partBadgeTextStyle = (partType: string): string => {
     switch (partType) {
       case 'prn':
-        return 'border-sky-400/35 bg-sky-500/15 text-sky-200';
+        return 'text-sky-200';
       case 'titration':
-        return 'border-violet-400/35 bg-violet-500/15 text-violet-200';
+        return 'text-violet-200';
       case 'sliding_scale':
-        return 'border-amber-400/35 bg-amber-500/15 text-amber-200';
+        return 'text-amber-200';
       default:
-        return 'border-indigo-400/35 bg-indigo-500/15 text-indigo-200';
+        return 'text-indigo-200';
     }
   };
 
@@ -1823,13 +1823,13 @@ export const EmarWorkspace: React.FC = () => {
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-sm font-semibold text-white">
                                 {order.medication_name}{' '}
-                                <span className="font-normal text-[var(--text-secondary)]">
+                                <span className="font-normal tabular-nums text-[var(--text-secondary)]">
                                   · {order.strength} · {order.route}
                                 </span>
                               </h3>
                               {order.rx_number && (
-                                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-primary)]">
-                                  {order.rx_number}
+                                <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                                  Rx {order.rx_number}
                                 </span>
                               )}
                               <MedNdcDeaMicroBadges
@@ -1841,35 +1841,35 @@ export const EmarWorkspace: React.FC = () => {
                                 deaSchedule={order.dea_schedule}
                               />
                               {order.is_stat && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10.5px] font-medium text-rose-200">
+                                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-200">
                                   <AlertTriangle className="h-3 w-3" />
                                   STAT
                                 </span>
                               )}
                               {order.timing_mode === 'liberal' && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-200">
+                                <span className="font-mono text-[10px] font-semibold text-emerald-200">
                                   Liberal ±{order.liberal_window_after_min ?? order.liberal_window_before_min ?? 120}m
                                 </span>
                               )}
                               {order.timing_mode === 'strict_time_critical' && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/45 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
+                                <span className="font-mono text-[10px] font-semibold text-rose-200">
                                   Time-Critical ±{order.liberal_window_after_min ?? order.liberal_window_before_min ?? 30}m
                                 </span>
                               )}
                               {order.vitals_hold_rule && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
+                                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-200">
                                   <AlertTriangle className="h-3 w-3" />
                                   {formatVitalsHoldRule(order.vitals_hold_rule)}
                                 </span>
                               )}
                               {linkedOrderIds.has(order.order_id) && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-200">
+                                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-indigo-200">
                                   <Link2 className="h-3 w-3" />
                                   Related
                                 </span>
                               )}
                               {medicationStatusBadge(order) && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
+                                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-200">
                                   <AlertTriangle className="h-3 w-3" />
                                   {medicationStatusBadge(order)!.label}
                                 </span>
@@ -1937,7 +1937,7 @@ export const EmarWorkspace: React.FC = () => {
                                     <div className="min-w-0 space-y-1.5">
                                       <div className="flex flex-wrap items-center gap-2">
                                         <span
-                                          className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${partBadgeStyle(
+                                          className={`text-[10.5px] font-semibold ${partBadgeTextStyle(
                                             row.partType
                                           )}`}
                                         >
@@ -1958,7 +1958,7 @@ export const EmarWorkspace: React.FC = () => {
                                             {subLabel}
                                           </span>
                                         )}
-                                        <span className="text-xs text-[var(--text-secondary)]">
+                                        <span className="text-xs tabular-nums text-[var(--text-secondary)]">
                                           {row.dose} · {row.frequency}
                                         </span>
                                         {row.times.length > 0 ? (
@@ -1984,7 +1984,7 @@ export const EmarWorkspace: React.FC = () => {
                                         )}
                                         {/* Clinical / Lab Hold badge — non-vital holds on this part */}
                                         {(row.part as any)?.hold_rules && (row.part as any).hold_rules.length > 0 && (
-                                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-200">
+                                          <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-200">
                                             <AlertTriangle className="h-3 w-3" />
                                             Clinical / Lab Hold
                                           </span>
@@ -2006,7 +2006,7 @@ export const EmarWorkspace: React.FC = () => {
                                               : eh.ongoingDateLabel}
                                           </span>
                                           {isFuture && row.startDate && (
-                                            <span className="rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-200">
+                                            <span className="text-[10px] font-medium text-indigo-200">
                                               {eh.startsOnPrefix.replace(
                                                 '{date}',
                                                 formatShortDate(row.startDate)
@@ -2014,7 +2014,7 @@ export const EmarWorkspace: React.FC = () => {
                                             </span>
                                           )}
                                           {isCompleted && (
-                                            <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                                            <span className="text-[10px] font-medium text-emerald-300">
                                               {eh.partCompletedBadge}
                                             </span>
                                           )}
@@ -2062,7 +2062,7 @@ export const EmarWorkspace: React.FC = () => {
                                       )}
 
                                       {isFuture ? (
-                                        <span className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                                        <span className="text-[11px] font-medium text-[var(--text-muted)]">
                                           {row.startDate
                                             ? eh.startsOnPrefix.replace(
                                                 '{date}',
@@ -2071,17 +2071,17 @@ export const EmarWorkspace: React.FC = () => {
                                             : eh.partUpcomingBadge}
                                         </span>
                                       ) : isCompleted ? (
-                                        <span className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-300">
+                                        <span className="text-[11px] font-medium text-emerald-300">
                                           {eh.partCompletedBadge}
                                         </span>
                                       ) : row.partType === 'prn' ||
                                         row.part?.due_bucket === 'due_now' ||
                                         row.part?.due_bucket === 'overdue' ? (
-                                        <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
+                                        <span className="text-[10.5px] font-medium text-[var(--text-muted)]">
                                           Administer on Med Pass Today
                                         </span>
                                       ) : (
-                                        <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
+                                        <span className="text-[10.5px] font-medium text-[var(--text-muted)]">
                                           Scheduled · Pass in Today
                                         </span>
                                       )}
@@ -2096,7 +2096,7 @@ export const EmarWorkspace: React.FC = () => {
                                           <Activity className="h-3.5 w-3.5 text-sky-400" />
                                           {eh.prnFollowupDueBanner}
                                         </span>
-                                        <span className="text-[11px] text-sky-200/80">
+                                        <span className="text-[11px] tabular-nums text-sky-200/80">
                                           {row.lastAdmin.dose_given} · {row.lastAdmin.prn_reason}
                                         </span>
                                       </div>
@@ -2269,19 +2269,19 @@ export const EmarWorkspace: React.FC = () => {
                                 <span className="rounded-full border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-rose-200">
                                   {eh.badgeRejected ?? 'Rejected'}
                                 </span>
-                                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                                <span className="text-[10.5px] text-[var(--text-secondary)]">
                                   {item.pharmacy_source}
                                 </span>
                               </div>
                               <h3 className="text-sm font-semibold text-white">
                                 {item.medication_name}{' '}
-                                <span className="font-normal text-[var(--text-secondary)]">
+                                <span className="font-normal tabular-nums text-[var(--text-secondary)]">
                                   {item.strength} · {item.dosage} · {item.route} · {item.frequency}
                                 </span>
                               </h3>
                               {item.rx_number && (
-                                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-                                  {item.rx_number}
+                                <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                  Rx {item.rx_number}
                                 </span>
                               )}
                               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -2511,7 +2511,7 @@ export const EmarWorkspace: React.FC = () => {
                               ? eh.badgeUnmatched
                               : eh.badgeMatchedTemplate.replace('{resident}', matchedNameDisplay)}
                           </span>
-                          <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                          <span className="text-[10.5px] text-[var(--text-secondary)]">
                             {item.pharmacy_source}
                           </span>
                           {isUnmatched && (
@@ -2524,13 +2524,13 @@ export const EmarWorkspace: React.FC = () => {
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-sm font-semibold text-white">
                             {item.medication_name}{' '}
-                            <span className="font-normal text-[var(--text-secondary)]">
+                            <span className="font-normal tabular-nums text-[var(--text-secondary)]">
                               {item.strength} · {item.dosage} · {item.route} · {item.frequency}
                             </span>
                           </h3>
                           {item.rx_number && (
-                            <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-                              {item.rx_number}
+                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                              Rx {item.rx_number}
                             </span>
                           )}
                           <MedNdcDeaMicroBadges

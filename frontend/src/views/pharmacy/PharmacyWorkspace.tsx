@@ -70,6 +70,22 @@ const STORAGE_LABELS: Record<string, string> = {
   emergency_kit: 'Emergency Kit',
 };
 
+const PHARMACY_STATUS_LABELS: Record<string, string> = {
+  staged: 'Staged',
+  reconciling: 'Reconciling',
+  reconciled: 'Reconciled',
+  discrepancy_hold: 'Discrepancy Hold',
+};
+
+function formatPharmacyStatus(status: string): string {
+  return (
+    PHARMACY_STATUS_LABELS[status] ??
+    status
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+  );
+}
+
 export const PharmacyWorkspace: React.FC = () => {
   const {
     activeCommunity,
@@ -402,7 +418,7 @@ export const PharmacyWorkspace: React.FC = () => {
                     className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2.5 text-xs flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
-                      <div className="font-semibold text-[var(--text-primary)] truncate">
+                      <div className="font-semibold text-[var(--text-primary)] break-words">
                         {al.medication_name}
                       </div>
                       <div className="font-mono text-[10px] text-[var(--text-secondary)]">
@@ -586,10 +602,8 @@ export const PharmacyWorkspace: React.FC = () => {
                           {item.resident_id ? ` · ${item.resident_id}` : ' · House Stock'}
                         </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <span className="rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-primary)]">
-                          {STORAGE_LABELS[item.storage_location] ?? item.storage_location}
-                        </span>
+                      <td className="px-4 py-3 font-mono text-[10.5px] text-[var(--text-primary)]">
+                        {STORAGE_LABELS[item.storage_location] ?? item.storage_location}
                       </td>
                       <td className="px-4 py-3 font-mono text-[11px] text-[var(--text-secondary)]">
                         <div>{item.lot_number ?? '—'}</div>
@@ -691,7 +705,7 @@ export const PharmacyWorkspace: React.FC = () => {
                         }}
                         className="rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold"
                       >
-                        {b.status}
+                        {formatPharmacyStatus(b.status)}
                       </span>
                     </div>
 
@@ -878,7 +892,7 @@ export const PharmacyWorkspace: React.FC = () => {
                           }}
                           className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
                         >
-                          {c.discrepancy_status}
+                          {formatPharmacyStatus(c.discrepancy_status)}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
