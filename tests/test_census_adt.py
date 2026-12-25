@@ -61,6 +61,10 @@ RIVERSTONE_FAC = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
 DON_ID = UUID("a1111111-2222-3333-4444-555555555555")
 SESSION_ID = uuid4()
 
+# Dev DON persona password comes from gitignored dev config (env var),
+# never hardcoded in source. Fails loudly if the env var is not set.
+DEV_DON_PASSWORD = os.environ["DEV_DON_PASSWORD"]
+
 
 def _auth_headers(email: str, password: str, facility_id: UUID) -> dict:
     """Helper: login via real API and return Bearer auth headers."""
@@ -348,7 +352,7 @@ def test_census_summary_fields():
 # ---------------------------------------------------------------------------
 def test_frontend_page_load_sequence_willowbrook():
     """Replicate frontend page-load: properties -> summary -> wings -> residents."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     # 1. GET /api/v1/census/properties
     resp = httpx.get(f"{BASE_URL}/api/v1/census/properties", headers=headers)
@@ -417,7 +421,7 @@ def test_frontend_page_load_sequence_riverstone():
 # ---------------------------------------------------------------------------
 def test_transfer_unassigned_resident_no_500():
     """Transferring an Unassigned resident (current_bed_id IS NULL) must not 500."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     # Ensure at least one unassigned resident exists (prior test runs may have
     # assigned all beds). Reset the first SYNTH resident to unassigned state.
@@ -500,7 +504,7 @@ def test_transfer_unassigned_resident_no_500():
 
 def test_don_sees_only_willowbrook_403_on_riverstone():
     """don@willowbrook.test (director_nursing at Willowbrook) gets 403 on Riverstone."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     # don can access Willowbrook
     resp = httpx.get(
@@ -539,7 +543,7 @@ def test_pm_sees_only_riverstone():
 
 def test_org_admin_sees_both_properties():
     """org_admin sees both Willowbrook and Riverstone."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     # don (director_nursing at Willowbrook) should only see Willowbrook, not Riverstone
     resp = httpx.get(f"{BASE_URL}/api/v1/census/properties", headers=headers)
@@ -671,7 +675,7 @@ def test_admit_auto_generates_mrn_and_account_number():
         capture_output=True,
     )
 
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     # Admit the resident without providing mrn or account_number
     resp = httpx.post(
@@ -720,7 +724,7 @@ def test_admit_respects_provided_mrn_and_account_number():
         capture_output=True,
     )
 
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.post(
         f"{BASE_URL}/api/v1/adt/admit",

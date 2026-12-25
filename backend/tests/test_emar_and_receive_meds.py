@@ -1,12 +1,18 @@
 # backend/tests/test_emar_and_receive_meds.py
 # Step 10A/10D-A: eMAR Pass, Receive Meds HL7 Intake Queue, PID-3 Linking, Multi-Part Orders tests
 
+import os
+
 import httpx
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urljoin
 from uuid import UUID, uuid4
 
 BASE_URL = "http://172.28.0.1:8400/api/v1"
+
+# Dev DON persona password comes from gitignored dev config (env var),
+# never hardcoded in source. Fails loudly if the env var is not set.
+DEV_DON_PASSWORD = os.environ["DEV_DON_PASSWORD"]
 
 WILLOWBROOK_FAC = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 RIVERSTONE_FAC = "cccccccc-cccc-cccc-cccc-cccccccccccc"
@@ -147,7 +153,7 @@ def test_emar_residential_isolation_403():
 # =============================================================================
 def test_receive_meds_link_and_accept():
     """Link-and-accept saves PID-3 cross-reference and enables automatic matching on re-ingest."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
 
     try:
@@ -223,7 +229,7 @@ def test_receive_meds_link_and_accept():
 # =============================================================================
 def test_manual_order_creation():
     """Create manual orders with sliding-scale, multi-schedule, and 12-digit NDC."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
 
     try:
@@ -282,7 +288,7 @@ def test_manual_order_creation():
 # =============================================================================
 def test_multi_part_order_parts():
     """Create and read multi-part (TQ1) order parts: Routine + PRN and 3-step titration."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
 
     try:
@@ -415,7 +421,7 @@ def test_multi_part_order_parts():
 # =============================================================================
 def test_administer_by_order_part_id():
     """Administer against a specific order_part_id, leaving other parts independently available."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
     created_admin_ids = []
 
@@ -516,7 +522,7 @@ def test_administer_by_order_part_id():
 # =============================================================================
 def test_vitals_hold_enforcement():
     """Vitals hold rule requires status='held' or explicit hold_override_reason."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
     created_admin_ids = []
 
@@ -588,7 +594,7 @@ def test_vitals_hold_enforcement():
 # =============================================================================
 def test_controlled_substance_witness():
     """Controlled substance administration requires witness_name when status='given'."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
     created_admin_ids = []
 
@@ -655,7 +661,7 @@ def test_controlled_substance_witness():
 # =============================================================================
 def test_prn_followup():
     """Record PRN effectiveness follow-up note and timestamp."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
     created_admin_ids = []
 
@@ -724,7 +730,7 @@ def test_prn_followup():
 # =============================================================================
 def test_idempotency_key_dedup():
     """UUID idempotency_key prevents duplicate administration records."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
     created_admin_ids = []
 
@@ -796,7 +802,7 @@ def test_idempotency_key_dedup():
 # =============================================================================
 def test_board_and_receive_meds_populated():
     """Board and receive-meds return populated orders across Willowbrook clinical facilities."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     # Board should have active orders with parts
     resp = httpx.get(f"{BASE_URL}/emar/board?facility_id={WILLOWBROOK_FAC}", headers=headers)
@@ -845,7 +851,7 @@ def test_peter_super_admin_watchdog_access():
 # =============================================================================
 def test_receive_meds_resident_matching():
     """unmatched rows always have resident_id is None; pending_review rows include matched_resident_name."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     # Seed test data: unmatched (no resident) + pending_review (with resident SYNTH-0001)
     _seed_inbound_order(
@@ -879,7 +885,7 @@ def test_receive_meds_resident_matching():
 
 def test_board_excludes_unapproved_inbound_orders():
     """Unapproved inbound orders never appear in GET /api/v1/emar/board."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.get(f"{BASE_URL}/emar/board?facility_id={WILLOWBROOK_FAC}", headers=headers)
     assert resp.status_code == 200, f"Board failed: {resp.status_code} {resp.text}"
@@ -902,7 +908,7 @@ def test_board_excludes_unapproved_inbound_orders():
 
 def test_census_residents_org_wide_without_facility_id():
     """GET /api/v1/census/residents without facility_id returns org's active residents for org_admin."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.get(f"{BASE_URL}/census/residents", headers=headers)
     assert resp.status_code == 200, f"Census residents (no facility) failed: {resp.status_code} {resp.text}"
@@ -916,7 +922,7 @@ def test_census_residents_org_wide_without_facility_id():
 
 def test_reject_inbound_order():
     """Reject endpoint sets status = 'rejected' and logs to audit ledger."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
 
     try:
@@ -984,7 +990,7 @@ def test_interfaces_rbac_platform_super_admin():
 
 def test_interfaces_rbac_director_nursing_403():
     """director_nursing (Don) is NOT in INTERFACE_ROLES -> 403 on /interfaces/hl7."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
 
     resp = httpx.post(
         f"{BASE_URL}/interfaces/hl7",
@@ -1009,7 +1015,7 @@ def _make_fake_jpeg() -> bytes:
 
 def test_resident_photo_upload_validation():
     """Photo upload rejects wrong MIME (400) and accepts a valid JPEG request (endpoint reachable)."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_resident_id = SYNTH_0001
 
     try:
@@ -1058,7 +1064,7 @@ def test_resident_photo_upload_validation():
 
 def test_board_due_now_and_shift_filtering():
     """due_now shift_window returns only parts actually due now; all returns everything."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
 
     try:
@@ -1128,7 +1134,7 @@ def test_board_due_now_and_shift_filtering():
 
 def test_move_out_make_ready_mark_ready_transition():
     """Discharge resident -> bed make_ready/cleaning + checklist; mark-ready -> available."""
-    headers = _auth_headers("don@willowbrook.test", "DonShift2026!", WILLOWBROOK_FAC)
+    headers = _auth_headers("don@willowbrook.test", DEV_DON_PASSWORD, WILLOWBROOK_FAC)
     created_order_ids = []
 
     try:
