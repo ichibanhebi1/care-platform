@@ -56,8 +56,10 @@ No other feature flags exist.
 - `mod_pharmacy` (guarded by `ENABLE_PHARMACY`)
 - `mod_property` (guarded by `ENABLE_PROPERTY`)
 - `mod_billing` (guarded by `ENABLE_BILLING`)
-- `mod_ticketing` (guarded by `ENABLE_TICKETING`) — cross-cutting utility
 - `mod_time_tracking` (guarded by `ENABLE_TIME_TRACKING`) — cross-cutting utility
+
+### Cross-Cutting Persistence (Not `mod_*` Packages)
+- `core_ops.tickets` (guarded by `ENABLE_TICKETING` on client surfaces; API RBAC uses `work_orders.*`) — unified operational tickets/cases persisted in `core_ops.tickets` (`057_ops_tickets.sql`) and served by `/api/v1/tickets`; there is no `mod_ticketing` Python package
 
 ### Import Rules (Enforced by Architecture Tests)
 
@@ -162,7 +164,7 @@ Enforce phishing-resistant Passkeys / WebAuthn MFA (`REQUIRE_WEBAUTHN_MFA`), sho
 ### Governed Read-Only `core_reports` & AI Custom Report Builder
 A governed read-only `core_reports` capability exposes an **AI Custom Report Builder** allowing authorized roles to query across all domain modules via natural language:
 
-- **Module scope:** `mod_org_census`, `mod_ehr` (Care Plans, Assessments, Vitals, Block-Based Clinical Notes, eMAR), `mod_pharmacy`, `mod_property`, `mod_billing`, `mod_ticketing`, `mod_time_tracking`.
+- **Module scope:** `mod_org_census`, `mod_ehr` (Care Plans, Assessments, Vitals, Block-Based Clinical Notes, eMAR), `mod_pharmacy`, `mod_property`, `mod_billing`, `core_ops.tickets` (`057_ops_tickets.sql` via `/api/v1/tickets`; no `mod_ticketing` package), `mod_time_tracking`.
 
 ### Execution & Access Controls (Non-Negotiable)
 - **Read-only execution** — all report queries execute in a `SET TRANSACTION READ ONLY` context; `INSERT`/`UPDATE`/`DELETE` rejected at the database level.
@@ -222,7 +224,7 @@ All UI zones, care-level presets (`IL`, `AL`, `MC`, `SNF` with per-resident acui
 | `mod_pharmacy` | Domain | `ENABLE_PHARMACY` | Dispensing intake, cycle-fill, STAT, blister packs |
 | `mod_property` | Domain | `ENABLE_PROPERTY` | Work orders, assets, preventive maintenance |
 | `mod_billing` | Domain | `ENABLE_BILLING` | Resident billing, rate management |
-| `mod_ticketing` | Cross-cutting | `ENABLE_TICKETING` | Universal ticketing across modules |
+| `core_ops.tickets` | Cross-cutting schema utility | `ENABLE_TICKETING` | Unified tickets/cases in `core_ops.tickets` (`057_ops_tickets.sql`) via `/api/v1/tickets`; no `mod_ticketing` package |
 | `mod_time_tracking` | Cross-cutting | `ENABLE_TIME_TRACKING` | Ambient workforce time tracking |
 
 ---

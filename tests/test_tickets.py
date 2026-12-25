@@ -369,3 +369,96 @@ async def test_ticket_status_transitions_and_assignee_scope_validation(db):
             assert reopened.json()["status"] == "open"
     finally:
         await _cleanup(db, orgs, users, facs)
+
+
+@pytest.mark.asyncio
+async def test_ticket_same_org_cross_facility_isolation_and_facility_filter(db):
+    org_c, fac_c1, user_c1 = await _seed_org_facility_user(db)
+    fac_c2 = uuid4()
+    await db.execute(
+        text(
+            "INSERT INTO core_org.facilities (id, org_id, name, property_type, "
+            "clinical_enabled, is_active, created_at, updated_at) "
+            "VALUES (:id, :org, :name, 'assisted_living', TRUE, TRUE, now(), now())"
+        ),
+        {"id": fac_c2, "org": org_c, "name": f"Ticket Test Facility C2 {fac_c2.hex[:6]}"},
+    )
+    await db.commit()
+    orgs = [org_c]
+    facs = [fac_c1, fac_c2]
+    users = [user_c1]
+    ticket_fac1 = None
+    ticket_fac2 = None
+    try:
+        ctx_fac1 = make_ctx(
+            org_id=org_c,
+            facility_id=fac_c1,
+            user_id=user_c1,
+            permissions=["work_orders.*"],
+        )
+        async with asgi_client(db, ctx_fac1) as client:
+            created_a = await client.post(
+                "/api/v1/tickets",
+                json={"target_module": "property", "title": "Facility 1 leak"},
+            )
+            assert created_a.status_code == 201, created_a.text
+            ticket_fac1 = created_a.json()["id"]
+
+            # Facility-scoped caller only sees its own facility's tickets.
+            own_list = await client.get("/api/v1/tickets")
+            assert own_list.status_code == 200
+            assert [t["id"] for t in own_list.json()] == [ticket_fac1]
+
+            # Explicit cross-facility filter is rejected for a facility-scoped role.
+            cross_filter = await client.get(
+                "/api/v1/tickets", params={"facility_id": str(fac_c2)}
+            )
+            assert cross_filter.status_code == 403
+
+        # Org-wide role can create a ticket in the second facility and filter by facility.
+        ctx_org = make_ctx(
+            org_id=org_c,
+            facility_id=fac_c2,
+            user_id=user_c1,
+            role="org_admin",
+            permissions=["work_orders.*"],
+        )
+        async with asgi_client(db, ctx_org) as client:
+            created_b = await client.post(
+                "/api/v1/tickets",
+                json={
+                    "facility_id": str(fac_c2),
+                    "target_module": "property",
+                    "title": "Facility 2 HVAC",
+                },
+            )
+            assert created_b.status_code == 201, created_b.text
+            ticket_fac2 = created_b.json()["id"]
+
+            only_f1 = await client.get(
+                "/api/v1/tickets", params={"facility_id": str(fac_c1)}
+            )
+            assert only_f1.status_code == 200
+            assert [t["id"] for t in only_f1.json()] == [ticket_fac1]
+
+            only_f2 = await client.get(
+                "/api/v1/tickets", params={"facility_id": str(fac_c2)}
+            )
+            assert only_f2.status_code == 200
+            assert [t["id"] for t in only_f2.json()] == [ticket_fac2]
+
+            both = await client.get("/api/v1/tickets")
+            assert both.status_code == 200
+            assert {t["id"] for t in both.json()} == {ticket_fac1, ticket_fac2}
+
+        # Facility-scoped role cannot patch another facility's ticket in the same org.
+        async with asgi_client(db, ctx_fac1) as client:
+            cross_patch = await client.patch(
+                f"/api/v1/tickets/{ticket_fac2}", json={"status": "in_progress"}
+            )
+            assert cross_patch.status_code == 403, cross_patch.text
+            own_ticket = await client.get("/api/v1/tickets")
+            assert own_ticket.status_code == 200
+            assert ticket_fac2 not in [t["id"] for t in own_ticket.json()]
+    finally:
+        await _cleanup(db, orgs, users, facs)

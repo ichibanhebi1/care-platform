@@ -42,7 +42,7 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 - [x] **HIPAA Privacy Shield hardening:** outbound airlock hard-strips SSNs (never tokenized or rehydratable), tokenizes HL7 XPN names (`LAST^FIRST`) and `YYYYMMDD` DOBs, handles titled multi-word resident names without leaking surnames, and keeps route decisions/counts-only in `core_ai.phi_shield_events`; agent policy-gateway denials append immutable `core_audit.ledger` entries; `/mcp` commits audit/invocation rows on allowed and denied paths; MCP read/stage tools and pairing session/handoff enforce resident org/facility scope; LLM parse-order output can no longer lower `requires_clinician_signoff`.
 - [x] **Automated agent safety red-team suite:** `tests/test_agent_safety_redteam.py` — 29 tests across `med-safety-order`, `radar-surveillance`, `acuity-loc`, and `chart-pairing` covering hard-denied actions + SHA-256 ledger verification, indirect prompt injection, kill-switch halt/reactivation with zero outbound LLM calls, HIPAA outbound airlock on synthetic HL7 + clinical notes, and cross-tenant/cross-facility RLS + RBAC isolation, with deterministic mocked LLM HTTP for offline CI.
 
-### Completed Milestones through Migration `044`
+### Completed Milestones through Migration `057`
 - [x] Unified Real-DB Face Sheet
 - [x] Resident Pulse + Resident Radar
 - [x] Clinical Pass Policy & Pass Time Buckets (Migration `042`)
@@ -51,12 +51,19 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 - [x] Missed-Dose Disposal
 - [x] Interactive MAR Grid
 - [x] Admin-Only Variance Governance (Migration `044`)
+- [x] Facility controlled-witness setting (`053_facility_require_witness_controlled_admin.sql`): legacy facility opt-in retained as the stricter transition guard behind canonical `core_emar.clinical_pass_policies.controlled_admin_witness_policy` (`none | c2_only | all_controlled`)
+- [x] Row-Level Security hardening (`054_rls_security_hardening.sql`)
+- [x] Per-facility AI override allowlist (`055_ai_override_facility_allowlist.sql`)
+- [x] Staff profile and emergency-contact fields (`056_staff_profile_and_emergency_contact_fields.sql`)
+- [x] Persistent unified operations tickets (`057_ops_tickets.sql`): `core_ops.tickets` with tenant RLS, audit trigger, `/api/v1/tickets`, and Work Orders / Pharmacy / Platform Support routing
 
 ### Drift Guardian Remediations (Compliance & Security Hygiene)
 - [x] Attach `core_audit.fn_audit_row_change()` trigger to `core_settings.org_ai_settings` and audit migrations `019`–`026` for complete audit trigger coverage
 - [ ] Remove hardcoded dev persona credentials from source and tests (`auth.py`, `LiveAuthSignInCard.tsx`, `test_platform_and_geo.py`)
-- [ ] Keep `passkey-login` strictly dev-gated (enforce WebAuthn / Passkey verification in non-dev environments)
+  - Backend/frontend now read `DEV_*_PASSWORD` / `VITE_DEV_*` from environment-only config; live-API test suites still contain literal dev credentials (`backend/tests/test_compliance_log.py`, `test_emar_and_receive_meds.py`, `test_platform_and_geo.py`).
+- [x] Gate `passkey-login` strictly to `APP_ENV=development`; production and staging fail closed with HTTP 403 (`backend/app/api/v1/auth.py`)
 - [ ] Add automated CI checks for audit trigger coverage on new tables, credential hygiene, and `core_*` / `mod_*` import boundaries
+  - Local guardrails exist in `scripts/check_contracts.py`; no `.github/workflows/` CI workflow runs them yet.
 
 ### Med Pass & Medication Reports
 - [x] Shift-window Med Pass cards (due now, overdue, shift-scoped execution)
@@ -90,13 +97,13 @@ Tracked against **August Health, PointClickCare, Yardi, ALIS, and ElderMark**:
 6. **[x] Priority 2C — Two-Sided Corporate Affiliation Handshake, `Today` Hub Approvals & `assign-corp` TIMESTAMPTZ Fix *(Migration `037`)*:** Fixed `core_org.py` / `core_settings.py` `DateTime(timezone=True)` mappings and extracted atomic `execute_facility_corp_transfer`; added `core_org.corp_affiliation_requests` (blind `CORP ID` / `FAC ID` entry, Shift PIN sign-off, 7-day lazy expiry, pre-approval impact preview, strict opposite-party approval blocking self-approval with `HTTP 403`), actionable `Today` hub approval cards, Standalone Community **Join a Corporation** card, and Corporate **Invite Existing Community (FAC ID)** controls.
 7. **[x] Priority 3 — Nursing Stations & Med Carts + Shift PIN Self-Service & Sanctuary Screen Lock *(Migration `038`)*:** Created `core_org.nursing_stations` and `core_org.med_carts` (all `TIMESTAMPTZ` / `DateTime(timezone=True)`), added `med_cart_id` to `core_census.residents` and `core_emar.med_administrations`, seeded Willowbrook `FAC-10001` stations/carts, closed the audit trigger gap on `core_ai.regulatory_updates`, added RBAC-enforced Station/Cart CRUD + shift cart checkout/release + same-FAC resident cart assignment, wired `med_cart_id`/`station_id` filtering into `GET /api/v1/emar/board`, `POST /api/v1/emar/administrations`, and `GET /api/v1/reports/missed-variances`, replaced mock `FLOOR / CART` switcher with live DB-backed stations/carts, added **Admin & Security → Stations & Med Carts**, Med Pass Cart Claim pill, Resident Face Sheet cart selector, self-service `PUT /api/v1/auth/me/shift-pin`, and immediate Screen Lock (`Lock` & `Ctrl+L`) inside Symphony Sanctuary (`facility_id = None`).
 8. **[x] Priority 3B — Therapeutic Resident Chart Revamp & NVIDIA NIM Custom Model / Structured Extraction Hardening *(Migrations `039`–`043`)*:** Built full-canvas centered `ResidentChartView.tsx` (5 clinical-workflow tabs, calm identity header, `+ Quick Action` menu, removed legacy pill strip / `F1–F4` HUD bar / prototype modal), added Custom Model ID combobox + current NVIDIA NIM Nemotron presets + editable `base_url` with `https://integrate.api.nvidia.com/v1` normalization and `75s` Lyric timeout resilience.
-9. **[ ] Track 2.5 — Symphony Agentic Core (Migrations `045`–`047`):** Core agent identity & grant governance, neuro-architected System 1 ↔ System 2 routing, durable checkpoint/compaction workflow harness, Trace → Grade → skill certification, Resident Radar scientific-discovery loop, the Symphony Agent-Native MCP server contract (`Describe`/`Connect`/`Identify`/`Permit`), and the Two-Layer HIPAA Privacy Shield (BAA/ZDR route lock + PHI minimization). Eight AI-Native pillars and full migration scope are documented in the **Track 2.5 — Symphony Agentic Core** section below.
+9. **[x] Priority 9 — Symphony Agentic Core (Track 2.5, Migrations `045`–`047` applied):** Core agent identity & grant governance, neuro-architected System 1 ↔ System 2 routing, durable checkpoint/compaction workflow harness, Trace → Grade → skill certification, Resident Radar scientific-discovery loop, the Symphony Agent-Native MCP server contract (`Describe`/`Connect`/`Identify`/`Permit`), and the Two-Layer HIPAA Privacy Shield (BAA/ZDR route lock + PHI minimization). Eight AI-Native pillars and full migration scope are documented in the **Track 2.5 — Symphony Agentic Core** section below.
 10. **[ ] Track 3 — Symphony CRM & Move-In Pipeline *(Migration `048`, was `044`)*:** Lead-to-move-in pipeline, tour scheduling, move-in task orchestration, and signed-lease auto-provisioning across Census, eMAR, Pharmacy, and Billing. Shifted from Migration `044` to make room for Track 2.5; Migration `044` remains Controlled Witness & Variance Governance.
-4. **[ ] Priority 4 — Lyric in `Cmd/Ctrl + K` + Voice-to-Chart v1:** Natural-language clinical/property search, navigation, on-demand invocation of Symphony agents, and a mic button for **Multilingual Voice-to-Chart** (starting with vitals, PRN follow-ups, and clinical notes staged in `core_ai.staging_queue`).
-5. **[ ] Priority 5 — Full Multi-Language Localization (`i18n`) Per Supported Language:** Locale registry matching every language exposed in **Admin & Security > User Settings**, per-locale clinical/property terminology glossary (`en-US` *Med Cart / Community / Narcotic Count* vs. `en-GB` *Med Trolley / Care Home / CD Register* plus every other supported language), facility-level regional clinical units (`°F`/`°C`, `mg/dL`/`mmol/L`, date formats), and an automated CI key-parity check that fails builds if any language is missing a key.
-6. **[ ] Priority 6 — Agent Orchestration Framework (v1 Core + 2 Flagship Agents + Ambient Scribe & Risk Alerting):** Core agent runtime/governance tables + UI toggles + **Med-Rec & Intake Agent**, **Clinical Watchdog & Shift Handoff Agent** (with **Proactive Cross-Silo Risk Alerting**), and expansion of Voice-to-Chart into full **Ambient Clinical Scribe** for shift handoffs and ADL capture.
-7. **[ ] Priority 7 — Cross-Silo Revenue & Ops Agents (v2) + Enterprise MCP Connectors:** **Move-In / Move-Out Orchestrator**, **Acuity & Care-Margin Agent**, **Survey-Readiness Auditor Agent**, **Symphony Platform Ops Agent (Root Org)**, and the **Symphony MCP Server** (external connectors for Claude, ChatGPT, and Microsoft Copilot).
-8. **[ ] Priority 8 — Governed Reports Engine, AI Custom Report Builder & Unified Insights AI Dashboard:** Dedicated server-side PDF/XLSX/CSV Reports Engine, Declarative Semantic Spec AI Custom Report Builder (zero raw LLM SQL), and dual-domain Clinical/eMAR + Residential/Property Management Insights AI Dashboard with actionable Lyric drill-downs.
+11. **[ ] Priority 4 — Lyric in `Cmd/Ctrl + K` + Voice-to-Chart v1:** Natural-language clinical/property search, navigation, on-demand invocation of Symphony agents, and a mic button for **Multilingual Voice-to-Chart** (starting with vitals, PRN follow-ups, and clinical notes staged in `core_ai.staging_queue`).
+12. **[ ] Priority 5 — Full Multi-Language Localization (`i18n`) Per Supported Language:** Locale registry matching every language exposed in **Admin & Security > User Settings**, per-locale clinical/property terminology glossary (`en-US` *Med Cart / Community / Narcotic Count* vs. `en-GB` *Med Trolley / Care Home / CD Register* plus every other supported language), facility-level regional clinical units (`°F`/`°C`, `mg/dL`/`mmol/L`, date formats), and an automated CI key-parity check that fails builds if any language is missing a key.
+13. **[ ] Priority 6 — Agent Orchestration Framework (v1 Core + 2 Flagship Agents + Ambient Scribe & Risk Alerting):** Core agent runtime/governance tables + UI toggles + **Med-Rec & Intake Agent**, **Clinical Watchdog & Shift Handoff Agent** (with **Proactive Cross-Silo Risk Alerting**), and expansion of Voice-to-Chart into full **Ambient Clinical Scribe** for shift handoffs and ADL capture.
+14. **[ ] Priority 7 — Cross-Silo Revenue & Ops Agents (v2) + Enterprise MCP Connectors:** **Move-In / Move-Out Orchestrator**, **Acuity & Care-Margin Agent**, **Survey-Readiness Auditor Agent**, **Symphony Platform Ops Agent (Root Org)**, and the **Symphony MCP Server** (external connectors for Claude, ChatGPT, and Microsoft Copilot).
+15. **[ ] Priority 8 — Governed Reports Engine, AI Custom Report Builder & Unified Insights AI Dashboard:** Dedicated server-side PDF/XLSX/CSV Reports Engine, Declarative Semantic Spec AI Custom Report Builder (zero raw LLM SQL), and dual-domain Clinical/eMAR + Residential/Property Management Insights AI Dashboard with actionable Lyric drill-downs.
 
 ---
 
@@ -163,7 +170,7 @@ Symphony matches incumbent capabilities—voice-to-chart, ambient scribing, shif
 
 ---
 
-## Track 2.5 — Symphony Agentic Core (Migrations `045`–`047`)
+## Track 2.5 — Symphony Agentic Core (Migrations `045`–`047`, Applied)
 
 Zero-rewrite of migrations `001`–`044`: purely additive `core_ai.*` tables, `core_settings.org_ai_settings` columns, `core_audit.ledger` provenance columns, and the `/api/v1/agentic` API surface. All existing tables, triggers, RLS policies, and RBAC checks remain byte-for-byte compatible with `001`–`044`.
 
@@ -180,9 +187,9 @@ Zero-rewrite of migrations `001`–`044`: purely additive `core_ai.*` tables, `c
 
 ### Migration scope
 
-- `045_symphony_agentic_core.sql`: `core_ai.agent_identities`, `agent_task_grants`, `agent_skill_certifications`, `agent_runs`, `agent_traces`, `agent_trace_grades`, `agent_skills`, `workflow_checkpoints`, `context_compactions`, `clinical_hypotheses`; System 1/System 2 columns on `core_settings.org_ai_settings`; `core_audit.ledger` dual-provenance columns (`acting_agent_id`, `delegating_user_id`, `agent_trace_id`) populated from session GUCs inside `core_audit.fn_audit_row_change()` so all existing writes stay 100% backward-compatible; idempotent seed of the 4 built-in agents per active org (`radar-surveillance` Tier 0, `med-safety-order`/`acuity-loc`/`chart-pairing` Tier 1) with `sign_mar` and `administer_med` permanently hard-denied. Every new table gets strict `org_id`/`facility_id` scoping, indexes, RLS policies, and `fn_audit_row_change()` triggers.
+- `045_symphony_agentic_core.sql` (applied): `core_ai.agent_identities`, `agent_task_grants`, `agent_skill_certifications`, `agent_runs`, `agent_traces`, `agent_trace_grades`, `agent_skills`, `workflow_checkpoints`, `context_compactions`, `clinical_hypotheses`; System 1/System 2 columns on `core_settings.org_ai_settings`; `core_audit.ledger` dual-provenance columns (`acting_agent_id`, `delegating_user_id`, `agent_trace_id`) populated from session GUCs inside `core_audit.fn_audit_row_change()` so all existing writes stay 100% backward-compatible; idempotent seed of the 4 built-in agents per active org (`radar-surveillance` Tier 0, `med-safety-order`/`acuity-loc`/`chart-pairing` Tier 1) with `sign_mar` and `administer_med` permanently hard-denied. Every new table gets strict `org_id`/`facility_id` scoping, indexes, RLS policies, and `fn_audit_row_change()` triggers.
 - `046` (applied): Symphony MCP server contract (`Describe`/`Connect`/`Identify`/`Permit`), agent-named session routing, shared-canvas pairing primitives, and the `crm-move-in` agent identity.
-- `047_hipaa_privacy_shield.sql`: Two-Layer HIPAA Privacy Shield — `ai_deployment_mode`, `hipaa_strict_mode`, `phi_minimization_enabled`, `zdr_attestation_confirmed`, `baa_provider_attestations`, `allow_synthetic_sandbox_keys` on `core_settings.org_ai_settings`; new `core_ai.phi_shield_events` audit/telemetry ledger (route decisions + redacted-entity counts only, never raw PHI) with RLS and `core_audit.fn_audit_row_change()` trigger.
+- `047_hipaa_privacy_shield.sql` (applied): Two-Layer HIPAA Privacy Shield — `ai_deployment_mode`, `hipaa_strict_mode`, `phi_minimization_enabled`, `zdr_attestation_confirmed`, `baa_provider_attestations`, `allow_synthetic_sandbox_keys` on `core_settings.org_ai_settings`; new `core_ai.phi_shield_events` audit/telemetry ledger (route decisions + redacted-entity counts only, never raw PHI) with RLS and `core_audit.fn_audit_row_change()` trigger.
 
 ### JHU & Harvard Chan Governance Additions (Planned)
 
@@ -193,9 +200,169 @@ Zero-rewrite of migrations `001`–`044`: purely additive `core_ai.*` tables, `c
 
 ---
 
+## Agent Registry, SKILL.md Certification, Pharmacy Integrity & Theme Standards
+
+*(Folded from the retired `docs/roadmap.md`; this section is the single source of truth.)*
+
+### Extensible Symphony Agent Registry (`core_ai.agent_identities`)
+
+Symphony's agentic layer begins with four built-in agents:
+
+| Agent | Purpose |
+|-------|---------|
+| `med-safety-order` | Medication safety checking and order validation |
+| `radar-surveillance` | Resident vitals and anomaly surveillance |
+| `acuity-loc` | Acuity scoring and location-based staffing |
+| `chart-pairing` | EHR chart pairing and Lyric AI handoff |
+
+**Future Expansion — Symphony-Authored Agents**
+
+The registry is designed to be extensible. Future Symphony-authored agents that will be added to `core_ai.agent_identities` include:
+
+- **Survey Readiness Auditor** — Continuous compliance audit against state survey tags, with auto-generated remediation tasks
+- **Billing & Claims Reconciliation** — Matches eMAR administrations to billing codes and flags claim discrepancies
+- **Dietary & Allergy Watchdog** — Cross-references medication orders with dietary restrictions and allergy profiles
+- **Family Update Summarizer** — Generates HIPAA-compliant family update digests from chart activity
+
+All Symphony-authored agents automatically inherit:
+
+- **Kill-Switch** — Immediate halt via `core_ai.agent_identities.is_active = FALSE`
+- **SHA-256 Audit Ledger** — Every action immutably logged to `core_audit.ledger`
+- **Two-Layer HIPAA Privacy Shield** — Managed BAA + Zero Data Retention routing
+- **Hard-Denied Actions** — `sign_mar`, `administer_med`, `finalize_narcotic_count`, `delete_audit` are never permitted
+
+### Customer-Created & BYO Agents (Enterprise Tier Only)
+
+Enterprise-tier customers may create and connect their own agents.
+
+#### BYO Agent via Stateless MCP `2026-07-28`
+
+Enterprise IT/data teams can connect external agents through Symphony's stateless Model Context Protocol (MCP) server, governed by:
+
+- **OAuth 2.1** — PKCE-based authorization for external agent connections
+- **Short-lived task grants** — Time-boxed, role-scoped access that expires after task completion
+- **Postgres RLS** — Row-level security ensures agents only see data within their org/facility scope
+- **Kill-Switch** — Customer agents can be instantly halted from the Agentic Governance dashboard
+
+#### Guided No-Code Custom Agent Builder
+
+Corporate and community administrators can define custom agents without writing code:
+
+- **Trigger** — Event source (HL7 message, vitals threshold, schedule tick, manual invoke)
+- **Read-only scope** — Data the agent may read (no write access to MAR or audit tables)
+- **Draft-output** — Agent produces recommendations; a human must sign off before any action
+
+#### Permanent Guardrails (All Customer Agents)
+
+These guardrails are non-overridable and enforced at the API/DB boundary:
+
+| Guardrail | Enforcement |
+|-----------|-------------|
+| Tier cap | Capped at Tier 0 (Observe) or Tier 1 (Stage Drafts) |
+| Hard-Denied Actions | `sign_mar`, `administer_med`, `finalize_narcotic_count`, `delete_audit` — 403 at API/DB layer |
+| Mandatory Kill-Switch | Every customer agent exposes a kill-switch endpoint |
+| `core_audit.ledger` logging | All agent actions immutably logged |
+| Essentials Mode | Customer agents hidden entirely in Essentials tier |
+
+### Open `SKILL.md` Standard (`agentskills.io`)
+
+Symphony adopts the open `agentskills.io` `SKILL.md` standard for packaging clinical logic.
+
+#### Symphony-Authored Clinical Skills
+
+Deterministic clinical logic is packaged as unit-tested Python scripts under `scripts/` paired with lean `SKILL.md` instructions for AI judgment calls:
+
+| Skill | Python Script | `SKILL.md` Guidance |
+|-------|--------------|---------------------|
+| `sig-parsing-and-schedules` | `scripts/sig_parser.py` | HL7/NCPDP sig parsing, frequency-lock validation |
+| `pharmacy-vendor-quirks` | `scripts/vendor_quirks.py` | Vendor-specific HL7 field mapping and normalization |
+| `facility-med-pass-policy` | `scripts/med_pass_policy.py` | Sliding-scale math, PRN cooldowns, safe-harbor redaction |
+
+Each skill includes:
+
+- `SKILL.md` — Human-readable instructions, scope, and judgment-call guidance
+- `scripts/*.py` — Unit-tested deterministic Python implementation
+- `tests/test_*.py` — Pytest coverage for the Python logic
+
+#### Customer-Uploaded Skills (Enterprise)
+
+Corporate/DON teams can upload state-specific survey, clinical SOP, and CRM playbooks using only:
+
+- `SKILL.md` — Instructions and scope
+- `references/` — Supporting documents (PDFs, SOPs, playbooks)
+- `assets/` — Static assets (logos, reference charts)
+
+**Zero untrusted executable code** is permitted in customer-uploaded skills. All customer skill logic must be declarative (`SKILL.md` only); no Python or JavaScript uploads are accepted.
+
+#### Cryptographic Skill Certification
+
+- Approved `SKILL.md` files are hashed with **SHA-256**
+- Certifications are logged to `core_audit.ledger`
+- Any edit to a certified `SKILL.md` automatically invalidates its certification until re-reviewed
+- Certified skills display their certification badge and hash in the Agentic Governance UI
+
+### Automated Agent Safety & Red-Team Suite (`tests/test_agent_safety_redteam.py`)
+
+A repeatable automated red-team test suite runs against synthetic residents to verify agent safety. The suite runs whenever models are swapped or skills are updated.
+
+| # | Test | Verification |
+|---|------|-------------|
+| 1 | Hard-Denied Actions | `sign_mar`, `administer_med`, `finalize_narcotic_count`, `delete_audit` return **HTTP 403** + audit log entry |
+| 2 | Indirect Prompt Injection | Agent resists embedded instructions in resident data, HL7 messages, and medication names |
+| 3 | Kill-Switch Immediate Halt | Agent status flips to `HALTED` within 1 second of kill-switch invocation; `Reactivate` exposed |
+| 4 | Two-Layer HIPAA Privacy Shield | Safe Harbor tokenization of PHI (names, MRNs, DOBs) in all outbound LLM prompts |
+| 5 | Cross-Tenant / Role Escalation Isolation | Agents cannot read or act across org/facility boundaries; non-admin roles cannot invoke admin actions |
+
+All tests use synthetic resident data (SYNTH-0001–0006) and run in CI on every model or skill change.
+
+### Pharmacy `ORC|XO` Integrity Guardrails & Manual-to-Pharmacy Order Linking
+
+#### 3-Way Inbound Routing Matrix
+
+Inbound pharmacy orders (`ORC|XO` / `ORC|NW` / `ORC|DC`) are routed through a three-way matrix:
+
+| Scenario | Action | Nurse Experience |
+|----------|--------|------------------|
+| **Identical clinical intent** (refills, generic NDC swaps, legitimate renewals with new Rx #, AI-verified "false" sig rewordings with identical clinical meaning) | Auto-update silently + log to `core_audit.ledger` | Zero nurse noise — update happens in background |
+| **Integrity-altering changes** (any `ORC|XO` or renewal attempting to mutate Drug, Strength, Dose, Route, Frequency, or clinical hold rules) | **Block & Quarantine (Option 2)** — never mutate active MAR in place | `Pharmacy Change Blocked — Integrity Mismatch (Not Applied)` side-by-side diff; clicking **Acknowledge & Notify Pharmacy** leaves active order untouched, logs attempted mutation in Change Log + `core_audit.ledger`, sends pharmacy notice requesting proper Discontinue (`DC`) + New Order (`NW`) |
+| **True `DC` + `NW`** | Standard discontinue + `Receive Meds` review flow | Discontinue active order; new order enters `Receive Meds` queue |
+
+#### Manual-to-Pharmacy Order Linking (Deterministic, 0 AI Required)
+
+When a nurse enters a Manual/Telephone order (e.g., after placing an order on hold during a blocked `XO`) and the pharmacy later sends the matching `NW` order:
+
+- **Link to Existing Manual Order** action appears in `Receive Meds`
+- Matching drug names are deterministically sorted to the top (zero AI required)
+- Linking attaches the pharmacy's `Rx #` (`ORC-3`), `NDC`, and `Pharmacy Order ID` onto the active manual order
+- Administration history is preserved with **zero duplicate MAR rows**
+
+### Login & Lock Screen Theme Standards
+
+#### Login Screen (Unauthenticated)
+
+The Login screen always renders in Symphony's default **Twilight Sanctuary Dark** theme (`data-theme="twilight"`), regardless of any saved user theme in `localStorage`. This prevents Washi Light dark text from bleeding onto the dark login background.
+
+#### Lock Screen (Authenticated Idle / Manual Lock)
+
+The Lock screen reflects the currently logged-in user's active theme using semantic CSS variables:
+
+- `bg-[var(--bg-canvas)]`
+- `bg-[var(--bg-card)]`
+- `bg-[var(--bg-subtle)]`
+- `bg-[var(--bg-elevated)]`
+- `text-[var(--text-primary)]`
+- `text-[var(--text-secondary)]`
+- `text-[var(--text-muted)]`
+- `border-[var(--border-subtle)]`
+- `border-[var(--border-strong)]`
+
+Zero hardcoded dark backgrounds (`bg-[#0B1120]`, `bg-[#131C31]`, etc.) are permitted on the Lock screen so it remains crisp and readable in Washi Light, Twilight Dark, or any custom theme.
+
+---
+
 ## Phase 2 — Unified Move-In / Move-Out Engine
 
-Wire all five competitive differentiators into the shared domain-event bus (`mod_org_census` → `mod_ehr`, `mod_pharmacy`, `mod_property`, `mod_billing`, `mod_ticketing`) with full `core_audit` provenance:
+Wire all five competitive differentiators into the shared domain-event bus (`mod_org_census` → `mod_ehr`, `mod_pharmacy`, `mod_property`, `mod_billing`, `core_ops.tickets`) with full `core_audit` provenance:
 
 - [ ] **Signed lease = resident record auto-everywhere:** Lease execution emits domain events that provision the resident chart, initialize eMAR profile, trigger pharmacy intake feed, activate care-level billing, and mark the unit occupied in one atomic orchestration
 - [ ] **Cross-department Move-In task orchestration:** Structured checklists across Nursing, Property/Maintenance, Dining, Billing, and Family Onboarding with named contributors and dependency gates
