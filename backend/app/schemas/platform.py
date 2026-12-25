@@ -245,6 +245,12 @@ class UserWithGeo(BaseModel):
     id: UUID
     email: str
     full_name: str
+    phone: Optional[str] = None
+    title_credential: Optional[str] = None
+    address: Optional[str] = None
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_relationship: Optional[str] = None
+    emergency_contact_phone: Optional[str] = None
     is_active: bool
     is_platform_staff: bool = False
     platform_role: Optional[str] = None
@@ -262,6 +268,36 @@ class UserWithGeo(BaseModel):
     webauthn_enrolled: bool = False
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class StaffProfileUpdate(BaseModel):
+    """Editable staff profile fields for the Staff & Roles Edit drawer."""
+    full_name: Optional[str] = Field(None, min_length=1, max_length=128)
+    title_credential: Optional[str] = Field(None, max_length=160)
+    phone: Optional[str] = Field(None, max_length=40)
+    address: Optional[str] = Field(None, max_length=500)
+    emergency_contact_name: Optional[str] = Field(None, max_length=160)
+    emergency_contact_relationship: Optional[str] = Field(None, max_length=80)
+    emergency_contact_phone: Optional[str] = Field(None, max_length=40)
+    role_key: Optional[str] = None
+    facility_ids: Optional[List[UUID]] = None
+
+
+class StaffPasswordResetResponse(BaseModel):
+    id: UUID
+    email: str
+    temporary_password: str
+    must_change_password: bool = True
+
+
+class StaffStatusUpdate(BaseModel):
+    is_active: bool
+
+
+class UserSecurityUpdate(BaseModel):
+    """Per-user multi-property assignment + geo-security policy (existing Staff & Roles inline editor)."""
+    facility_ids: List[UUID] = Field(default_factory=list)
+    geo_policy: Optional[UserGeoPolicy] = None
 
 
 # ---------------------------------------------------------------------------
