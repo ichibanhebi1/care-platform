@@ -555,6 +555,9 @@ const MIN_BORDER_SUBTLE = 2.0;
 const MIN_BORDER_STRONG = 3.0;
 const MIN_DIVIDER = 1.5;
 const MIN_GRAIN_ALPHA = 0.06;
+const MIN_TEXT_PRIMARY = 7.0;
+const MIN_TEXT_SECONDARY = 4.5;
+const MIN_TEXT_MUTED = 3.0;
 
 function isHexColor(value: unknown): value is string {
   return typeof value === 'string' && /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(value.trim());
@@ -637,7 +640,30 @@ export function resolveThemeTokens(theme: SymphonyTheme): ResolvedThemeTokens {
 
   const surface = isHexColor(merged.bgCard) ? merged.bgCard : base.bgCard;
   const canvas = isHexColor(merged.bgCanvas) ? merged.bgCanvas : base.bgCanvas;
-  const ink = isHexColor(merged.textPrimary) ? merged.textPrimary : mode === 'light' ? '#1C1917' : '#F8FAFC';
+  const modeInk = mode === 'light' ? '#1C1917' : '#F8FAFC';
+
+  // Custom / AI-composed themes must never ship low-contrast ink or an ink that
+  // collides with the card surface (which also broke border derivation below).
+  // Clamp the text hierarchy against the card surface using the mode's ink.
+  merged.textPrimary = ensureContrast(
+    isHexColor(merged.textPrimary) ? merged.textPrimary : modeInk,
+    surface,
+    modeInk,
+    MIN_TEXT_PRIMARY
+  );
+  merged.textSecondary = ensureContrast(
+    isHexColor(merged.textSecondary) ? merged.textSecondary : mixHex(surface, merged.textPrimary, 0.78),
+    surface,
+    modeInk,
+    MIN_TEXT_SECONDARY
+  );
+  merged.textMuted = ensureContrast(
+    isHexColor(merged.textMuted) ? merged.textMuted : mixHex(surface, merged.textPrimary, 0.6),
+    surface,
+    modeInk,
+    MIN_TEXT_MUTED
+  );
+  const ink = merged.textPrimary;
 
   if (mode === 'light') {
     // Hairline card / input borders that stay visible on light surfaces.

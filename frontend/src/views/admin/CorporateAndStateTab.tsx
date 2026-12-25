@@ -92,7 +92,7 @@ export const CorporateAndStateTab: React.FC = () => {
       const rawState = (p.state ?? '').trim().toUpperCase();
       const stateCode = (KNOWN_STATE_CODES.has(rawState)
         ? rawState
-        : activeCommunity.stateCode) as UsStateCode;
+        : 'ID') as UsStateCode;
       const clinical = p.clinical_enabled !== false;
       return {
         id: p.id,
@@ -130,6 +130,7 @@ export const CorporateAndStateTab: React.FC = () => {
     : activeCommunity;
 
   const liveOrgLabel = enteredOrgName || 'Active Organization';
+  const activeStateCode = displayActiveCommunity?.stateCode ?? activeCommunity.stateCode;
 
   const liveStations = useMemo(() => {
     if (!isLiveOrgSession || !stationsAndCarts) return [];
@@ -158,9 +159,9 @@ export const CorporateAndStateTab: React.FC = () => {
   const pendingUpdatesForState = useMemo(
     () =>
       regulatoryUpdates.filter(
-        (u) => u.status === 'pending_review' && u.state_code === activeCommunity.stateCode
+        (u) => u.status === 'pending_review' && u.state_code === activeStateCode
       ),
-    [regulatoryUpdates, activeCommunity.stateCode]
+    [regulatoryUpdates, activeStateCode]
   );
   const allPendingCount = useMemo(
     () => regulatoryUpdates.filter((u) => u.status === 'pending_review').length,
@@ -186,11 +187,7 @@ export const CorporateAndStateTab: React.FC = () => {
   const handleQuickRunWatchdog = async () => {
     setIsTriggeringRun(true);
     try {
-      await triggerWatchdogRunNow([
-        isLiveOrgSession
-          ? (displayActiveCommunity?.stateCode ?? activeCommunity.stateCode)
-          : activeCommunity.stateCode,
-      ]);
+      await triggerWatchdogRunNow([activeStateCode]);
     } finally {
       setIsTriggeringRun(false);
     }
@@ -199,7 +196,7 @@ export const CorporateAndStateTab: React.FC = () => {
   return (
     <div className="space-y-5">
       {/* Corporate Operator Multi-Community Portfolio Panel */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4">
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-4 text-[var(--text-primary)]">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-[var(--accent-warm)]">
@@ -278,7 +275,7 @@ export const CorporateAndStateTab: React.FC = () => {
         )}
 
         {isLiveOrgSession && visibleCommunities.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-4 py-6 text-center text-xs text-[var(--text-secondary)]">
+          <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-6 text-center text-xs text-[var(--text-secondary)]">
             {propertiesLoading
               ? 'Loading organization properties…'
               : 'No properties in this organization yet. Add the first property from Census → Add Property or Admin & Security → Communities & Properties.'}
@@ -309,10 +306,10 @@ export const CorporateAndStateTab: React.FC = () => {
                     selectCommunity();
                   }
                 }}
-                className={`rounded-2xl border p-4 text-left transition cursor-pointer ${
+                className={`rounded-2xl border p-4 text-left transition cursor-pointer text-[var(--text-primary)] ${
                   isActive
-                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 hover:border-[var(--border-strong)]'
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--text-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -367,12 +364,12 @@ export const CorporateAndStateTab: React.FC = () => {
       </section>
 
       {/* Spatial Hierarchy */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3">
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3 text-[var(--text-primary)]">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-[var(--accent-primary)]" />
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Spatial Hierarchy · {displayActiveCommunity?.name ?? activeCommunity.name}
+              Spatial Hierarchy · {displayActiveCommunity?.name ?? (isLiveOrgSession ? liveOrgLabel : activeCommunity.name)}
             </h2>
           </div>
           <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
@@ -382,7 +379,7 @@ export const CorporateAndStateTab: React.FC = () => {
 
         {isLiveOrgSession ? (
           liveStations.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-4 py-5 text-center text-xs text-[var(--text-secondary)]">
+            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-5 text-center text-xs text-[var(--text-secondary)]">
               No nursing stations configured for{' '}
               {displayActiveCommunity?.name ?? 'this facility'} yet. Add wings, stations and med
               carts under Admin &amp; Security → Nursing Stations &amp; Med Carts.
@@ -392,7 +389,7 @@ export const CorporateAndStateTab: React.FC = () => {
               {liveStations.map((st) => (
                 <div
                   key={st.id}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3.5 space-y-1"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 space-y-1 text-[var(--text-primary)]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[10px] text-[var(--text-muted)]">
@@ -424,7 +421,7 @@ export const CorporateAndStateTab: React.FC = () => {
             {activeCommunity.floorStations.map((fs) => (
               <div
                 key={fs.id}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3.5 space-y-1"
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 space-y-1 text-[var(--text-primary)]"
               >
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[10px] text-[var(--text-muted)]">{fs.id}</span>
@@ -458,7 +455,7 @@ export const CorporateAndStateTab: React.FC = () => {
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                   Live StateRulebook (`GET /api/v1/regulatory/rulebooks/
-                  {showFederalBaseline ? 'US' : activeCommunity.stateCode}`)
+                  {showFederalBaseline ? 'US' : activeStateCode}`)
                 </h2>
                 <span className="rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[var(--accent-success)]">
                   {isLoadingRegulatory
@@ -491,7 +488,7 @@ export const CorporateAndStateTab: React.FC = () => {
                   className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs font-semibold text-[var(--text-primary)]"
                   title="Jurisdiction comes from the facility record"
                 >
-                  {displayActiveCommunity?.stateCode ?? activeCommunity.stateCode}
+                  {activeStateCode}
                 </span>
               ) : (
                 <select
@@ -513,7 +510,7 @@ export const CorporateAndStateTab: React.FC = () => {
           </div>
 
           {/* Assessment RulebookRead Card */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-4 space-y-2.5">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
                 <ClipboardCheck className="h-4 w-4 text-[var(--accent-primary)]" />
@@ -573,7 +570,7 @@ export const CorporateAndStateTab: React.FC = () => {
           </div>
 
           {/* Controlled-Substance RulebookRead Card */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-4 space-y-2.5">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
                 <Scale className="h-4 w-4 text-[var(--accent-warm)]" />
@@ -693,7 +690,7 @@ export const CorporateAndStateTab: React.FC = () => {
                   <div>
                     <div className="text-xs font-semibold">
                       {pendingUpdatesForState.length} Pending Staged Update(s) for{' '}
-                      {activeCommunity.stateCode}
+                      {activeStateCode}
                     </div>
                     <div className="text-[11px] font-medium text-[var(--text-primary)] mt-0.5">
                       {pendingUpdatesForState[0].summary}
@@ -715,10 +712,10 @@ export const CorporateAndStateTab: React.FC = () => {
                 <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
                 <div>
                   <div className="font-semibold">
-                    {activeCommunity.stateCode} Rulebook Up to Date
+                    {activeStateCode} Rulebook Up to Date
                   </div>
                   <p className="mt-0.5 opacity-85 text-[11px]">
-                    All staged directives for {activeCommunity.stateCode} have been reviewed and
+                    All staged directives for {activeStateCode} have been reviewed and
                     adopted into `core_org.state_rulebooks`.
                   </p>
                 </div>

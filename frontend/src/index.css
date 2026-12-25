@@ -29,6 +29,7 @@
   --accent-danger-soft: rgba(244, 63, 94, 0.16);
   --grain-dot: rgba(248, 250, 252, 0.035);
   --divider: rgba(148, 163, 184, 0.22);
+  --bg-scrim: rgba(2, 6, 23, 0.65);
 }
 
 /* Twilight Sanctuary override — forces login screen to dark theme tokens
@@ -65,6 +66,7 @@
   --text-avatar-badge: #F8FAFC;
   --grain-dot: rgba(248, 250, 252, 0.035);
   --divider: rgba(148, 163, 184, 0.22);
+  --bg-scrim: rgba(2, 6, 23, 0.65);
 }
 
 @layer base {
@@ -607,6 +609,23 @@
 }
 [data-theme-mode="light"] [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]) {
   border-color: var(--divider) !important;
+}
+
+/* Hardcoded dark modal / drawer panels must never render dark-on-dark in light
+   or custom light themes: force theme surfaces so pale text remapped by the
+   safety net above stays legible. Components should still migrate to tokens. */
+[data-theme-mode="light"] [class*="bg-[#0F1522]"],
+[data-theme-mode="light"] [class*="bg-[#0B0F17]"]:not(input):not(select):not(textarea),
+[data-theme-mode="light"] [class*="bg-[#121826]"]:not(input):not(select):not(textarea),
+[data-theme-mode="light"] [class*="bg-[#151D2E]"]:not(input):not(select):not(textarea) {
+  background-color: var(--bg-card) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-primary);
+}
+
+/* Light-mode modal/drawer backdrop: softer ink scrim instead of pure black. */
+[data-theme-mode="light"] {
+  --bg-scrim: rgba(28, 25, 23, 0.45);
 }
 
 /* Hardcoded dark inputs can never survive light mode — force semantic theme vars */

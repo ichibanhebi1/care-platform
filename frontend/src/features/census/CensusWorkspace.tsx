@@ -865,7 +865,7 @@ export const CensusWorkspace: React.FC = () => {
                     ? t.censusHud.searchResidentsPlaceholder
                     : t.censusHud.searchTenantsPlaceholder
                 }
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
               />
             </div>
 

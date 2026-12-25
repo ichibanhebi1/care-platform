@@ -170,10 +170,10 @@ export function VitalsReportsView({
               }}
               onFocus={() => setComboboxOpen(true)}
               placeholder="Choose a resident…"
-              className="w-full rounded-xl border border-white/15 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/15 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
             />
             {comboboxOpen && (
-              <div className="absolute z-[50] w-full mt-1 rounded-xl border border-white/20 bg-[#121826] shadow-xl max-h-60 overflow-y-auto">
+              <div className="absolute z-[50] w-full mt-1 rounded-xl border border-white/20 bg-[var(--bg-input)] shadow-xl max-h-60 overflow-y-auto">
                 {filteredResidents.length === 0 ? (
                   <div className="px-3 py-2 text-xs text-[var(--text-muted)]">No matching residents</div>
                 ) : (
@@ -235,7 +235,7 @@ export function VitalsReportsView({
         </div>
       ) : (
         <div className="rounded-xl border border-white/10 overflow-hidden">
-          <div className="border-b border-white/10 bg-[#0B0F17]/50 px-5 py-3">
+          <div className="border-b border-white/10 bg-[var(--bg-input)]/50 px-5 py-3">
             <div className="flex items-center justify-between gap-3">
               <h3 className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
                 Readings

@@ -512,7 +512,7 @@ export const PlatformConsoleView: React.FC = () => {
                   setOrgPage(1);
                 }}
                 placeholder={t.medPass.orgSearchPlaceholder}
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
               />
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -637,7 +637,7 @@ export const PlatformConsoleView: React.FC = () => {
                                     [org.id]: Math.min(180, Math.max(1, Number(e.target.value) || 1)),
                                   }))
                                 }
-                                className="w-14 rounded-lg border border-white/10 bg-[#0F1522] px-1.5 py-0.5 font-mono text-[11px] text-slate-100 tabular-nums"
+                                className="w-14 rounded-lg border border-white/10 bg-[var(--bg-card)] px-1.5 py-0.5 font-mono text-[11px] text-slate-100 tabular-nums"
                               />
                               {draftMaxDays !== org.sox_max_grant_days && (
                                 <button
@@ -765,7 +765,7 @@ export const PlatformConsoleView: React.FC = () => {
               value={communitySearch}
               onChange={(e) => setCommunitySearch(e.target.value)}
               placeholder="Search independent communities or FAC ID..."
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
             />
           </div>
 
@@ -898,7 +898,7 @@ export const PlatformConsoleView: React.FC = () => {
                           className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs cursor-pointer transition ${
                             checked
                               ? 'border-indigo-400/50 bg-indigo-500/12 text-slate-100'
-                              : 'border-white/10 bg-[#0B0F17]/60 text-slate-400 hover:border-white/20'
+                              : 'border-white/10 bg-[var(--bg-input)]/60 text-slate-400 hover:border-white/20'
                           }`}
                         >
                           <span className="truncate font-medium">{org.name}</span>
@@ -980,7 +980,7 @@ export const PlatformConsoleView: React.FC = () => {
       {/* Modal 4: Manage Communities & Properties (FAC IDs) for a Corporation */}
       {managingPropsOrg && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-white/10 bg-[#0B0F17] p-5 shadow-2xl space-y-4">
+          <div className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-white/10 bg-[var(--bg-input)] p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-emerald-300" />
@@ -1181,7 +1181,7 @@ const OnboardCorporationModal: React.FC<{
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-5"
+        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[var(--bg-card)] p-6 shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -1207,7 +1207,7 @@ const OnboardCorporationModal: React.FC<{
         )}
 
         {/* Section 1: Corporation */}
-        <div className="space-y-3 rounded-xl border border-white/10 bg-[#0B0F17]/60 p-4">
+        <div className="space-y-3 rounded-xl border border-white/10 bg-[var(--bg-input)]/60 p-4">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
             1. {t.platformHud.corpDetailsSection}
           </div>
@@ -1222,7 +1222,7 @@ const OnboardCorporationModal: React.FC<{
                 value={orgName}
                 onChange={(e) => setOrgName(e.target.value)}
                 placeholder="e.g., Cascade Senior Living"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
               />
             </div>
             <div>
@@ -1234,7 +1234,7 @@ const OnboardCorporationModal: React.FC<{
                 value={legalName}
                 onChange={(e) => setLegalName(e.target.value)}
                 placeholder="Cascade Senior Living, LLC"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
               />
             </div>
             <div>
@@ -1252,7 +1252,7 @@ const OnboardCorporationModal: React.FC<{
                     setPropertyType('assisted_living');
                   }
                 }}
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
               >
                 <option value="senior_living">{t.platformHud.orgTypeSeniorLiving}</option>
                 <option value="property_management">{t.platformHud.orgTypePropertyMgmt}</option>
@@ -1263,7 +1263,7 @@ const OnboardCorporationModal: React.FC<{
         </div>
 
         {/* Section 2: Optional Initial Property + Address Autocomplete */}
-        <div className="space-y-3 rounded-xl border border-white/10 bg-[#0B0F17]/60 p-4">
+        <div className="space-y-3 rounded-xl border border-white/10 bg-[var(--bg-input)]/60 p-4">
           <label className="flex items-center justify-between gap-2 cursor-pointer">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
               2. {t.platformHud.initialPropertySection} (Optional)
@@ -1291,7 +1291,7 @@ const OnboardCorporationModal: React.FC<{
                     value={propertyName}
                     onChange={(e) => setPropertyName(e.target.value)}
                     placeholder="e.g., Cascade Gardens Boise"
-                    className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
                   />
                 </div>
                 <div>
@@ -1301,7 +1301,7 @@ const OnboardCorporationModal: React.FC<{
                   <select
                     value={propertyType}
                     onChange={(e) => setPropertyType(e.target.value as PropertyType)}
-                    className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
                   >
                     {PROPERTY_TYPE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -1331,11 +1331,11 @@ const OnboardCorporationModal: React.FC<{
                     onBlur={() => window.setTimeout(() => setShowSuggestions(false), 150)}
                     placeholder={t.censusHud.streetAddressPlaceholder}
                     autoComplete="off"
-                    className="w-full rounded-xl border border-white/10 bg-[#0B0F17] py-2 pl-9 pr-3 text-xs text-slate-100"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] py-2 pl-9 pr-3 text-xs text-slate-100"
                   />
                 </div>
                 {showSuggestions && suggestions.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-44 overflow-y-auto rounded-xl border border-white/10 bg-[#0B0F17] p-1 shadow-2xl">
+                  <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-44 overflow-y-auto rounded-xl border border-white/10 bg-[var(--bg-input)] p-1 shadow-2xl">
                     {suggestions.map((s, idx) => (
                       <button
                         key={`${s.label}-${idx}`}
@@ -1361,7 +1361,7 @@ const OnboardCorporationModal: React.FC<{
                     type="text"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
                   />
                 </div>
                 <div className="col-span-3">
@@ -1371,7 +1371,7 @@ const OnboardCorporationModal: React.FC<{
                     maxLength={2}
                     value={state}
                     onChange={(e) => setState(e.target.value.toUpperCase())}
-                    className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs uppercase text-slate-100"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs uppercase text-slate-100"
                   />
                 </div>
                 <div className="col-span-4">
@@ -1382,7 +1382,7 @@ const OnboardCorporationModal: React.FC<{
                     type="text"
                     value={zipCode}
                     onChange={(e) => setZipCode(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-slate-100"
                   />
                 </div>
               </div>
@@ -1391,7 +1391,7 @@ const OnboardCorporationModal: React.FC<{
         </div>
 
         {/* Section 3: Optional Initial Corporate Admin */}
-        <div className="space-y-3 rounded-xl border border-white/10 bg-[#0B0F17]/60 p-4">
+        <div className="space-y-3 rounded-xl border border-white/10 bg-[var(--bg-input)]/60 p-4">
           <label className="flex items-center justify-between gap-2 cursor-pointer">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
               3. {t.platformHud.initialAdminSection} (Optional)
@@ -1418,7 +1418,7 @@ const OnboardCorporationModal: React.FC<{
                   value={adminFullName}
                   onChange={(e) => setAdminFullName(e.target.value)}
                   placeholder="Jordan Ellis"
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                  className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1431,7 +1431,7 @@ const OnboardCorporationModal: React.FC<{
                   value={adminEmail}
                   onChange={(e) => setAdminEmail(e.target.value)}
                   placeholder="admin@cascade-care.test"
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                  className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1444,7 +1444,7 @@ const OnboardCorporationModal: React.FC<{
                   value={adminPassword}
                   onChange={(e) => setAdminPassword(e.target.value)}
                   placeholder="Min 10 chars · Mixed + Symbol"
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                  className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1455,7 +1455,7 @@ const OnboardCorporationModal: React.FC<{
                   type="text"
                   value={adminPin}
                   onChange={(e) => setAdminPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100"
+                  className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-slate-100"
                 />
               </div>
             </div>
@@ -1550,7 +1550,7 @@ const AddPlatformEmployeeModal: React.FC<{
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-4"
+        className="w-full max-w-lg rounded-2xl border border-white/10 bg-[var(--bg-card)] p-6 shadow-2xl space-y-4"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -1584,7 +1584,7 @@ const AddPlatformEmployeeModal: React.FC<{
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Alex Rivera"
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+              className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
             />
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1596,7 +1596,7 @@ const AddPlatformEmployeeModal: React.FC<{
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="alex@symphony.io"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
               />
             </div>
             <div>
@@ -1608,7 +1608,7 @@ const AddPlatformEmployeeModal: React.FC<{
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
               />
             </div>
           </div>
@@ -1620,7 +1620,7 @@ const AddPlatformEmployeeModal: React.FC<{
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as PlatformRoleType)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+              className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
             >
               <option value="platform_support">platform_support (SOX Approval Required)</option>
               <option value="platform_impl">platform_impl (Implementation Engineer)</option>
@@ -1636,7 +1636,7 @@ const AddPlatformEmployeeModal: React.FC<{
               {orgs.map((org) => (
                 <label
                   key={org.id}
-                  className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-200 cursor-pointer"
+                  className="flex items-center justify-between rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-200 cursor-pointer"
                 >
                   <span className="truncate">{org.name}</span>
                   <input
@@ -1758,7 +1758,7 @@ const AddStandaloneCommunityModal: React.FC<{
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-4"
+        className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[var(--bg-card)] p-6 shadow-2xl space-y-4"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -1784,7 +1784,7 @@ const AddStandaloneCommunityModal: React.FC<{
           </div>
         )}
 
-        <div className="space-y-3 rounded-xl border border-white/10 bg-[#0B0F17]/60 p-4">
+        <div className="space-y-3 rounded-xl border border-white/10 bg-[var(--bg-input)]/60 p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs text-slate-300">Community Name</label>
@@ -1794,7 +1794,7 @@ const AddStandaloneCommunityModal: React.FC<{
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g., Maple Grove Assisted Living"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
               />
             </div>
             <div>
@@ -1802,7 +1802,7 @@ const AddStandaloneCommunityModal: React.FC<{
               <select
                 value={propertyType}
                 onChange={(e) => setPropertyType(e.target.value as PropertyType)}
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
               >
                 {PROPERTY_TYPE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -1820,7 +1820,7 @@ const AddStandaloneCommunityModal: React.FC<{
               value={addressLine1}
               onChange={(e) => setAddressLine1(e.target.value)}
               placeholder="420 Cedar Lane"
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+              className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
             />
           </div>
 
@@ -1832,7 +1832,7 @@ const AddStandaloneCommunityModal: React.FC<{
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 placeholder="Boise"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
               />
             </div>
             <div className="col-span-3">
@@ -1842,7 +1842,7 @@ const AddStandaloneCommunityModal: React.FC<{
                 maxLength={2}
                 value={state}
                 onChange={(e) => setState(e.target.value.toUpperCase())}
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs uppercase text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs uppercase text-slate-100"
               />
             </div>
             <div className="col-span-4">
@@ -1852,13 +1852,13 @@ const AddStandaloneCommunityModal: React.FC<{
                 value={zipCode}
                 onChange={(e) => setZipCode(e.target.value)}
                 placeholder="83702"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100"
+                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-slate-100"
               />
             </div>
           </div>
         </div>
 
-        <div className="space-y-3 rounded-xl border border-white/10 bg-[#0B0F17]/60 p-4">
+        <div className="space-y-3 rounded-xl border border-white/10 bg-[var(--bg-input)]/60 p-4">
           <label className="flex items-center justify-between gap-2 cursor-pointer">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
               Initial Community Admin (Optional)
@@ -1883,7 +1883,7 @@ const AddStandaloneCommunityModal: React.FC<{
                   value={adminFullName}
                   onChange={(e) => setAdminFullName(e.target.value)}
                   placeholder="Sam Taylor"
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                  className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1894,7 +1894,7 @@ const AddStandaloneCommunityModal: React.FC<{
                   value={adminEmail}
                   onChange={(e) => setAdminEmail(e.target.value)}
                   placeholder="admin@maplegrove.test"
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                  className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1905,7 +1905,7 @@ const AddStandaloneCommunityModal: React.FC<{
                   value={adminPassword}
                   onChange={(e) => setAdminPassword(e.target.value)}
                   placeholder="Min 10 chars · Mixed + Symbol"
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+                  className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
                 />
               </div>
             </div>
@@ -1990,7 +1990,7 @@ const AssignToCorpModal: React.FC<{
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleAssign(e)}
-        className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0F1522] p-6 shadow-2xl space-y-4"
+        className="w-full max-w-md rounded-2xl border border-white/10 bg-[var(--bg-card)] p-6 shadow-2xl space-y-4"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -2031,7 +2031,7 @@ const AssignToCorpModal: React.FC<{
             <select
               value={selectedCorpId}
               onChange={(e) => setSelectedCorpId(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2.5 text-xs text-slate-100"
+              className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2.5 text-xs text-slate-100"
             >
               {corporations.map((corp) => (
                 <option key={corp.id} value={corp.id}>

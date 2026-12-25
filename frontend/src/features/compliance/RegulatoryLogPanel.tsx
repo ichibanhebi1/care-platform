@@ -788,7 +788,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
             <aside
               role="dialog"
               aria-modal="true"
-              className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-white/10 bg-[#0B0F17] text-[var(--text-primary)] shadow-2xl"
+              className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-white/10 bg-[var(--bg-input)] text-[var(--text-primary)] shadow-2xl"
             >
               {/* Drawer Header */}
               <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5">
@@ -888,7 +888,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                         value={selectedRegulation.status}
                         disabled={updatingStatus}
                         onChange={(e) => void handleStatusChange(e.target.value as RegulatoryStatus)}
-                        className="rounded-lg border border-white/15 bg-[#121826] px-2.5 py-1 text-xs font-medium text-white focus:border-indigo-400 focus:outline-none cursor-pointer disabled:opacity-50"
+                        className="rounded-lg border border-white/15 bg-[var(--bg-input)] px-2.5 py-1 text-xs font-medium text-white focus:border-indigo-400 focus:outline-none cursor-pointer disabled:opacity-50"
                       >
                         <option value="action_required">{cl.statusActionRequired}</option>
                         <option value="upcoming">{cl.statusUpcoming}</option>
@@ -1025,7 +1025,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                                 value={policyRef}
                                 onChange={(e) => setPolicyRef(e.target.value)}
                                 placeholder={cl.policyReferencePlaceholder}
-                                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-emerald-400 focus:outline-none"
+                                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-emerald-400 focus:outline-none"
                               />
                             </div>
 
@@ -1038,7 +1038,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                                 value={attestNotes}
                                 onChange={(e) => setAttestNotes(e.target.value)}
                                 placeholder={cl.attestNotesPlaceholder}
-                                className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-emerald-400 focus:outline-none resize-none"
+                                className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-emerald-400 focus:outline-none resize-none"
                               />
                             </div>
                           </div>
@@ -1128,7 +1128,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
             <div
               role="dialog"
               aria-modal="true"
-              className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0B0F17] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
+              className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[var(--bg-input)] p-6 text-[var(--text-primary)] shadow-2xl space-y-5"
             >
               <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
                 <div>
@@ -1175,7 +1175,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                         }));
                       }}
                       placeholder="ID, CA, WA, FEDERAL"
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1190,7 +1190,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                         setFormState((prev) => ({ ...prev, jurisdiction_name: e.target.value }))
                       }
                       placeholder="Idaho"
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1205,7 +1205,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                           domain_scope: e.target.value as RegulatoryDomainScope,
                         }))
                       }
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
                     >
                       {resolvedClinicalEnabled && (
                         <option value="clinical">{cl.scopeClinical}</option>
@@ -1229,7 +1229,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                         setFormState((prev) => ({ ...prev, agency_code: e.target.value }))
                       }
                       placeholder="IDAPA 16.03.22 / CMS-3442-F"
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1244,7 +1244,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                         setFormState((prev) => ({ ...prev, citation_number: e.target.value }))
                       }
                       placeholder="16.03.22.400.05"
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -1259,7 +1259,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                     value={formState.title}
                     onChange={(e) => setFormState((prev) => ({ ...prev, title: e.target.value }))}
                     placeholder={cl.fieldTitlePlaceholder}
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
                   />
                 </div>
 
@@ -1276,7 +1276,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                           severity: e.target.value as RegulatorySeverity,
                         }))
                       }
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
                     >
                       <option value="critical">{cl.severityCritical}</option>
                       <option value="high">{cl.severityHigh}</option>
@@ -1296,7 +1296,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                           status: e.target.value as RegulatoryStatus,
                         }))
                       }
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
                     >
                       <option value="action_required">{cl.statusActionRequired}</option>
                       <option value="upcoming">{cl.statusUpcoming}</option>
@@ -1317,7 +1317,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                       onChange={(e) =>
                         setFormState((prev) => ({ ...prev, published_date: e.target.value }))
                       }
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1331,7 +1331,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                       onChange={(e) =>
                         setFormState((prev) => ({ ...prev, effective_date: e.target.value }))
                       }
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1347,7 +1347,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                           attestation_due_date: e.target.value || null,
                         }))
                       }
-                      className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs tabular-nums text-white focus:border-indigo-400 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -1362,7 +1362,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                     value={formState.summary}
                     onChange={(e) => setFormState((prev) => ({ ...prev, summary: e.target.value }))}
                     placeholder={cl.fieldSummaryPlaceholder}
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none resize-none"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none resize-none"
                   />
                 </div>
 
@@ -1378,7 +1378,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                       setFormState((prev) => ({ ...prev, operational_impact: e.target.value }))
                     }
                     placeholder={cl.fieldImpactPlaceholder}
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none resize-none"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none resize-none"
                   />
                 </div>
 
@@ -1393,7 +1393,7 @@ export const RegulatoryLogPanel: React.FC<RegulatoryLogPanelProps> = ({
                       setFormState((prev) => ({ ...prev, source_url: e.target.value }))
                     }
                     placeholder="https://adminrules.idaho.gov/..."
-                    className="w-full rounded-xl border border-white/10 bg-[#121826] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
                   />
                 </div>
 

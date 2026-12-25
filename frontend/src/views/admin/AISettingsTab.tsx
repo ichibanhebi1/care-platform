@@ -2196,7 +2196,7 @@ const [customModelValue, setCustomModelValue] = useState('');
               </div>
             </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[#0B0F17]/60 p-3 font-mono text-[11px] text-[var(--text-muted)]">
+            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-input)]/60 p-3 font-mono text-[11px] text-[var(--text-muted)]">
               Local preview: {maskFallbackPrompt(sampleText)} — click{' '}
               <span className="text-emerald-300">Preview Shield &amp; Route</span> to run full
               Safe Harbor &amp; HIPAA Strict Mode verification.

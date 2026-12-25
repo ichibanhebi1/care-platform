@@ -106,7 +106,7 @@ const ApproveAffiliationModal: React.FC<{
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleConfirm(e)}
-        className="w-full max-w-lg rounded-2xl border border-emerald-400/30 bg-[#0F1522] p-6 shadow-2xl space-y-4"
+        className="w-full max-w-lg rounded-2xl border border-emerald-400/30 bg-[var(--bg-card)] p-6 shadow-2xl space-y-4"
       >
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -130,7 +130,7 @@ const ApproveAffiliationModal: React.FC<{
           </button>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#0B0F17] p-3 text-xs space-y-1">
+        <div className="rounded-xl border border-white/10 bg-[var(--bg-input)] p-3 text-xs space-y-1">
           <div className="font-semibold text-slate-200">Pre-Transfer Impact Summary</div>
           <div className="font-mono text-[11px] text-slate-300">
             {request.resident_count} residents · {request.active_order_count} active orders ·{' '}
@@ -171,7 +171,7 @@ const ApproveAffiliationModal: React.FC<{
               value={shiftPin}
               onChange={(e) => setShiftPin(e.target.value)}
               placeholder="Enter Shift PIN"
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100"
+              className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-slate-100"
             />
           </div>
           <div>
@@ -183,7 +183,7 @@ const ApproveAffiliationModal: React.FC<{
               value={reviewNote}
               onChange={(e) => setReviewNote(e.target.value)}
               placeholder="e.g., Acquisition finalized; BAA active"
-              className="w-full rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100"
+              className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100"
             />
           </div>
         </div>

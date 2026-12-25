@@ -1284,7 +1284,7 @@ export const AgenticGovernanceTab: React.FC = () => {
       {/* One-Time MCP Access Token Copy Modal */}
       {oneTimeTokenModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-indigo-400/40 bg-[#0F1420] p-5 space-y-4 shadow-2xl">
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-card)] p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-indigo-300">
                 <KeyRound className="h-5 w-5" />
@@ -1304,7 +1304,7 @@ export const AgenticGovernanceTab: React.FC = () => {
               Copy this bearer token now. It is displayed ONCE and will never be shown again or
               stored in frontend state.
             </div>
-            <div className="rounded-xl border border-white/15 bg-[#0B0F17] p-3 font-mono text-[11px] text-emerald-300 break-all">
+            <div className="rounded-xl border border-white/15 bg-[var(--bg-input)] p-3 font-mono text-[11px] text-emerald-300 break-all">
               {oneTimeTokenModal.rawToken}
             </div>
             <div className="flex items-center justify-between gap-2">

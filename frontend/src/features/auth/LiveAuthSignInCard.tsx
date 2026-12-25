@@ -144,7 +144,7 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
                 className={`rounded-xl border px-2.5 py-2 text-left overflow-hidden min-w-0 transition cursor-pointer ${
                   active
                     ? 'border-indigo-400/70 bg-indigo-500/20 text-white'
-                    : 'border-slate-700/80 bg-[#0B0F17]/80 text-slate-300 hover:border-slate-500'
+                    : 'border-slate-700/80 bg-[var(--bg-input)]/80 text-slate-300 hover:border-slate-500'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1.5 min-w-0">
@@ -188,7 +188,7 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-xl border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+            className="w-full rounded-xl border border-slate-700/80 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
           />
         </div>
 
@@ -202,7 +202,7 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-xl border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+            className="w-full rounded-xl border border-slate-700/80 bg-[var(--bg-input)] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
           />
         </div>
 
@@ -216,7 +216,7 @@ export const LiveAuthSignInCard: React.FC<LiveAuthSignInCardProps> = ({
             value={facilityId}
             onChange={(e) => setFacilityId(e.target.value)}
             placeholder={t.authLive.facilityIdPlaceholder}
-            className="w-full rounded-xl border border-slate-700/80 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+            className="w-full rounded-xl border border-slate-700/80 bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
           />
         </div>
       </div>
@@ -245,13 +245,13 @@ export const LiveAuthSignInModal: React.FC = () => {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#121826] p-6 shadow-2xl"
+        className="relative w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[var(--bg-input)] p-6 shadow-2xl"
       >
         <button
           type="button"
           onClick={() => setSignInModalOpen(false)}
           aria-label="Close live sign-in modal"
-          className="absolute right-4 top-4 rounded-lg border border-slate-700 bg-[#0B0F17] p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
+          className="absolute right-4 top-4 rounded-lg border border-slate-700 bg-[var(--bg-input)] p-1.5 text-slate-400 hover:text-slate-100 cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>

@@ -419,7 +419,7 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
                 value={handoffPrompt}
                 onChange={(e) => setHandoffPrompt(e.target.value)}
                 placeholder="Optional instruction for Lyric (e.g., verify dose/route & suggest hold criteria)…"
-                className="flex-1 rounded-xl border border-white/15 bg-[#0B0F17] px-3 py-1.5 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-indigo-400 focus:outline-none"
+                className="flex-1 rounded-xl border border-white/15 bg-[var(--bg-input)] px-3 py-1.5 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-indigo-400 focus:outline-none"
               />
               <button
                 type="button"
@@ -446,7 +446,7 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
                 return (
                   <div
                     key={field}
-                    className="rounded-xl border border-indigo-400/30 bg-[#0B0F17]/90 p-3 space-y-2 text-xs"
+                    className="rounded-xl border border-indigo-400/30 bg-[var(--bg-input)]/90 p-3 space-y-2 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-white">{labelFor(field)}</span>
@@ -479,7 +479,7 @@ export const PairWithLyricBar: React.FC<PairWithLyricBarProps> = ({
                           type="text"
                           value={editDraftValue}
                           onChange={(e) => setEditDraftValue(e.target.value)}
-                          className="flex-1 rounded-lg border border-indigo-400/40 bg-[#121826] px-2.5 py-1 text-xs text-white"
+                          className="flex-1 rounded-lg border border-indigo-400/40 bg-[var(--bg-input)] px-2.5 py-1 text-xs text-white"
                         />
                         <button
                           type="button"

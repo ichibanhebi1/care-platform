@@ -635,7 +635,7 @@ export const AiDrawer: React.FC = () => {
             {contextSummaryPills.map((item) => (
               <div
                 key={item.label}
-                className="rounded-lg border border-white/10 bg-[var(--bg-card)] px-2 py-1.5"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2 py-1.5"
               >
                 <div className="truncate text-[9.5px] text-[var(--text-muted)]">{item.label}</div>
                 <div
@@ -737,7 +737,7 @@ export const AiDrawer: React.FC = () => {
                       type="button"
                       disabled={sendingChat}
                       onClick={() => void handleSendChat(chip.prompt)}
-                      className="rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/12 hover:text-white disabled:opacity-50 cursor-pointer"
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
                     >
                       {chip.label}
                     </button>
@@ -747,7 +747,7 @@ export const AiDrawer: React.FC = () => {
 
               {/* Empty calm greeting */}
               {turns.length === 0 && (
-                <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-4 text-xs leading-relaxed text-[var(--text-secondary)] space-y-1.5">
+                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 text-xs leading-relaxed text-[var(--text-secondary)] space-y-1.5">
                   <div className="font-semibold text-[var(--text-primary)]">
                     {isActivePropertyClinical
                       ? t.lyric.welcomeClinical
@@ -775,7 +775,7 @@ export const AiDrawer: React.FC = () => {
                       className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
                         isUser
                           ? 'bg-indigo-500 text-white rounded-br-sm'
-                          : 'border border-white/10 bg-[var(--bg-card)] text-slate-100 rounded-bl-sm'
+                          : 'border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] rounded-bl-sm'
                       }`}
                     >
                       {renderMarkdown(turn.content)}
@@ -783,12 +783,12 @@ export const AiDrawer: React.FC = () => {
 
                     {/* Structured Parsed Medication Order Preview Card (Clinical Mode ONLY) */}
                     {!isUser && isActivePropertyClinical && turn.parsedOrder && (
-                      <div className="w-full rounded-2xl border border-amber-400/30 bg-[#121826] p-3.5 space-y-2.5">
+                      <div className="w-full rounded-2xl border border-[var(--accent-warm)]/35 bg-[var(--bg-subtle)] p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[10.5px] font-semibold uppercase tracking-wider text-indigo-300">
                             {t.lyric.parsedOrderTitle}
                           </span>
-                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm)]/35 bg-[var(--accent-warm-soft)] px-2 py-0.5 text-[9.5px] font-semibold text-[var(--accent-warm)]">
                             <Lock className="h-2.5 w-2.5" />
                             {t.lyric.awaitingClinicianSignoff}
                           </span>
@@ -796,17 +796,17 @@ export const AiDrawer: React.FC = () => {
 
                         <div className="grid grid-cols-2 gap-2 text-[11px]">
                           {turn.parsedOrder.medication && (
-                            <div className="rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5">
-                              <div className="text-[9.5px] text-slate-500">Medication</div>
-                              <div className="font-semibold text-slate-100">
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5">
+                              <div className="text-[9.5px] text-[var(--text-muted)]">Medication</div>
+                              <div className="font-semibold text-[var(--text-primary)]">
                                 {turn.parsedOrder.medication}
                               </div>
                             </div>
                           )}
                           {turn.parsedOrder.strength && (
-                            <div className="rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5">
-                              <div className="text-[9.5px] text-slate-500">Strength / Dose</div>
-                              <div className="font-mono text-slate-100">
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5">
+                              <div className="text-[9.5px] text-[var(--text-muted)]">Strength / Dose</div>
+                              <div className="font-mono text-[var(--text-primary)]">
                                 {turn.parsedOrder.strength}
                                 {turn.parsedOrder.dosage &&
                                 turn.parsedOrder.dosage !== turn.parsedOrder.strength
@@ -816,24 +816,24 @@ export const AiDrawer: React.FC = () => {
                             </div>
                           )}
                           {turn.parsedOrder.route && (
-                            <div className="rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5">
-                              <div className="text-[9.5px] text-slate-500">Route</div>
-                              <div className="font-mono text-slate-100">
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5">
+                              <div className="text-[9.5px] text-[var(--text-muted)]">Route</div>
+                              <div className="font-mono text-[var(--text-primary)]">
                                 {turn.parsedOrder.route}
                               </div>
                             </div>
                           )}
                           {turn.parsedOrder.frequency && (
-                            <div className="rounded-lg border border-white/10 bg-[#0B0F17] px-2.5 py-1.5">
-                              <div className="text-[9.5px] text-slate-500">Frequency</div>
-                              <div className="text-slate-100">{turn.parsedOrder.frequency}</div>
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5">
+                              <div className="text-[9.5px] text-[var(--text-muted)]">Frequency</div>
+                              <div className="text-[var(--text-primary)]">{turn.parsedOrder.frequency}</div>
                             </div>
                           )}
                         </div>
 
                         {turn.parsedOrder.schedules.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                            <span className="text-[10px] text-slate-400">Schedules:</span>
+                            <span className="text-[10px] text-[var(--text-secondary)]">Schedules:</span>
                             {turn.parsedOrder.schedules.map((sch) => (
                               <span
                                 key={sch}
@@ -847,17 +847,17 @@ export const AiDrawer: React.FC = () => {
 
                         {turn.parsedOrder.sliding_scale &&
                           turn.parsedOrder.sliding_scale.length > 0 && (
-                            <div className="rounded-xl border border-white/10 bg-[#0B0F17] overflow-hidden">
-                              <div className="border-b border-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] overflow-hidden">
+                              <div className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                                 Sliding-Scale Tiers
                               </div>
-                              <div className="divide-y divide-white/10 text-[11px] font-mono tabular-nums">
+                              <div className="divide-y divide-[var(--divider)] text-[11px] font-mono tabular-nums">
                                 {turn.parsedOrder.sliding_scale.map((tier, idx) => (
                                   <div
                                     key={idx}
                                     className="flex items-center justify-between px-2.5 py-1.5"
                                   >
-                                    <span className="text-slate-300">
+                                    <span className="text-[var(--text-secondary)]">
                                       BG {tier.bg_low}–{tier.bg_high} mg/dL
                                     </span>
                                     <span className="font-semibold text-emerald-300">
@@ -873,7 +873,7 @@ export const AiDrawer: React.FC = () => {
 
                     {/* Collapsible Privacy Airlock Token Preview */}
                     {!isUser && turn.tokenizedPrompt && (
-                      <div className="w-full rounded-xl border border-white/10 bg-white/[0.02]">
+                      <div className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
                         <button
                           type="button"
                           onClick={() =>
@@ -882,7 +882,7 @@ export const AiDrawer: React.FC = () => {
                               [turn.id]: !prev[turn.id],
                             }))
                           }
-                          className="flex w-full items-center justify-between px-3 py-1.5 text-[10.5px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                          className="flex w-full items-center justify-between px-3 py-1.5 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                         >
                           <span className="inline-flex items-center gap-1.5">
                             <ShieldCheck className="h-3 w-3 text-emerald-400" />
@@ -895,11 +895,11 @@ export const AiDrawer: React.FC = () => {
                           )}
                         </button>
                         {airlockOpen && (
-                          <div className="border-t border-white/10 px-3 py-2 space-y-1">
+                          <div className="border-t border-[var(--border-subtle)] px-3 py-2 space-y-1">
                             <div className="font-mono text-[10px] text-emerald-300 break-words">
                               {turn.tokenizedPrompt}
                             </div>
-                            <div className="font-mono text-[9.5px] text-slate-500">
+                            <div className="font-mono text-[9.5px] text-[var(--text-muted)]">
                               {turn.modelRoute ?? 'lyric-local'} ·{' '}
                               {turn.privacyTier ?? 'hipaa_sox_airlock'}
                             </div>
@@ -917,7 +917,7 @@ export const AiDrawer: React.FC = () => {
                             type="button"
                             disabled={sendingChat}
                             onClick={() => void handleSendChat(fu)}
-                            className="rounded-full border border-white/10 bg-white/[0.02] px-2.5 py-1 text-[10px] text-indigo-300 hover:border-indigo-400/50 hover:text-indigo-200 cursor-pointer"
+                            className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10px] text-indigo-300 hover:border-[var(--accent-primary)] hover:text-indigo-200 cursor-pointer"
                           >
                             {fu}
                           </button>
@@ -929,7 +929,7 @@ export const AiDrawer: React.FC = () => {
               })}
 
               {sendingChat && (
-                <div className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-[var(--bg-card)] px-3.5 py-2 text-xs text-slate-300">
+                <div className="inline-flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-300" />
                   <span>{t.lyric.thinkingLabel}</span>
                 </div>
@@ -963,7 +963,7 @@ export const AiDrawer: React.FC = () => {
                       ? t.lyric.chatPlaceholderClinical
                       : t.lyric.chatPlaceholderResidential
                   }
-                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-indigo-400 focus:outline-none"
                 />
                 <button
                   type="submit"

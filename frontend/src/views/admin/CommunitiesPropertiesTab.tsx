@@ -468,7 +468,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
             >
               Cancel
             </button>
@@ -645,7 +645,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
       </div>
 
       {managingPharmFac && (
-        <div className="rounded-2xl border border-indigo-400/35 bg-[var(--bg-card)] p-4 space-y-3">
+        <div className="rounded-2xl border border-[var(--accent-primary)]/35 bg-[var(--bg-card)] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
@@ -727,7 +727,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-[var(--text-primary)]">{l.pharmacy_name}</span>
                     {l.corp_code && (
-                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                      <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
                         {l.corp_code}
                       </span>
                     )}
@@ -755,42 +755,42 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
       {/* Transfer to Another Corporation Modal */}
       {transferringFac && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
           onClick={() => setTransferringFac(null)}
         >
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleConfirmTransfer(e)}
-            className="w-full max-w-md rounded-2xl border border-indigo-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-[var(--accent-primary)]/35 bg-[var(--bg-card)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
                   <ArrowRightLeft className="h-4 w-4 text-indigo-400" />
                   Transfer to Another Corporation
                 </h3>
-                <p className="mt-1 text-xs text-slate-400">
-                  Move <strong className="text-slate-100">{transferringFac.name}</strong> ({transferringFac.fac_code}) and all facility-scoped residents, orders, staff, and stations to a new CORP ID. Facility AI overrides reset cleanly to the target Corp default.
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Move <strong className="text-[var(--text-primary)]">{transferringFac.name}</strong> ({transferringFac.fac_code}) and all facility-scoped residents, orders, staff, and stations to a new CORP ID. Facility AI overrides reset cleanly to the target Corp default.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setTransferringFac(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="space-y-3">
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                   Target Corporation
                 </label>
                 <select
                   required
                   value={targetCorpId}
                   onChange={(e) => setTargetCorpId(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 >
                   {otherCorps.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -800,7 +800,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                   Reason / Audit Note (Optional)
                 </label>
                 <input
@@ -808,7 +808,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
                   value={lifecycleNote}
                   onChange={(e) => setLifecycleNote(e.target.value)}
                   placeholder="e.g., Acquisition or portfolio realignment"
-                  className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
               </div>
             </div>
@@ -816,7 +816,7 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
               <button
                 type="button"
                 onClick={() => setTransferringFac(null)}
-                className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300 cursor-pointer"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
               >
                 Cancel
               </button>
@@ -836,35 +836,35 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
       {/* Detach to Independent Community Modal */}
       {detachingFac && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
           onClick={() => setDetachingFac(null)}
         >
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleConfirmDetach(e)}
-            className="w-full max-w-md rounded-2xl border border-amber-400/35 bg-[#0F1522] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-[var(--accent-warm)]/35 bg-[var(--bg-card)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
                   <Unlink className="h-4 w-4 text-amber-400" />
                   Detach to Independent Community
                 </h3>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
                   Provisions a fresh standalone tenant container (no CORP ID) for{' '}
-                  <strong className="text-slate-100">{detachingFac.name}</strong> ({detachingFac.fac_code}). All residents, orders, staff, and carts move cleanly and it will appear under <strong>Independent Communities</strong>.
+                  <strong className="text-[var(--text-primary)]">{detachingFac.name}</strong> ({detachingFac.fac_code}). All residents, orders, staff, and carts move cleanly and it will appear under <strong>Independent Communities</strong>.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDetachingFac(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-300">
+              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                 Reason / Audit Note (Optional)
               </label>
               <input
@@ -872,14 +872,14 @@ export const CommunitiesPropertiesTab: React.FC<CommunitiesPropertiesTabProps> =
                 value={lifecycleNote}
                 onChange={(e) => setLifecycleNote(e.target.value)}
                 placeholder="e.g., Spun off as standalone operator"
-                className="w-full rounded-lg border border-white/15 bg-[#151D2E] px-3 py-2 text-xs text-white"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setDetachingFac(null)}
-                className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300 cursor-pointer"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
               >
                 Cancel
               </button>
