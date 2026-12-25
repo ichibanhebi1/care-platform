@@ -1,6 +1,8 @@
 # ROADMAP.md — Symphony (`care-platform`) Single Source of Truth
 
 > **Engineering & Compliance Contract:** All roadmap work must conform to [`AGENTS.md`](./AGENTS.md) — modular monolith boundaries (`core_*` vs `mod_*`), PostgreSQL RLS, append-only SHA-256 hash-chained `core_audit.ledger`, mandatory HITL staging for AI outputs, and zero-trust / post-quantum security controls.
+>
+> **Organizing Principles:** Cleanup and new work follow [`docs/ARCHITECTURE_PRINCIPLES.md`](./docs/ARCHITECTURE_PRINCIPLES.md) (KonMari 5-tier order, Danshari gate, 5S single home, Poka-yoke hard stops, Ma/Kanso density, Kaizen/Oosouji cadence, audit-safe retention).
 
 ---
 
