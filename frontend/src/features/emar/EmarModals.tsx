@@ -161,12 +161,12 @@ function formatStrength(strength?: string | null): string {
   const s = strength.trim();
   const m = s.match(/^([\d.]+)\s*(.*)$/);
   if (!m) return s;
-  const num = Number(m[1]);
-  if (Number.isFinite(num)) {
-    // String(10) -> "10", String(2.5) -> "2.5": never "10.0" / "500.0"
-    return String(num) + (m[2] ? ' ' + m[2] : '');
-  }
-  return s;
+  // Preserve the prescribed numeric text verbatim: keep explicit precision
+  // ("0.50 mg", "10.0 mg") and never strip the leading zero ("0.5 mg").
+  let numText = m[1];
+  if (numText.startsWith('.')) numText = `0${numText}`;
+  const unit = m[2]?.trim();
+  return unit ? `${numText} ${unit}` : numText;
 }
 
 function formatShortDate(iso?: string | null): string {

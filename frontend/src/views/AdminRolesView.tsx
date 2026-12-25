@@ -2189,13 +2189,7 @@ export const AdminRolesView: React.FC = () => {
                               <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                                 <span>{s.name}</span>
                                 {isSelf && (
-                                  <span
-                                    style={{
-                                      backgroundColor: 'var(--accent-primary-soft)',
-                                      color: 'var(--accent-primary)',
-                                    }}
-                                    className="rounded px-1.5 py-0.5 text-[10px]"
-                                  >
+                                  <span className="text-[10px] font-medium text-[var(--accent-primary)]">
                                     You
                                   </span>
                                 )}
@@ -2206,10 +2200,10 @@ export const AdminRolesView: React.FC = () => {
                                 )}
                                 {effectiveGeo?.geo_restriction_enabled && (
                                   <span
-                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                                    className={`inline-flex items-center gap-1 font-mono text-[10px] font-medium ${
                                       effectiveGeo.geo_enforcement_mode === 'enforce'
-                                        ? 'border-emerald-400/30 bg-emerald-500/12 text-[var(--accent-success)]'
-                                        : 'border-amber-400/30 bg-amber-500/12 text-[var(--accent-warm)]'
+                                        ? 'text-[var(--accent-success)]'
+                                        : 'text-[var(--accent-warm)]'
                                     }`}
                                     title={`${t.platformHud.geoSecuritySectionTitle}: ${effectiveGeo.geo_enforcement_mode}`}
                                   >
@@ -2229,20 +2223,20 @@ export const AdminRolesView: React.FC = () => {
                         </td>
                         <td className="px-4 py-3">
                           {s.isLiveRow ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                               {communityLabels.length > 0 ? (
                                 communityLabels.map((label) => (
                                   <span
                                     key={label}
                                     title={label}
-                                    className="inline-flex max-w-[240px] items-center gap-1 truncate rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)]"
+                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]"
                                   >
                                     <Building2 className="h-3 w-3 shrink-0 text-[var(--accent-primary)]" />
-                                    <span className="truncate">{label}</span>
+                                    {label}
                                   </span>
                                 ))
                               ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)]/30 bg-[var(--accent-primary-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)]">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent-primary)]">
                                   <Building2 className="h-3 w-3" />
                                   All Communities · CORP
                                 </span>
@@ -2272,7 +2266,7 @@ export const AdminRolesView: React.FC = () => {
                         </td>
                         <td className="px-4 py-3">
                           {s.isLiveRow ? (
-                            <span className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)]">
+                            <span className="text-[11px] font-semibold text-[var(--text-primary)]">
                               {formatLiveStaffRole(s.liveRoleKey, roles)}
                             </span>
                           ) : (
@@ -2302,21 +2296,16 @@ export const AdminRolesView: React.FC = () => {
                                 className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-medium"
                               >
                                 <Fingerprint className="h-3 w-3" />
-                                WebAuthn Enrolled
+                                WebAuthn Enrolled{s.hasShiftPin ? ' · Shift PIN Set' : ''}
                               </span>
                             ) : s.hasPassword ? (
                               <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-warm)]">
                                 <Fingerprint className="h-3 w-3" />
-                                Password Only · No Passkey
+                                Password Only · No Passkey{s.hasShiftPin ? ' · Shift PIN Set' : ''}
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
-                                Pending Setup
-                              </span>
-                            )}
-                            {s.hasShiftPin && (
-                              <span className="inline-flex items-center rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--accent-primary)]">
-                                Shift PIN Set
+                                Pending Setup{s.hasShiftPin ? ' · Shift PIN Set' : ''}
                               </span>
                             )}
                           </div>
