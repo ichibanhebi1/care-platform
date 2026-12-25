@@ -384,7 +384,7 @@ async def _verify_witness_pin(
 ) -> User:
     """Verify witness: active, clinical role, same facility, valid Argon2id PIN."""
     result = await db.execute(
-        select(User).join(UserFacilityRole).where(
+        select(User).join(UserFacilityRole, User.id == UserFacilityRole.user_id).where(
             User.id == witness_id,
             User.is_active == True,  # noqa: E712
             UserFacilityRole.facility_id == facility_id,
@@ -1036,7 +1036,7 @@ async def create_controlled_override(
         # Verify witness exists, is active, and holds an active clinical role
         # at the SAME facility as the clinician.
         witness_result = await db.execute(
-            select(User).join(UserFacilityRole).where(
+            select(User).join(UserFacilityRole, User.id == UserFacilityRole.user_id).where(
                 User.id == override_data.witness_id,
                 User.is_active == True,  # noqa: E712
                 UserFacilityRole.facility_id == facility_id,
