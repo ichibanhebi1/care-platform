@@ -86,6 +86,14 @@ READ_ACTIONS = frozenset(
 
 RADAR_CONFIDENCE_THRESHOLD = 0.70
 RADAR_LOOKBACK_DAYS = 30
+
+# Roles permitted to invoke agent actions at a facility other than the one in
+# their session context (org-wide / corporate / platform administrators).
+# Every other role must hold an active user_facility_roles row at the target
+# facility, because REST/service callers can pass an arbitrary facility_id.
+ORG_WIDE_AGENT_ROLES = frozenset(
+    {"org_admin", "super_admin", "platform_super_admin", "corp_admin"}
+)
 CERTIFICATION_MIN_GRADED_RUNS = 5
 CERTIFICATION_PASS_RATE_THRESHOLD = 0.80
 PASS_OUTCOMES = frozenset({"approved_as_is", "approved_with_edits", "validator_pass"})
@@ -291,6 +299,35 @@ async def _log_agent_policy_denial(
         logger.exception("failed to record agent policy denial in audit ledger")
 
 
+async def _caller_has_facility_access(
+    ctx: AuthContext,
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    facility_id: UUID,
+) -> bool:
+    """True when the caller may act at ``facility_id``.
+
+    ``ctx.facility_id`` is not authoritative for REST/service entry points
+    (callers can pass any facility_id in the request body), so a non-org-wide
+    role must hold an active facility assignment at the target facility.
+    """
+    role = str(getattr(ctx, "role", None) or "").strip().lower()
+    if role in ORG_WIDE_AGENT_ROLES:
+        return True
+    if ctx.facility_id is not None and str(ctx.facility_id) == str(facility_id):
+        return True
+    res = await db.execute(
+        text(
+            "SELECT 1 FROM core_auth.user_facility_roles "
+            "WHERE user_id = :u AND facility_id = :f AND is_active "
+            "AND (expires_at IS NULL OR expires_at > now()) LIMIT 1"
+        ),
+        {"u": user_id, "f": facility_id},
+    )
+    return res.first() is not None
+
+
 async def require_agent_action(
     ctx: AuthContext,
     db: AsyncSession,
@@ -352,6 +389,17 @@ async def require_agent_action(
         )
     if not agent["is_active"]:
         await _deny(f"Agent '{agent_key}' is inactive", "agent_inactive", agent)
+
+    # Caller facility scope: a non-org-wide role may only act at a facility it
+    # is actively assigned to (ctx.facility_id alone is caller-supplied).
+    if not await _caller_has_facility_access(
+        ctx, db, user_id=user_id, facility_id=target_facility_id
+    ):
+        await _deny(
+            f"User is not assigned to facility {target_facility_id}",
+            "facility_scope_mismatch",
+            agent,
+        )
 
     agent_facility_id = agent["facility_id"]
     if (
@@ -594,6 +642,28 @@ async def start_agent_run(
     target_facility_id = facility_id if facility_id is not None else ctx.facility_id
     user_id = UUID(str(ctx.user_id)) if ctx.user_id else uuid4()
     delegating = delegating_user_id or user_id
+
+    # Reject cross-facility runs before creating any run/audit state: callers
+    # can pass an arbitrary facility_id, so non-org-wide roles must hold an
+    # active assignment at the target facility.
+    if target_facility_id is not None:
+        target_facility_uuid = UUID(str(target_facility_id))
+        if not await _caller_has_facility_access(
+            ctx, db, user_id=user_id, facility_id=target_facility_uuid
+        ):
+            detail = f"User is not assigned to facility {target_facility_uuid}"
+            await _log_agent_policy_denial(
+                db,
+                org_id=org_id,
+                user_id=user_id,
+                facility_id=target_facility_uuid,
+                agent_key=(agent_keys[0] if agent_keys else "unknown"),
+                action="agent.run",
+                reason="facility_scope_mismatch",
+                detail=detail,
+                ctx=ctx,
+            )
+            raise HTTPException(status.HTTP_403_FORBIDDEN, detail=detail)
 
     # HIPAA Privacy Shield route lock: verify the org's configured AI provider
     # is BAA/ZDR-compliant before allowing any agent run.

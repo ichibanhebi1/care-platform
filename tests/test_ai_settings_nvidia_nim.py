@@ -247,3 +247,142 @@ async def test_parse_order_tolerates_null_schedules_tadalafil():
         part = result.parts[0]
         assert part.schedules == []
         assert part.medication == "Tadalafil"
+
+
+# ---------------------------------------------------------------------------
+# Deterministic LLM client / parse-order error fallbacks (no network, no keys)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider,method",
+    [
+        ("anthropic", "_complete_anthropic"),
+        ("google", "_complete_google"),
+        ("openai", "_complete_openai"),
+        ("nvidia-nim", "_complete_nvidia_nim"),
+    ],
+)
+async def test_llm_client_missing_api_key_raises_503_without_network(provider, method):
+    """Missing provider credentials fail fast with 503 (no outbound call)."""
+    import httpx
+    from fastapi import HTTPException
+
+    from backend.app.services.llm_client import LyricLLMClient
+
+    client = LyricLLMClient(org_provider=provider, org_model="test-model", org_api_key=None)
+    called = {"post": False}
+
+    async def fake_post(*args, **kwargs):  # pragma: no cover - must not run
+        called["post"] = True
+        raise AssertionError("HTTP call attempted without an API key")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(httpx.AsyncClient, "post", fake_post)
+        with pytest.raises(HTTPException) as exc:
+            await getattr(client, method)([{"role": "user", "content": "hi"}], 0.1, 64)
+    assert exc.value.status_code == 503
+    assert "not configured" in str(exc.value.detail).lower()
+    assert called["post"] is False
+
+
+@pytest.mark.asyncio
+async def test_llm_client_http_error_maps_to_502_and_never_leaks_api_key():
+    """A provider non-200 becomes HTTP 502 with no credential material in detail."""
+    import httpx
+    from fastapi import HTTPException
+
+    from backend.app.services.llm_client import LyricLLMClient
+
+    secret = "sk-super-secret-test-key"
+    client = LyricLLMClient(org_provider="openai", org_model="gpt-4o-mini", org_api_key=secret)
+
+    async def fake_post(self, url, **kwargs):
+        return httpx.Response(500, request=httpx.Request("POST", url))
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(httpx.AsyncClient, "post", fake_post)
+        with pytest.raises(HTTPException) as exc:
+            await client.complete([{"role": "user", "content": "hi"}])
+    assert exc.value.status_code == 502
+    assert "HTTP 500" in exc.value.detail
+    assert secret not in str(exc.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_llm_client_timeout_retries_then_maps_to_504():
+    """Timeouts retry (bounded) and surface as HTTP 504, not an unhandled error."""
+    import asyncio
+
+    import httpx
+    from fastapi import HTTPException
+
+    from backend.app.services.llm_client import LyricLLMClient
+
+    client = LyricLLMClient(org_provider="openai", org_model="gpt-4o-mini", org_api_key="sk-test")
+    attempts = {"n": 0}
+
+    async def fake_post(self, url, **kwargs):
+        attempts["n"] += 1
+        raise httpx.TimeoutException("read timeout")
+
+    async def fast_sleep(*args, **kwargs):
+        return None
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(httpx.AsyncClient, "post", fake_post)
+        mp.setattr(asyncio, "sleep", fast_sleep)
+        with pytest.raises(HTTPException) as exc:
+            await client.complete([{"role": "user", "content": "hi"}])
+    assert exc.value.status_code == 504
+    assert "timed out" in str(exc.value.detail).lower()
+    assert attempts["n"] == 3
+
+
+@pytest.mark.asyncio
+async def test_parse_order_llm_timeout_falls_back_to_regex_deterministically():
+    """HTTP 504 from the provider yields a regex-parsed order with fallback_reason."""
+    from fastapi import HTTPException
+    from unittest.mock import patch
+
+    from backend.app.api.v1.lyric import _parse_order_with_llm
+
+    async def fake_complete(*args, **kwargs):
+        raise HTTPException(status_code=504, detail="NVIDIA NIM API request timed out")
+
+    with patch("backend.app.api.v1.lyric.LyricLLMClient.complete", new=fake_complete):
+        result = await _parse_order_with_llm(
+            instruction="Lisinopril 10 mg PO daily",
+            org_provider="nvidia-nim",
+            org_model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            org_base_url="https://integrate.api.nvidia.com/v1",
+            org_api_key="test-key",
+        )
+    assert result.provider_used == "local_fallback"
+    assert result.raw_response is None
+    assert "timed out" in (result.fallback_reason or "").lower()
+    assert result.medication == "Lisinopril"
+    assert result.frequency in ("daily", "QD", "once daily")
+
+
+@pytest.mark.asyncio
+async def test_parse_order_unexpected_llm_exception_falls_back_to_local_regex():
+    """Unexpected provider exceptions never 500; they return a local regex parse."""
+    from unittest.mock import patch
+
+    from backend.app.api.v1.lyric import _parse_order_with_llm
+
+    async def fake_complete(*args, **kwargs):
+        raise RuntimeError("provider SDK exploded")
+
+    with patch("backend.app.api.v1.lyric.LyricLLMClient.complete", new=fake_complete):
+        result = await _parse_order_with_llm(
+            instruction="Lisinopril 10 mg PO daily",
+            org_provider="openai",
+            org_model="gpt-4o-mini",
+            org_api_key="test-key",
+        )
+    assert result.provider_used == "local"
+    assert "LLM unavailable (RuntimeError)" in (result.fallback_reason or "")
+    assert result.medication == "Lisinopril"

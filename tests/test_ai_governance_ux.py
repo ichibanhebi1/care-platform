@@ -596,3 +596,62 @@ async def test_legacy_theme_compose_requires_admin_role(db, scratch):
             "/api/v1/lyric/theme-compose", json={"prompt": "Warm parchment studio"}
         )
         assert r.status_code == 403, r.text
+
+
+@pytest.mark.asyncio
+async def test_lyric_endpoints_fall_back_gracefully_when_provider_errors(db, scratch):
+    """With AI enabled, a provider 502 must not bubble up as a 5xx: parse-order
+    returns a labeled local regex fallback and ask returns fallback=True with a
+    sanitized answer (no raw exception trace / no credential leakage)."""
+    from fastapi import HTTPException
+
+    from backend.app.api.v1.lyric import LyricLLMClient
+
+    org_id = await seed_org(scratch, db, is_corporation=False)
+    fac_id = await seed_facility(scratch, db, org_id)
+    user_id = await seed_user(scratch, db, org_id)
+    admin_ctx = make_ctx(org_id, fac_id, user_id, "org_admin")
+    await put_ai_settings(
+        OrgAISettingsUpdate(
+            provider="nvidia-nim",
+            model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            api_key="test-nim-key",
+            is_enabled=True,
+            ai_deployment_mode="enterprise_byo_ai",
+            baa_provider_attestations={
+                "nvidia-nim": {"baa_signed": True, "zdr_enabled": True}
+            },
+            zdr_attestation_confirmed=True,
+        ),
+        db,
+        admin_ctx,
+    )
+
+    attempted: list[str] = []
+
+    async def failing_complete(self, messages, temperature=0.1, max_tokens=1000, disable_thinking=False):
+        attempted.append(self.provider)
+        raise HTTPException(status_code=502, detail="NVIDIA NIM error: HTTP 502")
+
+    with patch.object(LyricLLMClient, "complete", new=failing_complete):
+        async with asgi_client(db, admin_ctx) as client:
+            parse = await client.post(
+                "/api/v1/lyric/parse-order",
+                json={"instruction": "Lisinopril 10 mg PO daily", "use_llm": True},
+            )
+            assert parse.status_code == 200, parse.text
+            pdata = parse.json()
+            assert pdata["provider_used"] == "local_fallback"
+            assert "HTTP 502" in (pdata.get("fallback_reason") or "")
+            assert pdata["medication"] == "Lisinopril"
+
+            ask = await client.post("/api/v1/lyric/ask", json={"question": "How do I chart vitals?"})
+            assert ask.status_code == 200, ask.text
+            adata = ask.json()
+            assert adata["fallback"] is True
+            assert adata["ai_enabled"] is True
+            assert "HTTP 502" in (adata.get("fallback_reason") or "")
+            assert "unable to reach the ai provider" in adata["answer"].lower()
+            assert "test-nim-key" not in json.dumps(adata)
+
+    assert attempted, "provider should have been called before falling back"
