@@ -219,7 +219,7 @@ export const ModulesAndPharmacyTab: React.FC = () => {
       const nextVal = !prev[key];
       pushToast({
         title: `${label} ${nextVal ? 'enabled' : 'paused'}`,
-        detail: `${activeCommunity.name} · Integration connector state updated`,
+        detail: `${communityDisplayName} · Integration connector state updated`,
         tone: nextVal ? 'matcha' : 'amber',
       });
       return { ...prev, [key]: nextVal };

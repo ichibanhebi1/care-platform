@@ -629,7 +629,7 @@ const [customModelValue, setCustomModelValue] = useState('');
       onSettingsUpdated?.(res.data);
       pushToast({
         title: 'Community AI feature updated',
-        detail: `${key.replace(/_/g, ' ')} ${nextVal ? 'enabled' : 'disabled'} for ${activeProperty?.name ?? activeCommunity.name}`,
+        detail: `${key.replace(/_/g, ' ')} ${nextVal ? 'enabled' : 'disabled'} for ${activeProperty?.name ?? (liveOrgId ? activeOrgName : activeCommunity.name)}`,
         tone: 'matcha',
       });
     } catch (err) {
@@ -1109,7 +1109,7 @@ const [customModelValue, setCustomModelValue] = useState('');
                 <div className="text-[11px] text-[var(--text-muted)]">
                   AI provider, model, base URL, and API key are controlled by {corpDisplayName}.
                   Per-community overrides are not enabled for{' '}
-                  {activeProperty?.name ?? activeCommunity.name}.
+                  {activeProperty?.name ?? (liveOrgId ? activeOrgName : activeCommunity.name)}.
                 </div>
               </div>
             </div>
@@ -2314,7 +2314,7 @@ const [customModelValue, setCustomModelValue] = useState('');
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              Per-Community AI Feature Toggles · {activeProperty?.name ?? activeCommunity.name}
+              Per-Community AI Feature Toggles · {activeProperty?.name ?? (liveOrgId ? activeOrgName : activeCommunity.name)}
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
               Toggle individual AI workflows for this facility without changing Corporate BAA credentials.

@@ -30,6 +30,7 @@ import {
 } from '../api';
 import { useSymphony } from '../context/SymphonyContext';
 import { TRUST_TIER_META } from '../data/byoai';
+import { useLiveAuth } from '../features/auth/LiveAuthContext';
 import { formatClinicalTime } from '../i18n';
 import { LyricWisp } from './LyricWisp';
 
@@ -113,6 +114,7 @@ export const AiDrawer: React.FC = () => {
     t,
     portfolio,
   } = useSymphony();
+  const { isLiveAuthenticated } = useLiveAuth();
 
   const [drawerSection, setDrawerSection] = useState<'chat' | 'staging' | 'reports'>('chat');
   const [lyricContext, setLyricContext] = useState<LyricContextRead | null>(null);
@@ -180,7 +182,13 @@ export const AiDrawer: React.FC = () => {
     try {
       const res = await fetchLyricContext(effectiveFacilityId, getApiClientContext(), {
         clinicalEnabled: isActivePropertyClinical,
-        facilityName: activeProperty?.name ?? (isActivePropertyClinical ? 'Willowbrook Community' : 'Riverstone Flats'),
+        facilityName:
+          activeProperty?.name ??
+          (isLiveAuthenticated
+            ? 'Active Facility'
+            : isActivePropertyClinical
+              ? 'Willowbrook Community'
+              : 'Riverstone Flats'),
       });
       setLyricContext(res.data);
     } catch {

@@ -1176,7 +1176,7 @@ export const AdminRolesView: React.FC = () => {
       {activePrimaryTab === 'communities-properties' && !isInPlatformRootOrg && isActiveOrgCorporation && (
         <CommunitiesPropertiesTab
           orgId={liveOrgId ?? liveProfile?.org_id ?? ''}
-          orgName={enteredOrgName ?? activeCommunity.name}
+          orgName={enteredOrgName ?? (isLiveAuthenticated ? undefined : activeCommunity.name)}
         />
       )}
 

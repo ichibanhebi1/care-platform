@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import type { RulebookRead } from '../../api';
 import { useSymphony } from '../../context/SymphonyContext';
+import type { CommunityConfig } from '../../data/corporate';
 import type { UsStateCode } from '../../data/stateRulebooks';
+import { useLiveAuth } from '../../features/auth/LiveAuthContext';
 import { RegulatoryWatchdogDrawer } from './RegulatoryWatchdogDrawer';
 
 const US_STATES: Array<{ code: UsStateCode; name: string }> = [
@@ -30,6 +32,8 @@ const US_STATES: Array<{ code: UsStateCode; name: string }> = [
   { code: 'TX', name: 'Texas (TX)' },
   { code: 'FL', name: 'Florida (FL)' },
 ];
+
+const KNOWN_STATE_CODES = new Set<string>(US_STATES.map((s) => s.code));
 
 function asRecord(val: unknown): Record<string, unknown> {
   return val && typeof val === 'object' && !Array.isArray(val)
@@ -55,7 +59,13 @@ export const CorporateAndStateTab: React.FC = () => {
     isLoadingRegulatory,
     lastWatchdogRun,
     triggerWatchdogRunNow,
+    assignedProperties,
+    activeProperty,
+    setActivePropertyId,
+    propertiesLoading,
+    stationsAndCarts,
   } = useSymphony();
+  const { isLiveAuthenticated, orgId: liveOrgId, enteredOrgName } = useLiveAuth();
 
   const [showFederalBaseline, setShowFederalBaseline] = useState(false);
   const [watchdogDrawerOpen, setWatchdogDrawerOpen] = useState(false);
@@ -66,9 +76,68 @@ export const CorporateAndStateTab: React.FC = () => {
   );
   const isAdmin = isCorpAdmin || activeRole.permissions.canManageRoles;
 
+  // Live org sessions must render ONLY the active organization's facilities
+  // (from GET /api/v1/census/properties, already org-scoped). The static demo
+  // portfolio (INITIAL_COMMUNITIES) is only for offline / preview mode — never
+  // leak it into a live tenant's admin view.
+  const isLiveOrgSession = isLiveAuthenticated;
+
+  const liveCommunities = useMemo<CommunityConfig[]>(() => {
+    if (!isLiveOrgSession) return [];
+    const activeOrgId = liveOrgId ?? activeProperty?.org_id ?? null;
+    const scoped = assignedProperties.filter(
+      (p) => !activeOrgId || !p.org_id || p.org_id === activeOrgId
+    );
+    return scoped.map((p) => {
+      const rawState = (p.state ?? '').trim().toUpperCase();
+      const stateCode = (KNOWN_STATE_CODES.has(rawState)
+        ? rawState
+        : activeCommunity.stateCode) as UsStateCode;
+      const clinical = p.clinical_enabled !== false;
+      return {
+        id: p.id,
+        name: p.name,
+        city: p.city ?? '',
+        stateCode,
+        residentCount: 0,
+        careMixSummary: '',
+        buildings: [],
+        floorStations: [],
+        modules: {
+          ...activeCommunity.modules,
+          ehrEmar: clinical,
+          pharmacyInventory: clinical,
+        },
+        pharmacyRouting: activeCommunity.pharmacyRouting,
+      };
+    });
+  }, [isLiveOrgSession, liveOrgId, assignedProperties, activeProperty?.org_id, activeCommunity]);
+
+  const displayCommunities = isLiveOrgSession ? liveCommunities : communities;
+
   const visibleCommunities = isCorpAdmin
-    ? communities
-    : communities.filter((c) => c.id === activeCommunity.id);
+    ? displayCommunities
+    : displayCommunities.filter(
+        (c) =>
+          c.id ===
+          (isLiveOrgSession ? (activeProperty?.id ?? activeCommunity.id) : activeCommunity.id)
+      );
+
+  const displayActiveCommunity: CommunityConfig | null = isLiveOrgSession
+    ? visibleCommunities.find((c) => c.id === activeProperty?.id) ??
+      visibleCommunities[0] ??
+      null
+    : activeCommunity;
+
+  const liveOrgLabel = enteredOrgName || 'Active Organization';
+
+  const liveStations = useMemo(() => {
+    if (!isLiveOrgSession || !stationsAndCarts) return [];
+    const facilityId = activeProperty?.id ?? null;
+    return (stationsAndCarts.stations ?? []).filter(
+      (st) => !facilityId || st.facility_id === facilityId
+    );
+  }, [isLiveOrgSession, stationsAndCarts, activeProperty?.id]);
 
   // Use live StateRulebook (RulebookRead[]) for active state (or US federal baseline when toggled)
   const displayedRulebooks: RulebookRead[] = showFederalBaseline
@@ -117,7 +186,11 @@ export const CorporateAndStateTab: React.FC = () => {
   const handleQuickRunWatchdog = async () => {
     setIsTriggeringRun(true);
     try {
-      await triggerWatchdogRunNow([activeCommunity.stateCode]);
+      await triggerWatchdogRunNow([
+        isLiveOrgSession
+          ? (displayActiveCommunity?.stateCode ?? activeCommunity.stateCode)
+          : activeCommunity.stateCode,
+      ]);
     } finally {
       setIsTriggeringRun(false);
     }
@@ -132,22 +205,30 @@ export const CorporateAndStateTab: React.FC = () => {
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-[var(--accent-warm)]">
               <Globe2 className="h-3.5 w-3.5" />
               {isCorpAdmin
-                ? `${portfolio.name} · Multi-Community Corporate Operator`
+                ? `${isLiveOrgSession ? liveOrgLabel : portfolio.name} · Multi-Community Corporate Operator`
                 : 'Single-Community Facility Scope'}
             </div>
             <h2 className="mt-1 text-base font-semibold text-[var(--text-primary)]">
               {isCorpAdmin
-                ? 'Portfolio Communities & Shared Corporate Templates'
-                : `${activeCommunity.name} (${activeCommunity.stateCode})`}
+                ? isLiveOrgSession
+                  ? 'Organization Communities & Properties'
+                  : 'Portfolio Communities & Shared Corporate Templates'
+                : displayActiveCommunity
+                  ? `${displayActiveCommunity.name} (${displayActiveCommunity.stateCode})`
+                  : 'Facility Scope'}
             </h2>
             <p className="text-xs text-[var(--text-secondary)]">
               {isCorpAdmin
-                ? 'Switch communities to load live StateRulebook schemas or sync shared corporate templates across all properties.'
-                : 'Single-community administrators manage their assigned facility. Switch to Claire Sterling (Corporate Admin) to view Welltower portfolio.'}
+                ? isLiveOrgSession
+                  ? 'These are the active organization’s own facilities. Select a facility to scope the StateRulebook viewer and watchdog actions to it.'
+                  : 'Switch communities to load live StateRulebook schemas or sync shared corporate templates across all properties.'
+                : isLiveOrgSession
+                  ? 'Single-community administrators manage their assigned facility.'
+                  : 'Single-community administrators manage their assigned facility. Switch to Claire Sterling (Corporate Admin) to view Welltower portfolio.'}
             </p>
           </div>
 
-          {isCorpAdmin && (
+          {isCorpAdmin && !isLiveOrgSession && (
             <button
               type="button"
               onClick={syncCorporateTemplates}
@@ -160,7 +241,7 @@ export const CorporateAndStateTab: React.FC = () => {
           )}
         </div>
 
-        {isCorpAdmin && (
+        {isCorpAdmin && !isLiveOrgSession && (
           <div className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 sm:grid-cols-3 text-xs">
             <div>
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -196,23 +277,36 @@ export const CorporateAndStateTab: React.FC = () => {
           </div>
         )}
 
+        {isLiveOrgSession && visibleCommunities.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-4 py-6 text-center text-xs text-[var(--text-secondary)]">
+            {propertiesLoading
+              ? 'Loading organization properties…'
+              : 'No properties in this organization yet. Add the first property from Census → Add Property or Admin & Security → Communities & Properties.'}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {visibleCommunities.map((c) => {
-            const isActive = c.id === activeCommunity.id;
+            const isActive = isLiveOrgSession
+              ? c.id === (activeProperty?.id ?? activeCommunity.id)
+              : c.id === activeCommunity.id;
             const rb = stateRulebooks[c.stateCode];
             const statePending = regulatoryUpdates.filter(
               (u) => u.state_code === c.stateCode && u.status === 'pending_review'
             ).length;
+            const selectCommunity = () => {
+              if (isLiveOrgSession) setActivePropertyId(c.id);
+              else setActiveCommunityId(c.id);
+            };
             return (
               <div
                 key={c.id}
-                onClick={() => setActiveCommunityId(c.id)}
+                onClick={selectCommunity}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    setActiveCommunityId(c.id);
+                    selectCommunity();
                   }
                 }}
                 className={`rounded-2xl border p-4 text-left transition cursor-pointer ${
@@ -230,7 +324,9 @@ export const CorporateAndStateTab: React.FC = () => {
                       </span>
                     </div>
                     <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                      {c.city}, {c.stateCode} · {c.residentCount} residents
+                      {isLiveOrgSession
+                        ? [c.city, c.stateCode].filter(Boolean).join(', ') || 'Active property'
+                        : `${c.city}, ${c.stateCode} · ${c.residentCount} residents`}
                     </div>
                   </div>
                   <span className="rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--accent-warm)]">
@@ -242,9 +338,15 @@ export const CorporateAndStateTab: React.FC = () => {
                   <span className="rounded bg-[var(--bg-card)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)] border border-[var(--border-subtle)]">
                     {rb.ruleVersion}
                   </span>
-                  <span className="rounded bg-[var(--bg-card)] px-1.5 py-0.5 text-[var(--text-secondary)] border border-[var(--border-subtle)]">
-                    {c.floorStations.length} Stations
-                  </span>
+                  {isLiveOrgSession ? (
+                    <span className="rounded bg-[var(--bg-card)] px-1.5 py-0.5 text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+                      {c.modules.ehrEmar ? 'Clinical + Property' : 'Residential'}
+                    </span>
+                  ) : (
+                    <span className="rounded bg-[var(--bg-card)] px-1.5 py-0.5 text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+                      {c.floorStations.length} Stations
+                    </span>
+                  )}
                   {statePending > 0 && (
                     <span
                       style={{
@@ -261,6 +363,7 @@ export const CorporateAndStateTab: React.FC = () => {
             );
           })}
         </div>
+        )}
       </section>
 
       {/* Spatial Hierarchy */}
@@ -269,7 +372,7 @@ export const CorporateAndStateTab: React.FC = () => {
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-[var(--accent-primary)]" />
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Spatial Hierarchy · {activeCommunity.name}
+              Spatial Hierarchy · {displayActiveCommunity?.name ?? activeCommunity.name}
             </h2>
           </div>
           <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
@@ -277,32 +380,73 @@ export const CorporateAndStateTab: React.FC = () => {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {activeCommunity.floorStations.map((fs) => (
-            <div
-              key={fs.id}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3.5 space-y-1"
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] text-[var(--text-muted)]">{fs.id}</span>
-                <span
-                  style={{
-                    backgroundColor: 'var(--accent-primary-soft)',
-                    color: 'var(--accent-primary)',
-                  }}
-                  className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
-                >
-                  {fs.careLevelTag}
-                </span>
-              </div>
-              <div className="text-xs font-semibold text-[var(--text-primary)]">{fs.floor}</div>
-              <div className="text-[11px] text-[var(--text-secondary)]">{fs.nursingStation}</div>
-              <div className="text-[10px] text-[var(--text-muted)]">
-                {fs.building} › {fs.wing}
-              </div>
+        {isLiveOrgSession ? (
+          liveStations.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-4 py-5 text-center text-xs text-[var(--text-secondary)]">
+              No nursing stations configured for{' '}
+              {displayActiveCommunity?.name ?? 'this facility'} yet. Add wings, stations and med
+              carts under Admin &amp; Security → Nursing Stations &amp; Med Carts.
             </div>
-          ))}
-        </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {liveStations.map((st) => (
+                <div
+                  key={st.id}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3.5 space-y-1"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                      {st.code}
+                    </span>
+                    <span
+                      style={{
+                        backgroundColor: 'var(--accent-primary-soft)',
+                        color: 'var(--accent-primary)',
+                      }}
+                      className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                    >
+                      {st.care_level}
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">{st.name}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">
+                    {[st.floor_label, st.wing_label].filter(Boolean).join(' › ') || '—'}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)]">
+                    {st.carts?.length ?? 0} Med Cart(s) · {st.resident_count} residents
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {activeCommunity.floorStations.map((fs) => (
+              <div
+                key={fs.id}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3.5 space-y-1"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] text-[var(--text-muted)]">{fs.id}</span>
+                  <span
+                    style={{
+                      backgroundColor: 'var(--accent-primary-soft)',
+                      color: 'var(--accent-primary)',
+                    }}
+                    className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                  >
+                    {fs.careLevelTag}
+                  </span>
+                </div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">{fs.floor}</div>
+                <div className="text-[11px] text-[var(--text-secondary)]">{fs.nursingStation}</div>
+                <div className="text-[10px] text-[var(--text-muted)]">
+                  {fs.building} › {fs.wing}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Live OpenAPI StateRulebook Viewer + Admin Watchdog Card */}
@@ -342,20 +486,29 @@ export const CorporateAndStateTab: React.FC = () => {
               >
                 {showFederalBaseline ? 'Showing US Baseline' : 'Compare US Baseline'}
               </button>
-              <select
-                value={activeCommunity.stateCode}
-                onChange={(e) => {
-                  setShowFederalBaseline(false);
-                  updateCommunityState(activeCommunity.id, e.target.value as UsStateCode);
-                }}
-                className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]"
-              >
-                {US_STATES.map((st) => (
-                  <option key={st.code} value={st.code}>
-                    {st.name}
-                  </option>
-                ))}
-              </select>
+              {isLiveOrgSession ? (
+                <span
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs font-semibold text-[var(--text-primary)]"
+                  title="Jurisdiction comes from the facility record"
+                >
+                  {displayActiveCommunity?.stateCode ?? activeCommunity.stateCode}
+                </span>
+              ) : (
+                <select
+                  value={activeCommunity.stateCode}
+                  onChange={(e) => {
+                    setShowFederalBaseline(false);
+                    updateCommunityState(activeCommunity.id, e.target.value as UsStateCode);
+                  }}
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]"
+                >
+                  {US_STATES.map((st) => (
+                    <option key={st.code} value={st.code}>
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 

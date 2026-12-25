@@ -994,7 +994,11 @@ export const CensusWorkspace: React.FC = () => {
         open={addPropertyOpen}
         onClose={() => setAddPropertyOpen(false)}
         onCreated={(prop) => {
-          setProperties((prev) => [...prev, prop]);
+          // Immediately reflect the 201 in local state, the global facility
+          // list (property switcher / Admin views) and re-sync from the API.
+          setProperties((prev) =>
+            prev.some((p) => p.id === prop.id) ? prev : [...prev, prop]
+          );
           setSelectedPropertyId(prop.id);
           registerCreatedProperty(prop);
           setUnitStatusFilter('all');
