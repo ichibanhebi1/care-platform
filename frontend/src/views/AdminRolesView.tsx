@@ -16,7 +16,6 @@ import {
   Palette,
   Pill,
   Plus,
-  Lock,
   RefreshCw,
   RotateCcw,
   Save,
@@ -38,7 +37,6 @@ import {
   fetchAISettings,
   fetchFacilitySettings,
   fetchOrgUsersWithGeo,
-  fetchSecurityPolicy,
   formatFriendlyApiError,
   provisionOrgStaffUser,
   resetStaffPassword,
@@ -48,7 +46,6 @@ import {
   updateStaffProfile,
   type FacilitySettingsRead,
   type OrgAISettingsRead,
-  type SecurityPolicyRead,
   type StaffProfileUpdatePayload,
   type UserGeoPolicy,
   type UserWithGeo,
@@ -342,8 +339,6 @@ export const AdminRolesView: React.FC = () => {
   const [facilitySub, setFacilitySub] = useState<'corporate' | 'appearance' | 'settings'>('corporate');
   const [facilitySettings, setFacilitySettings] = useState<FacilitySettingsRead | null>(null);
   const [facilitySettingsLoading, setFacilitySettingsLoading] = useState(false);
-  const [securityPolicy, setSecurityPolicy] = useState<SecurityPolicyRead | null>(null);
-
   // Org AI settings (progressive-disclosure flags + honest degradation signal)
   const [aiSettings, setAiSettings] = useState<OrgAISettingsRead | null>(null);
 
@@ -385,22 +380,6 @@ export const AdminRolesView: React.FC = () => {
       cancelled = true;
     };
   }, [getApiClientContext, facilitySub]);
-
-  // Read-only org security policy (idle auto-lock / MFA visibility) for the Session & Security card.
-  useEffect(() => {
-    if (facilitySub !== 'settings') return;
-    let cancelled = false;
-    void fetchSecurityPolicy(liveOrgId ?? liveProfile?.org_id ?? null, getApiClientContext())
-      .then((res) => {
-        if (!cancelled) setSecurityPolicy(res.data);
-      })
-      .catch(() => {
-        if (!cancelled) setSecurityPolicy(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [facilitySub, getApiClientContext, liveOrgId, liveProfile?.org_id]);
 
   const handleSaveFacilitySettings = async () => {
     if (!facilitySettings) return;
@@ -2788,63 +2767,6 @@ export const AdminRolesView: React.FC = () => {
               <div className="rounded-xl border border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] px-3 py-2 text-[11px] font-medium text-[var(--accent-danger)]">
                 Controlled-substance waste / disposal always requires a distinct witness, even when the routine administration toggle is off.
               </div>
-            </section>
-
-            {/* Card 3: Session & Security */}
-            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 space-y-3.5 lg:col-span-2">
-              <div className="flex items-start gap-2.5">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]">
-                  <Lock className="h-4 w-4" />
-                </span>
-                <div>
-                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">Session &amp; Security</h3>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Idle auto-lock and sign-out visibility for this organization.
-                  </p>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Idle Auto-Lock
-                  </div>
-                  <div className="mt-1 font-mono text-lg font-semibold text-[var(--text-primary)]">
-                    {securityPolicy?.session_idle_timeout_minutes != null
-                      ? `${securityPolicy.session_idle_timeout_minutes} min`
-                      : '15 min'}
-                  </div>
-                  <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
-                    JWT inactivity expiry · lock terminal with Ctrl+L
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    MFA Policy
-                  </div>
-                  <div className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
-                    {securityPolicy ? (securityPolicy.mfa_required ? 'Required' : 'Not required') : '—'}
-                  </div>
-                  <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
-                    Set in Admin &amp; Security → Security Policies
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Active Session
-                  </div>
-                  <div className="mt-1 truncate text-sm font-semibold text-[var(--text-primary)]">
-                    {liveProfile?.full_name || liveProfile?.email || 'Preview / Offline'}
-                  </div>
-                  <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
-                    {isLiveAuthenticated
-                      ? `${String(liveProfile?.active_role ?? 'authenticated')} · Sign out clears the local JWT immediately`
-                      : 'Preview session · Sign out from the header menu'}
-                  </div>
-                </div>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Logout invalidates the local JWT immediately and records auth_logout in core_audit. Locking the terminal keeps the session on screen behind the Shift PIN overlay.
-              </p>
             </section>
           </div>
         </div>
