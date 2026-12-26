@@ -29,6 +29,7 @@ import {
 import { useSymphony } from '../../context/SymphonyContext';
 import { useLiveAuth } from '../auth/LiveAuthContext';
 import {
+  CENSUS_CREATE_RESIDENT_ROLES,
   DischargeMoveOutModal,
   MoveInAdmitModal,
   TransferModal,
@@ -87,6 +88,9 @@ export const CensusWorkspace: React.FC = () => {
     'super_admin',
     'platform_super_admin',
   ].includes(canonicalRole);
+  const canCreateResident = (CENSUS_CREATE_RESIDENT_ROLES as readonly string[]).includes(
+    canonicalRole
+  );
 
   const [properties, setProperties] = useState<PropertyRead[]>(assignedProperties);
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>(
@@ -958,6 +962,7 @@ export const CensusWorkspace: React.FC = () => {
         open={admitModalOpen}
         facilityId={selectedPropertyId}
         clinicalEnabled={clinicalEnabled}
+        canCreateResident={canCreateResident}
         targetBed={admitModalBed}
         availableBeds={availableBeds}
         unassignedOccupants={unassignedOccupants}

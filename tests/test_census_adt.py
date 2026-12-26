@@ -12,12 +12,14 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from backend.app.main import app
 
 from backend.app.api.v1.census import (
     list_properties,
     create_property,
+    create_resident,
     list_wings_with_beds,
     create_wing,
     create_bed,
@@ -199,6 +201,103 @@ def test_resident_create_schema():
 def test_bed_turn_status_update():
     t = BedTurnStatusUpdate(turn_status="ready")
     assert t.turn_status == "ready"
+
+
+# ---------------------------------------------------------------------------
+# Inline resident creation hardening: POST /api/v1/census/residents
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_create_resident_rejects_occupied_bed():
+    """Assigning an already-occupied bed returns 409 and writes no resident."""
+    bed_id = uuid4()
+    bed = Bed(
+        id=bed_id,
+        org_id=ORG_ID,
+        facility_id=WILLOWBROOK_FAC,
+        room_number="100",
+        bed_label="A",
+        status="occupied",
+    )
+    # facility access + MRN uniqueness + clinical_enabled + bed lookup
+    db = FakeSession(execute_rows=[[(WILLOWBROOK_FAC,)], [], [True], [bed]])
+    payload = ResidentCreate(
+        facility_id=WILLOWBROOK_FAC,
+        mrn="NEW-BED-409",
+        first_name="Ada",
+        last_name="Lovelace",
+        date_of_birth=date(1985, 5, 5),
+        current_bed_id=bed_id,
+        status="active",
+        reason="Walk-in admission",
+        notes="Bed already taken",
+    )
+    with pytest.raises(HTTPException) as exc:
+        await create_resident(create=payload, db=db, ctx=_ctx())
+    assert exc.value.status_code == 409
+    assert not any(isinstance(a, CensusResident) for a in db.added)
+    assert not db.committed
+
+
+@pytest.mark.asyncio
+async def test_create_resident_records_admit_event_fields():
+    """move_in/A01 OccupancyEvent records reason, notes, and to_bed_id."""
+    bed_id = uuid4()
+    bed = Bed(
+        id=bed_id,
+        org_id=ORG_ID,
+        facility_id=WILLOWBROOK_FAC,
+        room_number="100",
+        bed_label="A",
+        status="available",
+    )
+    # facility access + MRN uniqueness + clinical_enabled + bed lookup
+    # + apply_audit_context set + apply_audit_context reset
+    db = FakeSession(execute_rows=[[(WILLOWBROOK_FAC,)], [], [True], [bed], [], []])
+    payload = ResidentCreate(
+        facility_id=WILLOWBROOK_FAC,
+        mrn="NEW-BED-OK",
+        first_name="Grace",
+        last_name="Hopper",
+        date_of_birth=date(1906, 12, 9),
+        current_bed_id=bed_id,
+        status="active",
+        account_number="ACCT-TEST-100",
+        reason="New clinical admission",
+        notes="Wheelchair access",
+    )
+    result = await create_resident(create=payload, db=db, ctx=_ctx())
+    assert db.committed
+    assert result.mrn == "NEW-BED-OK"
+    assert result.account_number == "ACCT-TEST-100"
+    assert bed.status == "occupied"
+
+    events = [a for a in db.added if isinstance(a, OccupancyEvent)]
+    assert len(events) == 1
+    event = events[0]
+    assert event.event_category == "move_in"
+    assert event.hl7_adt_trigger == "A01"
+    assert event.to_bed_id == bed_id
+    assert event.reason == "New clinical admission"
+    assert event.notes == "Wheelchair access"
+
+
+@pytest.mark.asyncio
+async def test_create_resident_rejects_facility_mismatch():
+    """Payload facility_id must match the active facility context."""
+    db = FakeSession(execute_rows=[[(WILLOWBROOK_FAC,)]])
+    payload = ResidentCreate(
+        facility_id=RIVERSTONE_FAC,
+        mrn="NEW-FAC-MISMATCH",
+        first_name="Alan",
+        last_name="Turing",
+        date_of_birth=date(1912, 6, 23),
+        status="active",
+    )
+    with pytest.raises(HTTPException) as exc:
+        await create_resident(create=payload, db=db, ctx=_ctx())
+    assert exc.value.status_code == 400
+    assert not db.added
+    assert not db.committed
 
 
 # ---------------------------------------------------------------------------

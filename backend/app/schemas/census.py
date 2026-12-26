@@ -171,6 +171,8 @@ class ResidentCreate(ResidentBase):
     med_cart_id: Optional[UUID] = None
     external_pharmacy_id: Optional[str] = None
     account_number: Optional[str] = None
+    reason: Optional[str] = None
+    notes: Optional[str] = None
 
 
 class ResidentUpdate(BaseModel):

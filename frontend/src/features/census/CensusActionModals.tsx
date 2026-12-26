@@ -15,6 +15,7 @@ import {
   adtDischarge,
   adtTransfer,
   archiveProperty,
+  createCensusResident,
   createProperty,
   fetchAddressAutocomplete,
   formatFriendlyApiError,
@@ -524,6 +525,7 @@ interface MoveInAdmitModalProps {
   open: boolean;
   facilityId: string;
   clinicalEnabled: boolean;
+  canCreateResident: boolean;
   targetBed: BedRead | null;
   availableBeds: BedRead[];
   unassignedOccupants: ResidentRead[];
@@ -531,10 +533,61 @@ interface MoveInAdmitModalProps {
   onCompleted: () => void;
 }
 
+// Must match the roles accepted by POST /api/v1/census/residents (CENSUS_ADMIN_ROLES
+// plus clinical floor roles). corp_admin, executive_director, and platform_impl are
+// intentionally excluded by the backend.
+export const CENSUS_CREATE_RESIDENT_ROLES = [
+  'super_admin',
+  'org_admin',
+  'facility_admin',
+  'director_nursing',
+  'platform_super_admin',
+  'rn',
+  'lpn',
+  'np',
+  'pa',
+  'md',
+  'do',
+  'rph',
+  'cna',
+  'med_aide',
+  'caregiver',
+  'pharmacy_tech',
+  'maintenance',
+] as const;
+
+type AdmitMode = 'existing' | 'new';
+
+function suggestResidentMrn(): string {
+  const suffix = Math.floor(1000 + Math.random() * 9000);
+  return `MRN-${new Date().getFullYear()}-${suffix}`;
+}
+
+function formatDobInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+function parseDobToIso(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parts = trimmed.split('/');
+  if (parts.length !== 3) return null;
+  const [mm, dd, yyyy] = parts.map((part) => part.trim());
+  if (!/^\d{1,2}$/.test(mm) || !/^\d{1,2}$/.test(dd) || !/^\d{4}$/.test(yyyy)) return null;
+  const iso = `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+  const parsed = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== iso) return null;
+  return iso;
+}
+
 export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
   open,
   facilityId,
   clinicalEnabled,
+  canCreateResident,
   targetBed,
   availableBeds,
   unassignedOccupants,
@@ -542,10 +595,17 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
   onCompleted,
 }) => {
   const { getApiClientContext, pushToast, t } = useSymphony();
+  const [mode, setMode] = useState<AdmitMode>('existing');
   const [residentId, setResidentId] = useState(unassignedOccupants[0]?.id ?? '');
   const [bedId, setBedId] = useState(targetBed?.id ?? availableBeds[0]?.id ?? '');
   const [customMrn, setCustomMrn] = useState('');
   const [customAccountNumber, setCustomAccountNumber] = useState('');
+  const [newMrn, setNewMrn] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [gender, setGender] = useState('');
+  const [preferredName, setPreferredName] = useState('');
   const [reason, setReason] = useState(
     clinicalEnabled ? 'New clinical admission' : 'Residential lease inception'
   );
@@ -555,14 +615,21 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
 
   React.useEffect(() => {
     if (!open) return;
+    setMode(canCreateResident && unassignedOccupants.length === 0 ? 'new' : 'existing');
     setResidentId(unassignedOccupants[0]?.id ?? '');
     setBedId(targetBed?.id ?? availableBeds[0]?.id ?? '');
     setCustomMrn('');
     setCustomAccountNumber('');
+    setNewMrn(suggestResidentMrn());
+    setFirstName('');
+    setLastName('');
+    setDateOfBirth('');
+    setGender('');
+    setPreferredName('');
     setReason(clinicalEnabled ? 'New clinical admission' : 'Residential lease inception');
     setNotes('');
     setError(null);
-  }, [open, targetBed, availableBeds, unassignedOccupants, clinicalEnabled]);
+  }, [open, targetBed, availableBeds, unassignedOccupants, clinicalEnabled, canCreateResident]);
 
   if (!open) return null;
 
@@ -570,9 +637,78 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!residentId) return;
-    setSubmitting(true);
     setError(null);
+
+    if (mode === 'new') {
+      if (!canCreateResident) return;
+      const trimmedMrn = newMrn.trim();
+      const trimmedFirst = firstName.trim();
+      const trimmedLast = lastName.trim();
+      const dobIso = parseDobToIso(dateOfBirth);
+      if (!trimmedFirst || !trimmedLast || !trimmedMrn || !dobIso) {
+        setError(
+          'First name, last name, date of birth (MM/DD/YYYY), and MRN are required.'
+        );
+        return;
+      }
+      if (!bedId) {
+        setError('Select a bed before creating the resident.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        // Single call: creates the profile, occupies the bed, and logs move_in/A01.
+        // Never follow with /adt/admit — that would double-log the A01 event.
+        const res = await createCensusResident(
+          {
+            mrn: trimmedMrn,
+            first_name: trimmedFirst,
+            last_name: trimmedLast,
+            preferred_name: preferredName.trim() || null,
+            date_of_birth: dobIso,
+            gender: gender || undefined,
+            facility_id: facilityId,
+            current_bed_id: bedId,
+            status: 'active',
+            reason: reason.trim() || undefined,
+            notes: notes.trim() || undefined,
+          },
+          getApiClientContext()
+        );
+        if (!res.data) {
+          setError('Unable to create resident profile.');
+          return;
+        }
+        pushToast({
+          title,
+          detail: clinicalEnabled
+            ? `${trimmedFirst} ${trimmedLast} admitted · ADT^A01 logged`
+            : `${trimmedFirst} ${trimmedLast} moved in`,
+          tone: 'matcha',
+        });
+        onCompleted();
+        onClose();
+      } catch (err) {
+        setError(formatFriendlyApiError(err, 'Unable to create resident profile.'));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (!residentId) {
+      setError(
+        clinicalEnabled
+          ? 'Select an existing resident or switch to New resident.'
+          : 'Select an existing tenant or switch to New resident.'
+      );
+      return;
+    }
+    if (!bedId) {
+      setError(clinicalEnabled ? 'Select a target bed.' : 'Select a target unit.');
+      return;
+    }
+    setSubmitting(true);
     try {
       await adtAdmit(
         {
@@ -608,7 +744,7 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 shadow-2xl space-y-5"
+        className="w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 shadow-2xl space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -627,41 +763,222 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            aria-label="Close"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] p-3 text-xs text-[var(--accent-danger)]">
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-xl border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] p-3 text-xs text-[var(--accent-danger)]"
+          >
             <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--accent-danger)]" />
             <span>{error}</span>
           </div>
         )}
 
-        <div className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-              {clinicalEnabled ? t.censusHud.selectResidentLabel : t.censusHud.selectTenantLabel}
-            </label>
-            <select
-              required
-              value={residentId}
-              onChange={(e) => setResidentId(e.target.value)}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
+        {canCreateResident && (
+          <div
+            role="tablist"
+            aria-label="Admission mode"
+            className="flex flex-nowrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'existing'}
+              onClick={() => {
+                setMode('existing');
+                setError(null);
+              }}
+              style={
+                mode === 'existing'
+                  ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                  : undefined
+              }
+              className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 font-semibold transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] ${
+                mode === 'existing'
+                  ? ''
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+              }`}
             >
-              {unassignedOccupants.length === 0 ? (
-                <option value="">{t.censusHud.noUnassignedOccupants}</option>
-              ) : (
-                unassignedOccupants.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.first_name} {r.last_name} ({r.mrn})
-                  </option>
-                ))
-              )}
-            </select>
+              Existing resident
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'new'}
+              onClick={() => {
+                setMode('new');
+                setError(null);
+              }}
+              style={
+                mode === 'new'
+                  ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                  : undefined
+              }
+              className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 font-semibold transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] ${
+                mode === 'new'
+                  ? ''
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              New resident
+            </button>
           </div>
+        )}
+
+        <div className="space-y-4">
+          {mode === 'existing' ? (
+            <>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  {clinicalEnabled ? t.censusHud.selectResidentLabel : t.censusHud.selectTenantLabel}
+                </label>
+                <select
+                  value={residentId}
+                  onChange={(e) => setResidentId(e.target.value)}
+                  className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
+                >
+                  {unassignedOccupants.length === 0 ? (
+                    <option value="">{t.censusHud.noUnassignedOccupants}</option>
+                  ) : (
+                    unassignedOccupants.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.first_name} {r.last_name} ({r.mrn})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    {clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel}{' '}
+                    <span className="font-normal text-[var(--text-muted)]">({t.common.optional})</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={customMrn}
+                    onChange={(e) => setCustomMrn(e.target.value)}
+                    placeholder={clinicalEnabled ? 'RES-10001' : 'TEN-10001'}
+                    className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                  <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">{t.censusHud.autoGeneratedHint}</p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    {t.censusHud.accountNumberLabel}{' '}
+                    <span className="font-normal text-[var(--text-muted)]">({t.common.optional})</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={customAccountNumber}
+                    onChange={(e) => setCustomAccountNumber(e.target.value)}
+                    placeholder="ACCT-100001"
+                    className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                  <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">{t.censusHud.autoGeneratedHint}</p>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    First name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    Last name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    Date of birth
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    maxLength={10}
+                    value={dateOfBirth}
+                    onChange={(e) => setDateOfBirth(formatDobInput(e.target.value))}
+                    placeholder="MM/DD/YYYY"
+                    className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                  <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">MM/DD/YYYY</p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    MRN
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newMrn}
+                    onChange={(e) => setNewMrn(e.target.value)}
+                    placeholder="e.g. MRN-2026-1234"
+                    className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                  <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">Auto-suggested; editable.</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    Preferred name{' '}
+                    <span className="font-normal text-[var(--text-muted)]">({t.common.optional})</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={preferredName}
+                    onChange={(e) => setPreferredName(e.target.value)}
+                    className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    Gender{' '}
+                    <span className="font-normal text-[var(--text-muted)]">({t.common.optional})</span>
+                  </label>
+                  <select
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value)}
+                    className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="">Select gender</option>
+                    <option value="M">Male</option>
+                    <option value="F">Female</option>
+                    <option value="O">Other</option>
+                    <option value="U">Unknown</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
@@ -671,45 +988,18 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
               required
               value={bedId}
               onChange={(e) => setBedId(e.target.value)}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
+              className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
             >
-              {availableBeds.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {formatUnitLabel(b)} · {b.unit_type}
-                </option>
-              ))}
+              {availableBeds.length === 0 ? (
+                <option value="">{t.censusHud.noAvailableUnits}</option>
+              ) : (
+                availableBeds.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {formatUnitLabel(b)} · {b.unit_type}
+                  </option>
+                ))
+              )}
             </select>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                {clinicalEnabled ? t.censusHud.residentIdLabel : t.censusHud.tenantIdLabel}{' '}
-                <span className="font-normal text-[var(--text-muted)]">({t.common.optional})</span>
-              </label>
-              <input
-                type="text"
-                value={customMrn}
-                onChange={(e) => setCustomMrn(e.target.value)}
-                placeholder={clinicalEnabled ? 'RES-10001' : 'TEN-10001'}
-                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-              />
-              <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">{t.censusHud.autoGeneratedHint}</p>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                {t.censusHud.accountNumberLabel}{' '}
-                <span className="font-normal text-[var(--text-muted)]">({t.common.optional})</span>
-              </label>
-              <input
-                type="text"
-                value={customAccountNumber}
-                onChange={(e) => setCustomAccountNumber(e.target.value)}
-                placeholder="ACCT-100001"
-                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-              />
-              <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">{t.censusHud.autoGeneratedHint}</p>
-            </div>
           </div>
 
           <div>
@@ -720,7 +1010,7 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
+              className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
             />
           </div>
 
@@ -733,7 +1023,7 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={t.censusHud.notesPlaceholder}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2 text-xs text-[var(--text-primary)]"
+              className="min-h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2 text-xs text-[var(--text-primary)]"
             />
           </div>
         </div>
@@ -742,16 +1032,20 @@ export const MoveInAdmitModal: React.FC<MoveInAdmitModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
           >
             {t.common.cancel}
           </button>
           <button
             type="submit"
-            disabled={submitting || !residentId || !bedId}
-            className="rounded-xl bg-[var(--accent-success)] px-5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            disabled={submitting || !bedId}
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--accent-success)] px-5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
-            {submitting ? t.common.loading : title}
+            {submitting
+              ? t.common.loading
+              : mode === 'new'
+                ? `${title} · New resident`
+                : title}
           </button>
         </div>
       </form>
