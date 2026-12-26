@@ -101,6 +101,49 @@ type PrimaryAdminTab =
   | 'security-policies'
   | 'facility-settings';
 
+type AdminFolderId =
+  | 'facility-ops'
+  | 'portfolio-org'
+  | 'people-access'
+  | 'ai-platform'
+  | 'compliance-audit';
+
+interface AdminTabMeta {
+  id: PrimaryAdminTab;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+  folder: AdminFolderId;
+}
+
+// KonMari admin tree: one folder per user decision context, sub-tabs inside.
+const ADMIN_FOLDERS: Array<{
+  id: AdminFolderId;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  { id: 'facility-ops', label: 'Facility & Operations', icon: Building2 },
+  { id: 'portfolio-org', label: 'Portfolio / Org', icon: Globe2 },
+  { id: 'people-access', label: 'People & Access', icon: Users },
+  { id: 'ai-platform', label: 'AI & Platform', icon: Cpu },
+  { id: 'compliance-audit', label: 'Compliance & Audit', icon: Scale },
+];
+
+const ADMIN_TAB_ORDER: PrimaryAdminTab[] = [
+  'facility-settings',
+  'wings-beds',
+  'stations-carts',
+  'shifts-pass-windows',
+  'communities-properties',
+  'staff-roles',
+  'security-policies',
+  'ai-models',
+  'agentic-governance',
+  'modules-integrations',
+  'clinical-libraries',
+  'audit-ledger',
+  'regulatory-log',
+];
+
 function resolveCanonicalAdminRole(
   liveRole: string | null | undefined,
   fallbackRole: RoleDefinition
@@ -454,32 +497,41 @@ export const AdminRolesView: React.FC = () => {
     const canFacilityOrSec = [
       'facility_admin',
       'org_admin',
+      'corp_admin',
       'super_admin',
       'platform_super_admin',
     ].includes(canonicalRole);
 
-    const list: Array<{
-      id: PrimaryAdminTab;
-      label: string;
-      icon: React.FC<{ className?: string }>;
-    }> = [];
+    const list: AdminTabMeta[] = [];
 
     if (canAuditOrModules) {
-      list.push({ id: 'audit-ledger', label: t.adminHub.tabAuditLedger, icon: FileCheck2 });
+      list.push({
+        id: 'audit-ledger',
+        label: t.adminHub.tabAuditLedger,
+        icon: FileCheck2,
+        folder: 'compliance-audit',
+      });
     }
     if (canStaffRoles) {
-      list.push({ id: 'staff-roles', label: t.adminHub.tabStaffRoles, icon: Users });
+      list.push({
+        id: 'staff-roles',
+        label: t.adminHub.tabStaffRoles,
+        icon: Users,
+        folder: 'people-access',
+      });
     }
     if (canAuditOrModules) {
       list.push({
         id: 'modules-integrations',
         label: t.adminHub.tabModulesIntegrations,
         icon: Layers,
+        folder: 'ai-platform',
       });
       list.push({
         id: 'ai-models',
         label: t.adminHub.tabAiModels,
         icon: Cpu,
+        folder: 'ai-platform',
       });
       if (
         advancedGovernanceEnabled &&
@@ -489,9 +541,15 @@ export const AdminRolesView: React.FC = () => {
           id: 'agentic-governance',
           label: 'Agentic Governance',
           icon: Bot,
+          folder: 'ai-platform',
         });
       }
-      list.push({ id: 'regulatory-log', label: t.adminHub.tabRegulatoryLog, icon: Scale });
+      list.push({
+        id: 'regulatory-log',
+        label: t.adminHub.tabRegulatoryLog,
+        icon: Scale,
+        folder: 'compliance-audit',
+      });
     }
     const canManageCommunities =
       !isInPlatformRootOrg &&
@@ -503,12 +561,15 @@ export const AdminRolesView: React.FC = () => {
         id: 'security-policies',
         label: t.adminHub.tabSecurityPolicies,
         icon: ShieldAlert,
+        folder: 'people-access',
       });
+      // Org/portfolio-level lifecycle stays outside active-facility settings.
       if (canManageCommunities) {
         list.push({
           id: 'communities-properties',
           label: 'Communities & Properties',
           icon: Building2,
+          folder: 'portfolio-org',
         });
       }
       if (!isInPlatformRootOrg) {
@@ -517,11 +578,13 @@ export const AdminRolesView: React.FC = () => {
             id: 'shifts-pass-windows',
             label: 'Shifts & Pass Windows',
             icon: Clock,
+            folder: 'facility-ops',
           });
           list.push({
             id: 'clinical-libraries',
             label: 'Clinical Libraries',
             icon: ClipboardList,
+            folder: 'ai-platform',
           });
         }
         if (activeProperty !== null && isActiveFacilityClinical) {
@@ -529,6 +592,7 @@ export const AdminRolesView: React.FC = () => {
             id: 'stations-carts',
             label: 'Stations & Med Carts',
             icon: Layers,
+            folder: 'facility-ops',
           });
         }
         if (activeProperty !== null) {
@@ -536,6 +600,7 @@ export const AdminRolesView: React.FC = () => {
             id: 'facility-settings',
             label: t.adminHub.tabFacilitySettings,
             icon: Building2,
+            folder: 'facility-ops',
           });
         }
       }
@@ -549,6 +614,7 @@ export const AdminRolesView: React.FC = () => {
         id: 'wings-beds',
         label: 'Wings, Floors & Beds',
         icon: Layers,
+        folder: 'facility-ops',
       });
     }
     return list;
@@ -600,6 +666,25 @@ export const AdminRolesView: React.FC = () => {
     }
     return visibleTabs[0]?.id ?? 'audit-ledger';
   }, [adminActiveTab, visibleTabs]);
+
+  const adminFolders = useMemo(
+    () =>
+      ADMIN_FOLDERS.map((folder) => ({
+        ...folder,
+        tabs: visibleTabs
+          .filter((tab) => tab.folder === folder.id)
+          .sort((a, b) => ADMIN_TAB_ORDER.indexOf(a.id) - ADMIN_TAB_ORDER.indexOf(b.id)),
+      })).filter((folder) => folder.tabs.length > 0),
+    [visibleTabs]
+  );
+
+  const activeFolder = useMemo(
+    () =>
+      adminFolders.find((folder) => folder.tabs.some((tab) => tab.id === activePrimaryTab)) ??
+      adminFolders[0] ??
+      null,
+    [adminFolders, activePrimaryTab]
+  );
 
   useEffect(() => {
     if (adminActiveTab === 'roles' || adminActiveTab === 'staff') {
@@ -1167,8 +1252,8 @@ export const AdminRolesView: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-7xl space-y-5 p-5 sm:p-6">
-      {/* Header & Role-Filtered Admin Tab Bar */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      {/* Header & KonMari Folder Bar */}
+      <div className="space-y-3">
         <div>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-[var(--accent-primary)]">
             <Shield className="h-3.5 w-3.5" />
@@ -1182,32 +1267,80 @@ export const AdminRolesView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs gap-1">
-          {visibleTabs.map((item) => {
-            const Icon = item.icon;
-            const active = activePrimaryTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setAdminActiveTab(item.id)}
-                style={
-                  active
-                    ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
-                    : undefined
-                }
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-semibold transition cursor-pointer ${
-                  active
-                    ? ''
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
-                }`}
+        {adminFolders.length > 0 && (
+          <div className="space-y-2">
+            <div
+              role="tablist"
+              aria-label="Admin & Security categories"
+              className="flex flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs"
+            >
+              {adminFolders.map((folder) => {
+                const Icon = folder.icon;
+                const active = activeFolder?.id === folder.id;
+                const firstTab = folder.tabs[0];
+                return (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      if (firstTab) setAdminActiveTab(firstTab.id);
+                    }}
+                    style={
+                      active
+                        ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                        : undefined
+                    }
+                    className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 font-semibold transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] ${
+                      active
+                        ? ''
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {folder.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeFolder && activeFolder.tabs.length > 1 && (
+              <div
+                role="tablist"
+                aria-label={`${activeFolder.label} sub-tabs`}
+                className="flex w-fit max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 text-xs"
               >
-                <Icon className="h-3.5 w-3.5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+                {activeFolder.tabs.map((item) => {
+                  const Icon = item.icon;
+                  const active = activePrimaryTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setAdminActiveTab(item.id)}
+                      style={
+                        active
+                          ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                          : undefined
+                      }
+                      className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 font-semibold transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] ${
+                        active
+                          ? ''
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {!isInPlatformRootOrg && !liveFacilityId && assignedProperties.length === 0 && (
