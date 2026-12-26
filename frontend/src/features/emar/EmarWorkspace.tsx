@@ -1036,7 +1036,7 @@ export const EmarWorkspace: React.FC = () => {
           <h2 className="text-base font-semibold text-[var(--text-primary)]">
             {eh.nonClinicalTitle}
           </h2>
-          <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+          <p className="text-[13px] text-[var(--text-secondary)] max-w-md mx-auto">
             {eh.nonClinicalSubtitle}
           </p>
         </div>
@@ -1053,7 +1053,7 @@ export const EmarWorkspace: React.FC = () => {
           <h2 className="text-base font-semibold text-[var(--text-primary)]">
             No facility selected
           </h2>
-          <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+          <p className="text-[13px] text-[var(--text-secondary)] max-w-md mx-auto">
             Select an assigned facility in the top switcher to open the Shift Med Pass.
           </p>
         </div>
@@ -1078,21 +1078,21 @@ export const EmarWorkspace: React.FC = () => {
               {eh.title}
             </h1>
             {activeProperty && (
-              <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+              <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[13px] font-medium text-[var(--text-secondary)]">
                 {activeProperty.name}
               </span>
             )}
             {dataSource === 'fallback' && (
-              <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+              <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[13px] font-medium text-amber-300">
                 {eh.offlinePreviewBadge}
               </span>
             )}
           </div>
-          <p className="text-xs text-[var(--text-secondary)] max-w-2xl">{t.medPass.hubSubtitle}</p>
+          <p className="text-[13px] text-[var(--text-secondary)] max-w-2xl">{t.medPass.hubSubtitle}</p>
           <button
             type="button"
             onClick={() => setActiveWorkspace('today')}
-            className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
+            className="text-[13px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
           >
             {t.medPass.passDueOnToday}
           </button>
@@ -1103,7 +1103,7 @@ export const EmarWorkspace: React.FC = () => {
             type="button"
             onClick={() => void loadWorkspaceData()}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-white hover:border-white/20 transition cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[var(--bg-card)] px-3 py-2 text-[13px] font-medium text-[var(--text-secondary)] hover:text-white hover:border-white/20 transition cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {eh.refreshBtn}
@@ -1113,7 +1113,7 @@ export const EmarWorkspace: React.FC = () => {
             type="button"
             onClick={() => setIsManualModalOpen(true)}
             style={{ backgroundColor: 'var(--accent-primary)' }}
-            className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer shadow-sm"
+            className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-semibold text-white hover:opacity-90 transition cursor-pointer shadow-sm"
           >
             <Plus className="h-3.5 w-3.5" />
             {eh.manualOrderBtn}
@@ -1138,13 +1138,13 @@ export const EmarWorkspace: React.FC = () => {
         >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-[11px] font-medium text-[var(--text-muted)] truncate">
+              <div className="text-[13px] font-medium text-[var(--text-muted)] truncate">
                 {eh.kpiOnTimePass}
               </div>
               <div className="mt-1 text-xl font-semibold tabular-nums text-emerald-300">
                 {telemetry.onTimePct}%
               </div>
-              <div className="text-[10px] text-[var(--text-muted)] truncate">
+              <div className="text-[13px] text-[var(--text-muted)] truncate">
                 {eh.kpiOnTimePassSub}
               </div>
             </div>
@@ -1183,14 +1183,14 @@ export const EmarWorkspace: React.FC = () => {
               : 'border-white/10 bg-[var(--bg-card)] hover:border-indigo-400/40'
           }`}
         >
-          <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+          <div className="flex items-center justify-between text-[13px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiDueNow}</span>
             <Clock className="h-3.5 w-3.5 text-indigo-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
             {telemetry.dueNow}
           </div>
-          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+          <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
             {activeTab === 'orders' && orderFilter === 'due_now'
               ? eh.hudFilterActiveHint
               : eh.hudFilterClickHint}
@@ -1208,14 +1208,14 @@ export const EmarWorkspace: React.FC = () => {
               : 'border-white/10 bg-[var(--bg-card)] hover:border-amber-400/40'
           }`}
         >
-          <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+          <div className="flex items-center justify-between text-[13px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiActiveHolds}</span>
             <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold tabular-nums text-amber-300">
             {telemetry.holdsActive}
           </div>
-          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+          <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
             {activeTab === 'orders' && orderFilter === 'held'
               ? eh.hudFilterActiveHint
               : eh.hudFilterClickHint}
@@ -1233,14 +1233,14 @@ export const EmarWorkspace: React.FC = () => {
               : 'border-white/10 bg-[var(--bg-card)] hover:border-sky-400/40'
           }`}
         >
-          <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+          <div className="flex items-center justify-between text-[13px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiPrnFollowups}</span>
             <Activity className="h-3.5 w-3.5 text-sky-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold tabular-nums text-sky-300">
             {telemetry.prnFollowupsDue}
           </div>
-          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+          <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
             {activeTab === 'orders' && orderFilter === 'prn_followup'
               ? eh.hudFilterActiveHint
               : eh.hudFilterClickHint}
@@ -1258,14 +1258,14 @@ export const EmarWorkspace: React.FC = () => {
               : 'border-white/10 bg-[var(--bg-card)] hover:border-emerald-400/40'
           }`}
         >
-          <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+          <div className="flex items-center justify-between text-[13px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiReceiveMeds}</span>
             <Inbox className="h-3.5 w-3.5 text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold tabular-nums text-emerald-300">
             {telemetry.receiveMedsPending}
           </div>
-          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">{eh.tabReceiveMeds}</div>
+          <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">{eh.tabReceiveMeds}</div>
         </button>
 
         {/* Controlled (C-II–V) */}
@@ -1279,14 +1279,14 @@ export const EmarWorkspace: React.FC = () => {
               : 'border-white/10 bg-[var(--bg-card)] hover:border-rose-400/40'
           }`}
         >
-          <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+          <div className="flex items-center justify-between text-[13px] font-medium text-[var(--text-muted)]">
             <span>{eh.kpiControlled}</span>
             <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold tabular-nums text-rose-300">
             {telemetry.controlledCount}
           </div>
-          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+          <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
             {activeTab === 'orders' && orderFilter === 'controlled'
               ? eh.hudFilterActiveHint
               : eh.hudFilterClickHint}
@@ -1305,7 +1305,7 @@ export const EmarWorkspace: React.FC = () => {
                 ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
                 : undefined
             }
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition cursor-pointer ${
               activeTab === 'orders'
                 ? ''
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1313,7 +1313,7 @@ export const EmarWorkspace: React.FC = () => {
           >
             <ClipboardCheck className="h-3.5 w-3.5" />
             {t.medPass.hubTabOrders}
-            <span className="rounded-full bg-black/20 px-1.5 py-0.5 text-[10px] tabular-nums">
+            <span className="rounded-full bg-black/20 px-1.5 py-0.5 text-[13px] tabular-nums">
               {board?.orders.length ?? 0}
             </span>
           </button>
@@ -1326,7 +1326,7 @@ export const EmarWorkspace: React.FC = () => {
                 ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
                 : undefined
             }
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition cursor-pointer ${
               activeTab === 'receive-meds'
                 ? ''
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1335,7 +1335,7 @@ export const EmarWorkspace: React.FC = () => {
             <Inbox className="h-3.5 w-3.5" />
             {eh.tabReceiveMeds}
             {inboundQueue.length > 0 && (
-              <span className="rounded-full bg-amber-500 border-amber-500 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
+              <span className="rounded-full bg-amber-500 border-amber-500 px-1.5 py-0.5 text-[13px] font-semibold tabular-nums text-white">
                 {inboundQueue.length}
               </span>
             )}
@@ -1349,7 +1349,7 @@ export const EmarWorkspace: React.FC = () => {
                 ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
                 : undefined
             }
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition cursor-pointer ${
               activeTab === 'mar-grid'
                 ? ''
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1362,16 +1362,16 @@ export const EmarWorkspace: React.FC = () => {
 
         {/* Saved Nurse View Sort Selector */}
         {activeTab === 'orders' && (
-          <div className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[var(--bg-card)] px-3 py-1.5 text-xs">
+          <div className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[var(--bg-card)] px-3 py-1.5 text-[13px]">
             <ArrowUpDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            <label htmlFor="emar-sort-select" className="text-[11px] text-[var(--text-muted)]">
+            <label htmlFor="emar-sort-select" className="text-[13px] text-[var(--text-muted)]">
               {eh.sortByLabel}
             </label>
             <select
               id="emar-sort-select"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as EmarSortMode)}
-              className="bg-transparent text-xs font-medium text-white focus:outline-none cursor-pointer"
+              className="bg-transparent text-[13px] font-medium text-white focus:outline-none cursor-pointer"
             >
               <option value="due_time">
                 {eh.sortDueTime}
@@ -1389,12 +1389,12 @@ export const EmarWorkspace: React.FC = () => {
 
       {/* Calm Error Banner */}
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200 flex items-center justify-between gap-3">
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200 flex items-center justify-between gap-3">
           <span>{errorMsg}</span>
           <button
             type="button"
             onClick={() => void loadWorkspaceData()}
-            className="text-[11px] font-semibold underline hover:text-white cursor-pointer"
+            className="text-[13px] font-semibold underline hover:text-white cursor-pointer"
           >
             {eh.retryBtn}
           </button>
@@ -1411,7 +1411,7 @@ export const EmarWorkspace: React.FC = () => {
                 <select
                   value={selectedResidentFilter}
                   onChange={(e) => setSelectedResidentFilter(e.target.value)}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] max-w-[260px]"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--text-primary)] max-w-[260px]"
                   title="Filter by resident"
                 >
                   <option value="ALL">{eh.allResidentsFilter}</option>
@@ -1431,7 +1431,7 @@ export const EmarWorkspace: React.FC = () => {
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   placeholder={eh.searchPlaceholder}
-                  className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  className="w-full rounded-xl border border-white/10 bg-[var(--bg-input)] pl-8 pr-3 py-1.5 text-[13px] text-white placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
               </div>
             </div>
@@ -1455,7 +1455,7 @@ export const EmarWorkspace: React.FC = () => {
                     key={pill.id}
                     type="button"
                     onClick={() => setOrderFilter(pill.id)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    className={`rounded-lg border px-2.5 py-1 text-[13px] font-medium transition cursor-pointer ${
                       orderFilter === pill.id
                         ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1472,7 +1472,7 @@ export const EmarWorkspace: React.FC = () => {
                     setOrderFilter('ALL');
                     setShiftWindow('all');
                   }}
-                  className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
+                  className="text-[13px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
                 >
                   {eh.resetFilterBtn}
                 </button>
@@ -1481,7 +1481,7 @@ export const EmarWorkspace: React.FC = () => {
 
             {/* Dynamic Shift-Window Filter Bar (resolved from active FAC ID shift config) */}
             <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
-              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+              <span className="text-[13px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-1">
                 Shift Window:
               </span>
               {[
@@ -1499,15 +1499,17 @@ export const EmarWorkspace: React.FC = () => {
                   key={win.id}
                   type="button"
                   onClick={() => setShiftWindow(win.id)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  data-status-signal={overdueUrgent ? 'true' : undefined}
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                     shiftWindow === win.id
                       ? win.id === 'overdue'
-                        ? `border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]${overdueUrgent ? ' animate-pulse' : ''}`
+                        ? 'border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
                         : 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]'
                       : overdueUrgent
-                        ? 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] animate-pulse'
+                        ? 'border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}>
+                  {overdueUrgent && <AlertTriangle className="h-4 w-4" aria-hidden="true" />}
                   {win.label}
                 </button>
                 );
@@ -1532,7 +1534,7 @@ export const EmarWorkspace: React.FC = () => {
                         setSelectedStationId(cart?.station_id ?? null);
                       }
                     }}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)]"
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[13px] font-medium text-[var(--text-primary)]"
                     title="Filter Med Pass by Nursing Station or Med Cart"
                   >
                     <option value="">All Carts &amp; Stations</option>
@@ -1567,7 +1569,7 @@ export const EmarWorkspace: React.FC = () => {
                       type="button"
                       disabled={cartClaimBusy}
                       onClick={() => void handleToggleCartClaim()}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[13px] font-semibold transition cursor-pointer ${
                         activeCartObj.assigned_nurse_user_id === liveProfile?.id
                           ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                           : 'border-sky-400/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
@@ -1595,7 +1597,7 @@ export const EmarWorkspace: React.FC = () => {
             {duePrnFollowups.length > 0 && (
               <div className="rounded-xl border border-amber-400/35 bg-amber-500/[0.07] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                  <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-amber-200">
                     <Clock className="h-3.5 w-3.5 text-amber-300" />
                     PRN Effectiveness Follow-Ups Due ({duePrnFollowups.length})
                   </span>
@@ -1606,26 +1608,30 @@ export const EmarWorkspace: React.FC = () => {
                       key={item.administration_id}
                       className="flex flex-col gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/75 p-2.5 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 space-y-0.5 text-xs">
+                      <div className="min-w-0 space-y-0.5 text-[13px]">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-semibold text-white">{item.resident_name}</span>
                           {item.resident_mrn && (
-                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                            <span className="font-mono text-[13px] text-[var(--text-muted)]">
                               {item.resident_mrn}
                             </span>
                           )}
                           <span className="text-indigo-200 font-medium">{item.medication_name}</span>
                           {item.is_overdue ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse ring-1 ring-[var(--accent-danger)]/50">
+                            <span
+                              data-status-signal="true"
+                              className="inline-flex items-center gap-1 rounded-full border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2.5 py-1 text-[13px] font-semibold text-[var(--accent-danger)]"
+                            >
+                              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                               Overdue {item.overdue_minutes + tick}m
                             </span>
                           ) : (
-                            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[13px] font-semibold text-amber-200">
                               Due Now
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-[var(--text-secondary)]">
+                        <div className="text-[13px] text-[var(--text-secondary)]">
                           Reason: {item.prn_reason ?? 'PRN'}
                           {item.prn_baseline_score !== null && item.prn_baseline_score !== undefined
                             ? ` · Baseline ${item.prn_baseline_score}/10`
@@ -1641,7 +1647,7 @@ export const EmarWorkspace: React.FC = () => {
                               [item.administration_id]: e.target.value as PrnFollowupOutcome,
                             }))
                           }
-                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)]"
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
                         >
                           <option value="effective">Effective</option>
                           <option value="partially_effective">Partially Effective</option>
@@ -1659,7 +1665,7 @@ export const EmarWorkspace: React.FC = () => {
                             }))
                           }
                           placeholder="Score"
-                          className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[11px] tabular-nums text-[var(--text-primary)]"
+                          className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-1 text-[13px] tabular-nums text-[var(--text-primary)]"
                         />
                         <input
                           type="text"
@@ -1671,7 +1677,7 @@ export const EmarWorkspace: React.FC = () => {
                             }))
                           }
                           placeholder="Follow-up note..."
-                          className="w-40 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
+                          className="w-40 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-[13px] text-[var(--text-primary)]"
                         />
                         <button
                           type="button"
@@ -1680,7 +1686,7 @@ export const EmarWorkspace: React.FC = () => {
                             !(prnFollowupNotes[item.administration_id] ?? '').trim()
                           }
                           onClick={() => void handleDuePrnQuickSubmit(item)}
-                          className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[13px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
                         >
                           Complete
                         </button>
@@ -1694,19 +1700,19 @@ export const EmarWorkspace: React.FC = () => {
 
           {/* Resident-Grouped Parent Prescriptions + Plain Clinical Schedule Rows */}
           {loading ? (
-            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-8 text-center text-[13px] text-[var(--text-muted)]">
               {eh.loadingBoard}
             </div>
           ) : groupedByResident.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-10 text-center space-y-2.5">
               <Pill className="mx-auto h-6 w-6 text-[var(--text-muted)] opacity-60" />
               <p className="text-sm font-medium text-white">{eh.emptyOrdersTitle}</p>
-              <p className="text-xs text-[var(--text-secondary)]">{eh.emptyOrdersSubtitle}</p>
+              <p className="text-[13px] text-[var(--text-secondary)]">{eh.emptyOrdersSubtitle}</p>
               {orderFilter !== 'ALL' && (
                 <button
                   type="button"
                   onClick={() => setOrderFilter('ALL')}
-                  className="mt-1 inline-flex items-center rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
+                  className="mt-1 inline-flex items-center rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-[13px] font-medium text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
                 >
                   {eh.resetFilterBtn}
                 </button>
@@ -1740,17 +1746,17 @@ export const EmarWorkspace: React.FC = () => {
                         )}
                       </button>
                       <span className="text-[var(--text-muted)]">·</span>
-                      <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-200">
+                      <span className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[13px] font-semibold text-indigo-200">
                         {group.mrn}
                       </span>
                       {group.roomLabel && (
-                        <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                        <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[13px] text-[var(--text-secondary)]">
                           {group.wingName ? `${group.wingName} · ` : ''}
                           {group.roomLabel}
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                    <span className="text-[13px] tabular-nums text-[var(--text-muted)]">
                       {group.orders.length} {eh.ordersCountSuffix}
                     </span>
                   </div>
@@ -1854,7 +1860,7 @@ export const EmarWorkspace: React.FC = () => {
                                 </span>
                               </h3>
                               {order.rx_number && (
-                                <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                                <span className="font-mono text-[13px] text-[var(--text-muted)]">
                                   Rx {order.rx_number}
                                 </span>
                               )}
@@ -1867,35 +1873,35 @@ export const EmarWorkspace: React.FC = () => {
                                 deaSchedule={order.dea_schedule}
                               />
                               {order.is_stat && (
-                                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-200">
+                                <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-rose-200">
                                   <AlertTriangle className="h-3 w-3" />
                                   STAT
                                 </span>
                               )}
                               {order.timing_mode === 'liberal' && (
-                                <span className="font-mono text-[10px] font-semibold text-emerald-200">
+                                <span className="font-mono text-[13px] font-semibold text-emerald-200">
                                   Liberal ±{order.liberal_window_after_min ?? order.liberal_window_before_min ?? 120}m
                                 </span>
                               )}
                               {order.timing_mode === 'strict_time_critical' && (
-                                <span className="font-mono text-[10px] font-semibold text-rose-200">
+                                <span className="font-mono text-[13px] font-semibold text-rose-200">
                                   Time-Critical ±{order.liberal_window_after_min ?? order.liberal_window_before_min ?? 30}m
                                 </span>
                               )}
                               {order.vitals_hold_rule && (
-                                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-200">
+                                <span className="inline-flex items-center gap-1 text-[13px] font-medium text-amber-200">
                                   <AlertTriangle className="h-3 w-3" />
                                   {formatVitalsHoldRule(order.vitals_hold_rule)}
                                 </span>
                               )}
                               {linkedOrderIds.has(order.order_id) && (
-                                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-indigo-200">
+                                <span className="inline-flex items-center gap-1 text-[13px] font-medium text-indigo-200">
                                   <Link2 className="h-3 w-3" />
                                   Related
                                 </span>
                               )}
                               {medicationStatusBadge(order) && (
-                                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-200">
+                                <span className="inline-flex items-center gap-1 text-[13px] font-medium text-amber-200">
                                   <AlertTriangle className="h-3 w-3" />
                                   {medicationStatusBadge(order)!.label}
                                 </span>
@@ -1903,7 +1909,7 @@ export const EmarWorkspace: React.FC = () => {
                             </div>
 
                             {(overallDates.start || overallDates.end) && (
-                              <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-[var(--text-muted)]">
+                              <span className="inline-flex items-center gap-1 text-[13px] tabular-nums text-[var(--text-muted)]">
                                 <Calendar className="h-3 w-3" />
                                 {formatShortDate(overallDates.start)} →{' '}
                                 {overallDates.end
@@ -1953,7 +1959,7 @@ export const EmarWorkspace: React.FC = () => {
                                   key={row.key}
                                   className={`rounded-xl border p-3.5 space-y-2.5 transition ${
                                     row.part?.due_bucket === 'overdue'
-                                      ? 'border-[var(--accent-danger)] bg-[var(--bg-card)]/50 ring-2 ring-[var(--accent-danger)]/60 animate-pulse'
+                                      ? 'border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)]/25'
                                       : isFuture || isCompleted
                                       ? 'border-white/[0.06] bg-white/[0.015] opacity-75'
                                       : 'border-white/10 bg-white/[0.025] hover:border-white/20'
@@ -1963,28 +1969,32 @@ export const EmarWorkspace: React.FC = () => {
                                     <div className="min-w-0 space-y-1.5">
                                       <div className="flex flex-wrap items-center gap-2">
                                         <span
-                                          className={`text-[10.5px] font-semibold ${partBadgeTextStyle(
+                                          className={`text-[13px] font-semibold ${partBadgeTextStyle(
                                             row.partType
                                           )}`}
                                         >
                                           {clinicalBadge}
                                         </span>
                                         {row.part?.due_bucket === 'due_now' && (
-                                          <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                          <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[13px] font-semibold text-emerald-200">
                                             Due
                                           </span>
                                         )}
                                         {row.part?.due_bucket === 'overdue' && (
-                                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse ring-1 ring-[var(--accent-danger)]/50">
+                                          <span
+                                            data-status-signal="true"
+                                            className="inline-flex items-center gap-1 rounded-full border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2.5 py-1 text-[13px] font-semibold text-[var(--accent-danger)]"
+                                          >
+                                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                                             Late / Overdue
                                           </span>
                                         )}
                                         {subLabel && (
-                                          <span className="text-xs font-semibold text-white">
+                                          <span className="text-[13px] font-semibold text-white">
                                             {subLabel}
                                           </span>
                                         )}
-                                        <span className="text-xs tabular-nums text-[var(--text-secondary)]">
+                                        <span className="text-[13px] tabular-nums text-[var(--text-secondary)]">
                                           {row.dose} · {row.frequency}
                                         </span>
                                         {row.times.length > 0 ? (
@@ -1992,14 +2002,14 @@ export const EmarWorkspace: React.FC = () => {
                                             {row.times.map((slot) => (
                                               <span
                                                 key={slot}
-                                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-primary)]"
+                                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] tabular-nums text-[var(--text-primary)]"
                                               >
                                                 {slot}
                                               </span>
                                             ))}
                                           </span>
                                         ) : (
-                                          <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                                          <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[13px] font-semibold text-sky-200">
                                             {row.partType === 'sliding_scale' ||
                                             /insulin/i.test(order.medication_name)
                                               ? 'AC Meals · BG Check'
@@ -2010,7 +2020,7 @@ export const EmarWorkspace: React.FC = () => {
                                         )}
                                         {/* Clinical / Lab Hold badge — non-vital holds on this part */}
                                         {(row.part as any)?.hold_rules && (row.part as any).hold_rules.length > 0 && (
-                                          <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-200">
+                                          <span className="inline-flex items-center gap-1 text-[13px] font-medium text-amber-200">
                                             <AlertTriangle className="h-3 w-3" />
                                             Clinical / Lab Hold
                                           </span>
@@ -2018,13 +2028,13 @@ export const EmarWorkspace: React.FC = () => {
                                       </div>
 
                                       {/* Part-Specific Instructions */}
-                                      <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                                      <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
                                         {row.instructions}
                                       </p>
 
                                       {/* Part Start -> End Date Range */}
                                       {(row.startDate || row.endDate) && (
-                                        <div className="flex flex-wrap items-center gap-2 text-[10.5px] tabular-nums text-[var(--text-muted)]">
+                                        <div className="flex flex-wrap items-center gap-2 text-[13px] tabular-nums text-[var(--text-muted)]">
                                           <span>
                                             {formatShortDate(row.startDate)} →{' '}
                                             {row.endDate
@@ -2032,7 +2042,7 @@ export const EmarWorkspace: React.FC = () => {
                                               : eh.ongoingDateLabel}
                                           </span>
                                           {isFuture && row.startDate && (
-                                            <span className="text-[10px] font-medium text-indigo-200">
+                                            <span className="text-[13px] font-medium text-indigo-200">
                                               {eh.startsOnPrefix.replace(
                                                 '{date}',
                                                 formatShortDate(row.startDate)
@@ -2040,7 +2050,7 @@ export const EmarWorkspace: React.FC = () => {
                                             </span>
                                           )}
                                           {isCompleted && (
-                                            <span className="text-[10px] font-medium text-emerald-300">
+                                            <span className="text-[13px] font-medium text-emerald-300">
                                               {eh.partCompletedBadge}
                                             </span>
                                           )}
@@ -2075,12 +2085,12 @@ export const EmarWorkspace: React.FC = () => {
                                       {latestBadge && (
                                         <div className="text-right">
                                           <span
-                                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium ${latestBadge.cls}`}
+                                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[13px] font-medium ${latestBadge.cls}`}
                                           >
                                             {latestBadge.label}
                                           </span>
                                           {effectiveLastAt && (
-                                            <div className="mt-0.5 text-[10px] tabular-nums text-[var(--text-muted)]">
+                                            <div className="mt-0.5 text-[13px] tabular-nums text-[var(--text-muted)]">
                                               {formatShortTime(effectiveLastAt)}
                                             </div>
                                           )}
@@ -2088,7 +2098,7 @@ export const EmarWorkspace: React.FC = () => {
                                       )}
 
                                       {isFuture ? (
-                                        <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                                        <span className="text-[13px] font-medium text-[var(--text-muted)]">
                                           {row.startDate
                                             ? eh.startsOnPrefix.replace(
                                                 '{date}',
@@ -2097,17 +2107,17 @@ export const EmarWorkspace: React.FC = () => {
                                             : eh.partUpcomingBadge}
                                         </span>
                                       ) : isCompleted ? (
-                                        <span className="text-[11px] font-medium text-emerald-300">
+                                        <span className="text-[13px] font-medium text-emerald-300">
                                           {eh.partCompletedBadge}
                                         </span>
                                       ) : row.partType === 'prn' ||
                                         row.part?.due_bucket === 'due_now' ||
                                         row.part?.due_bucket === 'overdue' ? (
-                                        <span className="text-[10.5px] font-medium text-[var(--text-muted)]">
+                                        <span className="text-[13px] font-medium text-[var(--text-muted)]">
                                           Administer on Med Pass Today
                                         </span>
                                       ) : (
-                                        <span className="text-[10.5px] font-medium text-[var(--text-muted)]">
+                                        <span className="text-[13px] font-medium text-[var(--text-muted)]">
                                           Scheduled · Pass in Today
                                         </span>
                                       )}
@@ -2117,12 +2127,12 @@ export const EmarWorkspace: React.FC = () => {
                                   {/* Inline PRN Effectiveness Follow-Up */}
                                   {needsPrnFollowup && row.lastAdmin && (
                                     <div className="rounded-xl border border-sky-500/30 bg-sky-500/[0.07] p-3 space-y-2">
-                                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
                                         <span className="font-semibold text-sky-200 flex items-center gap-1.5">
                                           <Activity className="h-3.5 w-3.5 text-sky-400" />
                                           {eh.prnFollowupDueBanner}
                                         </span>
-                                        <span className="text-[11px] tabular-nums text-sky-200/80">
+                                        <span className="text-[13px] tabular-nums text-sky-200/80">
                                           {row.lastAdmin.dose_given} · {row.lastAdmin.prn_reason}
                                         </span>
                                       </div>
@@ -2137,7 +2147,7 @@ export const EmarWorkspace: React.FC = () => {
                                             }))
                                           }
                                           placeholder={eh.prnFollowupNotePlaceholder}
-                                          className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+                                          className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
                                         />
                                         <button
                                           type="button"
@@ -2148,7 +2158,7 @@ export const EmarWorkspace: React.FC = () => {
                                           onClick={() =>
                                             void handlePrnFollowupSubmit(row.key, row.lastAdmin!)
                                           }
-                                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 transition cursor-pointer disabled:opacity-50"
+                                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-sky-500 transition cursor-pointer disabled:opacity-50"
                                         >
                                           <Send className="h-3.5 w-3.5" />
                                           {eh.signOffPrnFollowupBtn}
@@ -2158,7 +2168,7 @@ export const EmarWorkspace: React.FC = () => {
                                   )}
 
                                   {row.lastAdmin && row.lastAdmin.prn_followup_at && (
-                                    <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-[11px] text-emerald-200 flex items-center justify-between gap-2">
+                                    <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-[13px] text-emerald-200 flex items-center justify-between gap-2">
                                       <span>
                                         <strong>{eh.prnFollowupDoneLabel}:</strong>{' '}
                                         {row.lastAdmin.prn_followup_note}
@@ -2181,7 +2191,7 @@ export const EmarWorkspace: React.FC = () => {
                               onClick={() =>
                                 setDetailModalTarget({ order, residentName: orderResidentName })
                               }
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:border-indigo-400/50 hover:bg-indigo-500/20 transition cursor-pointer"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-1 text-[13px] font-medium text-indigo-200 hover:border-indigo-400/50 hover:bg-indigo-500/20 transition cursor-pointer"
                             >
                               <ClipboardCheck className="h-3.5 w-3.5" />
                               View Details
@@ -2196,13 +2206,13 @@ export const EmarWorkspace: React.FC = () => {
                               key={oGroup.groupKey ?? `split-${ogIdx}`}
                               className="mx-3 my-3 overflow-hidden rounded-xl border border-indigo-400/30 bg-indigo-500/[0.03] divide-y divide-indigo-400/15"
                             >
-                              <div className="flex items-center justify-between gap-2 bg-indigo-500/10 px-4 py-2 text-[11px] font-medium text-indigo-200">
+                              <div className="flex items-center justify-between gap-2 bg-indigo-500/10 px-4 py-2 text-[13px] font-medium text-indigo-200">
                                 <span className="inline-flex items-center gap-1.5">
                                   <Link2 className="h-3.5 w-3.5 shrink-0" />
                                   Linked Split / Titration Prescription
                                   {oGroup.rxLabel ? ` · Rx ${oGroup.rxLabel}` : ''}
                                 </span>
-                                <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold">
+                                <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[13px] font-semibold">
                                   {oGroup.orders.length} linked orders
                                 </span>
                               </div>
@@ -2230,7 +2240,7 @@ export const EmarWorkspace: React.FC = () => {
       {activeTab === 'receive-meds' && (
         <div className="space-y-4">
           {/* Plain-Language Staging Guardrail Banner */}
-          <div className="flex items-start gap-3 rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] px-4 py-3.5 text-xs text-amber-100">
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] px-4 py-3.5 text-[13px] text-amber-100">
             <Info className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <div className="font-semibold text-amber-200">{eh.receiveMedsHeaderTitle}</div>
@@ -2243,7 +2253,7 @@ export const EmarWorkspace: React.FC = () => {
             <button
               type="button"
               onClick={() => setRecvTab('pending')}
-              className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition cursor-pointer ${
                 recvTab === 'pending'
                   ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
                   : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -2254,7 +2264,7 @@ export const EmarWorkspace: React.FC = () => {
             <button
               type="button"
               onClick={() => setRecvTab('rejected')}
-              className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition cursor-pointer ${
                 recvTab === 'rejected'
                   ? 'border-rose-500/50 bg-rose-500/20 text-rose-200'
                   : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -2265,7 +2275,7 @@ export const EmarWorkspace: React.FC = () => {
           </div>
 
           {loading ? (
-            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-8 text-center text-[13px] text-[var(--text-muted)]">
               {eh.loadingQueue}
             </div>
           ) : recvTab === 'rejected' ? (
@@ -2274,7 +2284,7 @@ export const EmarWorkspace: React.FC = () => {
                 <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-10 text-center space-y-2">
                   <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-400 opacity-80" />
                   <p className="text-sm font-medium text-white">No rejected orders</p>
-                  <p className="text-xs text-[var(--text-secondary)]">
+                  <p className="text-[13px] text-[var(--text-secondary)]">
                     Rejected inbound orders appear here with their rejection reason, reviewing nurse, and timestamp.
                   </p>
                 </div>
@@ -2292,10 +2302,10 @@ export const EmarWorkspace: React.FC = () => {
                           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                             <div className="min-w-0 space-y-1.5">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="rounded-full border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-rose-200">
+                                <span className="rounded-full border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 text-[13px] font-semibold text-rose-200">
                                   {eh.badgeRejected ?? 'Rejected'}
                                 </span>
-                                <span className="text-[10.5px] text-[var(--text-secondary)]">
+                                <span className="text-[13px] text-[var(--text-secondary)]">
                                   {item.pharmacy_source}
                                 </span>
                               </div>
@@ -2306,20 +2316,20 @@ export const EmarWorkspace: React.FC = () => {
                                 </span>
                               </h3>
                               {item.rx_number && (
-                                <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                <span className="font-mono text-[13px] text-[var(--text-muted)]">
                                   Rx {item.rx_number}
                                 </span>
                               )}
-                              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                              <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
                                 {item.raw_sig}
                               </p>
                               {item.matched_resident_name && (
-                                <div className="flex items-center gap-2 text-[10.5px] text-[var(--text-secondary)]">
+                                <div className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
                                   <span>{item.matched_resident_name}</span>
                                   {item.matched_resident_mrn && <span>· {item.matched_resident_mrn}</span>}
                                 </div>
                               )}
-                              <div className="flex items-center gap-3 text-[10px] text-[var(--text-muted)]">
+                              <div className="flex items-center gap-3 text-[13px] text-[var(--text-muted)]">
                                 <span>
                                   <span className="font-semibold text-[var(--text-primary)]">Rejected:</span>{' '}
                                   {item.rejection_reason ?? 'No reason recorded'}
@@ -2348,18 +2358,18 @@ export const EmarWorkspace: React.FC = () => {
                                 onClick={() => setLinkingInbound(item)}
                                 disabled={true}
                                 aria-label="Rejected order"
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20 transition cursor-not-allowed"
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-[13px] font-medium text-rose-200 hover:bg-rose-500/20 transition cursor-not-allowed"
                               >
                                 <X className="h-3.5 w-3.5" />
                                 {eh.reviewAndRejectBtn ?? 'Rejected'}
                               </button>
                             </div>
                           {/* Collapsed Technical / HL7 Details */}
-                          <details className="text-[10.5px] text-[var(--text-muted)] pt-1 border-t border-white/[0.05]">
+                          <details className="text-[13px] text-[var(--text-muted)] pt-1 border-t border-white/[0.05]">
                             <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)] w-fit">
                               {eh.technicalDetailsToggle}
                             </summary>
-                            <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[10px] space-y-0.5 break-all">
+                            <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[13px] space-y-0.5 break-all">
                               <div>
                                 HL7 Type: {item.hl7_message_type} · External Order: {item.external_order_id}
                               </div>
@@ -2381,12 +2391,12 @@ export const EmarWorkspace: React.FC = () => {
             <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-10 text-center space-y-2">
               <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-400 opacity-80" />
               <p className="text-sm font-medium text-white">{eh.emptyQueueTitle}</p>
-              <p className="text-xs text-[var(--text-secondary)]">{eh.emptyQueueSubtitle}</p>
+              <p className="text-[13px] text-[var(--text-secondary)]">{eh.emptyQueueSubtitle}</p>
             </div>
           ) : (
             <div className="space-y-3">
               {/* Compact Receive Meds Filter & Sort Bar */}
-              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[var(--bg-card)] px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[var(--bg-card)] px-3.5 py-2.5 text-[13px]">
                 <SearchableResidentCombobox
                   value={recvResidentFilter}
                   onChange={setRecvResidentFilter}
@@ -2398,7 +2408,7 @@ export const EmarWorkspace: React.FC = () => {
                     searchText: `${r.first_name} ${r.last_name} ${r.preferred_name ?? ''} ${r.mrn ?? ''}`,
                   }))}
                 />
-                <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[13px] text-[var(--text-secondary)] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={recvControlledOnly}
@@ -2410,7 +2420,7 @@ export const EmarWorkspace: React.FC = () => {
                 <select
                   value={recvStationFilter}
                   onChange={(e) => setRecvStationFilter(e.target.value)}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)]"
                   aria-label="Filter by nursing station"
                 >
                   <option value="">All Stations</option>
@@ -2423,7 +2433,7 @@ export const EmarWorkspace: React.FC = () => {
                 <select
                   value={recvCartFilter}
                   onChange={(e) => setRecvCartFilter(e.target.value)}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)]"
                   aria-label="Filter by med cart"
                 >
                   <option value="">All Med Carts</option>
@@ -2438,12 +2448,12 @@ export const EmarWorkspace: React.FC = () => {
                   value={recvRoomFilter}
                   onChange={(e) => setRecvRoomFilter(e.target.value)}
                   placeholder="Room…"
-                  className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder-slate-500"
+                  className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)] placeholder-slate-500"
                 />
                 <select
                   value={recvSortBy}
                   onChange={(e) => setRecvSortBy(e.target.value as 'received' | 'resident' | 'room' | 'cart')}
-                  className="ml-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
+                  className="ml-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)]"
                   aria-label="Sort pending orders"
                 >
                   <option value="received">Sort: Received / Urgency</option>
@@ -2527,7 +2537,7 @@ export const EmarWorkspace: React.FC = () => {
                       <div className="min-w-0 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[13px] font-semibold ${
                               isUnmatched
                                 ? 'border-amber-500/35 bg-amber-500/15 text-amber-200'
                                 : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
@@ -2537,11 +2547,11 @@ export const EmarWorkspace: React.FC = () => {
                               ? eh.badgeUnmatched
                               : eh.badgeMatchedTemplate.replace('{resident}', matchedNameDisplay)}
                           </span>
-                          <span className="text-[10.5px] text-[var(--text-secondary)]">
+                          <span className="text-[13px] text-[var(--text-secondary)]">
                             {item.pharmacy_source}
                           </span>
                           {isUnmatched && (
-                            <span className="text-xs text-[var(--text-secondary)]">
+                            <span className="text-[13px] text-[var(--text-secondary)]">
                               {eh.pharmacyPatientLabel}: <strong className="text-white">{item.patient_name_raw}</strong>
                             </span>
                           )}
@@ -2555,7 +2565,7 @@ export const EmarWorkspace: React.FC = () => {
                             </span>
                           </h3>
                           {item.rx_number && (
-                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                            <span className="font-mono text-[13px] text-[var(--text-muted)]">
                               Rx {item.rx_number}
                             </span>
                           )}
@@ -2569,7 +2579,7 @@ export const EmarWorkspace: React.FC = () => {
                           />
                         </div>
 
-                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                        <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
                           {item.raw_sig}
                         </p>
                       </div>
@@ -2579,7 +2589,7 @@ export const EmarWorkspace: React.FC = () => {
                           type="button"
                           onClick={() => setLinkingInbound(item)}
                           style={{ backgroundColor: 'var(--accent-primary)' }}
-                          className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-semibold text-white hover:opacity-90 transition cursor-pointer"
                         >
                           {isUnmatched ? (
                             <Link2 className="h-3.5 w-3.5" />
@@ -2592,11 +2602,11 @@ export const EmarWorkspace: React.FC = () => {
                     </div>
 
                     {/* Collapsed Technical / HL7 Details */}
-                    <details className="text-[10.5px] text-[var(--text-muted)] pt-1 border-t border-white/[0.05]">
+                    <details className="text-[13px] text-[var(--text-muted)] pt-1 border-t border-white/[0.05]">
                       <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)] w-fit">
                         {eh.technicalDetailsToggle}
                       </summary>
-                      <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[10px] space-y-0.5 break-all">
+                      <div className="mt-1.5 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2 font-mono text-[13px] space-y-0.5 break-all">
                         <div>
                           HL7 Type: {item.hl7_message_type} · External Order: {item.external_order_id}
                         </div>
@@ -2614,20 +2624,20 @@ export const EmarWorkspace: React.FC = () => {
           )}
 
           {/* Subtle Collapsed Sandbox / Test Tools Footer (Kept Out of Primary Nurse Bar) */}
-          <details className="rounded-2xl border border-white/[0.06] bg-white/[0.015] px-4 py-3 text-xs text-[var(--text-muted)]">
+          <details className="rounded-2xl border border-white/[0.06] bg-white/[0.015] px-4 py-3 text-[13px] text-[var(--text-muted)]">
             <summary className="flex items-center gap-2 cursor-pointer select-none font-medium text-[var(--text-muted)] hover:text-[var(--text-secondary)] w-fit">
               <Wrench className="h-3.5 w-3.5" />
               {eh.sandboxTestToolsFooter}
             </summary>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
-              <p className="text-[11px] text-[var(--text-secondary)]">
+              <p className="text-[13px] text-[var(--text-secondary)]">
                 {eh.sandboxTestToolsDesc}
               </p>
               <button
                 type="button"
                 disabled={simulatingHl7}
                 onClick={() => void handleSimulateHl7()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-1.5 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/25 transition cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-1.5 text-[13px] font-semibold text-indigo-200 hover:bg-indigo-500/25 transition cursor-pointer disabled:opacity-50"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {simulatingHl7 ? eh.simulatingHl7Btn : eh.simulateHl7Btn}
@@ -2649,16 +2659,16 @@ export const EmarWorkspace: React.FC = () => {
                 className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl"
               >
                 <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
-                  <div className="text-rose-400 text-xs font-semibold mb-1">
+                  <div className="text-rose-400 text-[13px] font-semibold mb-1">
                     Review drawer encountered an error
                   </div>
-                  <div className="text-[10px] text-rose-200/90 text-center max-w-xs">
+                  <div className="text-[13px] text-rose-200/90 text-center max-w-xs">
                     Unable to render the order review form. Please close and reopen the drawer.
                   </div>
                   <button
                     type="button"
                     onClick={() => setLinkingInbound(null)}
-                    className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                    className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[13px] text-[var(--text-secondary)] hover:text-white cursor-pointer"
                   >
                     Close
                   </button>
@@ -2726,16 +2736,16 @@ export const EmarWorkspace: React.FC = () => {
                 className="relative z-10 w-full max-w-3xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 text-[var(--text-primary)] shadow-2xl"
               >
                 <div className="flex flex-col items-center justify-center p-6 rounded-xl border border-rose-500/30 bg-rose-500/10">
-                  <div className="text-rose-400 text-xs font-semibold mb-1">
+                  <div className="text-rose-400 text-[13px] font-semibold mb-1">
                     Manual order form encountered an error
                   </div>
-                  <div className="text-[10px] text-rose-200/90 text-center max-w-xs">
+                  <div className="text-[13px] text-rose-200/90 text-center max-w-xs">
                     Unable to render the manual order form. Please close and reopen it.
                   </div>
                   <button
                     type="button"
                     onClick={() => setIsManualModalOpen(false)}
-                    className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white cursor-pointer"
+                    className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[13px] text-[var(--text-secondary)] hover:text-white cursor-pointer"
                   >
                     Close
                   </button>

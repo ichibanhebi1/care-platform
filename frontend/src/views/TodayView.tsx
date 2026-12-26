@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   BedDouble,
   CheckCircle2,
@@ -25,6 +26,7 @@ import {
   fetchReceiveMedsQueue,
   fetchShiftReadiness,
   fetchWings,
+  formatVitalsHoldRule,
   type CensusSummary,
   type ControlledDiscrepancyRead,
   type EmarShiftWindow,
@@ -77,7 +79,7 @@ const PasswordExpiryAlertCard: React.FC = () => {
   );
   if (!forceReset && (daysRemaining === null || daysRemaining > 10)) return null;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-amber-500/[0.08] px-4 py-3 text-xs">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-amber-500/[0.08] px-4 py-3 text-[13px]">
       <div className="flex items-center gap-3 min-w-0">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300">
           <KeyRound className="h-4 w-4" />
@@ -88,7 +90,7 @@ const PasswordExpiryAlertCard: React.FC = () => {
               ? 'Password Reset Required'
               : `Account Password Expiring in ${Math.max(0, daysRemaining ?? 0)} Day${daysRemaining === 1 ? '' : 's'}`}
           </div>
-          <div className="text-[11px] text-amber-200/80">
+          <div className="text-[13px] text-amber-200/80">
             {forceReset
               ? 'Your organization security policy requires rotating your password now.'
               : 'Rotate your Argon2id password before expiry to avoid sign-in interruption.'}
@@ -98,7 +100,7 @@ const PasswordExpiryAlertCard: React.FC = () => {
       <button
         type="button"
         onClick={openUserSettingsPasswordSection}
-        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-[13px] font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
       >
         <KeyRound className="h-3.5 w-3.5" />
         Reset Password
@@ -140,7 +142,7 @@ const OpenControlledDiscrepanciesBanner: React.FC = () => {
   if (openItems.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-400/45 bg-rose-500/[0.09] px-4 py-3 text-xs">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-400/45 bg-rose-500/[0.09] px-4 py-3 text-[13px]">
       <div className="flex items-center gap-3 min-w-0">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-300">
           <ShieldAlert className="h-4 w-4" />
@@ -149,7 +151,7 @@ const OpenControlledDiscrepanciesBanner: React.FC = () => {
           <div className="font-semibold text-rose-100">
             {openItems.length} Open Controlled Substance Discrepanc{openItems.length === 1 ? 'y' : 'ies'} Requiring Investigation
           </div>
-          <div className="text-[11px] text-rose-200/80 truncate">
+          <div className="text-[13px] text-rose-200/80 break-words">
             {openItems
               .slice(0, 2)
               .map((d) => `${d.medication_name ?? 'Controlled Card'} (${d.variance > 0 ? `+${d.variance}` : d.variance})`)
@@ -160,7 +162,7 @@ const OpenControlledDiscrepanciesBanner: React.FC = () => {
       <button
         type="button"
         onClick={() => setActiveWorkspace('pharmacy')}
-        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 cursor-pointer"
+        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-rose-500 cursor-pointer"
       >
         <ShieldAlert className="h-3.5 w-3.5" />
         Inspect C-II Vault
@@ -204,12 +206,12 @@ const ShiftChangeCountReadinessCard: React.FC = () => {
 
   if (readiness.shift_count_completed_this_shift) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] px-4 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] px-4 py-2.5 text-[13px]">
         <div className="flex items-center gap-2 text-emerald-200 font-semibold">
           <CheckCircle2 className="h-4 w-4 text-emerald-400" />
           Shift Count Balanced ✓ · Ready to Check Out ({readiness.checked_out_cart_name})
         </div>
-        <span className="font-mono text-[10.5px] text-emerald-300/80">
+        <span className="font-mono text-[13px] text-emerald-300/80">
           {readiness.shift_label ?? 'Active Shift'}
         </span>
       </div>
@@ -228,7 +230,7 @@ const ShiftChangeCountReadinessCard: React.FC = () => {
           : 'Approaching shift handoff';
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/40 bg-indigo-500/[0.09] px-4 py-3 text-xs">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/40 bg-indigo-500/[0.09] px-4 py-3 text-[13px]">
       <div className="flex items-center gap-3 min-w-0">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300">
           <ClipboardCheck className="h-4 w-4" />
@@ -237,7 +239,7 @@ const ShiftChangeCountReadinessCard: React.FC = () => {
           <div className="font-semibold text-indigo-100">
             Ready for Shift-Change Narcotic Count · {readiness.checked_out_cart_name}
           </div>
-          <div className="text-[11px] text-indigo-200/80">
+          <div className="text-[13px] text-indigo-200/80">
             {reasonLabel} · {readiness.active_controlled_card_count} active controlled card
             {readiness.active_controlled_card_count === 1 ? '' : 's'} on cart
           </div>
@@ -246,7 +248,7 @@ const ShiftChangeCountReadinessCard: React.FC = () => {
       <button
         type="button"
         onClick={() => openControlledVaultForShiftCount(readiness.checked_out_cart_id)}
-        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 cursor-pointer"
+        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-indigo-500 cursor-pointer"
       >
         <ClipboardCheck className="h-3.5 w-3.5" />
         Start Shift-Change Count
@@ -495,6 +497,53 @@ const ClinicalTodayView: React.FC = () => {
     [residents, wings]
   );
 
+  const partHoldTexts = (part: MedicationOrderPartRead | null | undefined): string[] =>
+    (part?.hold_rules ?? [])
+      .map((r) => {
+        const free = (r.free_text ?? '').trim();
+        if (free) return free;
+        if (r.metric && r.operator && typeof r.threshold === 'number') {
+          return `${r.metric.toUpperCase()} ${r.operator} ${r.threshold}`;
+        }
+        return '';
+      })
+      .filter(Boolean);
+
+  const residentAllergyText = (resident: ResidentRead | undefined): string | null => {
+    if (!resident?.allergies) return null;
+    const entries = Object.entries(resident.allergies);
+    if (entries.length === 0) return null;
+    return entries
+      .map(([substance, reaction]) =>
+        typeof reaction === 'string' && reaction.trim()
+          ? `${substance} (${reaction.trim()})`
+          : substance
+      )
+      .join(', ');
+  };
+
+  const nextDueTime = (
+    cards: Array<{ order: MarBoardOrder; part: MedicationOrderPartRead | null }>
+  ): string | null => {
+    const times = cards
+      .flatMap(({ order, part }) =>
+        (part?.scheduled_times?.length ? part.scheduled_times : order.schedules) ?? []
+      )
+      .filter((t) => /^\d{1,2}:\d{2}/.test(t));
+    if (times.length === 0) {
+      return cards.some(({ order, part }) => (part?.part_type ?? order.order_type) === 'prn')
+        ? 'PRN'
+        : null;
+    }
+    const toMin = (t: string) => {
+      const [h, m] = t.split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+    const sorted = Array.from(new Set(times)).sort((a, b) => toMin(a) - toMin(b));
+    const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+    return sorted.find((t) => toMin(t) >= nowMin) ?? sorted[0];
+  };
+
   const overdueCount = useMemo(
     () =>
       (passBoard?.orders ?? []).reduce(
@@ -691,7 +740,7 @@ const ClinicalTodayView: React.FC = () => {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+          <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--text-muted)]">
             <span className="font-medium text-[var(--text-secondary)]">
               {activeProperty?.name ?? activeCommunity.name}
             </span>
@@ -703,7 +752,7 @@ const ClinicalTodayView: React.FC = () => {
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
             {t.today.greeting}
           </h1>
-          <p className="text-xs text-[var(--text-secondary)] max-w-2xl">
+          <p className="text-[13px] text-[var(--text-secondary)] max-w-2xl">
             {eh.todayHudSubtitle}
           </p>
         </div>
@@ -717,7 +766,7 @@ const ClinicalTodayView: React.FC = () => {
           className="group rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 text-left transition hover:border-indigo-400/50 hover:bg-indigo-500/[0.04] cursor-pointer space-y-3"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[var(--text-muted)]">
+            <span className="text-[13px] font-medium text-[var(--text-muted)]">
               {eh.todayCardMedsTitle}
             </span>
             <ClipboardCheck className="h-4 w-4 text-indigo-400" />
@@ -726,12 +775,12 @@ const ClinicalTodayView: React.FC = () => {
             <span className="text-3xl font-semibold tabular-nums text-[var(--text-primary)]">
               {dueNowCount}
             </span>
-            <span className="text-xs text-[var(--text-secondary)]">
+            <span className="text-[13px] text-[var(--text-secondary)]">
               {eh.kpiDueNow.toLowerCase()}
               {activeHoldsCount > 0 ? ` · ${activeHoldsCount} ${eh.statusHold.toLowerCase()}` : ''}
             </span>
           </div>
-          <div className="flex items-center justify-between pt-1 text-xs font-medium text-indigo-300">
+          <div className="flex items-center justify-between pt-1 text-[13px] font-medium text-indigo-300">
             <span>{eh.navLabel}</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
           </div>
@@ -746,7 +795,7 @@ const ClinicalTodayView: React.FC = () => {
           className="group rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 text-left transition hover:border-amber-400/50 hover:bg-amber-500/[0.04] cursor-pointer space-y-3"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[var(--text-muted)]">
+            <span className="text-[13px] font-medium text-[var(--text-muted)]">
               {eh.kpiReceiveMeds}
             </span>
             <Inbox className="h-4 w-4 text-amber-400" />
@@ -755,11 +804,11 @@ const ClinicalTodayView: React.FC = () => {
             <span className="text-3xl font-semibold tabular-nums text-amber-300">
               {receiveQueue.length}
             </span>
-            <span className="text-xs text-[var(--text-secondary)]">
+            <span className="text-[13px] text-[var(--text-secondary)]">
               {eh.todayCardReceiveSub}
             </span>
           </div>
-          <div className="flex items-center justify-between pt-1 text-xs font-medium text-amber-300">
+          <div className="flex items-center justify-between pt-1 text-[13px] font-medium text-amber-300">
             <span>{eh.tabReceiveMeds}</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
           </div>
@@ -771,7 +820,7 @@ const ClinicalTodayView: React.FC = () => {
           className="group rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 text-left transition hover:border-emerald-400/50 hover:bg-emerald-500/[0.04] cursor-pointer space-y-3"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[var(--text-muted)]">
+            <span className="text-[13px] font-medium text-[var(--text-muted)]">
               {eh.residentsNavLabel}
             </span>
             <BedDouble className="h-4 w-4 text-emerald-400" />
@@ -780,11 +829,11 @@ const ClinicalTodayView: React.FC = () => {
             <span className="text-3xl font-semibold tabular-nums text-[var(--text-primary)]">
               {censusSummary?.occupied_units ?? 0}
             </span>
-            <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+            <span className="text-[13px] text-[var(--text-secondary)] tabular-nums">
               / {censusSummary?.total_units ?? 0} ({Math.round(censusSummary?.occupancy_pct ?? 0)}%)
             </span>
           </div>
-          <div className="flex items-center justify-between pt-1 text-xs font-medium text-emerald-300">
+          <div className="flex items-center justify-between pt-1 text-[13px] font-medium text-emerald-300">
             <span>{eh.residentsNavSub}</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
           </div>
@@ -796,7 +845,7 @@ const ClinicalTodayView: React.FC = () => {
           className="group rounded-2xl border border-white/10 bg-[var(--bg-card)] p-5 text-left transition hover:border-sky-400/50 hover:bg-sky-500/[0.04] cursor-pointer space-y-3"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[var(--text-muted)]">
+            <span className="text-[13px] font-medium text-[var(--text-muted)]">
               {eh.operationsNavLabel}
             </span>
             <Wrench className="h-4 w-4 text-sky-400" />
@@ -805,11 +854,11 @@ const ClinicalTodayView: React.FC = () => {
             <span className="text-3xl font-semibold tabular-nums text-[var(--text-primary)]">
               {openOpsTickets}
             </span>
-            <span className="text-xs text-[var(--text-secondary)]">
+            <span className="text-[13px] text-[var(--text-secondary)]">
               {eh.todayCardOpsSub}
             </span>
           </div>
-          <div className="flex items-center justify-between pt-1 text-xs font-medium text-sky-300">
+          <div className="flex items-center justify-between pt-1 text-[13px] font-medium text-sky-300">
             <span>{eh.operationsNavSub}</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
           </div>
@@ -823,9 +872,9 @@ const ClinicalTodayView: React.FC = () => {
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
               {t.medPass.queueTitle}
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t.medPass.queueSubtitle}</p>
+            <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">{t.medPass.queueSubtitle}</p>
           </div>
-          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-xs font-medium tabular-nums text-[var(--text-secondary)]">
+          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[13px] font-medium tabular-nums text-[var(--text-secondary)]">
             {passCards.length}
           </span>
         </div>
@@ -834,11 +883,11 @@ const ClinicalTodayView: React.FC = () => {
           {/* Compact Shift Scope Bar (live facility shifts) */}
           {(facilityShiftConfig?.shifts?.length ?? 0) > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-[var(--text-muted)]">Shift:</span>
+              <span className="mr-1 text-[13px] text-[var(--text-muted)]">Shift:</span>
               <button
                 type="button"
                 onClick={() => setSelectedShiftCode('ALL')}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                   selectedShiftCode === 'ALL'
                     ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
                     : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -881,7 +930,7 @@ const ClinicalTodayView: React.FC = () => {
                       setSelectedShiftCode(sh.code);
                       setShiftWindow('all');
                     }}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                       selectedShiftCode === sh.code
                         ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
                         : isActiveNow
@@ -896,11 +945,11 @@ const ClinicalTodayView: React.FC = () => {
                       />
                     )}
                     {sh.name}{' '}
-                    <span className="font-mono text-[9.5px] opacity-75">
+                    <span className="font-mono text-[13px] opacity-75">
                       ({sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)})
                     </span>
                     {isActiveNow && (
-                      <span className="rounded bg-emerald-500/20 px-1 py-px text-[8.5px] font-semibold uppercase tracking-wide text-emerald-200">
+                      <span className="rounded bg-emerald-500/20 px-1 py-px text-[13px] font-semibold uppercase tracking-wide text-emerald-200">
                         Active
                       </span>
                     )}
@@ -912,7 +961,7 @@ const ClinicalTodayView: React.FC = () => {
 
           {/* Pass Round Pills (Due Now includes Overdue pinned at top; live configured buckets incl. PM) */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] text-[var(--text-muted)]">
+            <span className="mr-1 text-[13px] text-[var(--text-muted)]">
               {t.medPass.timeFilterLabel}
             </span>
             {SHIFT_WINDOWS.map((w) => {
@@ -929,21 +978,23 @@ const ClinicalTodayView: React.FC = () => {
                     setShiftWindow(w);
                   }}
                   aria-pressed={isActive}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  data-status-signal={isOverdueUrgent ? 'true' : undefined}
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                     isOverdueUrgent
-                      ? 'border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] animate-pulse'
+                      ? 'border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
                       : isActive
                         ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
                         : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
+                  {isOverdueUrgent && <AlertTriangle className="h-4 w-4" aria-hidden="true" />}
                   {label}
                 </button>
               );
             })}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] text-[var(--text-muted)]">
+            <span className="mr-1 text-[13px] text-[var(--text-muted)]">
               {t.medPass.cartFilterLabel}
             </span>
             <button
@@ -953,14 +1004,14 @@ const ClinicalTodayView: React.FC = () => {
                 setSelectedMedCartId(null);
               }}
               aria-pressed={medCart === 'ALL'}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                 medCart === 'ALL'
                   ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
                   : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <span>{t.medPass.allCarts}</span>
-              <span className="rounded-full bg-white/10 px-1.5 py-px font-mono text-[9.5px] tabular-nums">
+              <span className="rounded-full bg-white/10 px-1.5 py-px font-mono text-[13px] tabular-nums">
                 {marBoard?.orders.length ?? passCards.length}
               </span>
             </button>
@@ -973,14 +1024,14 @@ const ClinicalTodayView: React.FC = () => {
                   if (liveCarts.some((c) => c.id === cart.id)) setSelectedMedCartId(cart.id);
                 }}
                 aria-pressed={medCart === cart.id}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                   medCart === cart.id
                     ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
                     : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <span>{cart.label}</span>
-                <span className="rounded-full bg-white/10 px-1.5 py-px font-mono text-[9.5px] tabular-nums">
+                <span className="rounded-full bg-white/10 px-1.5 py-px font-mono text-[13px] tabular-nums">
                   {cart.count}
                 </span>
               </button>
@@ -988,14 +1039,14 @@ const ClinicalTodayView: React.FC = () => {
           </div>
           {/* Show PRNs toggle + Order Type filter */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] text-[var(--text-muted)]">
+            <span className="mr-1 text-[13px] text-[var(--text-muted)]">
               Show PRNs:
             </span>
             <button
               type="button"
               onClick={() => setShowPrns((v) => !v)}
               aria-pressed={showPrns}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                 showPrns
                   ? 'border-[var(--accent-success)] bg-[var(--accent-success-soft)] text-[var(--accent-success)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1003,7 +1054,7 @@ const ClinicalTodayView: React.FC = () => {
               {showPrns ? 'On' : 'Off'}
             </button>
             <span className="w-px h-4 bg-[var(--border-subtle)] mx-0.5"></span>
-            <span className="mr-1 text-[11px] text-[var(--text-muted)]">
+            <span className="mr-1 text-[13px] text-[var(--text-muted)]">
               Order Type:
             </span>
             {[
@@ -1017,7 +1068,7 @@ const ClinicalTodayView: React.FC = () => {
                 type="button"
                 onClick={() => setOrderType(opt.id as 'all' | 'medication' | 'treatment' | 'adl')}
                 aria-pressed={orderType === opt.id}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                   orderType === opt.id
                     ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1028,12 +1079,12 @@ const ClinicalTodayView: React.FC = () => {
           </div>
           {/* View toggle: By Resident (default) / By Medication */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] text-[var(--text-muted)]">View:</span>
+            <span className="mr-1 text-[13px] text-[var(--text-muted)]">View:</span>
             <button
               type="button"
               onClick={() => setViewMode('by-resident')}
               aria-pressed={viewMode === 'by-resident'}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                 viewMode === 'by-resident'
                   ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
                   : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1045,7 +1096,7 @@ const ClinicalTodayView: React.FC = () => {
               type="button"
               onClick={() => setViewMode('by-medication')}
               aria-pressed={viewMode === 'by-medication'}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-[13px] font-medium transition cursor-pointer ${
                 viewMode === 'by-medication'
                   ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
                   : 'border-white/10 bg-white/[0.02] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1057,11 +1108,11 @@ const ClinicalTodayView: React.FC = () => {
         </div>
 
         {passLoading ? (
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-6 text-center text-[13px] text-[var(--text-muted)]">
             {t.medPass.loadingQueue}
           </div>
         ) : passCards.length === 0 ? (
-          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-4 py-6 text-center text-xs text-emerald-200">
+          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-4 py-6 text-center text-[13px] text-emerald-200">
             {t.medPass.emptyQueue}
           </div>
         ) : (
@@ -1073,24 +1124,47 @@ const ClinicalTodayView: React.FC = () => {
                 const dueCount = cards.filter((c) => c.part?.due_bucket !== 'overdue').length;
                 const overdueCount = cards.filter((c) => c.part?.due_bucket === 'overdue').length;
                 const isExpanded = expandedResidentId === residentId;
+                const resident = residents.find((r) => r.id === first.order.resident_id);
+                const allergyText = residentAllergyText(resident);
+                const codeStatus = resident?.code_status?.trim() || null;
+                const fallRisk = Boolean(resident?.fall_risk);
+                const isolationPrecaution = Boolean(resident?.isolation_precaution);
+                const medNames = Array.from(
+                  new Set(
+                    cards.map(({ order }) =>
+                      order.is_controlled && order.dea_schedule
+                        ? `${order.medication_name} (${order.dea_schedule})`
+                        : order.medication_name
+                    )
+                  )
+                );
+                const holdTexts = Array.from(
+                  new Set(
+                    cards.flatMap(({ order, part }) => [
+                      ...(order.vitals_hold_rule
+                        ? [formatVitalsHoldRule(order.vitals_hold_rule)]
+                        : []),
+                      ...partHoldTexts(part),
+                    ])
+                  )
+                ).filter(Boolean);
+                const dueTime = nextDueTime(cards);
                 return (
                   <div
                     key={residentId}
-                    onClick={() => setExpandedResidentId(isExpanded ? null : residentId)}
-                    className={`rounded-xl border p-3 transition cursor-pointer ${
+                    className={`rounded-xl border p-3 space-y-2 transition ${
                       isExpanded
                         ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]/20'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
+                        : overdueCount > 0
+                          ? 'border-[var(--border-subtle)] border-l-4 border-l-[var(--accent-danger)] bg-[var(--bg-subtle)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
                     }`}
                   >
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-start gap-2">
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openResidentChart(first.order.resident_id);
-                        }}
-                        className="shrink-0 cursor-pointer"
+                        onClick={() => openResidentChart(first.order.resident_id)}
+                        className="flex min-h-11 min-w-0 flex-1 items-start gap-3 rounded-lg text-left hover:text-[var(--accent-primary)] cursor-pointer"
                         title={`Open Face Sheet for ${info.legal}`}
                       >
                         <ResidentAvatar
@@ -1099,50 +1173,110 @@ const ClinicalTodayView: React.FC = () => {
                           hasPhoto={info.hasPhoto}
                           size="md"
                         />
-                      </button>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openResidentChart(first.order.resident_id);
-                            }}
-                            className="text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline truncate cursor-pointer text-left"
-                            title={`Open Face Sheet for ${info.legal}`}
-                          >
+                        <span className="min-w-0 flex-1 space-y-0.5">
+                          <span className="block text-sm font-semibold text-[var(--text-primary)] break-words hover:underline">
                             {info.formatted}
-                          </button>
+                          </span>
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-[var(--text-muted)]">
+                            {info.room && <span>Room {info.room}</span>}
+                            <span className="font-mono tabular-nums">{first.order.resident_mrn}</span>
+                            {(first.order.med_cart_name ?? first.order.wing_name) && (
+                              <span>{first.order.med_cart_name ?? first.order.wing_name}</span>
+                            )}
+                          </span>
+                        </span>
+                      </button>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <div className="flex flex-wrap justify-end gap-1.5">
                           {overdueCount > 0 && (
-                            <span className="rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse">
+                            <span
+                              data-status-signal="true"
+                              className="inline-flex items-center gap-1 rounded-full border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2.5 py-1 text-[13px] font-semibold text-[var(--accent-danger)]"
+                            >
+                              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                               {t.medPass.overdueBadge}
                             </span>
                           )}
                           {dueCount > 0 && (
-                            <span className="rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                            <span
+                              data-status-signal="true"
+                              className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[13px] font-semibold text-emerald-200"
+                            >
                               {dueCount} due
                             </span>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                          {info.room && <span>· {info.room}</span>}
-                          {(first.order.med_cart_name ?? first.order.wing_name) && (
-                            <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">
-                              {first.order.med_cart_name ?? first.order.wing_name}
-                            </span>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedResidentId(isExpanded ? null : residentId)}
+                          aria-expanded={isExpanded}
+                          aria-controls={`resident-pass-${residentId}`}
+                          aria-label={
+                            isExpanded
+                              ? `Hide medications for ${info.legal}`
+                              : `Show medications for ${info.legal}`
+                          }
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          {isExpanded ? (
+                            <ChevronUp className="h-5 w-5" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-5 w-5" aria-hidden="true" />
                           )}
-                        </div>
-                      </div>
-                      <div className="shrink-0 flex items-center">
-                        {isExpanded ? (
-                          <ChevronUp className="h-4 w-4 text-[var(--text-muted)]" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4 text-[var(--text-muted)]" />
-                        )}
+                        </button>
                       </div>
                     </div>
+
+                    {/* Safety floor strip — always visible, never collapsed or truncated */}
+                    <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2 text-[13px] leading-snug">
+                      {allergyText && (
+                        <p className="flex items-start gap-1.5 font-medium text-[var(--accent-danger)]">
+                          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span className="break-words">Allergies: {allergyText}</span>
+                        </p>
+                      )}
+                      {(codeStatus || fallRisk || isolationPrecaution) && (
+                        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--text-secondary)]">
+                          {codeStatus && (
+                            <span className="font-medium text-[var(--text-primary)]">
+                              Code: {codeStatus}
+                            </span>
+                          )}
+                          {fallRisk && <span className="font-medium text-amber-200">Fall risk</span>}
+                          {isolationPrecaution && (
+                            <span className="font-medium text-amber-200">Isolation precautions</span>
+                          )}
+                        </p>
+                      )}
+                      {medNames.length > 0 && (
+                        <p className="break-words text-[var(--text-primary)]">
+                          <span className="font-medium text-[var(--text-secondary)]">Meds: </span>
+                          {medNames.join(' · ')}
+                        </p>
+                      )}
+                      {holdTexts.length > 0 && (
+                        <p className="flex items-start gap-1.5 font-medium text-amber-200">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span className="break-words">Hold: {holdTexts.join(' · ')}</span>
+                        </p>
+                      )}
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--text-secondary)]">
+                        <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                          {dueTime ? `Next due ${dueTime}` : 'No scheduled time'}
+                        </span>
+                        {overdueCount > 0 && (
+                          <span className="font-medium text-[var(--accent-danger)]">
+                            {overdueCount} overdue
+                          </span>
+                        )}
+                      </p>
+                    </div>
+
                     {isExpanded && (
-                      <div className="mt-3 space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                      <div
+                        id={`resident-pass-${residentId}`}
+                        className="mt-2 space-y-2 border-t border-[var(--border-subtle)] pt-3"
+                      >
                         {cards.map(({ key, order, part, seq, totalParts }) => {
                           const cardInfo = residentInfo(order);
                           const badge = formatClinicalPartBadge(
@@ -1160,43 +1294,64 @@ const ClinicalTodayView: React.FC = () => {
                           const sub = cleanPartSublabel(part?.part_label);
                           const times = part?.scheduled_times?.length ? part.scheduled_times : order.schedules;
                           const isOverdue = part?.due_bucket === 'overdue';
+                          const cardHoldTexts = [
+                            ...(order.vitals_hold_rule
+                              ? [formatVitalsHoldRule(order.vitals_hold_rule)]
+                              : []),
+                            ...partHoldTexts(part),
+                          ].filter(Boolean);
                           return (
                             <div
                               key={key}
-                              className={`rounded-xl border p-2 space-y-2 transition cursor-pointer ${
+                              className={`rounded-xl border p-3 space-y-2 ${
                                 isOverdue
-                                  ? 'border-amber-400/35 bg-amber-500/[0.05] hover:border-amber-400/60'
-                                  : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
+                                  ? 'border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)]/25'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
                               }`}
                             >
                               <div className="space-y-1">
-                                <div className="text-xs font-semibold text-[var(--text-primary)]">
-                                  {order.medication_name}{' '}
-                                  <span className="font-normal text-[var(--text-secondary)]">
-                                    · {order.strength} · {order.route}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {isOverdue ? (
+                                    <span
+                                      data-status-signal="true"
+                                      className="inline-flex items-center gap-1 rounded-full border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-1 text-[13px] font-semibold text-[var(--accent-danger)]"
+                                    >
+                                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                                      {t.medPass.overdueBadge}
+                                    </span>
+                                  ) : part?.due_bucket === 'due_now' ? (
+                                    <span
+                                      data-status-signal="true"
+                                      className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[13px] font-semibold text-emerald-200"
+                                    >
+                                      Due
+                                    </span>
+                                  ) : null}
+                                  <span className="text-sm font-semibold text-[var(--text-primary)] break-words">
+                                    {order.medication_name}{' '}
+                                    <span className="font-normal text-[var(--text-secondary)]">
+                                      · {order.strength} · {order.route}
+                                    </span>
                                   </span>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-200">
-                                    {badge}
-                                  </span>
-                                  {sub && <span className="text-[11px] text-[var(--text-primary)]">{sub}</span>}
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+                                  <span className="font-semibold text-indigo-200">{badge}</span>
+                                  {sub && <span className="text-[var(--text-primary)]">{sub}</span>}
                                   {order.is_controlled && (
-                                    <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200">
-                                      {order.dea_schedule ?? 'DEA'}
+                                    <span className="inline-flex items-center gap-1 font-semibold text-rose-200">
+                                      <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                                      {order.dea_schedule ?? 'DEA'} controlled
                                     </span>
                                   )}
+                                  {order.is_stat && (
+                                    <span className="font-semibold text-amber-200">STAT</span>
+                                  )}
                                   {times.length > 0 ? (
-                                    times.map((slot) => (
-                                      <span
-                                        key={slot}
-                                        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-primary)] text-[10px] tabular-nums"
-                                      >
-                                        {slot}
-                                      </span>
-                                    ))
+                                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                                      {times.join(', ')}
+                                    </span>
                                   ) : (
-                                    <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                                    <span className="font-mono font-semibold text-sky-200">
                                       {(part?.part_type ?? order.order_type) === 'sliding_scale' ||
                                       /insulin/i.test(order.medication_name)
                                         ? 'AC Meals · BG Check'
@@ -1206,37 +1361,46 @@ const ClinicalTodayView: React.FC = () => {
                                     </span>
                                   )}
                                 </div>
+                                {cardHoldTexts.length > 0 && (
+                                  <p className="flex items-start gap-1.5 text-[13px] font-medium text-amber-200">
+                                    <AlertTriangle
+                                      className="mt-0.5 h-4 w-4 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="break-words">
+                                      Hold: {cardHoldTexts.join(' · ')}
+                                    </span>
+                                  </p>
+                                )}
                                 {part?.part_instructions && (
-                                  <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
+                                  <p className="text-[13px] leading-relaxed text-[var(--text-secondary)] break-words">
                                     {part.part_instructions}
                                   </p>
                                 )}
                               </div>
-                              <div className="flex items-center justify-end gap-2">
+                              <div className="flex flex-wrap items-center justify-end gap-2">
                                 <button
                                   type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
+                                  onClick={() => {
                                     setSelectedCardKey(key);
                                     setDetailModalTarget({ order, residentName: cardInfo.formatted });
                                   }}
-                                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer"
+                                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3.5 py-2 text-[13px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer"
                                 >
-                                  <ClipboardCheck className="h-3.5 w-3.5" />
+                                  <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
                                   View Details
                                 </button>
                                 <button
                                   type="button"
                                   data-solid-cta
-                                  onClick={(e) => {
-                                    e.stopPropagation();
+                                  onClick={() => {
                                     setSelectedCardKey(key);
                                     setAdminTarget({ order, part, totalParts });
                                   }}
                                   style={{ backgroundColor: 'var(--accent-primary)' }}
-                                  className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
+                                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-semibold text-white hover:opacity-90 transition cursor-pointer"
                                 >
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                                   {eh.administerBtn}
                                 </button>
                               </div>
@@ -1269,26 +1433,33 @@ const ClinicalTodayView: React.FC = () => {
                 const times = part?.scheduled_times?.length ? part.scheduled_times : order.schedules;
                 const isOverdue = part?.due_bucket === 'overdue';
                 const isCardSelected = selectedCardKey === key;
+                const resident = residents.find((r) => r.id === order.resident_id);
+                const allergyText = residentAllergyText(resident);
+                const codeStatus = resident?.code_status?.trim() || null;
+                const fallRisk = Boolean(resident?.fall_risk);
+                const isolationPrecaution = Boolean(resident?.isolation_precaution);
+                const cardHoldTexts = [
+                  ...(order.vitals_hold_rule
+                    ? [formatVitalsHoldRule(order.vitals_hold_rule)]
+                    : []),
+                  ...partHoldTexts(part),
+                ].filter(Boolean);
                 return (
                   <div
                     key={key}
-                    onClick={() => setSelectedCardKey(key)}
-                    className={`rounded-xl border p-4 space-y-3 transition cursor-pointer ${
+                    className={`rounded-xl border p-4 space-y-3 transition ${
                       isCardSelected
                         ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)]/25 ring-2 ring-[var(--accent-primary)]/40'
                         : isOverdue
-                          ? 'border-amber-400/35 bg-amber-500/[0.05] hover:border-amber-400/60'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
+                          ? 'border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)]/25'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
                     }`}
                   >
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-start gap-2">
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openResidentChart(order.resident_id);
-                        }}
-                        className="shrink-0 cursor-pointer"
+                        onClick={() => openResidentChart(order.resident_id)}
+                        className="flex min-h-11 min-w-0 flex-1 items-start gap-3 rounded-lg text-left hover:text-[var(--accent-primary)] cursor-pointer"
                         title={`Open Face Sheet for ${info.legal}`}
                       >
                         <ResidentAvatar
@@ -1297,65 +1468,83 @@ const ClinicalTodayView: React.FC = () => {
                           hasPhoto={info.hasPhoto}
                           size="md"
                         />
-                      </button>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openResidentChart(order.resident_id);
-                            }}
-                            className="text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline truncate cursor-pointer text-left"
-                            title={`Open Face Sheet for ${info.legal}`}
-                          >
+                        <span className="min-w-0 flex-1 space-y-0.5">
+                          <span className="block text-sm font-semibold text-[var(--text-primary)] break-words hover:underline">
                             {info.formatted}
-                          </button>
-                          {isOverdue && (
-                            <span className="rounded-full border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-danger)] animate-pulse">
-                              {t.medPass.overdueBadge}
+                          </span>
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-[var(--text-muted)]">
+                            <span className="font-mono tabular-nums text-[var(--accent-primary)]">
+                              {order.resident_mrn}
                             </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                          <span className="font-mono text-[var(--accent-primary)]">{order.resident_mrn}</span>
-                          {info.room && <span>· {info.room}</span>}
-                          {(order.med_cart_name ?? order.wing_name) && (
-                            <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">
-                              {order.med_cart_name ?? order.wing_name}
-                            </span>
-                          )}
-                        </div>
-                      </div>
+                            {info.room && <span>Room {info.room}</span>}
+                            {(order.med_cart_name ?? order.wing_name) && (
+                              <span>{order.med_cart_name ?? order.wing_name}</span>
+                            )}
+                          </span>
+                        </span>
+                      </button>
+                      {isOverdue && (
+                        <span
+                          data-status-signal="true"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full border-2 border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] px-2.5 py-1 text-[13px] font-semibold text-[var(--accent-danger)]"
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                          {t.medPass.overdueBadge}
+                        </span>
+                      )}
                     </div>
-                    <div className="space-y-1">
-                      <div className="text-xs font-semibold text-[var(--text-primary)]">
-                        {order.medication_name}{' '}
-                        <span className="font-normal text-[var(--text-secondary)]">
-                          · {order.strength} · {order.route}
+                    <div className="space-y-1 text-[13px]">
+                      {(allergyText || codeStatus || fallRisk || isolationPrecaution) && (
+                        <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-2 leading-snug">
+                          {allergyText && (
+                            <p className="flex items-start gap-1.5 font-medium text-[var(--accent-danger)]">
+                              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span className="break-words">Allergies: {allergyText}</span>
+                            </p>
+                          )}
+                          {(codeStatus || fallRisk || isolationPrecaution) && (
+                            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--text-secondary)]">
+                              {codeStatus && (
+                                <span className="font-medium text-[var(--text-primary)]">
+                                  Code: {codeStatus}
+                                </span>
+                              )}
+                              {fallRisk && (
+                                <span className="font-medium text-amber-200">Fall risk</span>
+                              )}
+                              {isolationPrecaution && (
+                                <span className="font-medium text-amber-200">
+                                  Isolation precautions
+                                </span>
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-[var(--text-primary)] break-words">
+                          {order.medication_name}{' '}
+                          <span className="font-normal text-[var(--text-secondary)]">
+                            · {order.strength} · {order.route}
+                          </span>
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-200">
-                          {badge}
-                        </span>
-                        {sub && <span className="text-[11px] text-[var(--text-primary)]">{sub}</span>}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="font-semibold text-indigo-200">{badge}</span>
+                        {sub && <span className="text-[var(--text-primary)]">{sub}</span>}
                         {order.is_controlled && (
-                          <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200">
-                            {order.dea_schedule ?? 'DEA'}
+                          <span className="inline-flex items-center gap-1 font-semibold text-rose-200">
+                            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                            {order.dea_schedule ?? 'DEA'} controlled
                           </span>
                         )}
+                        {order.is_stat && <span className="font-semibold text-amber-200">STAT</span>}
                         {times.length > 0 ? (
-                          times.map((slot) => (
-                            <span
-                              key={slot}
-                              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-primary)] text-[10px] tabular-nums"
-                            >
-                              {slot}
-                            </span>
-                          ))
+                          <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                            {times.join(', ')}
+                          </span>
                         ) : (
-                          <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                          <span className="font-mono font-semibold text-sky-200">
                             {(part?.part_type ?? order.order_type) === 'sliding_scale' ||
                             /insulin/i.test(order.medication_name)
                               ? 'AC Meals · BG Check'
@@ -1365,37 +1554,41 @@ const ClinicalTodayView: React.FC = () => {
                           </span>
                         )}
                       </div>
+                      {cardHoldTexts.length > 0 && (
+                        <p className="flex items-start gap-1.5 font-medium text-amber-200">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span className="break-words">Hold: {cardHoldTexts.join(' · ')}</span>
+                        </p>
+                      )}
                       {part?.part_instructions && (
-                        <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
+                        <p className="text-[13px] leading-relaxed text-[var(--text-secondary)] break-words">
                           {part.part_instructions}
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center justify-end gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        onClick={() => {
                           setSelectedCardKey(key);
                           setDetailModalTarget({ order, residentName: info.formatted });
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer"
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3.5 py-2 text-[13px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer"
                       >
-                        <ClipboardCheck className="h-3.5 w-3.5" />
+                        <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
                         View Details
                       </button>
                       <button
                         type="button"
                         data-solid-cta
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        onClick={() => {
                           setSelectedCardKey(key);
                           setAdminTarget({ order, part, totalParts });
                         }}
                         style={{ backgroundColor: 'var(--accent-primary)' }}
-                        className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-semibold text-white hover:opacity-90 transition cursor-pointer"
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                         {eh.administerBtn}
                       </button>
                     </div>
@@ -1483,17 +1676,17 @@ const ClinicalTodayView: React.FC = () => {
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
               {t.today.needsYourEyes}
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
               {eh.todayTriageSubtitle}
             </p>
           </div>
-          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-xs font-medium tabular-nums text-[var(--text-secondary)]">
+          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[13px] font-medium tabular-nums text-[var(--text-secondary)]">
             {activeTriage.length}
           </span>
         </div>
 
         {activeTriage.length === 0 ? (
-          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-4 py-5 text-center text-xs text-emerald-200">
+          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-4 py-5 text-center text-[13px] text-emerald-200">
             {t.today.completed}
           </div>
         ) : (
@@ -1511,17 +1704,17 @@ const ClinicalTodayView: React.FC = () => {
                   </div>
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[10.5px] font-semibold text-indigo-300">
+                      <span className="font-mono text-[13px] font-semibold text-indigo-300">
                         {item.residentId}
                       </span>
-                      <span className="text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                      <span className="text-[13px] text-[var(--text-muted)] tabular-nums">
                         {item.timestamp}
                       </span>
                     </div>
-                    <h3 className="text-xs font-semibold text-white group-hover:text-indigo-200 transition">
+                    <h3 className="text-[13px] font-semibold text-white group-hover:text-indigo-200 transition">
                       {item.title}
                     </h3>
-                    <p className="text-[11.5px] text-[var(--text-secondary)] line-clamp-2">
+                    <p className="text-[13px] text-[var(--text-secondary)] break-words">
                       {item.subtitle}
                     </p>
                   </div>
