@@ -381,8 +381,9 @@ export const CorporateAndStateTab: React.FC = () => {
           liveStations.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-5 text-center text-xs text-[var(--text-secondary)]">
               No nursing stations configured for{' '}
-              {displayActiveCommunity?.name ?? 'this facility'} yet. Add wings, stations and med
-              carts under Admin &amp; Security → Nursing Stations &amp; Med Carts.
+              {displayActiveCommunity?.name ?? 'this facility'} yet. Add wings, floors and
+              rooms/beds under Admin &amp; Security → Wings, Floors &amp; Beds, and nursing
+              stations / med carts under Admin &amp; Security → Stations &amp; Med Carts.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">

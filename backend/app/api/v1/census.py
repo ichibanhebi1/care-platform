@@ -357,6 +357,9 @@ async def create_wing(
         source_channel=ctx.get("source_channel", "api"),
     ):
         await _get_facility_or_404(db, wing.facility_id, UUID(org_id_raw))
+        await _check_facility_access(
+            db, UUID(user_id_raw), UUID(org_id_raw), ctx.get("role", ""), wing.facility_id
+        )
 
         new_wing = Wing(
             org_id=UUID(org_id_raw),
@@ -411,6 +414,22 @@ async def create_bed(
         source_channel=ctx.get("source_channel", "api"),
     ):
         await _get_facility_or_404(db, bed.facility_id, UUID(org_id_raw))
+        await _check_facility_access(
+            db, UUID(user_id_raw), UUID(org_id_raw), ctx.get("role", ""), bed.facility_id
+        )
+        if bed.wing_id is not None:
+            wing_result = await db.execute(
+                select(Wing).where(
+                    Wing.id == bed.wing_id,
+                    Wing.facility_id == bed.facility_id,
+                    Wing.org_id == UUID(org_id_raw),
+                )
+            )
+            if wing_result.scalar_one_or_none() is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Wing not found in this facility",
+                )
 
         new_bed = Bed(
             org_id=UUID(org_id_raw),

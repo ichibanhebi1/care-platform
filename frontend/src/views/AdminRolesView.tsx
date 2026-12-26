@@ -80,6 +80,7 @@ import { SanctuaryStaffRolesPanel } from './admin/SanctuaryStaffRolesPanel';
 import { CommunitiesPropertiesTab } from './admin/CommunitiesPropertiesTab';
 import { ShiftsPassWindowsTab } from './admin/ShiftsPassWindowsTab';
 import { StationsMedCartsTab } from './admin/StationsMedCartsTab';
+import { WingsBedsTab } from './admin/WingsBedsTab';
 import { ClinicalLibrariesTab } from './admin/ClinicalLibrariesTab';
 import { JoinCorporationCard } from '../features/platform/CorpAffiliationPanel';
 import { StaffProfileDrawer } from './admin/StaffProfileDrawer';
@@ -91,6 +92,7 @@ type PrimaryAdminTab =
   | 'communities-properties'
   | 'shifts-pass-windows'
   | 'stations-carts'
+  | 'wings-beds'
   | 'clinical-libraries'
   | 'modules-integrations'
   | 'ai-models'
@@ -538,6 +540,17 @@ export const AdminRolesView: React.FC = () => {
         }
       }
     }
+    if (
+      !isInPlatformRootOrg &&
+      activeProperty !== null &&
+      (canFacilityOrSec || canonicalRole === 'director_nursing')
+    ) {
+      list.push({
+        id: 'wings-beds',
+        label: 'Wings, Floors & Beds',
+        icon: Layers,
+      });
+    }
     return list;
   }, [
     canonicalRole,
@@ -576,6 +589,7 @@ export const AdminRolesView: React.FC = () => {
       (adminActiveTab as string) === 'communities-properties' ||
       (adminActiveTab as string) === 'shifts-pass-windows' ||
       (adminActiveTab as string) === 'stations-carts' ||
+      (adminActiveTab as string) === 'wings-beds' ||
       (adminActiveTab as string) === 'clinical-libraries'
     ) {
       mapped = adminActiveTab as PrimaryAdminTab;
@@ -1266,6 +1280,11 @@ export const AdminRolesView: React.FC = () => {
       {/* SUB-TAB: Nursing Stations & Med Carts (Clinical Customer Communities) */}
       {activePrimaryTab === 'stations-carts' && !isInPlatformRootOrg && isActivePropertyClinical && (
         <StationsMedCartsTab />
+      )}
+
+      {/* SUB-TAB: Wings, Floors & Rooms/Beds (Active Facility Structure) */}
+      {activePrimaryTab === 'wings-beds' && !isInPlatformRootOrg && activeProperty !== null && (
+        <WingsBedsTab />
       )}
 
       {/* SUB-TAB: Clinical Order Libraries, Custom Dropdowns & Liberal Timing (Clinical Orgs & Communities) */}
