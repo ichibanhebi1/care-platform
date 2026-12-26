@@ -45,13 +45,15 @@ async def db():
     await engine.dispose()
 
 
-def make_ctx(org_id: UUID, user_id: UUID, role: str = "org_admin") -> AuthContext:
+def make_ctx(
+    org_id: UUID, user_id: UUID, role: str = "org_admin", facility_id: UUID | None = None
+) -> AuthContext:
     now = datetime.now(timezone.utc)
     token = TokenPayload(
         sub=str(user_id),
         session_id=str(uuid4()),
         org_id=str(org_id),
-        facility_id=None,
+        facility_id=str(facility_id) if facility_id else None,
         role=role,
         permissions=["*"],
         source_channel="api",
@@ -229,5 +231,91 @@ async def test_new_property_is_listed_immediately_and_stays_org_scoped(db):
             cross = await client.get(f"/api/v1/orgs/{org_a}/facilities")
             assert cross.status_code == 403
             assert new_id not in cross.text
+    finally:
+        await _cleanup_tenants(db, [org_a, org_b])
+
+
+@pytest.mark.asyncio
+async def test_wings_beds_creation_is_facility_scoped(db):
+    """Wing/bed creation enforces org + facility access and rejects cross-facility wing links."""
+    org_a, user_a, fac_a = await _seed_tenant(db, "WingScope")
+    org_b, user_b, fac_b = await _seed_tenant(db, "WingScopeOther")
+    fac_a2 = uuid4()
+    try:
+        await db.execute(
+            text(
+                "INSERT INTO core_org.facilities (id, org_id, name, city, state, property_type, "
+                "clinical_enabled) VALUES (:fid, :org, :name, 'Boise', 'ID', 'assisted_living', TRUE)"
+            ),
+            {"fid": fac_a2, "org": org_a, "name": f"Unassigned Campus {uuid4().hex[:6]}"},
+        )
+        await db.execute(
+            text(
+                "INSERT INTO core_auth.user_facility_roles (user_id, facility_id, role, granted_by) "
+                "VALUES (:u, :f, 'facility_admin', :g)"
+            ),
+            {"u": user_a, "f": fac_a, "g": user_b},
+        )
+        await db.commit()
+
+        async with asgi_client(db, make_ctx(org_a, user_a, role="org_admin", facility_id=fac_a)) as client:
+            wing = await client.post(
+                "/api/v1/census/wings",
+                json={"facility_id": str(fac_a), "name": "Maple Wing", "floor_label": "Floor 2"},
+            )
+            assert wing.status_code == 201, wing.text
+            wing_id = wing.json()["id"]
+
+            bed = await client.post(
+                "/api/v1/census/beds",
+                json={
+                    "facility_id": str(fac_a),
+                    "wing_id": wing_id,
+                    "room_number": "201",
+                    "bed_label": "A",
+                    "unit_type": "private",
+                },
+            )
+            assert bed.status_code == 201, bed.text
+
+            cross = await client.post(
+                "/api/v1/census/wings",
+                json={"facility_id": str(fac_b), "name": "Cross Org Wing"},
+            )
+            assert cross.status_code == 404, cross.text
+
+        async with asgi_client(
+            db, make_ctx(org_a, user_a, role="facility_admin", facility_id=fac_a)
+        ) as client:
+            own = await client.post(
+                "/api/v1/census/wings",
+                json={"facility_id": str(fac_a), "name": "Cedar Wing", "floor_label": "Floor 1"},
+            )
+            assert own.status_code == 201, own.text
+
+            denied = await client.post(
+                "/api/v1/census/wings",
+                json={"facility_id": str(fac_a2), "name": "Denied Wing"},
+            )
+            assert denied.status_code == 403, denied.text
+
+        async with asgi_client(db, make_ctx(org_b, user_b, role="org_admin", facility_id=fac_b)) as client:
+            wing_b = await client.post(
+                "/api/v1/census/wings",
+                json={"facility_id": str(fac_b), "name": "Other Wing"},
+            )
+            assert wing_b.status_code == 201, wing_b.text
+            wing_b_id = wing_b.json()["id"]
+
+        async with asgi_client(db, make_ctx(org_a, user_a, role="org_admin", facility_id=fac_a)) as client:
+            bad_bed = await client.post(
+                "/api/v1/census/beds",
+                json={
+                    "facility_id": str(fac_a),
+                    "wing_id": wing_b_id,
+                    "room_number": "999",
+                },
+            )
+            assert bad_bed.status_code == 400, bad_bed.text
     finally:
         await _cleanup_tenants(db, [org_a, org_b])

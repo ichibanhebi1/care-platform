@@ -1133,8 +1133,9 @@ export async function createProperty(
     updated_at: now,
   };
   fallbackCensusStore.properties.push(created);
+  const fallbackWingId = `wing-${Date.now().toString(36)}`;
   fallbackCensusStore.wings.push({
-    id: `wing-${Date.now().toString(36)}`,
+    id: fallbackWingId,
     org_id: WILLOW_ORG,
     facility_id: propId,
     name: payload.clinical_enabled ? 'Main Wing' : 'Building 1',
@@ -1147,7 +1148,7 @@ export async function createProperty(
         id: `bed-${Date.now().toString(36)}-101`,
         org_id: WILLOW_ORG,
         facility_id: propId,
-        wing_id: `wing-${Date.now().toString(36)}`,
+        wing_id: fallbackWingId,
         room_number: '101',
         bed_label: payload.clinical_enabled ? 'A' : null,
         unit_type: payload.clinical_enabled ? 'private' : '1BR',
