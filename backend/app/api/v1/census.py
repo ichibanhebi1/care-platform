@@ -626,6 +626,12 @@ async def create_resident(
 
     await _check_facility_access(db, user_id, org_id, role, facility_id)
 
+    if create.facility_id != facility_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="facility_id does not match the active facility context",
+        )
+
     # Enforce MRN uniqueness within the facility
     existing = await db.execute(
         select(CensusResident).where(
@@ -644,6 +650,24 @@ async def create_resident(
         select(Facility.clinical_enabled).where(Facility.id == facility_id)
     )
     clinical_enabled = fac_result.scalar_one() or False
+
+    # Validate an optional assigned bed before creating the resident record.
+    assigned_bed = None
+    if create.current_bed_id:
+        bed_result = await db.execute(
+            select(Bed).where(Bed.id == create.current_bed_id, Bed.facility_id == facility_id)
+        )
+        assigned_bed = bed_result.scalar_one_or_none()
+        if assigned_bed is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Bed not found in this facility",
+            )
+        if assigned_bed.status == "occupied":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Target bed is already occupied",
+            )
 
     resident = CensusResident(
         org_id=org_id,
@@ -677,14 +701,9 @@ async def create_resident(
     await db.flush()  # Get resident.id before creating occupancy event
 
     # If a bed was assigned, mark it occupied
-    if create.current_bed_id:
-        bed_result = await db.execute(
-            select(Bed).where(Bed.id == create.current_bed_id, Bed.facility_id == facility_id)
-        )
-        bed = bed_result.scalar_one_or_none()
-        if bed:
-            bed.status = "occupied"
-            bed.updated_at = datetime.now(timezone.utc)
+    if assigned_bed is not None:
+        assigned_bed.status = "occupied"
+        assigned_bed.updated_at = datetime.now(timezone.utc)
 
     # Log A01 admit occupancy event when clinical_enabled
     hl7_trigger = "A01" if clinical_enabled else None
@@ -694,7 +713,9 @@ async def create_resident(
         resident_id=resident.id,
         event_category="move_in",
         hl7_adt_trigger=hl7_trigger,
-        reason="Quick Admit via Link Resident flow",
+        to_bed_id=create.current_bed_id,
+        reason=create.reason or "New admission",
+        notes=create.notes,
         performed_by=user_id,
         effective_at=datetime.now(timezone.utc),
     )

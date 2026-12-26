@@ -198,6 +198,8 @@ export interface ResidentCreate {
   current_bed_id?: string | null;
   external_pharmacy_id?: string | null;
   account_number?: string | null;
+  reason?: string | null;
+  notes?: string | null;
 }
 
 export interface ResidentRead {
