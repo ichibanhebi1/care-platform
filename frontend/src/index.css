@@ -404,8 +404,35 @@
 
 .pensieve-checkmark-ripple { animation: pensieveCheckmarkRipple 3s ease-in-out infinite; }
 
-/* Respect reduced motion: hold mist static, show subtle low-opacity silhouettes. */
+/* ============================================================================
+   Clinical status motion guardrails
+   Status, timer, and alert surfaces must never strobe or pulse: urgency is
+   carried by static high-contrast borders, shape, icon, and text. Any element
+   marked with data-status-signal is explicitly static.
+   ============================================================================ */
+[data-status-signal],
+.status-signal {
+  animation: none !important;
+}
+
+/* Respect reduced motion: hold mist static, show subtle low-opacity silhouettes,
+   and neutralize ALL animation/transition (including Tailwind utilities such as
+   animate-pulse/animate-bounce and any future status motion). */
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    animation-play-state: paused !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  [data-status-signal],
+  .status-signal {
+    animation: none !important;
+    transition: none !important;
+  }
   .animate-wisp-drift-1,
   .animate-wisp-drift-2,
   .animate-wisp-drift-3,
