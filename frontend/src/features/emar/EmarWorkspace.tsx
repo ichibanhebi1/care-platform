@@ -64,8 +64,6 @@ import {
 } from './EmarModals';
 import { LyricErrorBoundary } from './LyricErrorBoundary';
 
-const FALLBACK_FACILITY_UUID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
-
 type EmarOrderFilter =
   | 'ALL'
   | 'due_now'
@@ -269,11 +267,13 @@ export const EmarWorkspace: React.FC = () => {
   const { profile: liveProfile, facilityId: liveFacilityId } = useLiveAuth();
   const eh = t.emarHub;
 
-  const resolvedFacilityId = useMemo(() => {
+  // No hardcoded fallback facility: when no facility resolves, the workspace clears
+  // its board and skips fetches instead of querying a seeded demo facility UUID.
+  const resolvedFacilityId = useMemo<string | null>(() => {
     if (activePropertyId && activePropertyId !== 'all') return activePropertyId;
     if (activeProperty?.id) return activeProperty.id;
     if (liveFacilityId) return liveFacilityId;
-    return FALLBACK_FACILITY_UUID;
+    return null;
   }, [activeProperty?.id, activePropertyId, liveFacilityId]);
 
   const actorId = liveProfile?.id ?? null;
@@ -458,6 +458,15 @@ export const EmarWorkspace: React.FC = () => {
       setLoading(false);
       return;
     }
+    if (!resolvedFacilityId) {
+      setBoard(null);
+      setInboundQueue([]);
+      setRejectedQueue([]);
+      setDuePrnFollowups([]);
+      setWings([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErrorMsg(null);
     const ctx = getApiClientContext();
@@ -506,7 +515,7 @@ export const EmarWorkspace: React.FC = () => {
 
   // Rejected inbound orders for the Receive Meds "Rejected" sub-tab.
   useEffect(() => {
-    if (recvTab !== 'rejected') return;
+    if (recvTab !== 'rejected' || !resolvedFacilityId) return;
     let cancelled = false;
     const ctx = getApiClientContext();
     if (!ctx?.authToken) return;
@@ -1029,6 +1038,23 @@ export const EmarWorkspace: React.FC = () => {
           </h2>
           <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
             {eh.nonClinicalSubtitle}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Zero-facility / no active property: never run the med pass against a demo facility.
+  if (!resolvedFacilityId) {
+    return (
+      <div className="mx-auto max-w-4xl p-8">
+        <div className="rounded-2xl border border-white/10 bg-[var(--bg-card)] p-8 text-center space-y-2">
+          <Pill className="mx-auto h-7 w-7 text-[var(--text-muted)] opacity-60" />
+          <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            No facility selected
+          </h2>
+          <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+            Select an assigned facility in the top switcher to open the Shift Med Pass.
           </p>
         </div>
       </div>

@@ -53,8 +53,6 @@ import {
 import { OrderDetailModal } from '../features/emar/OrderDetailModal';
 import type { TriageItem } from '../types';
 
-const FALLBACK_FACILITY_UUID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
-
 const SHIFT_WINDOWS: EmarShiftWindow[] = [
   'due_now',
   'overdue',
@@ -259,21 +257,40 @@ const ShiftChangeCountReadinessCard: React.FC = () => {
 
 /** Strict mode gate: residential campuses never mount clinical hooks. */
 export const TodayView: React.FC = () => {
-  const { isActivePropertyClinical } = useSymphony();
-  const { isPlatformStaff, enteredOrgName, orgId } = useLiveAuth();
+  const {
+    isActivePropertyClinical,
+    activeProperty,
+    assignedProperties,
+    propertiesLoading,
+    isAllPropertiesPortfolioMode,
+  } = useSymphony();
+  const { isPlatformStaff, enteredOrgName, orgId, facilityId: liveFacilityId } = useLiveAuth();
   const isInPlatformRootOrg = Boolean(
     isPlatformStaff &&
       !enteredOrgName &&
       (!orgId || orgId === '00000000-0000-0000-0000-000000000001')
   );
   if (isInPlatformRootOrg) return <PlatformTodayHub />;
+  // Zero-facility orgs and corporate/portfolio HQ have no facility to run a clinical
+  // pass for: route them to the residential operations home instead of mounting the
+  // clinical board (which previously fell back to a seeded demo facility UUID).
+  // Portfolio "All properties" mode is also routed here rather than showing one
+  // facility's clinical board as if it were the whole portfolio.
+  const isZeroFacilityOrPortfolioHq =
+    activeProperty === null &&
+    !propertiesLoading &&
+    ((!liveFacilityId && assignedProperties.length === 0) || isAllPropertiesPortfolioMode);
   return (
     <div className="space-y-4">
       <PasswordExpiryAlertCard />
       <ShiftChangeCountReadinessCard />
       <OpenControlledDiscrepanciesBanner />
       <CorpAffiliationApprovalsBanner />
-      {!isActivePropertyClinical ? <ResidentialOperationsHome /> : <ClinicalTodayView />}
+      {!isActivePropertyClinical || isZeroFacilityOrPortfolioHq ? (
+        <ResidentialOperationsHome />
+      ) : (
+        <ClinicalTodayView />
+      )}
     </div>
   );
 };
@@ -303,11 +320,13 @@ const ClinicalTodayView: React.FC = () => {
   } = useSymphony();
   const { facilityId: liveFacilityId, profile: liveProfile } = useLiveAuth();
 
-  const resolvedFacilityId = useMemo(() => {
+  // No hardcoded fallback facility: without a resolved facility the clinical board
+  // skips its board/order fetches instead of querying a seeded demo facility.
+  const resolvedFacilityId = useMemo<string | null>(() => {
     if (activePropertyId && activePropertyId !== 'all') return activePropertyId;
     if (activeProperty?.id) return activeProperty.id;
     if (liveFacilityId) return liveFacilityId;
-    return FALLBACK_FACILITY_UUID;
+    return null;
   }, [activeProperty?.id, activePropertyId, liveFacilityId]);
 
   const [marBoard, setMarBoard] = useState<MarBoardRead | null>(null);
@@ -367,6 +386,11 @@ const ClinicalTodayView: React.FC = () => {
   }, [selectedMedCartId, liveCarts, medCart]);
 
   const loadMedPass = useCallback(async () => {
+    if (!resolvedFacilityId) {
+      setPassBoard(null);
+      setPassLoading(false);
+      return;
+    }
     setPassLoading(true);
     try {
       const isUuidCart = medCart !== 'ALL' && liveCarts.some((c) => c.id === medCart);
@@ -393,6 +417,11 @@ const ClinicalTodayView: React.FC = () => {
   }, [loadMedPass]);
 
   useEffect(() => {
+    if (!resolvedFacilityId) {
+      setWings([]);
+      setResidents([]);
+      return;
+    }
     let cancelled = false;
     const ctx = getApiClientContext();
     Promise.all([
@@ -573,6 +602,12 @@ const ClinicalTodayView: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!resolvedFacilityId) {
+      setMarBoard(null);
+      setReceiveQueue([]);
+      setCensusSummary(null);
+      return;
+    }
     let cancelled = false;
     const ctx = getApiClientContext();
     Promise.all([

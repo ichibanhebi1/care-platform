@@ -571,6 +571,9 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [pendingShiftCountCartId, setPendingShiftCountCartId] = useState<string | null>(null);
   const switchEpochRef = React.useRef(0);
   const switchAbortRef = React.useRef<AbortController | null>(null);
+  // Tracks the last hydrated liveOrgId so the org-switch effect can tell a real
+  // org change (which lands on the default workspace) from initial hydration.
+  const lastOrgIdRef = React.useRef<string | null>(null);
 
   const openControlledVaultForShiftCount = useCallback((cartId?: string | null) => {
     setPendingShiftCountCartId(cartId ?? '__AUTO__');
@@ -857,24 +860,6 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, [liveAccessToken, liveOrgId, liveFacilityId, activePropertyIdState, refreshTickets]);
 
-  const setActivePropertyId = useCallback(
-    (nextId: string) => {
-      setActivePropertyIdState(nextId);
-      writeStoredPropertyId(nextId);
-      setSelectedMedCartId(null);
-      setSelectedStationId(null);
-      if (nextId && nextId !== 'all') {
-        const target = assignedProperties.find((p) => p.id === nextId);
-        if (target && !target.clinical_enabled) {
-          setActiveWorkspace((prev) =>
-            prev === 'ehr' || prev === 'pharmacy' ? 'today' : prev
-          );
-        }
-      }
-    },
-    [assignedProperties]
-  );
-
   const activeProperty = useMemo(() => {
     if (activePropertyIdState === 'all') return null;
     const isRoot = !liveOrgId || liveOrgId === '00000000-0000-0000-0000-000000000001';
@@ -1100,12 +1085,102 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setPreviewUser(null);
   }, []);
 
+  // Effective feature flags intersect community module licensing with env toggles
+  const featureFlags = useMemo<FeatureFlags>(
+    () => ({
+      ...rawFeatureFlags,
+      ENABLE_EHR: rawFeatureFlags.ENABLE_EHR && activeCommunity.modules.ehrEmar,
+      ENABLE_EMAR: rawFeatureFlags.ENABLE_EMAR && activeCommunity.modules.ehrEmar,
+      ENABLE_PROPERTY: rawFeatureFlags.ENABLE_PROPERTY && activeCommunity.modules.propertyMaintenance,
+      ENABLE_BILLING: rawFeatureFlags.ENABLE_BILLING && activeCommunity.modules.billingAcuity,
+      ENABLE_PHARMACY: rawFeatureFlags.ENABLE_PHARMACY && activeCommunity.modules.pharmacyInventory,
+    }),
+    [rawFeatureFlags, activeCommunity.modules]
+  );
+
+  // Workspace eligibility shared by the landing helper and the reactive guard.
+  const allowedByFlag = useCallback(
+    (ws: WorkspaceId): boolean => {
+      if (ws === 'ehr') return featureFlags.ENABLE_EHR && isActivePropertyClinical;
+      if (ws === 'emar') return featureFlags.ENABLE_EMAR && isActivePropertyClinical;
+      if (ws === 'pharmacy') return featureFlags.ENABLE_PHARMACY && isActivePropertyClinical;
+      if (ws === 'property') return featureFlags.ENABLE_PROPERTY;
+      if (ws === 'billing') return featureFlags.ENABLE_BILLING && isActivePropertyClinical;
+      return true;
+    },
+    [
+      featureFlags.ENABLE_BILLING,
+      featureFlags.ENABLE_EMAR,
+      featureFlags.ENABLE_EHR,
+      featureFlags.ENABLE_PHARMACY,
+      featureFlags.ENABLE_PROPERTY,
+      isActivePropertyClinical,
+    ]
+  );
+
+  const allowedByRole = useCallback(
+    (ws: WorkspaceId): boolean => {
+      if (ws === 'audit' || ws === 'admin' || ws === 'platform') return true;
+      if (ws === 'emar') {
+        return Boolean(
+          activeRole.permissions.workspaces.emar ?? activeRole.permissions.workspaces.ehr
+        );
+      }
+      return Boolean(activeRole.permissions.workspaces[ws]);
+    },
+    [activeRole]
+  );
+
+  // Default landing after an org/facility switch: Today when the active role and
+  // feature/license flags allow it, else the first allowed workspace in the canonical
+  // fallback order. Field-vendor (VEND) roles intentionally have workspaces.today = false
+  // (self-only property isolation) and therefore land on `property`.
+  const landOnDefaultWorkspace = useCallback(() => {
+    const order: WorkspaceId[] = [
+      'today',
+      'emar',
+      'census',
+      'property',
+      'pharmacy',
+      'billing',
+      'admin',
+      'audit',
+    ];
+    const landing = order.find((ws) => allowedByFlag(ws) && allowedByRole(ws)) ?? 'today';
+    setActiveWorkspace(landing);
+  }, [allowedByFlag, allowedByRole]);
+
+  // Facility switch clears cart/station scope and lands on Today (or the role's fallback).
+  const setActivePropertyId = useCallback(
+    (nextId: string) => {
+      setActivePropertyIdState(nextId);
+      writeStoredPropertyId(nextId);
+      setSelectedMedCartId(null);
+      setSelectedStationId(null);
+      landOnDefaultWorkspace();
+    },
+    [landOnDefaultWorkspace]
+  );
+
   // Strict activeOrg <-> activeFacility coherence guard:
   // Whenever liveOrgId changes, bump switchEpoch & abort stale fetches while clearing
   // facility/cart/station/preview selections from the previous org before new properties resolve.
   useEffect(() => {
     beginAtomicOrgSwitch(liveFacilityId ?? '');
   }, [liveOrgId, liveFacilityId, beginAtomicOrgSwitch]);
+
+  // Landing invariant: a real org change (not initial hydration, sign-in, or paused-session
+  // restore, which happen while the ref is null or unchanged) lands on the default workspace
+  // (Today when role + flags allow) so switching between two orgs that share a workspace
+  // (e.g. Census) does not strand the user off Today. Kept separate from the atomic switch
+  // effect so eligibility changes (properties loading) cannot re-trigger it.
+  useEffect(() => {
+    const previousOrgId = lastOrgIdRef.current;
+    lastOrgIdRef.current = liveOrgId ?? null;
+    if (previousOrgId !== null && previousOrgId !== (liveOrgId ?? null)) {
+      landOnDefaultWorkspace();
+    }
+  }, [liveOrgId, landOnDefaultWorkspace]);
 
   const activeFacilityId = useMemo(() => {
     if (activePropertyIdState && activePropertyIdState !== 'all') {
@@ -1202,19 +1277,6 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     void refreshRegulatoryData();
   }, [refreshRegulatoryData]);
-
-  // Effective feature flags intersect community module licensing with env toggles
-  const featureFlags = useMemo<FeatureFlags>(
-    () => ({
-      ...rawFeatureFlags,
-      ENABLE_EHR: rawFeatureFlags.ENABLE_EHR && activeCommunity.modules.ehrEmar,
-      ENABLE_EMAR: rawFeatureFlags.ENABLE_EMAR && activeCommunity.modules.ehrEmar,
-      ENABLE_PROPERTY: rawFeatureFlags.ENABLE_PROPERTY && activeCommunity.modules.propertyMaintenance,
-      ENABLE_BILLING: rawFeatureFlags.ENABLE_BILLING && activeCommunity.modules.billingAcuity,
-      ENABLE_PHARMACY: rawFeatureFlags.ENABLE_PHARMACY && activeCommunity.modules.pharmacyInventory,
-    }),
-    [rawFeatureFlags, activeCommunity.modules]
-  );
 
   // Spatial Floor / Nursing Station resident filtering
   const scopedResidents = useMemo(() => {
@@ -1395,38 +1457,10 @@ export const SymphonyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Ensure active workspace remains allowed when switching roles, communities, or module licenses
   useEffect(() => {
-    const allowedByFlag = (ws: WorkspaceId): boolean => {
-      if (ws === 'ehr') return featureFlags.ENABLE_EHR && isActivePropertyClinical;
-      if (ws === 'emar') return featureFlags.ENABLE_EMAR && isActivePropertyClinical;
-      if (ws === 'pharmacy') return featureFlags.ENABLE_PHARMACY && isActivePropertyClinical;
-      if (ws === 'property') return featureFlags.ENABLE_PROPERTY;
-      if (ws === 'billing') return featureFlags.ENABLE_BILLING && isActivePropertyClinical;
-      return true;
-    };
-    const allowedByRole = (ws: WorkspaceId): boolean => {
-      if (ws === 'audit' || ws === 'admin' || ws === 'platform') return true;
-      if (ws === 'emar') {
-        return Boolean(
-          activeRole.permissions.workspaces.emar ?? activeRole.permissions.workspaces.ehr
-        );
-      }
-      return Boolean(activeRole.permissions.workspaces[ws]);
-    };
     if (!allowedByFlag(activeWorkspace) || !allowedByRole(activeWorkspace)) {
-      const order: WorkspaceId[] = [
-        'today',
-        'emar',
-        'census',
-        'property',
-        'pharmacy',
-        'billing',
-        'admin',
-        'audit',
-      ];
-      const fallback = order.find((ws) => allowedByFlag(ws) && allowedByRole(ws)) ?? 'today';
-      setActiveWorkspace(fallback);
+      landOnDefaultWorkspace();
     }
-  }, [activeRole, activeWorkspace, featureFlags, isActivePropertyClinical]);
+  }, [activeWorkspace, allowedByFlag, allowedByRole, landOnDefaultWorkspace]);
 
   useEffect(() => {
     const canSeeTab = (tab: EhrSubTab) => {
